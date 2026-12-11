@@ -147,17 +147,27 @@ impl TerminalBuildBindingHost {
         } else {
             Some(build_facet(artifact, &original, "declarations")?)
         };
-        let group_shape = calls
-            .iter()
-            .find(|call| call.action == TerminalBuildBindingOperation::RegisterTestGroup)
+        let mut register_group_call = None;
+        let mut has_prepare_tests = false;
+        for call in calls.iter() {
+            if register_group_call.is_none()
+                && call.action == TerminalBuildBindingOperation::RegisterTestGroup
+            {
+                register_group_call = Some(call);
+            } else if call.action == TerminalBuildBindingOperation::PrepareTests {
+                has_prepare_tests = true;
+            }
+            if register_group_call.is_some() && has_prepare_tests {
+                break;
+            }
+        }
+        let group_shape = register_group_call
             .map(|call| {
                 GroupShape::from_boundary(artifact.module(), call)
                     .ok_or("Build group registration must lend its disabled setting")
             })
             .transpose()?;
-        let tests_facet = calls
-            .iter()
-            .any(|call| call.action == TerminalBuildBindingOperation::PrepareTests)
+        let tests_facet = has_prepare_tests
             .then(|| build_facet(artifact, &original, "tests"))
             .transpose()?;
         Ok(Arc::new(Self {
@@ -187,7 +197,7 @@ impl TerminalBuildBindingHost {
     }
 
     pub(crate) fn native_formations(&self) -> Vec<NativeBindingFormation> {
-        let mut formations = Vec::new();
+        let mut formations = Vec::with_capacity(self.native_formations.len());
         for formation in self.native_formations.iter() {
             if !formations.contains(formation) {
                 formations.push(formation.clone());
@@ -197,7 +207,7 @@ impl TerminalBuildBindingHost {
     }
 
     pub(crate) fn declared(&self) -> Vec<Arc<ProductDeclarationRequest>> {
-        let mut declarations = Vec::new();
+        let mut declarations = Vec::with_capacity(self.declarations.len());
         for declaration in self.declarations.iter() {
             if !declarations.contains(declaration) {
                 declarations.push(Arc::clone(declaration));
@@ -441,13 +451,14 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         else {
             return Err(refuse("not a Build binding effect"));
         };
-        if self
-            .host
-            .queries
-            .iter()
-            .map(|query| query.site)
-            .chain(self.host.group_requests.iter().map(|request| request.site))
-            .any(|site| crate::build_execution::host::is_call_at(effect, site))
+        if (!self.host.queries.is_empty() || !self.host.group_requests.is_empty())
+            && self
+                .host
+                .queries
+                .iter()
+                .map(|query| query.site)
+                .chain(self.host.group_requests.iter().map(|request| request.site))
+                .any(|site| crate::build_execution::host::is_call_at(effect, site))
         {
             return Ok(true);
         }

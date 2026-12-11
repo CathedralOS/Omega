@@ -1,4 +1,5 @@
 use file_result.omg;
+use filesystem_and_bindings_dispatch.omg;
 use network_and_files.omg;
 use program_result.omg;
 
@@ -211,4 +212,96 @@ public machine test_host_network_datagrams_and_program_input_budget()
     require_true(|network_and_files|::classify_program_input_chunk(0u64, 100u64, 100u64) == |network_and_files|::PROGRAM_INPUT_EOF);
     require_true(|network_and_files|::classify_program_input_chunk(5u64, 100u64, 95u64) == |network_and_files|::PROGRAM_INPUT_OK);
     require_true(|network_and_files|::classify_program_input_chunk(6u64, 100u64, 95u64) == |network_and_files|::PROGRAM_INPUT_OVER_BUDGET);
+}
+
+public machine test_host_filesystem_and_bindings_dispatch()
+    satisfies BuildEvaluationHostResultsTests::run
+    crashes? Trap
+    terminates?
+{
+    let fs_actions: [u8; 3] = [
+        |filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE,
+        |filesystem_and_bindings_dispatch|::FS_ACTION_MEMORY_WRITE,
+        |filesystem_and_bindings_dispatch|::FS_ACTION_RESOLVE_SOURCE
+    ];
+    let class_all: |filesystem_and_bindings_dispatch|::FilesystemCallClassification = |filesystem_and_bindings_dispatch|::classify_filesystem_calls(
+        @fs_actions[..],
+        3u64
+    );
+    require_true(class_all.needs_facets && class_all.has_memory_operations);
+    let class_mem_only: |filesystem_and_bindings_dispatch|::FilesystemCallClassification = |filesystem_and_bindings_dispatch|::classify_filesystem_calls(
+        @fs_actions[..],
+        2u64
+    );
+    require_true(!class_mem_only.needs_facets && class_mem_only.has_memory_operations);
+
+    let markers: [|filesystem_and_bindings_dispatch|::DescendingMarkerEntry; 3] = [
+        |filesystem_and_bindings_dispatch|::DescendingMarkerEntry {
+            opaque_identity: 1000u64,
+            structural_type_id: 1u64,
+            marker_kind: 1u8
+        },
+        |filesystem_and_bindings_dispatch|::DescendingMarkerEntry {
+            opaque_identity: 999u64,
+            structural_type_id: 2u64,
+            marker_kind: 2u8
+        },
+        |filesystem_and_bindings_dispatch|::DescendingMarkerEntry {
+            opaque_identity: 998u64,
+            structural_type_id: 1u64,
+            marker_kind: 3u8
+        }
+    ];
+    let hit_mid: |filesystem_and_bindings_dispatch|::MarkerLookupResult = |filesystem_and_bindings_dispatch|::lookup_descending_marker(
+        @markers[..],
+        3u64,
+        999u64,
+        2u64
+    );
+    require_true(hit_mid.found && hit_mid.slot_index == 1u64 && hit_mid.marker_kind == 2u8);
+    require_true(!|filesystem_and_bindings_dispatch|::lookup_descending_marker(@markers[..], 3u64, 999u64, 1u64).found);
+    require_true(!|filesystem_and_bindings_dispatch|::lookup_descending_marker(@markers[..], 3u64, 997u64, 1u64).found);
+
+    require_true(|filesystem_and_bindings_dispatch|::is_guest_default_filesystem_identity(42u64));
+    require_true(!|filesystem_and_bindings_dispatch|::is_guest_default_filesystem_identity(|filesystem_and_bindings_dispatch|::HOST_MARKER_BAND_START));
+
+    require_true(|filesystem_and_bindings_dispatch|::validate_filesystem_dispatch_operands(|filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE, true, true));
+    require_true(!|filesystem_and_bindings_dispatch|::validate_filesystem_dispatch_operands(
+        |filesystem_and_bindings_dispatch|::FS_ACTION_WRITE_ALL,
+        true,
+        false
+    ));
+    require_true(!|filesystem_and_bindings_dispatch|::validate_filesystem_dispatch_operands(|filesystem_and_bindings_dispatch|::FS_ACTION_READ_ALL, true, true));
+
+    let group_req: |filesystem_and_bindings_dispatch|::BindingStorageRequirement = |filesystem_and_bindings_dispatch|::classify_binding_storage_requirements(
+        false,
+        false,
+        true
+    );
+    require_true(group_req.needs_original_storage && group_req.needs_argument_zero_storage);
+    let locator_req: |filesystem_and_bindings_dispatch|::BindingStorageRequirement = |filesystem_and_bindings_dispatch|::classify_binding_storage_requirements(
+        true,
+        false,
+        false
+    );
+    require_true(!locator_req.needs_original_storage && locator_req.needs_argument_zero_storage);
+
+    require_true(|filesystem_and_bindings_dispatch|::poll_provider_readiness_state(true, false, 0u64, 5u64) == |filesystem_and_bindings_dispatch|::READINESS_POLL_READY);
+    require_true(|filesystem_and_bindings_dispatch|::poll_provider_readiness_state(false, true, 5u64, 5u64) == |filesystem_and_bindings_dispatch|::READINESS_POLL_PAUSE);
+    require_true(|filesystem_and_bindings_dispatch|::poll_provider_readiness_state(false, true, 4u64, 5u64) == |filesystem_and_bindings_dispatch|::READINESS_POLL_CONFLICT);
+
+    require_true(|filesystem_and_bindings_dispatch|::validate_owned_binding_operand(1u64, 1u64, 0u64, true, 7u64, 7u64, 7u64));
+    require_true(!|filesystem_and_bindings_dispatch|::validate_owned_binding_operand(1u64, 1u64, 0u64, false, 7u64, 7u64, 7u64));
+
+    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(
+        0u64,
+        false,
+        false,
+        true,
+        |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INDEPENDENT,
+        false
+    ) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INDEPENDENT);
+    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(0u64, false, false, false, 0u8, true) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_FUSED);
+    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, true, false, 0u8, false) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INDEPENDENT);
+    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, false, false, 0u8, true) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INVALID);
 }

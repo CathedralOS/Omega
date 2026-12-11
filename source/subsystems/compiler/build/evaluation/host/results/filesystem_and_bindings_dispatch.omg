@@ -1,0 +1,258 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/evaluation/host/filesystem/filesystem.rs
+//   - source-rust/subsystems/compiler/build/evaluation/host/bindings/bindings.rs
+//
+// Filesystem call classification, descending-identity host marker binary search,
+// dispatch operand checks, provider-readiness polling, and binding mode resolution.
+
+public const FS_ACTION_OPEN_FILE: u8 = 0u8;
+public const FS_ACTION_READ_FILE: u8 = 1u8;
+public const FS_ACTION_CLOSE_FILE: u8 = 2u8;
+public const FS_ACTION_READ_ALL: u8 = 3u8;
+public const FS_ACTION_WRITE_ALL: u8 = 4u8;
+public const FS_ACTION_CREATE_DIRECTORY: u8 = 5u8;
+public const FS_ACTION_MEMORY_CREATE: u8 = 6u8;
+public const FS_ACTION_MEMORY_WRITE: u8 = 7u8;
+public const FS_ACTION_MEMORY_READ: u8 = 8u8;
+public const FS_ACTION_MEMORY_INTO_VIEW: u8 = 9u8;
+public const FS_ACTION_MEMORY_BORROW_VIEW: u8 = 10u8;
+public const FS_ACTION_MEMORY_BORROW_MUTABLE_VIEW: u8 = 11u8;
+public const FS_ACTION_DIRECTORY_VIEW: u8 = 12u8;
+public const FS_ACTION_RESOLVE_SOURCE: u8 = 13u8;
+public const FS_ACTION_RESOLVE_OUTPUT: u8 = 14u8;
+public const FS_ACTION_MAP_DIRECTORY: u8 = 15u8;
+public const FS_ACTION_REQUIRE_OUTPUT: u8 = 16u8;
+
+public const HOST_MARKER_BAND_START: u64 = 576460752303423488u64;
+
+public const READINESS_POLL_READY: u8 = 0u8;
+public const READINESS_POLL_PAUSE: u8 = 1u8;
+public const READINESS_POLL_CONFLICT: u8 = 2u8;
+
+public const COMPOSITION_MODE_INVALID: u8 = 0u8;
+public const COMPOSITION_MODE_FUSED: u8 = 1u8;
+public const COMPOSITION_MODE_INDEPENDENT: u8 = 2u8;
+
+public data FilesystemCallClassification [copy] {
+    needs_facets: bool;
+    has_memory_operations: bool;
+}
+
+public data DescendingMarkerEntry [copy] {
+    opaque_identity: u64;
+    structural_type_id: u64;
+    marker_kind: u8;
+}
+
+public data MarkerLookupResult [copy] {
+    found: bool;
+    slot_index: u64;
+    marker_kind: u8;
+}
+
+public data BindingStorageRequirement [copy] {
+    needs_original_storage: bool;
+    needs_argument_zero_storage: bool;
+}
+
+public machine is_installed_filesystem_operation(
+    action: u8
+) -> bool
+    terminates?
+{
+    action <= FS_ACTION_CREATE_DIRECTORY
+}
+
+public machine is_memory_or_directory_view_operation(
+    action: u8
+) -> bool
+    terminates?
+{
+    action >= FS_ACTION_MEMORY_CREATE && action <= FS_ACTION_DIRECTORY_VIEW
+}
+
+machine classify_filesystem_calls_loop(
+    actions: @[u8],
+    action_count: u64,
+    action_index: u64,
+    needs_facets: bool,
+    has_memory_operations: bool
+) -> FilesystemCallClassification
+    requires action_count <= actions.length
+    requires action_index <= action_count
+    terminates?
+{
+    match action_index == action_count || (needs_facets && has_memory_operations) {
+        true -> FilesystemCallClassification {
+                needs_facets: needs_facets,
+                has_memory_operations: has_memory_operations
+            },
+        false -> {
+            let action: u8 = actions[action_index];
+            match is_memory_or_directory_view_operation(action) {
+                true -> classify_filesystem_calls_loop(actions, action_count, action_index + 1u64, needs_facets, true),
+                false ->
+                    match is_installed_filesystem_operation(action) {
+                        true -> classify_filesystem_calls_loop(actions, action_count, action_index + 1u64, needs_facets, has_memory_operations),
+                        false -> classify_filesystem_calls_loop(actions, action_count, action_index + 1u64, true, has_memory_operations)
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_filesystem_calls(
+    actions: @[u8],
+    action_count: u64
+) -> FilesystemCallClassification
+    requires action_count <= actions.length
+    terminates?
+{
+    classify_filesystem_calls_loop(actions, action_count, 0u64, false, false)
+}
+
+machine lookup_descending_marker_loop(
+    markers: @[DescendingMarkerEntry],
+    low_index: u64,
+    high_index: u64,
+    target_identity: u64,
+    expected_type_id: u64
+) -> MarkerLookupResult
+    requires low_index <= high_index
+    requires high_index <= markers.length
+    terminates?
+{
+    match low_index == high_index {
+        true -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 },
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let entry: DescendingMarkerEntry = markers[middle_index];
+            match entry.opaque_identity == target_identity {
+                true ->
+                    match entry.structural_type_id == expected_type_id {
+                        true -> MarkerLookupResult {
+                                found: true,
+                                slot_index: middle_index,
+                                marker_kind: entry.marker_kind
+                            },
+                        false -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 }
+                    },
+                false ->
+                    match target_identity < entry.opaque_identity {
+                        true -> lookup_descending_marker_loop(markers, middle_index + 1u64, high_index, target_identity, expected_type_id),
+                        false -> lookup_descending_marker_loop(markers, low_index, middle_index, target_identity, expected_type_id)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_descending_marker(
+    markers: @[DescendingMarkerEntry],
+    marker_count: u64,
+    target_identity: u64,
+    expected_type_id: u64
+) -> MarkerLookupResult
+    requires marker_count <= markers.length
+    terminates?
+{
+    lookup_descending_marker_loop(markers, 0u64, marker_count, target_identity, expected_type_id)
+}
+
+public machine is_guest_default_filesystem_identity(
+    opaque_identity: u64
+) -> bool
+    terminates?
+{
+    opaque_identity < HOST_MARKER_BAND_START
+}
+
+public machine validate_filesystem_dispatch_operands(
+    action: u8,
+    has_mutable_byte_buffers: bool,
+    has_storage_buffers: bool
+) -> bool
+    terminates?
+{
+    let byte_buffers_allowed: bool = !has_mutable_byte_buffers || action == FS_ACTION_READ_ALL || action == FS_ACTION_READ_FILE || action == FS_ACTION_MEMORY_READ;
+    let storage_buffers_allowed: bool = !has_storage_buffers || action == FS_ACTION_READ_FILE || action == FS_ACTION_CLOSE_FILE;
+    byte_buffers_allowed && storage_buffers_allowed
+}
+
+public machine classify_binding_storage_requirements(
+    has_operand: bool,
+    is_test_group_operand: bool,
+    is_group_request: bool
+) -> BindingStorageRequirement
+    terminates?
+{
+    BindingStorageRequirement {
+        needs_original_storage: is_group_request || (has_operand && is_test_group_operand),
+        needs_argument_zero_storage: has_operand || is_group_request
+    }
+}
+
+public machine poll_provider_readiness_state(
+    provider_is_installed: bool,
+    has_awaiting_ticket: bool,
+    awaiting_ticket: u64,
+    current_ticket: u64
+) -> u8
+    terminates?
+{
+    match provider_is_installed {
+        true -> READINESS_POLL_READY,
+        false ->
+            match has_awaiting_ticket && awaiting_ticket != current_ticket {
+                true -> READINESS_POLL_CONFLICT,
+                false -> READINESS_POLL_PAUSE
+            }
+    }
+}
+
+public machine validate_owned_binding_operand(
+    structural_argument_count: u64,
+    storage_buffer_count: u64,
+    buffer_argument_index: u64,
+    buffer_is_owned: bool,
+    buffer_type_id: u64,
+    presentation_type_id: u64,
+    expected_type_id: u64
+) -> bool
+    terminates?
+{
+    structural_argument_count == 1u64 && storage_buffer_count == 1u64 && buffer_argument_index == 0u64 && buffer_is_owned && buffer_type_id == expected_type_id
+        && presentation_type_id == expected_type_id
+}
+
+public machine resolve_targeted_provider_composition_mode(
+    tail_length: u64,
+    tail_is_boolean: bool,
+    tail_boolean_value: bool,
+    has_explicit_mode: bool,
+    explicit_mode: u8,
+    has_test_group: bool
+) -> u8
+    terminates?
+{
+    match tail_length == 0u64 {
+        true ->
+            match has_explicit_mode && !has_test_group {
+                true -> explicit_mode,
+                false ->
+                    match !has_explicit_mode && has_test_group {
+                        true -> COMPOSITION_MODE_FUSED,
+                        false -> COMPOSITION_MODE_INVALID
+                    }
+            },
+        false ->
+            match tail_length == 1u64 && tail_is_boolean && !has_explicit_mode && !has_test_group {
+                true ->
+                    match tail_boolean_value {
+                        true -> COMPOSITION_MODE_INDEPENDENT,
+                        false -> COMPOSITION_MODE_FUSED
+                    },
+                false -> COMPOSITION_MODE_INVALID
+            }
+    }
+}
