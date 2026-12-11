@@ -1,0 +1,159 @@
+// Portable host wait-status observation and crash-trap presentation matching.
+// Mirrors `source-rust/subsystems/compiler/build/planning/observations.rs` 1:1.
+
+public const OBSERVATION_EXITED: u8 = 0u8;
+public const OBSERVATION_SIGNALED: u8 = 1u8;
+public const OBSERVATION_TERMINATED: u8 = 2u8;
+public const OBSERVATION_WASM_TRAP: u8 = 3u8;
+
+public const CRASH_CAUSE_TRAP: u8 = 0u8;
+public const CRASH_CAUSE_ABORT: u8 = 1u8;
+
+public const PRESENTATION_UNVERIFIED: u8 = 0u8;
+public const PRESENTATION_MATCHED: u8 = 1u8;
+public const PRESENTATION_MISMATCHED: u8 = 2u8;
+
+public const TARGET_PROFILE_MACOS_ARM64: u8 = 0u8;
+public const TARGET_PROFILE_LINUX_ARM64: u8 = 1u8;
+public const TARGET_PROFILE_MACOS_X64: u8 = 2u8;
+public const TARGET_PROFILE_LINUX_X64: u8 = 3u8;
+public const TARGET_PROFILE_WINDOWS_X64: u8 = 4u8;
+public const TARGET_PROFILE_WINDOWS_ARM64: u8 = 5u8;
+public const TARGET_PROFILE_WASM32_WASI: u8 = 6u8;
+public const TARGET_PROFILE_WASM32_FREESTANDING: u8 = 7u8;
+public const TARGET_PROFILE_WASM32_WASI_P2: u8 = 8u8;
+public const TARGET_PROFILE_WASM64_WASI: u8 = 9u8;
+public const TARGET_PROFILE_WASM64_FREESTANDING: u8 = 10u8;
+public const TARGET_PROFILE_UNSUPPORTED: u8 = 11u8;
+
+public data ProcessExitObservation [copy] {
+    kind: u8;
+    code_or_signal: i32;
+}
+
+public data OptionalObservation [copy] {
+    is_present: bool;
+    observation: ProcessExitObservation;
+}
+
+public machine observation_exited(
+    exit_code: i32
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: OBSERVATION_EXITED, code_or_signal: exit_code }
+}
+
+public machine observation_signaled(
+    signal_number: i32
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: OBSERVATION_SIGNALED, code_or_signal: signal_number }
+}
+
+public machine observation_terminated(
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: OBSERVATION_TERMINATED, code_or_signal: 0i32 }
+}
+
+public machine observation_wasm_trap(
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: OBSERVATION_WASM_TRAP, code_or_signal: 0i32 }
+}
+
+public machine observations_equal(
+    left: ProcessExitObservation,
+    right: ProcessExitObservation
+) -> bool {
+    left.kind == right.kind && left.code_or_signal == right.code_or_signal
+}
+
+machine low_byte_of_i32(
+    value: i32
+) -> i32 {
+    let remainder: i32 = value % 256i32;
+    match remainder < 0i32 {
+        true -> remainder + 256i32,
+        false -> remainder
+    }
+}
+
+public machine matches_host_presentation(
+    observed: ProcessExitObservation,
+    semantic_status: i32,
+    host_is_unix: bool
+) -> u8 {
+    let presented_status: i32 = match host_is_unix {
+        true -> low_byte_of_i32(semantic_status),
+        false -> semantic_status
+    };
+    match observed.kind == OBSERVATION_EXITED && observed.code_or_signal == presented_status {
+        false -> PRESENTATION_MISMATCHED,
+        true ->
+            match presented_status == semantic_status {
+                true -> PRESENTATION_MATCHED,
+                false -> PRESENTATION_UNVERIFIED
+            }
+    }
+}
+
+public machine target_is_wasm(
+    target_profile: u8
+) -> bool {
+    target_profile == TARGET_PROFILE_WASM32_WASI || target_profile == TARGET_PROFILE_WASM32_FREESTANDING || target_profile == TARGET_PROFILE_WASM32_WASI_P2
+        || target_profile == TARGET_PROFILE_WASM64_WASI || target_profile == TARGET_PROFILE_WASM64_FREESTANDING
+}
+
+public machine trap_presentation(
+    target_profile: u8
+) -> OptionalObservation {
+    match target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_LINUX_ARM64 {
+        true -> OptionalObservation { is_present: true, observation: observation_signaled(5i32) },
+        false ->
+            match target_profile == TARGET_PROFILE_MACOS_X64 || target_profile == TARGET_PROFILE_LINUX_X64 {
+                true -> OptionalObservation { is_present: true, observation: observation_signaled(4i32) },
+                false ->
+                    match target_profile == TARGET_PROFILE_WINDOWS_X64 {
+                        true -> OptionalObservation {
+                                is_present: true,
+                                observation: observation_exited(-1073741795i32)
+                            },
+                        false ->
+                            match target_profile == TARGET_PROFILE_WINDOWS_ARM64 {
+                                true -> OptionalObservation {
+                                        is_present: true,
+                                        observation: observation_exited(-2147483645i32)
+                                    },
+                                false ->
+                                    match target_is_wasm(target_profile) {
+                                        true -> OptionalObservation { is_present: true, observation: observation_wasm_trap() },
+                                        false -> OptionalObservation { is_present: false, observation: observation_terminated() }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine matches_crash_presentation_for_target(
+    observed: ProcessExitObservation,
+    target_profile: u8,
+    host_profile: u8,
+    crash_cause: u8
+) -> u8 {
+    match crash_cause != CRASH_CAUSE_TRAP {
+        true -> PRESENTATION_UNVERIFIED,
+        false -> {
+            let effective_profile: u8 = match target_is_wasm(target_profile) {
+                true -> target_profile,
+                false -> host_profile
+            };
+            let expected: OptionalObservation = trap_presentation(effective_profile);
+            match expected.is_present {
+                false -> PRESENTATION_UNVERIFIED,
+                true ->
+                    match observations_equal(observed, expected.observation) {
+                        true -> PRESENTATION_MATCHED,
+                        false -> PRESENTATION_MISMATCHED
+                    }
+            }
+        }
+    }
+}

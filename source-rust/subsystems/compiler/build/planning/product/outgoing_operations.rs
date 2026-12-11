@@ -207,13 +207,14 @@ pub(super) fn query_checked_entry(
             .map(|slot| boundary_by_identity[slot].1)
     };
 
-    let mut imported_plan_digests: Vec<ProviderPlanDigest> = proposal
+    let mut imported_by_digest: Vec<(ProviderPlanDigest, usize)> = proposal
         .component_imports()
         .iter()
-        .map(|import| import.plan())
+        .enumerate()
+        .map(|(import_index, import)| (import.plan(), import_index))
         .collect();
-    imported_plan_digests.sort_unstable();
-    imported_plan_digests.dedup();
+    imported_by_digest.sort_by_key(|&(digest, _)| digest);
+    imported_by_digest.dedup_by_key(|entry| entry.0);
 
     let mut plan_rows_by_boundary: BoundaryTable<(&ProviderPlan, &ProviderPlanRow)> =
         BoundaryTable::new(boundary_capacity);
@@ -254,8 +255,8 @@ pub(super) fn query_checked_entry(
     let mut replaceable_selections: BoundaryTable<String> = BoundaryTable::new(boundary_capacity);
     let mut implementations: Vec<CallableBoundaryImplementation> = Vec::new();
     for adapter in proposal.providers().checked_adapters.rows() {
-        if imported_plan_digests
-            .binary_search(&adapter.provider_plan_digest)
+        if imported_by_digest
+            .binary_search_by_key(&adapter.provider_plan_digest, |&(digest, _)| digest)
             .is_ok()
         {
             continue;
@@ -285,38 +286,59 @@ pub(super) fn query_checked_entry(
     }
     // Also honor target provider selections retained on the checked module for
     // entries that are separate from `ProductRoot` (such as maintenance entries).
-    for selection in &module.interfaces.provider_selections {
-        if selection.target != target.target_name() {
-            continue;
-        }
-        let Some(provider_identity) = module.identities.text(selection.provider_identity) else {
-            continue;
-        };
-        for candidate in &module.interfaces.provider_candidates {
-            if candidate.provider_identity != selection.provider_identity {
+    let target_name = target.target_name();
+    if !module.interfaces.provider_candidates.is_empty()
+        && module
+            .interfaces
+            .provider_selections
+            .iter()
+            .any(|selection| selection.target == target_name)
+    {
+        let mut candidates_by_provider: Vec<(_, usize)> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .enumerate()
+            .map(|(candidate_index, candidate)| (candidate.provider_identity, candidate_index))
+            .collect();
+        candidates_by_provider.sort_by_key(|&(provider_identity, _)| provider_identity);
+        for selection in &module.interfaces.provider_selections {
+            if selection.target != target_name {
                 continue;
             }
-            if selection.composition_mode == CompositionMode::Independent {
-                replaceable_selections
-                    .insert_if_absent(candidate.boundary, provider_identity.to_owned());
-            } else if !local_adapters.contains(candidate.boundary) {
-                let machine_identity = module
-                    .identities
-                    .text(candidate.candidate_identity)
-                    .unwrap_or_default()
-                    .to_owned();
-                local_adapters.insert(
-                    candidate.boundary,
-                    (
-                        provider_identity.to_owned(),
-                        machine_identity,
-                        candidate.candidate,
-                    ),
-                );
-                implementations.push(CallableBoundaryImplementation {
-                    boundary: candidate.boundary,
-                    machine: candidate.candidate,
-                });
+            let Some(provider_identity) = module.identities.text(selection.provider_identity)
+            else {
+                continue;
+            };
+            let start = candidates_by_provider
+                .partition_point(|&(identity, _)| identity < selection.provider_identity);
+            for &(_, candidate_index) in candidates_by_provider[start..]
+                .iter()
+                .take_while(|&&(identity, _)| identity == selection.provider_identity)
+            {
+                let candidate = &module.interfaces.provider_candidates[candidate_index];
+                if selection.composition_mode == CompositionMode::Independent {
+                    replaceable_selections
+                        .insert_if_absent(candidate.boundary, provider_identity.to_owned());
+                } else if !local_adapters.contains(candidate.boundary) {
+                    let machine_identity = module
+                        .identities
+                        .text(candidate.candidate_identity)
+                        .unwrap_or_default()
+                        .to_owned();
+                    local_adapters.insert(
+                        candidate.boundary,
+                        (
+                            provider_identity.to_owned(),
+                            machine_identity,
+                            candidate.candidate,
+                        ),
+                    );
+                    implementations.push(CallableBoundaryImplementation {
+                        boundary: candidate.boundary,
+                        machine: candidate.candidate,
+                    });
+                }
             }
         }
     }
@@ -361,7 +383,10 @@ pub(super) fn query_checked_entry(
             semantic_vocabulary::TargetMachineCallable::Machine(machine) => roots.push(machine),
             semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
                 scalar_boundaries.push(boundary);
-                if let Some(row) = implementations.iter().find(|row| row.boundary == boundary) {
+                let slot = implementations.partition_point(|row| row.boundary < boundary);
+                if let Some(row) = implementations.get(slot)
+                    && row.boundary == boundary
+                {
                     roots.push(row.machine);
                 }
             }
@@ -393,10 +418,15 @@ pub(super) fn query_checked_entry(
     let mut assumptions: Vec<OutgoingOperationAssumption> = Vec::new();
     let mut gaps: Vec<CoverageGap> = Vec::new();
 
-    let mut classify_boundary = |caller: &str, boundary_id: BoundaryMachineId| {
+    let mut classify_boundary = |caller_machine: Option<MachineId>,
+                                 boundary_id: BoundaryMachineId| {
+        let caller_label = || match caller_machine {
+            Some(machine_id) => machine_label(module, machine_id),
+            None => entry_identity.clone(),
+        };
         let Some(boundary) = module.boundary_machine(boundary_id) else {
             gaps.push(CoverageGap {
-                caller: caller.to_owned(),
+                caller: caller_label(),
                 target: Label::Boundary(boundary_id).to_string(),
                 reason: "reached boundary invocation has no declaration in Terminal Psi".to_owned(),
             });
@@ -412,11 +442,13 @@ pub(super) fn query_checked_entry(
             .get(boundary_id)
             .and_then(|(plan, _)| {
                 let digest = plan.identity_digest();
-                proposal
-                    .component_imports()
-                    .iter()
-                    .find(|import| import.plan() == digest)
-                    .map(|import| (plan, import))
+                imported_by_digest
+                    .binary_search_by_key(&digest, |&(entry_digest, _)| entry_digest)
+                    .ok()
+                    .map(|slot| {
+                        let import_index = imported_by_digest[slot].1;
+                        (plan, &proposal.component_imports()[import_index])
+                    })
             });
 
         let (binding, op_services) = if let Some((plan, import)) = imported {
@@ -424,9 +456,7 @@ pub(super) fn query_checked_entry(
             let verified = import.component();
             let verified_module = verified.module();
             for service_id in &verified_module.interfaces.root_service_reach.concrete {
-                if let Some(names) = service_name_with_parents(verified_module, *service_id) {
-                    ceiling.extend(names);
-                }
+                collect_service_with_parents(verified_module, *service_id, &mut ceiling);
             }
             for dependency in &verified_module
                 .interfaces
@@ -434,9 +464,7 @@ pub(super) fn query_checked_entry(
                 .installation_dependencies
             {
                 for service_id in &dependency.upper_bound {
-                    if let Some(names) = service_name_with_parents(verified_module, *service_id) {
-                        ceiling.extend(names);
-                    }
+                    collect_service_with_parents(verified_module, *service_id, &mut ceiling);
                 }
             }
             ceiling.sort_unstable();
@@ -489,7 +517,7 @@ pub(super) fn query_checked_entry(
                 ProviderBinding::CheckedAdapter { .. } => {
                     let services = collect_declared_boundary_services(module, boundary);
                     gaps.push(CoverageGap {
-                        caller: caller.to_owned(),
+                        caller: caller_label(),
                         target: boundary_identity.clone(),
                         reason:
                             "selected checked adapter body was not resolved in the checked module"
@@ -509,7 +537,7 @@ pub(super) fn query_checked_entry(
                         .to_string(),
                     });
                     gaps.push(CoverageGap {
-                        caller: caller.to_owned(),
+                        caller: caller_label(),
                         target: boundary_identity.clone(),
                         reason: GapReason::OpaqueContract {
                             kind: &kind,
@@ -548,7 +576,7 @@ pub(super) fn query_checked_entry(
                 .to_string(),
             });
             gaps.push(CoverageGap {
-                caller: caller.to_owned(),
+                caller: caller_label(),
                 target: boundary_identity.clone(),
                 reason: GapReason::OpaqueContract {
                     kind: &kind,
@@ -563,10 +591,10 @@ pub(super) fn query_checked_entry(
         } else if boundary.service_reach_is_installation_bound {
             let ceiling = collect_replacement_ceiling(module, boundary, &boundary_identity);
             assumptions.push(OutgoingOperationAssumption {
-                subject: boundary_identity.clone(),
-                detail: "installation-bound replaceable requirement bounded by its published service ceiling"
-                    .to_owned(),
-            });
+                    subject: boundary_identity.clone(),
+                    detail: "installation-bound replaceable requirement bounded by its published service ceiling"
+                        .to_owned(),
+                });
             (
                 OutgoingOperationBinding::Replaceable {
                     provider: None,
@@ -577,7 +605,7 @@ pub(super) fn query_checked_entry(
         } else {
             let services = collect_declared_boundary_services(module, boundary);
             gaps.push(CoverageGap {
-                caller: caller.to_owned(),
+                caller: caller_label(),
                 target: boundary_identity.clone(),
                 reason: "boundary operation has no selected provider in this checked deployment"
                     .to_owned(),
@@ -598,24 +626,22 @@ pub(super) fn query_checked_entry(
     };
 
     for boundary_id in scalar_boundaries {
-        classify_boundary(&entry_identity, boundary_id);
+        classify_boundary(None, boundary_id);
     }
     for invocation in &reached.invocations {
         if let Some(boundary_id) = invocation.invocation.boundary {
-            let caller = machine_label(module, invocation.caller);
-            classify_boundary(&caller, boundary_id);
+            classify_boundary(Some(invocation.caller), boundary_id);
         }
     }
     drop(classify_boundary);
 
     for invocation in &reached.invocations {
-        let caller = machine_label(module, invocation.caller);
         match &invocation.target {
             ReachedCallableTarget::Declaration(_) => {}
             ReachedCallableTarget::Opaque => {
                 if invocation.invocation.boundary.is_none() {
                     gaps.push(CoverageGap {
-                        caller,
+                        caller: machine_label(module, invocation.caller),
                         target: Label::Debug(&invocation.invocation.site).to_string(),
                         reason: "opaque invocation without an admitted boundary contract"
                             .to_owned(),
@@ -623,6 +649,10 @@ pub(super) fn query_checked_entry(
                 }
             }
             ReachedCallableTarget::Callable(possibilities) => {
+                if possibilities.inputs.is_empty() && possibilities.unresolved_ceilings.is_empty() {
+                    continue;
+                }
+                let caller = machine_label(module, invocation.caller);
                 for input in &possibilities.inputs {
                     gaps.push(CoverageGap {
                         caller: caller.clone(),
@@ -804,27 +834,31 @@ fn resolve_entry_machine(
             }
         }
         CheckedEntry::Named(name) => {
-            let exact: Vec<MachineId> = module
-                .machines
-                .iter()
-                .filter(|machine| machine_name_matches_exact(module, machine, name))
-                .map(|machine| machine.id)
-                .collect();
-            if exact.len() == 1 {
-                return Ok(exact[0]);
+            let mut exact_match: Option<MachineId> = None;
+            let mut suffix_match: Option<MachineId> = None;
+            let mut suffix_count: u8 = 0;
+            for machine in &module.machines {
+                if machine_name_matches_exact(module, machine, name) {
+                    if exact_match.is_some() {
+                        return Err(
+                            OutgoingAnalysisError::MultipleExactEntries(name).into_diagnostics()
+                        );
+                    }
+                    exact_match = Some(machine.id);
+                } else if exact_match.is_none()
+                    && suffix_count < 2
+                    && machine_name_matches_suffix(module, machine, name)
+                {
+                    suffix_match = Some(machine.id);
+                    suffix_count += 1;
+                }
             }
-            if exact.len() > 1 {
-                return Err(OutgoingAnalysisError::MultipleExactEntries(name).into_diagnostics());
+            if let Some(only_exact) = exact_match {
+                return Ok(only_exact);
             }
-            let matched: Vec<MachineId> = module
-                .machines
-                .iter()
-                .filter(|machine| machine_name_matches_suffix(module, machine, name))
-                .map(|machine| machine.id)
-                .collect();
-            match matched.as_slice() {
-                [only] => Ok(*only),
-                [] => Err(OutgoingAnalysisError::MissingNamedEntry(name).into_diagnostics()),
+            match (suffix_count, suffix_match) {
+                (1, Some(only)) => Ok(only),
+                (0, _) => Err(OutgoingAnalysisError::MissingNamedEntry(name).into_diagnostics()),
                 _ => Err(OutgoingAnalysisError::AmbiguousNamedEntry(name).into_diagnostics()),
             }
         }
@@ -999,17 +1033,6 @@ fn service_direct_name(module: &TerminalModule, id: ServiceId) -> String {
         .and_then(|decl| module.identities.text(decl.identity))
         .map(str::to_owned)
         .unwrap_or_else(|| Label::Service(id).to_string())
-}
-
-fn service_name_with_parents(module: &TerminalModule, id: ServiceId) -> Option<Vec<String>> {
-    let mut names = Vec::new();
-    collect_service_with_parents(module, id, &mut names);
-    if names.is_empty() {
-        return None;
-    }
-    names.sort_unstable();
-    names.dedup();
-    Some(names)
 }
 
 fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mut Vec<String>) {
