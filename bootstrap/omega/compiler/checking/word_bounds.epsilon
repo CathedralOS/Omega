@@ -142,8 +142,10 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine sum(row: OmegaBinaryExpressionSyntax) {
-        transition (guard >= 0) && (self.guard_implies(
-            OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, cap_high), guard, truth) == 1) {
+        transition ((guard >= 0) && (self.guard_implies(
+                OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, cap_high), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, cap_high)) == 1) {
             true -> return 1
             _ -> sum_lit_right(row, self.interval_literal(row.right))
         }

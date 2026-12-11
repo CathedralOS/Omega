@@ -7686,6 +7686,231 @@ machine main() -> u8 { f(3u64) }
     )
 
 
+def readonly_call_match_and_guarded_multi_term_sum_cases():
+    pos_readonly_match = rb"""
+machine bit_for(tag: u8) -> u16
+    requires tag >= 1u8 && tag <= 9u8
+    terminates?
+{
+    1u16 << (tag - 1u8)
+}
+machine tag_class(tag: u8) -> u8
+    requires tag >= 1u8 && tag <= 9u8
+    terminates?
+{
+    match (tag & 1u8) == 1u8 { true -> 1u8, _ -> 0u8 }
+}
+machine count_cond(mask: u16, tag: u8, acc: u64) -> u64
+    requires tag >= 1u8 && tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match (mask & bit_for(tag)) != 0u16 {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_cond(mask, tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine count_subj(tag: u8, acc: u64) -> u64
+    requires tag >= 1u8 && tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match tag_class(tag) {
+                1u8 -> acc + 1u64,
+                _ -> acc
+            };
+            count_subj(tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine main() -> u8 terminates? {
+    let a: u64 = count_cond(0b10101u16, 1u8, 0u64);
+    let b: u64 = count_subj(1u8, 0u64);
+    match a == 3u64 && b == 5u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_guarded_sums = rb"""
+machine take_narrow(v: u64) -> u64 requires v <= 1048576u64 terminates? { v }
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine check_narrow(pool: @[u8], s: u64, l: u64, acc: u64) -> u64
+    requires acc <= 1048576u64
+    terminates?
+{
+    match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length && acc + 8u64 + l <= 1048576u64 {
+        true -> {
+            let e: u64 = s + l;
+            match e > 0u64 {
+                true -> take_narrow(acc + 8u64 + l),
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+machine check_wide(acc: u64, l: u64) -> u64
+    requires acc <= 5000000000u64, l <= 1000000000u64
+    terminates?
+{
+    match acc + 8u64 + l <= 5000000000u64 {
+        true -> take_wide(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let n1: u64 = check_narrow(@buf[..], 1u64, 3u64, 100u64);
+    let n2: u64 = check_narrow(@buf[..], 1u64, 3u64, 1048570u64);
+    let w1: u64 = check_wide(4000000000u64, 999999992u64);
+    let w2: u64 = check_wide(4000000000u64, 999999993u64);
+    match n1 == 111u64 && n2 == 0u64 && w1 == 5000000000u64 && w2 == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_mut_cond = rb"""
+machine bump(x: @mutable u64) -> u64 terminates? {
+    x = 100u64;
+    1u64
+}
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad() -> u64 terminates? {
+    mutable x: u64 = 5u64;
+    let r: u64 = match bump(@mutable x) > 0u64 {
+        true -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad() & 255u64) as u8 }
+"""
+    neg_mut_subj = rb"""
+machine bump(x: @mutable u64) -> u64 terminates? {
+    x = 100u64;
+    1u64
+}
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad() -> u64 terminates? {
+    mutable x: u64 = 5u64;
+    let r: u64 = match bump(@mutable x) {
+        1u64 -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad() & 255u64) as u8 }
+"""
+    neg_call_cond_true_fact = rb"""
+machine ro(x: u64) -> u64 terminates? { x & 1u64 }
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad(x: u64) -> u64 terminates? {
+    let r: u64 = match ro(x) == 0u64 && x <= 10u64 {
+        true -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
+"""
+    neg_call_cond_fallback_fact = rb"""
+machine ro(x: u64) -> u64 terminates? { x & 1u64 }
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad(x: u64) -> u64 terminates? {
+    let r: u64 = match ro(x) == 0u64 || x > 10u64 {
+        true -> 0u64,
+        _ -> x
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
+"""
+    neg_sum_mutable_acc = rb"""
+machine take_cap(v: u64) -> u64 requires v <= 100u64 terminates? { v }
+machine bad(l: u64) -> u64 requires l <= 50u64 terminates? {
+    mutable acc: u64 = 10u64;
+    match acc + 8u64 + l <= 100u64 {
+        true -> {
+            acc = 90u64;
+            take_cap(acc + 8u64 + l)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(20u64) & 255u64) as u8 }
+"""
+    neg_sum_off_by_one = rb"""
+machine take_cap(v: u64) -> u64 requires v <= 100u64 terminates? { v }
+machine bad(acc: u64, l: u64) -> u64 requires acc <= 100u64, l <= 50u64 terminates? {
+    match acc + 8u64 + l <= 101u64 {
+        true -> take_cap(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(10u64, 20u64) & 255u64) as u8 }
+"""
+    neg_wide_off_by_one = rb"""
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine bad(acc: u64, l: u64) -> u64 requires acc <= 5000000000u64, l <= 1000000000u64 terminates? {
+    match acc + 8u64 + l <= 5000000001u64 {
+        true -> take_wide(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(4000000000u64, 999999993u64) & 255u64) as u8 }
+"""
+    neg_wide_mutable_acc = rb"""
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine bad(l: u64) -> u64 requires l <= 1000000000u64 terminates? {
+    mutable acc: u64 = 10u64;
+    match acc + 8u64 + l <= 5000000000u64 {
+        true -> {
+            acc = 4999999990u64;
+            take_wide(acc + 8u64 + l)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(100u64) & 255u64) as u8 }
+"""
+    return (
+        [
+            ("readonly-call-match-condition-and-subject",
+             encode([("app", 0)], [], [(0, pos_readonly_match)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("guarded-multi-term-sum-ceiling-narrow-and-wide",
+             encode([("app", 0)], [], [(0, pos_guarded_sums)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("readonly-match-mutating-call-condition-refused",
+             encode([("app", 0)], [], [(0, neg_mut_cond)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("readonly-match-mutating-call-subject-refused",
+             encode([("app", 0)], [], [(0, neg_mut_subj)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("readonly-match-call-condition-true-arm-fact-refused",
+             encode([("app", 0)], [], [(0, neg_call_cond_true_fact)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("readonly-match-call-condition-fallback-fact-refused",
+             encode([("app", 0)], [], [(0, neg_call_cond_fallback_fact)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-three-term-sum-mutable-acc-refused",
+             encode([("app", 0)], [], [(0, neg_sum_mutable_acc)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-three-term-sum-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_sum_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-wide-three-term-sum-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_wide_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-wide-three-term-sum-mutable-acc-refused",
+             encode([("app", 0)], [], [(0, neg_wide_mutable_acc)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -7854,4 +8079,7 @@ if __name__ == "__main__":
     sc_pr55_pos, sc_pr55_neg = shifted_cast_entry_match_binder_and_const_slice_cases()
     programs.extend(sc_pr55_pos)
     refusals.extend(sc_pr55_neg)
+    ro_pr56_pos, ro_pr56_neg = readonly_call_match_and_guarded_multi_term_sum_cases()
+    programs.extend(ro_pr56_pos)
+    refusals.extend(ro_pr56_neg)
     run_cases(__doc__, programs, refusals)
