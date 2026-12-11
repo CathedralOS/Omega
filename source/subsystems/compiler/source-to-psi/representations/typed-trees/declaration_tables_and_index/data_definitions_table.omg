@@ -1,0 +1,1160 @@
+/*
+    1:1 Omega port of `data_definitions.rs`:
+    `DataDefinitionTable`, `DataMemberTable`, and `DataPayloadFieldTable`.
+*/
+
+use flat_handle_index.omg as handle_index;
+use trait_domain_and_operator_tables.omg as spelled_tables;
+
+public const MEMBER_KIND_FIELD: u32 = 0u32;
+public const MEMBER_KIND_VARIANT: u32 = 1u32;
+
+public data DataDefinitionIndexOutcome [copy] {
+    inserted: bool;
+    symbol_entry_count: u64;
+    symbol_overflow_used: u64;
+    name_entry_count: u64;
+    name_overflow_used: u64;
+    member_entry_count: u64;
+    member_overflow_used: u64;
+    member_envelope: |spelled_tables|::SpanEnvelopeState;
+}
+
+public data MemberIndexKey [copy] {
+    member_kind: u32;
+    symbol: |handle_index|::ArenaHandle;
+    payload_span: |handle_index|::HandleSpanWindow;
+}
+
+public data DataMemberIndexOutcome [copy] {
+    inserted: bool;
+    field_entry_count: u64;
+    field_overflow_used: u64;
+    variant_entry_count: u64;
+    variant_overflow_used: u64;
+    payload_entry_count: u64;
+    payload_overflow_used: u64;
+    payload_envelope: |spelled_tables|::SpanEnvelopeState;
+}
+
+// =========================================================================
+// Span indexing helpers shared by DataDefinitionTable and DataMemberTable
+// =========================================================================
+
+machine insert_owned_span_loop(
+    entries: @mutable [|handle_index|::HandleIndexEntry],
+    buckets: @mutable [u32],
+    overflow: @mutable [|handle_index|::ArenaHandle],
+    entry_count: u64,
+    overflow_used: u64,
+    owner_handle: |handle_index|::ArenaHandle,
+    owned_span: |handle_index|::HandleSpanWindow,
+    span_offset: u32
+) -> |handle_index|::IndexInsertOutcome
+    requires entry_count <= entries.length
+    requires overflow_used <= overflow.length
+    requires span_offset <= owned_span.live_length
+    ensures result.entry_count <= entries.length
+    ensures result.overflow_used <= overflow.length
+    terminates by owned_span.live_length - span_offset
+{
+    match span_offset == owned_span.live_length {
+        true -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: entry_count,
+                overflow_used: overflow_used
+            },
+        false ->
+            match span_offset <= 4294967295u32 - owned_span.start_arena_index {
+                false -> |handle_index|::IndexInsertOutcome {
+                        inserted: false,
+                        entry_count: entry_count,
+                        overflow_used: overflow_used
+                    },
+                true -> {
+                    let child_arena_index: u32 = owned_span.start_arena_index + span_offset;
+                    let step_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                        entries,
+                        buckets,
+                        overflow,
+                        entry_count,
+                        overflow_used,
+                        child_arena_index,
+                        owned_span.generation,
+                        owner_handle
+                    );
+                    match step_outcome.inserted {
+                        false -> step_outcome,
+                        true ->
+                            insert_owned_span_loop(
+                                entries,
+                                buckets,
+                                overflow,
+                                step_outcome.entry_count,
+                                step_outcome.overflow_used,
+                                owner_handle,
+                                owned_span,
+                                span_offset + 1u32
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine remove_owned_span_loop(
+    entries: @mutable [|handle_index|::HandleIndexEntry],
+    buckets: @mutable [u32],
+    overflow: @mutable [|handle_index|::ArenaHandle],
+    entry_count: u64,
+    owner_handle: |handle_index|::ArenaHandle,
+    owned_span: |handle_index|::HandleSpanWindow,
+    span_offset: u32
+) -> u64
+    requires entry_count <= entries.length
+    requires span_offset <= owned_span.live_length
+    ensures result <= entries.length
+    terminates by owned_span.live_length - span_offset
+{
+    match span_offset == owned_span.live_length {
+        true -> entry_count,
+        false ->
+            match span_offset <= 4294967295u32 - owned_span.start_arena_index {
+                false -> entry_count,
+                true -> {
+                    let child_arena_index: u32 = owned_span.start_arena_index + span_offset;
+                    let step_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                        entries,
+                        buckets,
+                        overflow,
+                        entry_count,
+                        child_arena_index,
+                        owned_span.generation,
+                        owner_handle
+                    );
+                    remove_owned_span_loop(entries, buckets, overflow, step_outcome.entry_count, owner_handle, owned_span, span_offset + 1u32)
+                }
+            }
+    }
+}
+
+machine spans_equal(
+    left_span: |handle_index|::HandleSpanWindow,
+    right_span: |handle_index|::HandleSpanWindow
+) -> bool {
+    left_span.start_arena_index == right_span.start_arena_index && left_span.generation == right_span.generation && left_span.live_length == right_span.live_length
+}
+
+// =========================================================================
+// DataDefinitionTable (`DataDefinitionTable` in data_definitions.rs)
+// =========================================================================
+
+public machine record_data_definition(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    name_entries: @mutable [|handle_index|::HandleIndexEntry],
+    name_buckets: @mutable [u32],
+    name_overflow: @mutable [|handle_index|::ArenaHandle],
+    name_entry_count: u64,
+    name_overflow_used: u64,
+    member_entries: @mutable [|handle_index|::HandleIndexEntry],
+    member_buckets: @mutable [u32],
+    member_overflow: @mutable [|handle_index|::ArenaHandle],
+    member_entry_count: u64,
+    member_overflow_used: u64,
+    envelope_state: |spelled_tables|::SpanEnvelopeState,
+    envelope_extra_generations: @mutable [|spelled_tables|::GenerationCountRow],
+    definition_symbol: |handle_index|::ArenaHandle,
+    definition_name_bytes: @[u8],
+    member_span: |handle_index|::HandleSpanWindow,
+    definition_handle: |handle_index|::ArenaHandle
+) -> DataDefinitionIndexOutcome
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    requires name_entry_count <= name_entries.length
+    requires name_overflow_used <= name_overflow.length
+    requires member_entry_count <= member_entries.length
+    requires member_overflow_used <= member_overflow.length
+    requires envelope_state.extra_count <= envelope_extra_generations.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+    ensures result.name_entry_count <= name_entries.length
+    ensures result.name_overflow_used <= name_overflow.length
+    ensures result.member_entry_count <= member_entries.length
+    ensures result.member_overflow_used <= member_overflow.length
+    ensures result.member_envelope.extra_count <= envelope_extra_generations.length
+{
+    let symbol_outcome: |handle_index|::IndexInsertOutcome = match |handle_index|::is_valid_handle(definition_symbol) {
+        false -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: symbol_entry_count,
+                overflow_used: symbol_overflow_used
+            },
+        true ->
+            |handle_index|::insert_ordered_handle_into_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                symbol_overflow_used,
+                definition_symbol.arena_index,
+                definition_symbol.generation,
+                definition_handle
+            )
+    };
+    let name_hash: u32 = |spelled_tables|::hash_spelling_suffix(definition_name_bytes, 0u64);
+    let name_length_key: u32 = match definition_name_bytes.length <= 4294967295u64 {
+        true -> definition_name_bytes.length as u32,
+        false -> 4294967295u32
+    };
+    let name_outcome: |handle_index|::IndexInsertOutcome = match symbol_outcome.inserted {
+        false -> |handle_index|::IndexInsertOutcome {
+                inserted: false,
+                entry_count: name_entry_count,
+                overflow_used: name_overflow_used
+            },
+        true ->
+            |handle_index|::insert_ordered_handle_into_index(
+                name_entries,
+                name_buckets,
+                name_overflow,
+                name_entry_count,
+                name_overflow_used,
+                name_hash,
+                name_length_key,
+                definition_handle
+            )
+    };
+    let member_outcome: |handle_index|::IndexInsertOutcome = match name_outcome.inserted {
+        false -> |handle_index|::IndexInsertOutcome {
+                inserted: false,
+                entry_count: member_entry_count,
+                overflow_used: member_overflow_used
+            },
+        true ->
+            insert_owned_span_loop(
+                member_entries,
+                member_buckets,
+                member_overflow,
+                member_entry_count,
+                member_overflow_used,
+                definition_handle,
+                member_span,
+                0u32
+            )
+    };
+    let updated_envelope: |spelled_tables|::SpanEnvelopeState = match member_outcome.inserted {
+        false -> envelope_state,
+        true -> |spelled_tables|::record_span_into_envelope(envelope_state, envelope_extra_generations, member_span)
+    };
+    DataDefinitionIndexOutcome {
+        inserted: member_outcome.inserted,
+        symbol_entry_count: symbol_outcome.entry_count,
+        symbol_overflow_used: symbol_outcome.overflow_used,
+        name_entry_count: name_outcome.entry_count,
+        name_overflow_used: name_outcome.overflow_used,
+        member_entry_count: member_outcome.entry_count,
+        member_overflow_used: member_outcome.overflow_used,
+        member_envelope: updated_envelope
+    }
+}
+
+machine remove_optional_symbol(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    old_symbol: |handle_index|::ArenaHandle,
+    definition_handle: |handle_index|::ArenaHandle
+) -> u64
+    requires symbol_entry_count <= symbol_entries.length
+    ensures result <= symbol_entries.length
+{
+    match |handle_index|::is_valid_handle(old_symbol) {
+        false -> symbol_entry_count,
+        true -> {
+            let remove_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                old_symbol.arena_index,
+                old_symbol.generation,
+                definition_handle
+            );
+            remove_outcome.entry_count
+        }
+    }
+}
+
+public machine reindex_data_definition(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    name_entries: @mutable [|handle_index|::HandleIndexEntry],
+    name_buckets: @mutable [u32],
+    name_overflow: @mutable [|handle_index|::ArenaHandle],
+    name_entry_count: u64,
+    name_overflow_used: u64,
+    member_entries: @mutable [|handle_index|::HandleIndexEntry],
+    member_buckets: @mutable [u32],
+    member_overflow: @mutable [|handle_index|::ArenaHandle],
+    member_entry_count: u64,
+    member_overflow_used: u64,
+    envelope_state: |spelled_tables|::SpanEnvelopeState,
+    envelope_extra_generations: @mutable [|spelled_tables|::GenerationCountRow],
+    old_symbol: |handle_index|::ArenaHandle,
+    new_symbol: |handle_index|::ArenaHandle,
+    old_name_bytes: @[u8],
+    new_name_bytes: @[u8],
+    old_member_span: |handle_index|::HandleSpanWindow,
+    new_member_span: |handle_index|::HandleSpanWindow,
+    definition_handle: |handle_index|::ArenaHandle
+) -> DataDefinitionIndexOutcome
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    requires name_entry_count <= name_entries.length
+    requires name_overflow_used <= name_overflow.length
+    requires member_entry_count <= member_entries.length
+    requires member_overflow_used <= member_overflow.length
+    requires envelope_state.extra_count <= envelope_extra_generations.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+    ensures result.name_entry_count <= name_entries.length
+    ensures result.name_overflow_used <= name_overflow.length
+    ensures result.member_entry_count <= member_entries.length
+    ensures result.member_overflow_used <= member_overflow.length
+    ensures result.member_envelope.extra_count <= envelope_extra_generations.length
+{
+    let symbol_outcome: |handle_index|::IndexInsertOutcome = match |handle_index|::handles_equal(old_symbol, new_symbol) {
+        true -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: symbol_entry_count,
+                overflow_used: symbol_overflow_used
+            },
+        false -> {
+            let after_remove_count: u64 = remove_optional_symbol(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                old_symbol,
+                definition_handle
+            );
+            match |handle_index|::is_valid_handle(new_symbol) {
+                false -> |handle_index|::IndexInsertOutcome {
+                        inserted: true,
+                        entry_count: after_remove_count,
+                        overflow_used: symbol_overflow_used
+                    },
+                true ->
+                    |handle_index|::insert_ordered_handle_into_index(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        after_remove_count,
+                        symbol_overflow_used,
+                        new_symbol.arena_index,
+                        new_symbol.generation,
+                        definition_handle
+                    )
+            }
+        }
+    };
+
+    let old_name_hash: u32 = |spelled_tables|::hash_spelling_suffix(old_name_bytes, 0u64);
+    let old_name_length: u32 = match old_name_bytes.length <= 4294967295u64 {
+        true -> old_name_bytes.length as u32,
+        false -> 4294967295u32
+    };
+    let new_name_hash: u32 = |spelled_tables|::hash_spelling_suffix(new_name_bytes, 0u64);
+    let new_name_length: u32 = match new_name_bytes.length <= 4294967295u64 {
+        true -> new_name_bytes.length as u32,
+        false -> 4294967295u32
+    };
+    let name_outcome: |handle_index|::IndexInsertOutcome = match !symbol_outcome.inserted {
+        true -> |handle_index|::IndexInsertOutcome {
+                inserted: false,
+                entry_count: name_entry_count,
+                overflow_used: name_overflow_used
+            },
+        false ->
+            match old_name_hash == new_name_hash && old_name_length == new_name_length {
+                true -> |handle_index|::IndexInsertOutcome {
+                        inserted: true,
+                        entry_count: name_entry_count,
+                        overflow_used: name_overflow_used
+                    },
+                false -> {
+                    let removed_name: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                        name_entries,
+                        name_buckets,
+                        name_overflow,
+                        name_entry_count,
+                        old_name_hash,
+                        old_name_length,
+                        definition_handle
+                    );
+                    |handle_index|::insert_ordered_handle_into_index(
+                        name_entries,
+                        name_buckets,
+                        name_overflow,
+                        removed_name.entry_count,
+                        name_overflow_used,
+                        new_name_hash,
+                        new_name_length,
+                        definition_handle
+                    )
+                }
+            }
+    };
+
+    let members_unchanged: bool = spans_equal(old_member_span, new_member_span);
+    let member_outcome: |handle_index|::IndexInsertOutcome = match !name_outcome.inserted {
+        true -> |handle_index|::IndexInsertOutcome {
+                inserted: false,
+                entry_count: member_entry_count,
+                overflow_used: member_overflow_used
+            },
+        false ->
+            match members_unchanged {
+                true -> |handle_index|::IndexInsertOutcome {
+                        inserted: true,
+                        entry_count: member_entry_count,
+                        overflow_used: member_overflow_used
+                    },
+                false -> {
+                    let after_remove_members: u64 = remove_owned_span_loop(
+                        member_entries,
+                        member_buckets,
+                        member_overflow,
+                        member_entry_count,
+                        definition_handle,
+                        old_member_span,
+                        0u32
+                    );
+                    insert_owned_span_loop(
+                        member_entries,
+                        member_buckets,
+                        member_overflow,
+                        after_remove_members,
+                        member_overflow_used,
+                        definition_handle,
+                        new_member_span,
+                        0u32
+                    )
+                }
+            }
+    };
+    let updated_envelope: |spelled_tables|::SpanEnvelopeState = match !member_outcome.inserted || members_unchanged {
+        true -> envelope_state,
+        false -> {
+            let after_unrecord: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::unrecord_span_from_envelope(
+                envelope_state,
+                envelope_extra_generations,
+                old_member_span
+            );
+            |spelled_tables|::record_span_into_envelope(after_unrecord, envelope_extra_generations, new_member_span)
+        }
+    };
+
+    DataDefinitionIndexOutcome {
+        inserted: member_outcome.inserted,
+        symbol_entry_count: symbol_outcome.entry_count,
+        symbol_overflow_used: symbol_outcome.overflow_used,
+        name_entry_count: name_outcome.entry_count,
+        name_overflow_used: name_outcome.overflow_used,
+        member_entry_count: member_outcome.entry_count,
+        member_overflow_used: member_outcome.overflow_used,
+        member_envelope: updated_envelope
+    }
+}
+
+machine scan_unique_roster_position_loop(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    roster: |handle_index|::HandleSpanWindow,
+    key_index: u32,
+    key_generation: u32,
+    handle_position: u64,
+    handle_total: u64,
+    found_any: bool,
+    first_offset: u32
+) -> |handle_index|::RosterOffsetMatch
+    requires symbol_entry_count <= symbol_entries.length
+    requires handle_position <= handle_total
+    terminates by handle_total - handle_position
+{
+    match handle_position == handle_total {
+        true -> |handle_index|::RosterOffsetMatch { found: found_any, roster_offset: first_offset },
+        false -> {
+            let candidate_handle: |handle_index|::ArenaHandle = |handle_index|::handle_at_key_position(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                key_index,
+                key_generation,
+                handle_position
+            );
+            let candidate_match: |handle_index|::RosterOffsetMatch = |handle_index|::roster_offset_for_handle(roster, candidate_handle);
+            match candidate_match.found {
+                false ->
+                    scan_unique_roster_position_loop(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        symbol_entry_count,
+                        roster,
+                        key_index,
+                        key_generation,
+                        handle_position + 1u64,
+                        handle_total,
+                        found_any,
+                        first_offset
+                    ),
+                true ->
+                    match found_any {
+                        true -> |handle_index|::RosterOffsetMatch { found: false, roster_offset: 0u32 },
+                        false ->
+                            scan_unique_roster_position_loop(
+                                symbol_entries,
+                                symbol_buckets,
+                                symbol_overflow,
+                                symbol_entry_count,
+                                roster,
+                                key_index,
+                                key_generation,
+                                handle_position + 1u64,
+                                handle_total,
+                                true,
+                                candidate_match.roster_offset
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine first_data_definition_position_for_symbol(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    roster: |handle_index|::HandleSpanWindow,
+    definition_symbol: |handle_index|::ArenaHandle
+) -> |handle_index|::RosterOffsetMatch
+    requires symbol_entry_count <= symbol_entries.length
+{
+    match !|handle_index|::is_valid_handle(definition_symbol) {
+        true -> |handle_index|::RosterOffsetMatch { found: false, roster_offset: 0u32 },
+        false ->
+            |handle_index|::first_roster_position_for_key(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                definition_symbol.arena_index,
+                definition_symbol.generation,
+                roster
+            )
+    }
+}
+
+public machine unique_data_definition_position_for_symbol(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    roster: |handle_index|::HandleSpanWindow,
+    definition_symbol: |handle_index|::ArenaHandle
+) -> |handle_index|::RosterOffsetMatch
+    requires symbol_entry_count <= symbol_entries.length
+{
+    match !|handle_index|::is_valid_handle(definition_symbol) || roster.live_length == 0u32 {
+        true -> |handle_index|::RosterOffsetMatch { found: false, roster_offset: 0u32 },
+        false -> {
+            let handle_total: u64 = |handle_index|::count_handles_for_key(
+                symbol_entries,
+                symbol_buckets,
+                symbol_entry_count,
+                definition_symbol.arena_index,
+                definition_symbol.generation
+            );
+            scan_unique_roster_position_loop(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                roster,
+                definition_symbol.arena_index,
+                definition_symbol.generation,
+                0u64,
+                handle_total,
+                false,
+                0u32
+            )
+        }
+    }
+}
+
+public machine first_data_definition_position_for_name(
+    name_entries: @[|handle_index|::HandleIndexEntry],
+    name_buckets: @[u32],
+    name_overflow: @[|handle_index|::ArenaHandle],
+    name_entry_count: u64,
+    roster: |handle_index|::HandleSpanWindow,
+    definition_name_bytes: @[u8]
+) -> |handle_index|::RosterOffsetMatch
+    requires name_entry_count <= name_entries.length
+{
+    let name_hash: u32 = |spelled_tables|::hash_spelling_suffix(definition_name_bytes, 0u64);
+    let name_length_key: u32 = match definition_name_bytes.length <= 4294967295u64 {
+        true -> definition_name_bytes.length as u32,
+        false -> 4294967295u32
+    };
+    |handle_index|::first_roster_position_for_key(name_entries, name_buckets, name_overflow, name_entry_count, name_hash, name_length_key, roster)
+}
+
+public machine count_data_definitions_owning_member(
+    member_entries: @[|handle_index|::HandleIndexEntry],
+    member_buckets: @[u32],
+    member_entry_count: u64,
+    member_handle: |handle_index|::ArenaHandle
+) -> u64
+    requires member_entry_count <= member_entries.length
+{
+    |handle_index|::count_handles_for_key(member_entries, member_buckets, member_entry_count, member_handle.arena_index, member_handle.generation)
+}
+
+// =========================================================================
+// DataMemberTable (`DataMemberTable` in data_definitions.rs)
+// =========================================================================
+
+public machine record_data_member(
+    field_entries: @mutable [|handle_index|::HandleIndexEntry],
+    field_buckets: @mutable [u32],
+    field_overflow: @mutable [|handle_index|::ArenaHandle],
+    field_entry_count: u64,
+    field_overflow_used: u64,
+    variant_entries: @mutable [|handle_index|::HandleIndexEntry],
+    variant_buckets: @mutable [u32],
+    variant_overflow: @mutable [|handle_index|::ArenaHandle],
+    variant_entry_count: u64,
+    variant_overflow_used: u64,
+    payload_entries: @mutable [|handle_index|::HandleIndexEntry],
+    payload_buckets: @mutable [u32],
+    payload_overflow: @mutable [|handle_index|::ArenaHandle],
+    payload_entry_count: u64,
+    payload_overflow_used: u64,
+    envelope_state: |spelled_tables|::SpanEnvelopeState,
+    envelope_extra_generations: @mutable [|spelled_tables|::GenerationCountRow],
+    member_key: MemberIndexKey,
+    member_handle: |handle_index|::ArenaHandle
+) -> DataMemberIndexOutcome
+    requires field_entry_count <= field_entries.length
+    requires field_overflow_used <= field_overflow.length
+    requires variant_entry_count <= variant_entries.length
+    requires variant_overflow_used <= variant_overflow.length
+    requires payload_entry_count <= payload_entries.length
+    requires payload_overflow_used <= payload_overflow.length
+    requires envelope_state.extra_count <= envelope_extra_generations.length
+    ensures result.field_entry_count <= field_entries.length
+    ensures result.field_overflow_used <= field_overflow.length
+    ensures result.variant_entry_count <= variant_entries.length
+    ensures result.variant_overflow_used <= variant_overflow.length
+    ensures result.payload_entry_count <= payload_entries.length
+    ensures result.payload_overflow_used <= payload_overflow.length
+    ensures result.payload_envelope.extra_count <= envelope_extra_generations.length
+{
+    match member_key.member_kind == MEMBER_KIND_FIELD {
+        true -> {
+            let field_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                field_entries,
+                field_buckets,
+                field_overflow,
+                field_entry_count,
+                field_overflow_used,
+                member_key.symbol.arena_index,
+                member_key.symbol.generation,
+                member_handle
+            );
+            DataMemberIndexOutcome {
+                inserted: field_outcome.inserted,
+                field_entry_count: field_outcome.entry_count,
+                field_overflow_used: field_outcome.overflow_used,
+                variant_entry_count: variant_entry_count,
+                variant_overflow_used: variant_overflow_used,
+                payload_entry_count: payload_entry_count,
+                payload_overflow_used: payload_overflow_used,
+                payload_envelope: envelope_state
+            }
+        },
+        false -> {
+            let variant_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                variant_entries,
+                variant_buckets,
+                variant_overflow,
+                variant_entry_count,
+                variant_overflow_used,
+                member_key.symbol.arena_index,
+                member_key.symbol.generation,
+                member_handle
+            );
+            let payload_outcome: |handle_index|::IndexInsertOutcome = match variant_outcome.inserted {
+                false -> |handle_index|::IndexInsertOutcome {
+                        inserted: false,
+                        entry_count: payload_entry_count,
+                        overflow_used: payload_overflow_used
+                    },
+                true ->
+                    insert_owned_span_loop(
+                        payload_entries,
+                        payload_buckets,
+                        payload_overflow,
+                        payload_entry_count,
+                        payload_overflow_used,
+                        member_handle,
+                        member_key.payload_span,
+                        0u32
+                    )
+            };
+            let updated_envelope: |spelled_tables|::SpanEnvelopeState = match payload_outcome.inserted && member_key.payload_span.live_length > 0u32 {
+                false -> envelope_state,
+                true -> |spelled_tables|::record_span_into_envelope(envelope_state, envelope_extra_generations, member_key.payload_span)
+            };
+            DataMemberIndexOutcome {
+                inserted: payload_outcome.inserted,
+                field_entry_count: field_entry_count,
+                field_overflow_used: field_overflow_used,
+                variant_entry_count: variant_outcome.entry_count,
+                variant_overflow_used: variant_outcome.overflow_used,
+                payload_entry_count: payload_outcome.entry_count,
+                payload_overflow_used: payload_outcome.overflow_used,
+                payload_envelope: updated_envelope
+            }
+        }
+    }
+}
+
+public machine unrecord_data_member(
+    field_entries: @mutable [|handle_index|::HandleIndexEntry],
+    field_buckets: @mutable [u32],
+    field_overflow: @mutable [|handle_index|::ArenaHandle],
+    field_entry_count: u64,
+    field_overflow_used: u64,
+    variant_entries: @mutable [|handle_index|::HandleIndexEntry],
+    variant_buckets: @mutable [u32],
+    variant_overflow: @mutable [|handle_index|::ArenaHandle],
+    variant_entry_count: u64,
+    variant_overflow_used: u64,
+    payload_entries: @mutable [|handle_index|::HandleIndexEntry],
+    payload_buckets: @mutable [u32],
+    payload_overflow: @mutable [|handle_index|::ArenaHandle],
+    payload_entry_count: u64,
+    payload_overflow_used: u64,
+    envelope_state: |spelled_tables|::SpanEnvelopeState,
+    envelope_extra_generations: @mutable [|spelled_tables|::GenerationCountRow],
+    member_key: MemberIndexKey,
+    member_handle: |handle_index|::ArenaHandle
+) -> DataMemberIndexOutcome
+    requires field_entry_count <= field_entries.length
+    requires field_overflow_used <= field_overflow.length
+    requires variant_entry_count <= variant_entries.length
+    requires variant_overflow_used <= variant_overflow.length
+    requires payload_entry_count <= payload_entries.length
+    requires payload_overflow_used <= payload_overflow.length
+    requires envelope_state.extra_count <= envelope_extra_generations.length
+    ensures result.field_entry_count <= field_entries.length
+    ensures result.field_overflow_used <= field_overflow.length
+    ensures result.variant_entry_count <= variant_entries.length
+    ensures result.variant_overflow_used <= variant_overflow.length
+    ensures result.payload_entry_count <= payload_entries.length
+    ensures result.payload_overflow_used <= payload_overflow.length
+    ensures result.payload_envelope.extra_count <= envelope_extra_generations.length
+{
+    match member_key.member_kind == MEMBER_KIND_FIELD {
+        true -> {
+            let removed_field: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                field_entries,
+                field_buckets,
+                field_overflow,
+                field_entry_count,
+                member_key.symbol.arena_index,
+                member_key.symbol.generation,
+                member_handle
+            );
+            DataMemberIndexOutcome {
+                inserted: true,
+                field_entry_count: removed_field.entry_count,
+                field_overflow_used: field_overflow_used,
+                variant_entry_count: variant_entry_count,
+                variant_overflow_used: variant_overflow_used,
+                payload_entry_count: payload_entry_count,
+                payload_overflow_used: payload_overflow_used,
+                payload_envelope: envelope_state
+            }
+        },
+        false -> {
+            let removed_variant: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                variant_entries,
+                variant_buckets,
+                variant_overflow,
+                variant_entry_count,
+                member_key.symbol.arena_index,
+                member_key.symbol.generation,
+                member_handle
+            );
+            let next_payload_count: u64 = remove_owned_span_loop(
+                payload_entries,
+                payload_buckets,
+                payload_overflow,
+                payload_entry_count,
+                member_handle,
+                member_key.payload_span,
+                0u32
+            );
+            let updated_envelope: |spelled_tables|::SpanEnvelopeState = match member_key.payload_span.live_length > 0u32 {
+                false -> envelope_state,
+                true -> |spelled_tables|::unrecord_span_from_envelope(envelope_state, envelope_extra_generations, member_key.payload_span)
+            };
+            DataMemberIndexOutcome {
+                inserted: true,
+                field_entry_count: field_entry_count,
+                field_overflow_used: field_overflow_used,
+                variant_entry_count: removed_variant.entry_count,
+                variant_overflow_used: variant_overflow_used,
+                payload_entry_count: next_payload_count,
+                payload_overflow_used: payload_overflow_used,
+                payload_envelope: updated_envelope
+            }
+        }
+    }
+}
+
+public machine reindex_data_member(
+    field_entries: @mutable [|handle_index|::HandleIndexEntry],
+    field_buckets: @mutable [u32],
+    field_overflow: @mutable [|handle_index|::ArenaHandle],
+    field_entry_count: u64,
+    field_overflow_used: u64,
+    variant_entries: @mutable [|handle_index|::HandleIndexEntry],
+    variant_buckets: @mutable [u32],
+    variant_overflow: @mutable [|handle_index|::ArenaHandle],
+    variant_entry_count: u64,
+    variant_overflow_used: u64,
+    payload_entries: @mutable [|handle_index|::HandleIndexEntry],
+    payload_buckets: @mutable [u32],
+    payload_overflow: @mutable [|handle_index|::ArenaHandle],
+    payload_entry_count: u64,
+    payload_overflow_used: u64,
+    envelope_state: |spelled_tables|::SpanEnvelopeState,
+    envelope_extra_generations: @mutable [|spelled_tables|::GenerationCountRow],
+    old_key: MemberIndexKey,
+    new_key: MemberIndexKey,
+    member_handle: |handle_index|::ArenaHandle
+) -> DataMemberIndexOutcome
+    requires field_entry_count <= field_entries.length
+    requires field_overflow_used <= field_overflow.length
+    requires variant_entry_count <= variant_entries.length
+    requires variant_overflow_used <= variant_overflow.length
+    requires payload_entry_count <= payload_entries.length
+    requires payload_overflow_used <= payload_overflow.length
+    requires envelope_state.extra_count <= envelope_extra_generations.length
+    ensures result.field_entry_count <= field_entries.length
+    ensures result.field_overflow_used <= field_overflow.length
+    ensures result.variant_entry_count <= variant_entries.length
+    ensures result.variant_overflow_used <= variant_overflow.length
+    ensures result.payload_entry_count <= payload_entries.length
+    ensures result.payload_overflow_used <= payload_overflow.length
+    ensures result.payload_envelope.extra_count <= envelope_extra_generations.length
+{
+    match old_key.member_kind == MEMBER_KIND_VARIANT && new_key.member_kind == MEMBER_KIND_VARIANT {
+        true -> {
+            let variant_outcome: |handle_index|::IndexInsertOutcome = match |handle_index|::handles_equal(old_key.symbol, new_key.symbol) {
+                true -> |handle_index|::IndexInsertOutcome {
+                        inserted: true,
+                        entry_count: variant_entry_count,
+                        overflow_used: variant_overflow_used
+                    },
+                false -> {
+                    let removed_variant: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                        variant_entries,
+                        variant_buckets,
+                        variant_overflow,
+                        variant_entry_count,
+                        old_key.symbol.arena_index,
+                        old_key.symbol.generation,
+                        member_handle
+                    );
+                    |handle_index|::insert_ordered_handle_into_index(
+                        variant_entries,
+                        variant_buckets,
+                        variant_overflow,
+                        removed_variant.entry_count,
+                        variant_overflow_used,
+                        new_key.symbol.arena_index,
+                        new_key.symbol.generation,
+                        member_handle
+                    )
+                }
+            };
+            let payload_unchanged: bool = spans_equal(old_key.payload_span, new_key.payload_span);
+            let payload_outcome: |handle_index|::IndexInsertOutcome = match !variant_outcome.inserted {
+                true -> |handle_index|::IndexInsertOutcome {
+                        inserted: false,
+                        entry_count: payload_entry_count,
+                        overflow_used: payload_overflow_used
+                    },
+                false ->
+                    match payload_unchanged {
+                        true -> |handle_index|::IndexInsertOutcome {
+                                inserted: true,
+                                entry_count: payload_entry_count,
+                                overflow_used: payload_overflow_used
+                            },
+                        false -> {
+                            let after_remove_payload: u64 = remove_owned_span_loop(
+                                payload_entries,
+                                payload_buckets,
+                                payload_overflow,
+                                payload_entry_count,
+                                member_handle,
+                                old_key.payload_span,
+                                0u32
+                            );
+                            insert_owned_span_loop(
+                                payload_entries,
+                                payload_buckets,
+                                payload_overflow,
+                                after_remove_payload,
+                                payload_overflow_used,
+                                member_handle,
+                                new_key.payload_span,
+                                0u32
+                            )
+                        }
+                    }
+            };
+            let updated_envelope: |spelled_tables|::SpanEnvelopeState = match !payload_outcome.inserted || payload_unchanged {
+                true -> envelope_state,
+                false -> {
+                    let after_unrecord: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::unrecord_span_from_envelope(
+                        envelope_state,
+                        envelope_extra_generations,
+                        old_key.payload_span
+                    );
+                    |spelled_tables|::record_span_into_envelope(after_unrecord, envelope_extra_generations, new_key.payload_span)
+                }
+            };
+            DataMemberIndexOutcome {
+                inserted: payload_outcome.inserted,
+                field_entry_count: field_entry_count,
+                field_overflow_used: field_overflow_used,
+                variant_entry_count: variant_outcome.entry_count,
+                variant_overflow_used: variant_outcome.overflow_used,
+                payload_entry_count: payload_outcome.entry_count,
+                payload_overflow_used: payload_outcome.overflow_used,
+                payload_envelope: updated_envelope
+            }
+        },
+        false -> {
+            let after_unrecord: DataMemberIndexOutcome = unrecord_data_member(
+                field_entries,
+                field_buckets,
+                field_overflow,
+                field_entry_count,
+                field_overflow_used,
+                variant_entries,
+                variant_buckets,
+                variant_overflow,
+                variant_entry_count,
+                variant_overflow_used,
+                payload_entries,
+                payload_buckets,
+                payload_overflow,
+                payload_entry_count,
+                payload_overflow_used,
+                envelope_state,
+                envelope_extra_generations,
+                old_key,
+                member_handle
+            );
+            record_data_member(
+                field_entries,
+                field_buckets,
+                field_overflow,
+                after_unrecord.field_entry_count,
+                after_unrecord.field_overflow_used,
+                variant_entries,
+                variant_buckets,
+                variant_overflow,
+                after_unrecord.variant_entry_count,
+                after_unrecord.variant_overflow_used,
+                payload_entries,
+                payload_buckets,
+                payload_overflow,
+                after_unrecord.payload_entry_count,
+                after_unrecord.payload_overflow_used,
+                after_unrecord.payload_envelope,
+                envelope_extra_generations,
+                new_key,
+                member_handle
+            )
+        }
+    }
+}
+
+public machine count_fields_for_symbol(
+    field_entries: @[|handle_index|::HandleIndexEntry],
+    field_buckets: @[u32],
+    field_entry_count: u64,
+    field_symbol: |handle_index|::ArenaHandle
+) -> u64
+    requires field_entry_count <= field_entries.length
+{
+    |handle_index|::count_handles_for_key(field_entries, field_buckets, field_entry_count, field_symbol.arena_index, field_symbol.generation)
+}
+
+public machine count_variants_for_symbol(
+    variant_entries: @[|handle_index|::HandleIndexEntry],
+    variant_buckets: @[u32],
+    variant_entry_count: u64,
+    variant_symbol: |handle_index|::ArenaHandle
+) -> u64
+    requires variant_entry_count <= variant_entries.length
+{
+    |handle_index|::count_handles_for_key(variant_entries, variant_buckets, variant_entry_count, variant_symbol.arena_index, variant_symbol.generation)
+}
+
+public machine count_variants_owning_payload(
+    payload_entries: @[|handle_index|::HandleIndexEntry],
+    payload_buckets: @[u32],
+    payload_entry_count: u64,
+    payload_field_handle: |handle_index|::ArenaHandle
+) -> u64
+    requires payload_entry_count <= payload_entries.length
+{
+    |handle_index|::count_handles_for_key(
+        payload_entries,
+        payload_buckets,
+        payload_entry_count,
+        payload_field_handle.arena_index,
+        payload_field_handle.generation
+    )
+}
+
+// =========================================================================
+// DataPayloadFieldTable (`DataPayloadFieldTable` in data_definitions.rs)
+// =========================================================================
+
+public machine record_data_payload_field(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    field_symbol: |handle_index|::ArenaHandle,
+    payload_field_handle: |handle_index|::ArenaHandle
+) -> |handle_index|::IndexInsertOutcome
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    ensures result.entry_count <= symbol_entries.length
+    ensures result.overflow_used <= symbol_overflow.length
+{
+    |handle_index|::insert_ordered_handle_into_index(
+        symbol_entries,
+        symbol_buckets,
+        symbol_overflow,
+        symbol_entry_count,
+        symbol_overflow_used,
+        field_symbol.arena_index,
+        field_symbol.generation,
+        payload_field_handle
+    )
+}
+
+public machine unrecord_data_payload_field(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    field_symbol: |handle_index|::ArenaHandle,
+    payload_field_handle: |handle_index|::ArenaHandle
+) -> |handle_index|::IndexRemoveOutcome
+    requires symbol_entry_count <= symbol_entries.length
+    ensures result.entry_count <= symbol_entries.length
+{
+    |handle_index|::remove_handle_from_index(
+        symbol_entries,
+        symbol_buckets,
+        symbol_overflow,
+        symbol_entry_count,
+        field_symbol.arena_index,
+        field_symbol.generation,
+        payload_field_handle
+    )
+}
+
+public machine reindex_data_payload_field(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    old_symbol: |handle_index|::ArenaHandle,
+    new_symbol: |handle_index|::ArenaHandle,
+    payload_field_handle: |handle_index|::ArenaHandle
+) -> |handle_index|::IndexInsertOutcome
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    ensures result.entry_count <= symbol_entries.length
+    ensures result.overflow_used <= symbol_overflow.length
+{
+    match |handle_index|::handles_equal(old_symbol, new_symbol) {
+        true -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: symbol_entry_count,
+                overflow_used: symbol_overflow_used
+            },
+        false -> {
+            let removed: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                old_symbol.arena_index,
+                old_symbol.generation,
+                payload_field_handle
+            );
+            |handle_index|::insert_ordered_handle_into_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                removed.entry_count,
+                symbol_overflow_used,
+                new_symbol.arena_index,
+                new_symbol.generation,
+                payload_field_handle
+            )
+        }
+    }
+}
+
+public machine count_payload_fields_for_symbol(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_entry_count: u64,
+    field_symbol: |handle_index|::ArenaHandle
+) -> u64
+    requires symbol_entry_count <= symbol_entries.length
+{
+    |handle_index|::count_handles_for_key(symbol_entries, symbol_buckets, symbol_entry_count, field_symbol.arena_index, field_symbol.generation)
+}

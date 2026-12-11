@@ -1,3 +1,4 @@
+use data_definitions_table.omg as data_tables;
 use flat_handle_index.omg as handle_index;
 use machine_and_state_tables.omg as machine_tables;
 use symbol_and_const_declarations.omg as declarations;
@@ -1280,4 +1281,466 @@ public machine test_machine_state_and_parameter_tables()
         huge_statements
     );
     require_true(after_unrecord_huge.bucket_entry_count == 0u64 && after_unrecord_huge.large_span_count == 0u64);
+}
+
+public machine test_data_definition_member_and_payload_tables()
+    satisfies DeclarationTablesAndIndexTests::run
+    crashes? Trap
+{
+    let empty_entry: |handle_index|::HandleIndexEntry = |handle_index|::empty_index_entry();
+    let empty_handle: |handle_index|::ArenaHandle = |handle_index|::invalid_handle();
+    let empty_gen_row: |spelled_tables|::GenerationCountRow = |spelled_tables|::empty_generation_count_row();
+
+    // 1. DataDefinitionTable: symbol, name, member ownership, envelope, and mutation reindexing.
+    mutable symbol_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable symbol_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable symbol_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable name_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable name_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable name_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable member_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable member_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable member_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable member_extra_generations: [|spelled_tables|::GenerationCountRow; 4] = [empty_gen_row, empty_gen_row, empty_gen_row, empty_gen_row];
+    |handle_index|::clear_buckets(@mutable symbol_buckets[..]);
+    |handle_index|::clear_buckets(@mutable name_buckets[..]);
+    |handle_index|::clear_buckets(@mutable member_buckets[..]);
+
+    let first_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 10u32, generation: 1u32 };
+    let replacement_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 10u32, generation: 2u32 };
+    let first_name: [u8; 5] = [80u8, 111u8, 105u8, 110u8, 116u8];
+    let second_name: [u8; 4] = [82u8, 101u8, 99u8, 116u8];
+    let first_members: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 20u32,
+        generation: 1u32,
+        live_length: 2u32
+    };
+    let updated_members: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 21u32,
+        generation: 1u32,
+        live_length: 2u32
+    };
+    let roster: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 100u32,
+        generation: 1u32,
+        live_length: 3u32
+    };
+    let first_def: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 100u32, generation: 1u32 };
+    let duplicate_def: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 102u32, generation: 1u32 };
+
+    let initial_envelope: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::empty_span_envelope();
+    let after_first: |data_tables|::DataDefinitionIndexOutcome = |data_tables|::record_data_definition(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        0u64,
+        0u64,
+        @mutable name_entries[..],
+        @mutable name_buckets[..],
+        @mutable name_overflow[..],
+        0u64,
+        0u64,
+        @mutable member_entries[..],
+        @mutable member_buckets[..],
+        @mutable member_overflow[..],
+        0u64,
+        0u64,
+        initial_envelope,
+        @mutable member_extra_generations[..],
+        first_symbol,
+        @first_name[..],
+        first_members,
+        first_def
+    );
+    require_true(after_first.inserted && after_first.symbol_entry_count == 1u64 && after_first.name_entry_count == 1u64 && after_first.member_entry_count == 2u64);
+
+    let after_duplicate: |data_tables|::DataDefinitionIndexOutcome = |data_tables|::record_data_definition(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        after_first.symbol_entry_count,
+        after_first.symbol_overflow_used,
+        @mutable name_entries[..],
+        @mutable name_buckets[..],
+        @mutable name_overflow[..],
+        after_first.name_entry_count,
+        after_first.name_overflow_used,
+        @mutable member_entries[..],
+        @mutable member_buckets[..],
+        @mutable member_overflow[..],
+        after_first.member_entry_count,
+        after_first.member_overflow_used,
+        after_first.member_envelope,
+        @mutable member_extra_generations[..],
+        first_symbol,
+        @first_name[..],
+        |handle_index|::HandleSpanWindow { start_arena_index: 0u32, generation: 0u32, live_length: 0u32 },
+        duplicate_def
+    );
+    require_true(after_duplicate.inserted && after_duplicate.symbol_entry_count == 1u64);
+
+    let first_by_symbol: |handle_index|::RosterOffsetMatch = |data_tables|::first_data_definition_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_duplicate.symbol_entry_count,
+        roster,
+        first_symbol
+    );
+    require_true(first_by_symbol.found && first_by_symbol.roster_offset == 0u32);
+    let unique_duplicate: |handle_index|::RosterOffsetMatch = |data_tables|::unique_data_definition_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_duplicate.symbol_entry_count,
+        roster,
+        first_symbol
+    );
+    require_true(!unique_duplicate.found);
+
+    // Reindex first definition's symbol, name, and member span.
+    let after_reindex: |data_tables|::DataDefinitionIndexOutcome = |data_tables|::reindex_data_definition(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        after_duplicate.symbol_entry_count,
+        after_duplicate.symbol_overflow_used,
+        @mutable name_entries[..],
+        @mutable name_buckets[..],
+        @mutable name_overflow[..],
+        after_duplicate.name_entry_count,
+        after_duplicate.name_overflow_used,
+        @mutable member_entries[..],
+        @mutable member_buckets[..],
+        @mutable member_overflow[..],
+        after_duplicate.member_entry_count,
+        after_duplicate.member_overflow_used,
+        after_duplicate.member_envelope,
+        @mutable member_extra_generations[..],
+        first_symbol,
+        replacement_symbol,
+        @first_name[..],
+        @second_name[..],
+        first_members,
+        updated_members,
+        first_def
+    );
+    require_true(after_reindex.inserted);
+    let unique_replacement: |handle_index|::RosterOffsetMatch = |data_tables|::unique_data_definition_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_reindex.symbol_entry_count,
+        roster,
+        replacement_symbol
+    );
+    require_true(unique_replacement.found && unique_replacement.roster_offset == 0u32);
+    let unique_remaining_first: |handle_index|::RosterOffsetMatch = |data_tables|::unique_data_definition_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_reindex.symbol_entry_count,
+        roster,
+        first_symbol
+    );
+    require_true(unique_remaining_first.found && unique_remaining_first.roster_offset == 2u32);
+    let second_name_lookup: |handle_index|::RosterOffsetMatch = |data_tables|::first_data_definition_position_for_name(
+        @name_entries[..],
+        @name_buckets[..],
+        @name_overflow[..],
+        after_reindex.name_entry_count,
+        roster,
+        @second_name[..]
+    );
+    require_true(second_name_lookup.found && second_name_lookup.roster_offset == 0u32);
+    require_true(|data_tables|::count_data_definitions_owning_member(
+        @member_entries[..],
+        @member_buckets[..],
+        after_reindex.member_entry_count,
+        |handle_index|::ArenaHandle { arena_index: 20u32, generation: 1u32 }
+    ) == 0u64);
+    require_true(|data_tables|::count_data_definitions_owning_member(
+        @member_entries[..],
+        @member_buckets[..],
+        after_reindex.member_entry_count,
+        |handle_index|::ArenaHandle { arena_index: 22u32, generation: 1u32 }
+    ) == 1u64);
+
+    // 2. DataMemberTable: fields, variants, payload spans, Variant->Variant and Field->Variant reindexing.
+    mutable field_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable field_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable field_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable variant_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable variant_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable variant_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable payload_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable payload_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable payload_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable payload_extra_generations: [|spelled_tables|::GenerationCountRow; 4] = [empty_gen_row, empty_gen_row, empty_gen_row, empty_gen_row];
+    |handle_index|::clear_buckets(@mutable field_buckets[..]);
+    |handle_index|::clear_buckets(@mutable variant_buckets[..]);
+    |handle_index|::clear_buckets(@mutable payload_buckets[..]);
+
+    let empty_span: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow { start_arena_index: 0u32, generation: 0u32, live_length: 0u32 };
+    let field_key: |data_tables|::MemberIndexKey = |data_tables|::MemberIndexKey {
+        member_kind: |data_tables|::MEMBER_KIND_FIELD,
+        symbol: first_symbol,
+        payload_span: empty_span
+    };
+    let variant_payload: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 40u32,
+        generation: 1u32,
+        live_length: 2u32
+    };
+    let variant_key: |data_tables|::MemberIndexKey = |data_tables|::MemberIndexKey {
+        member_kind: |data_tables|::MEMBER_KIND_VARIANT,
+        symbol: replacement_symbol,
+        payload_span: variant_payload
+    };
+    let member_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 5u32, generation: 1u32 };
+
+    let payload_envelope_init: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::empty_span_envelope();
+    let after_field_record: |data_tables|::DataMemberIndexOutcome = |data_tables|::record_data_member(
+        @mutable field_entries[..],
+        @mutable field_buckets[..],
+        @mutable field_overflow[..],
+        0u64,
+        0u64,
+        @mutable variant_entries[..],
+        @mutable variant_buckets[..],
+        @mutable variant_overflow[..],
+        0u64,
+        0u64,
+        @mutable payload_entries[..],
+        @mutable payload_buckets[..],
+        @mutable payload_overflow[..],
+        0u64,
+        0u64,
+        payload_envelope_init,
+        @mutable payload_extra_generations[..],
+        field_key,
+        member_handle
+    );
+    require_true(after_field_record.inserted && |data_tables|::count_fields_for_symbol(
+        @field_entries[..],
+        @field_buckets[..],
+        after_field_record.field_entry_count,
+        first_symbol
+    ) == 1u64);
+
+    // Mutate member from Field -> Variant with 2 payload fields.
+    let after_kind_switch: |data_tables|::DataMemberIndexOutcome = |data_tables|::reindex_data_member(
+        @mutable field_entries[..],
+        @mutable field_buckets[..],
+        @mutable field_overflow[..],
+        after_field_record.field_entry_count,
+        after_field_record.field_overflow_used,
+        @mutable variant_entries[..],
+        @mutable variant_buckets[..],
+        @mutable variant_overflow[..],
+        after_field_record.variant_entry_count,
+        after_field_record.variant_overflow_used,
+        @mutable payload_entries[..],
+        @mutable payload_buckets[..],
+        @mutable payload_overflow[..],
+        after_field_record.payload_entry_count,
+        after_field_record.payload_overflow_used,
+        after_field_record.payload_envelope,
+        @mutable payload_extra_generations[..],
+        field_key,
+        variant_key,
+        member_handle
+    );
+    require_true(after_kind_switch.inserted);
+    require_true(|data_tables|::count_fields_for_symbol(@field_entries[..], @field_buckets[..], after_kind_switch.field_entry_count, first_symbol) == 0u64);
+    require_true(|data_tables|::count_variants_for_symbol(@variant_entries[..], @variant_buckets[..], after_kind_switch.variant_entry_count, replacement_symbol) == 1u64);
+    require_true(|data_tables|::count_variants_owning_payload(
+        @payload_entries[..],
+        @payload_buckets[..],
+        after_kind_switch.payload_entry_count,
+        |handle_index|::ArenaHandle { arena_index: 41u32, generation: 1u32 }
+    ) == 1u64);
+
+    // 3. DataPayloadFieldTable: record, reindex, and unrecord.
+    mutable payload_field_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable payload_field_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable payload_field_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    |handle_index|::clear_buckets(@mutable payload_field_buckets[..]);
+
+    let payload_field_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 40u32, generation: 1u32 };
+    let after_payload_insert: |handle_index|::IndexInsertOutcome = |data_tables|::record_data_payload_field(
+        @mutable payload_field_entries[..],
+        @mutable payload_field_buckets[..],
+        @mutable payload_field_overflow[..],
+        0u64,
+        0u64,
+        first_symbol,
+        payload_field_handle
+    );
+    require_true(after_payload_insert.inserted && |data_tables|::count_payload_fields_for_symbol(
+        @payload_field_entries[..],
+        @payload_field_buckets[..],
+        after_payload_insert.entry_count,
+        first_symbol
+    ) == 1u64);
+
+    let after_payload_reindex: |handle_index|::IndexInsertOutcome = |data_tables|::reindex_data_payload_field(
+        @mutable payload_field_entries[..],
+        @mutable payload_field_buckets[..],
+        @mutable payload_field_overflow[..],
+        after_payload_insert.entry_count,
+        after_payload_insert.overflow_used,
+        first_symbol,
+        replacement_symbol,
+        payload_field_handle
+    );
+    require_true(after_payload_reindex.inserted);
+    require_true(|data_tables|::count_payload_fields_for_symbol(
+        @payload_field_entries[..],
+        @payload_field_buckets[..],
+        after_payload_reindex.entry_count,
+        first_symbol
+    ) == 0u64);
+    require_true(|data_tables|::count_payload_fields_for_symbol(
+        @payload_field_entries[..],
+        @payload_field_buckets[..],
+        after_payload_reindex.entry_count,
+        replacement_symbol
+    ) == 1u64);
+
+    let after_payload_remove: |handle_index|::IndexRemoveOutcome = |data_tables|::unrecord_data_payload_field(
+        @mutable payload_field_entries[..],
+        @mutable payload_field_buckets[..],
+        @mutable payload_field_overflow[..],
+        after_payload_reindex.entry_count,
+        replacement_symbol,
+        payload_field_handle
+    );
+    require_true(after_payload_remove.removed && after_payload_remove.entry_count == 0u64);
 }

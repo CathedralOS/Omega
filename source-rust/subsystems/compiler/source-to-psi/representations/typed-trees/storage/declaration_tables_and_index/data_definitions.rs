@@ -1,7 +1,12 @@
 use crate::source_state::data::DataDefinition;
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use arena::{Arena, Handle, HandleSpan, RootedArena};
 use std::sync::Arc;
 use symbols::SymbolHandle;
+
+use super::flat_handle_index::{
+    FlatHandleIndex, shared_index_get, shared_index_get_by_borrowed, shared_index_mut,
+    shared_index_remove, shared_index_remove_by_borrowed,
+};
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -191,11 +196,10 @@ use super::spelled_declarations::SpanEnvelope;
 #[derive(Clone, Default)]
 pub struct DataDefinitionTable {
     arena: RootedArena<DataDefinition>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<DataDefinition>>>>,
-    by_name: Arc<HandleKeyMap<Box<str>, Vec<Handle<DataDefinition>>>>,
-    by_member: Arc<
-        HandleKeyMap<Handle<crate::source_state::data::DataMember>, Vec<Handle<DataDefinition>>>,
-    >,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, DataDefinition>>>,
+    by_name: Option<Arc<FlatHandleIndex<Box<str>, DataDefinition>>>,
+    by_member:
+        Option<Arc<FlatHandleIndex<Handle<crate::source_state::data::DataMember>, DataDefinition>>>,
     member_envelope: Arc<SpanEnvelope>,
 }
 
@@ -255,44 +259,38 @@ impl DataDefinitionTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
-        Arc::make_mut(&mut self.by_name).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_name).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<DataDefinition>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataDefinition>>> =
-            HandleKeyMap::default();
-        let mut by_name: HandleKeyMap<Box<str>, Vec<Handle<DataDefinition>>> =
-            HandleKeyMap::default();
+        let mut by_symbol = FlatHandleIndex::new();
+        let mut by_name: FlatHandleIndex<Box<str>, DataDefinition> = FlatHandleIndex::new();
         if !arena.is_empty() {
             by_symbol.reserve(arena.len());
             by_name.reserve(arena.len());
         }
-        let mut by_member: HandleKeyMap<
-            Handle<crate::source_state::data::DataMember>,
-            Vec<Handle<DataDefinition>>,
-        > = HandleKeyMap::default();
+        let mut by_member = FlatHandleIndex::new();
         let mut member_envelope = SpanEnvelope::default();
         for (handle, definition) in arena.iter() {
             if definition.symbol.is_valid() {
-                by_symbol.entry(definition.symbol).or_default().push(handle);
+                by_symbol.insert_ordered(definition.symbol, handle);
             }
-            let name = definition.name.as_str();
-            if let Some(rows) = by_name.get_mut(name) {
-                rows.push(handle);
-            } else {
-                by_name.insert(name.into(), vec![handle]);
-            }
+            by_name.insert_ordered_borrowed(
+                definition.name.as_str(),
+                |text| Box::<str>::from(text),
+                handle,
+            );
             for member in definition.members.handles() {
-                by_member.entry(member).or_default().push(handle);
+                by_member.insert_ordered(member, handle);
             }
             member_envelope.record(definition.members);
         }
         Self {
             arena,
-            by_symbol: Arc::new(by_symbol),
-            by_name: Arc::new(by_name),
-            by_member: Arc::new(by_member),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
+            by_name: (!by_name.is_empty()).then(|| Arc::new(by_name)),
+            by_member: (!by_member.is_empty()).then(|| Arc::new(by_member)),
             member_envelope: Arc::new(member_envelope),
         }
     }
@@ -335,21 +333,17 @@ impl DataDefinitionTable {
             };
             let name = self.arena.get(handle).name.as_str();
             if symbol.is_valid() {
-                let rows = Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default();
-                insert_handle_ordered(rows, handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
             }
-            let by_name = Arc::make_mut(&mut self.by_name);
-            if let Some(rows) = by_name.get_mut(name) {
-                insert_handle_ordered(rows, handle);
-            } else {
-                by_name.insert(name.into(), vec![handle]);
-            }
+            shared_index_mut(&mut self.by_name).insert_ordered_borrowed(
+                name,
+                |text| Box::<str>::from(text),
+                handle,
+            );
             if !members.is_empty() {
-                let by_member = Arc::make_mut(&mut self.by_member);
+                let by_member = shared_index_mut(&mut self.by_member);
                 for member in members.handles() {
-                    insert_handle_ordered(by_member.entry(member).or_default(), handle);
+                    by_member.insert_ordered(member, handle);
                 }
                 Arc::make_mut(&mut self.member_envelope).record(members);
             }
@@ -375,45 +369,30 @@ impl DataDefinitionTable {
         };
         let new_name = self.arena.get(handle).name.as_str();
         if old_symbol != new_symbol {
-            let map = Arc::make_mut(&mut self.by_symbol);
-            if old_symbol.is_valid()
-                && let Some(rows) = map.get_mut(&old_symbol)
-            {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&old_symbol);
-                }
+            if old_symbol.is_valid() {
+                shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
             }
             if new_symbol.is_valid() {
-                insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
             }
         }
         if old_name.as_str() != new_name {
-            let map = Arc::make_mut(&mut self.by_name);
-            if let Some(rows) = map.get_mut(old_name.as_str()) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(old_name.as_str());
-                }
-            }
-            if let Some(rows) = map.get_mut(new_name) {
-                insert_handle_ordered(rows, handle);
-            } else {
-                map.insert(new_name.into(), vec![handle]);
-            }
+            shared_index_remove_by_borrowed(&mut self.by_name, old_name.as_str(), handle);
+            shared_index_mut(&mut self.by_name).insert_ordered_borrowed(
+                new_name,
+                |text| Box::<str>::from(text),
+                handle,
+            );
         }
         if old_members != new_members {
-            let map = Arc::make_mut(&mut self.by_member);
             for member in old_members.handles() {
-                if let Some(rows) = map.get_mut(&member) {
-                    remove_handle_ordered(rows, handle);
-                    if rows.is_empty() {
-                        map.remove(&member);
-                    }
-                }
+                shared_index_remove(&mut self.by_member, &member, handle);
             }
-            for member in new_members.handles() {
-                insert_handle_ordered(map.entry(member).or_default(), handle);
+            if !new_members.is_empty() {
+                let by_member = shared_index_mut(&mut self.by_member);
+                for member in new_members.handles() {
+                    by_member.insert_ordered(member, handle);
+                }
             }
             let envelope = Arc::make_mut(&mut self.member_envelope);
             envelope.unrecord(old_members);
@@ -438,8 +417,7 @@ impl DataDefinitionTable {
         if live_len == 0 {
             return None;
         }
-        self.by_symbol
-            .get(&symbol)?
+        shared_index_get(&self.by_symbol, &symbol)
             .iter()
             .find_map(|&handle| roster_offset(roster, live_len, handle))
             .map(|position| position as usize)
@@ -457,9 +435,7 @@ impl DataDefinitionTable {
         if live_len == 0 {
             return None;
         }
-        let mut matches = self
-            .by_symbol
-            .get(&symbol)?
+        let mut matches = shared_index_get(&self.by_symbol, &symbol)
             .iter()
             .filter_map(|&handle| roster_offset(roster, live_len, handle));
         let first = matches.next()?;
@@ -478,15 +454,10 @@ impl DataDefinitionTable {
         if live_len == 0 {
             return Vec::new();
         }
-        self.by_symbol
-            .get(&symbol)
-            .map(|handles| {
-                handles
-                    .iter()
-                    .filter_map(|&handle| roster_offset(roster, live_len, handle))
-                    .collect()
-            })
-            .unwrap_or_default()
+        shared_index_get(&self.by_symbol, &symbol)
+            .iter()
+            .filter_map(|&handle| roster_offset(roster, live_len, handle))
+            .collect()
     }
 
     pub(crate) fn first_position_for_name(
@@ -498,8 +469,7 @@ impl DataDefinitionTable {
         if live_len == 0 {
             return None;
         }
-        self.by_name
-            .get(name)?
+        shared_index_get_by_borrowed(&self.by_name, name)
             .iter()
             .find_map(|&handle| roster_offset(roster, live_len, handle))
             .map(|position| position as usize)
@@ -514,25 +484,17 @@ impl DataDefinitionTable {
         if live_len == 0 {
             return Vec::new();
         }
-        self.by_name
-            .get(name)
-            .map(|handles| {
-                handles
-                    .iter()
-                    .filter_map(|&handle| roster_offset(roster, live_len, handle))
-                    .collect()
-            })
-            .unwrap_or_default()
+        shared_index_get_by_borrowed(&self.by_name, name)
+            .iter()
+            .filter_map(|&handle| roster_offset(roster, live_len, handle))
+            .collect()
     }
 
     pub(crate) fn data_definitions_owning_member(
         &self,
         member: Handle<crate::source_state::data::DataMember>,
     ) -> &[Handle<DataDefinition>] {
-        self.by_member
-            .get(&member)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_member, &member)
     }
 
     pub(crate) fn member_spans_valid_in(
@@ -546,23 +508,23 @@ impl DataDefinitionTable {
         if span.is_empty() {
             return;
         }
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
-        let by_name = Arc::make_mut(&mut self.by_name);
-        let by_member = Arc::make_mut(&mut self.by_member);
+        let by_name = shared_index_mut(&mut self.by_name);
         let envelope = Arc::make_mut(&mut self.member_envelope);
         for (offset, definition) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
             if definition.symbol.is_valid() {
-                insert_handle_ordered(by_symbol.entry(definition.symbol).or_default(), handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(definition.symbol, handle);
             }
-            let name = definition.name.as_str();
-            if let Some(rows) = by_name.get_mut(name) {
-                insert_handle_ordered(rows, handle);
-            } else {
-                by_name.insert(name.into(), vec![handle]);
-            }
-            for member in definition.members.handles() {
-                insert_handle_ordered(by_member.entry(member).or_default(), handle);
+            by_name.insert_ordered_borrowed(
+                definition.name.as_str(),
+                |text| Box::<str>::from(text),
+                handle,
+            );
+            if !definition.members.is_empty() {
+                let by_member = shared_index_mut(&mut self.by_member);
+                for member in definition.members.handles() {
+                    by_member.insert_ordered(member, handle);
+                }
             }
             envelope.record(definition.members);
         }
@@ -596,9 +558,9 @@ impl MemberIndexKey {
 #[derive(Clone, Default)]
 pub struct DataMemberTable {
     arena: RootedArena<DataMember>,
-    field_by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<DataMember>>>>,
-    variant_by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<DataMember>>>>,
-    by_payload: Arc<HandleKeyMap<Handle<DataField>, Vec<Handle<DataMember>>>>,
+    field_by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, DataMember>>>,
+    variant_by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, DataMember>>>,
+    by_payload: Option<Arc<FlatHandleIndex<Handle<DataField>, DataMember>>>,
     payload_envelope: Arc<SpanEnvelope>,
 }
 
@@ -690,33 +652,24 @@ impl DataMemberTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.field_by_symbol).reserve(additional);
-        Arc::make_mut(&mut self.variant_by_symbol).reserve(additional);
+        shared_index_mut(&mut self.field_by_symbol).reserve(additional);
+        shared_index_mut(&mut self.variant_by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<DataMember>) -> Self {
-        let mut field_by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataMember>>> =
-            HandleKeyMap::default();
-        let mut variant_by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataMember>>> =
-            HandleKeyMap::default();
-        let mut by_payload: HandleKeyMap<Handle<DataField>, Vec<Handle<DataMember>>> =
-            HandleKeyMap::default();
+        let mut field_by_symbol = FlatHandleIndex::new();
+        let mut variant_by_symbol = FlatHandleIndex::new();
+        let mut by_payload = FlatHandleIndex::new();
         let mut payload_envelope = SpanEnvelope::default();
         for (handle, member) in arena.iter() {
             match member {
                 DataMember::Field(field) => {
-                    field_by_symbol
-                        .entry(field.symbol)
-                        .or_default()
-                        .push(handle);
+                    field_by_symbol.insert_ordered(field.symbol, handle);
                 }
                 DataMember::Variant(variant) => {
-                    variant_by_symbol
-                        .entry(variant.symbol)
-                        .or_default()
-                        .push(handle);
+                    variant_by_symbol.insert_ordered(variant.symbol, handle);
                     for payload in variant.payload.handles() {
-                        by_payload.entry(payload).or_default().push(handle);
+                        by_payload.insert_ordered(payload, handle);
                     }
                     payload_envelope.record(variant.payload);
                 }
@@ -724,9 +677,9 @@ impl DataMemberTable {
         }
         Self {
             arena,
-            field_by_symbol: Arc::new(field_by_symbol),
-            variant_by_symbol: Arc::new(variant_by_symbol),
-            by_payload: Arc::new(by_payload),
+            field_by_symbol: (!field_by_symbol.is_empty()).then(|| Arc::new(field_by_symbol)),
+            variant_by_symbol: (!variant_by_symbol.is_empty()).then(|| Arc::new(variant_by_symbol)),
+            by_payload: (!by_payload.is_empty()).then(|| Arc::new(by_payload)),
             payload_envelope: Arc::new(payload_envelope),
         }
     }
@@ -812,27 +765,18 @@ impl DataMemberTable {
     }
 
     pub(crate) fn field_handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<DataMember>] {
-        self.field_by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.field_by_symbol, &symbol)
     }
 
     pub(crate) fn variant_handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<DataMember>] {
-        self.variant_by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.variant_by_symbol, &symbol)
     }
 
     pub(crate) fn variants_owning_payload(
         &self,
         payload: Handle<DataField>,
     ) -> &[Handle<DataMember>] {
-        self.by_payload
-            .get(&payload)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_payload, &payload)
     }
 
     pub(crate) fn payload_spans_valid_in(&self, payloads: &RootedArena<DataField>) -> bool {
@@ -842,24 +786,14 @@ impl DataMemberTable {
     fn record_key(&mut self, handle: Handle<DataMember>, key: MemberIndexKey) {
         match key {
             MemberIndexKey::Field(symbol) => {
-                insert_handle_ordered(
-                    Arc::make_mut(&mut self.field_by_symbol)
-                        .entry(symbol)
-                        .or_default(),
-                    handle,
-                );
+                shared_index_mut(&mut self.field_by_symbol).insert_ordered(symbol, handle);
             }
             MemberIndexKey::Variant { symbol, payload } => {
-                insert_handle_ordered(
-                    Arc::make_mut(&mut self.variant_by_symbol)
-                        .entry(symbol)
-                        .or_default(),
-                    handle,
-                );
+                shared_index_mut(&mut self.variant_by_symbol).insert_ordered(symbol, handle);
                 if !payload.is_empty() {
-                    let by_payload = Arc::make_mut(&mut self.by_payload);
+                    let by_payload = shared_index_mut(&mut self.by_payload);
                     for field in payload.handles() {
-                        insert_handle_ordered(by_payload.entry(field).or_default(), handle);
+                        by_payload.insert_ordered(field, handle);
                     }
                     Arc::make_mut(&mut self.payload_envelope).record(payload);
                 }
@@ -870,31 +804,13 @@ impl DataMemberTable {
     fn unrecord_key(&mut self, handle: Handle<DataMember>, key: MemberIndexKey) {
         match key {
             MemberIndexKey::Field(symbol) => {
-                let map = Arc::make_mut(&mut self.field_by_symbol);
-                if let Some(rows) = map.get_mut(&symbol) {
-                    remove_handle_ordered(rows, handle);
-                    if rows.is_empty() {
-                        map.remove(&symbol);
-                    }
-                }
+                shared_index_remove(&mut self.field_by_symbol, &symbol, handle);
             }
             MemberIndexKey::Variant { symbol, payload } => {
-                let map = Arc::make_mut(&mut self.variant_by_symbol);
-                if let Some(rows) = map.get_mut(&symbol) {
-                    remove_handle_ordered(rows, handle);
-                    if rows.is_empty() {
-                        map.remove(&symbol);
-                    }
-                }
+                shared_index_remove(&mut self.variant_by_symbol, &symbol, handle);
                 if !payload.is_empty() {
-                    let by_payload = Arc::make_mut(&mut self.by_payload);
                     for field in payload.handles() {
-                        if let Some(rows) = by_payload.get_mut(&field) {
-                            remove_handle_ordered(rows, handle);
-                            if rows.is_empty() {
-                                by_payload.remove(&field);
-                            }
-                        }
+                        shared_index_remove(&mut self.by_payload, &field, handle);
                     }
                     Arc::make_mut(&mut self.payload_envelope).unrecord(payload);
                 }
@@ -920,27 +836,19 @@ impl DataMemberTable {
                 },
             ) => {
                 if old_symbol != new_symbol {
-                    let map = Arc::make_mut(&mut self.variant_by_symbol);
-                    if let Some(rows) = map.get_mut(&old_symbol) {
-                        remove_handle_ordered(rows, handle);
-                        if rows.is_empty() {
-                            map.remove(&old_symbol);
-                        }
-                    }
-                    insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+                    shared_index_remove(&mut self.variant_by_symbol, &old_symbol, handle);
+                    shared_index_mut(&mut self.variant_by_symbol)
+                        .insert_ordered(new_symbol, handle);
                 }
                 if old_payload != new_payload {
-                    let by_payload = Arc::make_mut(&mut self.by_payload);
                     for field in old_payload.handles() {
-                        if let Some(rows) = by_payload.get_mut(&field) {
-                            remove_handle_ordered(rows, handle);
-                            if rows.is_empty() {
-                                by_payload.remove(&field);
-                            }
-                        }
+                        shared_index_remove(&mut self.by_payload, &field, handle);
                     }
-                    for field in new_payload.handles() {
-                        insert_handle_ordered(by_payload.entry(field).or_default(), handle);
+                    if !new_payload.is_empty() {
+                        let by_payload = shared_index_mut(&mut self.by_payload);
+                        for field in new_payload.handles() {
+                            by_payload.insert_ordered(field, handle);
+                        }
                     }
                     let envelope = Arc::make_mut(&mut self.payload_envelope);
                     envelope.unrecord(old_payload);
@@ -958,23 +866,22 @@ impl DataMemberTable {
         if span.is_empty() {
             return;
         }
-        let field_by_symbol = Arc::make_mut(&mut self.field_by_symbol);
-        let variant_by_symbol = Arc::make_mut(&mut self.variant_by_symbol);
-        let by_payload = Arc::make_mut(&mut self.by_payload);
         let envelope = Arc::make_mut(&mut self.payload_envelope);
         for (offset, member) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
             match member {
                 DataMember::Field(field) => {
-                    insert_handle_ordered(field_by_symbol.entry(field.symbol).or_default(), handle);
+                    shared_index_mut(&mut self.field_by_symbol)
+                        .insert_ordered(field.symbol, handle);
                 }
                 DataMember::Variant(variant) => {
-                    insert_handle_ordered(
-                        variant_by_symbol.entry(variant.symbol).or_default(),
-                        handle,
-                    );
-                    for field in variant.payload.handles() {
-                        insert_handle_ordered(by_payload.entry(field).or_default(), handle);
+                    shared_index_mut(&mut self.variant_by_symbol)
+                        .insert_ordered(variant.symbol, handle);
+                    if !variant.payload.is_empty() {
+                        let by_payload = shared_index_mut(&mut self.by_payload);
+                        for field in variant.payload.handles() {
+                            by_payload.insert_ordered(field, handle);
+                        }
                     }
                     envelope.record(variant.payload);
                 }
@@ -986,7 +893,7 @@ impl DataMemberTable {
 #[derive(Clone, Default)]
 pub struct DataPayloadFieldTable {
     arena: RootedArena<DataField>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<DataField>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, DataField>>>,
 }
 
 impl PartialEq for DataPayloadFieldTable {
@@ -1077,33 +984,27 @@ impl DataPayloadFieldTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<DataField>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataField>>> =
-            HandleKeyMap::default();
+        let mut by_symbol = FlatHandleIndex::new();
         if !arena.is_empty() {
             by_symbol.reserve(arena.len());
         }
         for (handle, field) in arena.iter() {
-            by_symbol.entry(field.symbol).or_default().push(handle);
+            by_symbol.insert_ordered(field.symbol, handle);
         }
         Self {
             arena,
-            by_symbol: Arc::new(by_symbol),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
         }
     }
 
     pub fn insert(&mut self, field: DataField) -> Handle<DataField> {
         let symbol = field.symbol;
         let handle = self.arena.insert(field);
-        insert_handle_ordered(
-            Arc::make_mut(&mut self.by_symbol)
-                .entry(symbol)
-                .or_default(),
-            handle,
-        );
+        shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         handle
     }
 
@@ -1126,12 +1027,7 @@ impl DataPayloadFieldTable {
         let added = self.arena.len().saturating_sub(before_len);
         if added == 1 {
             let symbol = self.arena.get(handle).symbol;
-            insert_handle_ordered(
-                Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default(),
-                handle,
-            );
+            shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         } else if added > 1 {
             self.record_span(*span);
         }
@@ -1176,13 +1072,7 @@ impl DataPayloadFieldTable {
         let old_symbol = self.arena.get(handle).symbol;
         let freed = self.arena.free(handle);
         if freed {
-            let map = Arc::make_mut(&mut self.by_symbol);
-            if let Some(rows) = map.get_mut(&old_symbol) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&old_symbol);
-                }
-            }
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         freed
     }
@@ -1192,10 +1082,7 @@ impl DataPayloadFieldTable {
     }
 
     pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<DataField>] {
-        self.by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_symbol, &symbol)
     }
 
     fn reindex_symbol_change(
@@ -1204,28 +1091,19 @@ impl DataPayloadFieldTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if let Some(rows) = map.get_mut(&old_symbol) {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
-        }
-        insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+        shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
+        shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
     }
 
     fn record_span(&mut self, span: HandleSpan<DataField>) {
         if span.is_empty() {
             return;
         }
-        let map = Arc::make_mut(&mut self.by_symbol);
+        let map = shared_index_mut(&mut self.by_symbol);
         for (offset, field) in self.arena.span_or_empty(span).iter().enumerate() {
-            insert_handle_ordered(
-                map.entry(field.symbol).or_default(),
-                span.handle_at(offset as u32),
-            );
+            map.insert_ordered(field.symbol, span.handle_at(offset as u32));
         }
     }
 }
 
-use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
+use super::spelled_declarations::roster_offset;
