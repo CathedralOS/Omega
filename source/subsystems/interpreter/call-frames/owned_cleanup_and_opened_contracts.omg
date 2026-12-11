@@ -1,0 +1,162 @@
+// Owned nominal-cleanup target validation, opened callable-contract result
+// remapping, and byte-sequence argument binding routes for call frames.
+// Mirrors:
+//   - source-rust/subsystems/compiler/psi/semantics/src/structural/nominal_cleanup/nominal_cleanup.rs
+//   - source-rust/subsystems/interpreter/instructions/calls/frames.rs
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const CLEANUP_OK: u8 = 0u8;
+public const CLEANUP_NO_SELECTION: u8 = 1u8;
+public const CLEANUP_SELECTION_MISMATCH: u8 = 2u8;
+public const CLEANUP_BAD_TARGET_SIGNATURE: u8 = 3u8;
+
+public const OPENED_REMAP_SKIP: u8 = 0u8;
+public const OPENED_REMAP_APPLY: u8 = 1u8;
+public const OPENED_REMAP_MALFORMED: u8 = 2u8;
+
+public const BYTE_ARG_ROUTE_SKIP: u8 = 0u8;
+public const BYTE_ARG_ROUTE_OWNED_DESCRIPTOR: u8 = 1u8;
+public const BYTE_ARG_ROUTE_BORROWED_DESCRIPTOR: u8 = 2u8;
+public const BYTE_ARG_ROUTE_BOUNDED_OWNED: u8 = 3u8;
+public const BYTE_ARG_ROUTE_MALFORMED: u8 = 4u8;
+
+public data OwnedCleanupTargetCheck [copy] {
+    has_nominal_cleanup_selection: bool;
+    selection_cleanup_machine_id: u64;
+    invocation_cleanup_machine_id: u64;
+    selection_declaration_identity: u64;
+    declaration_identity: u64;
+    subject_access: u8;
+    declaration_type_id: u64;
+    declaration_multiplicity: u8;
+    target_result_is_unit: bool;
+    target_scalar_parameter_count: u64;
+    target_structural_parameter_count: u64;
+    target_parameter_position: u64;
+    target_parameter_type_id: u64;
+    target_parameter_access: u8;
+    target_parameter_multiplicity: u8;
+}
+
+public data OpenedContractResultCheck [copy] {
+    has_opened_contract: bool;
+    public_type_id: u64;
+    concrete_type_id: u64;
+    result_type_id: u64;
+    result_multiplicity: u8;
+    public_multiplicity: u8;
+    qualifications_match_public: bool;
+    projected_qualifications_match_public: bool;
+    qualification_establishments_empty: bool;
+    public_declaration_identity_present: bool;
+    public_declaration_identity: u64;
+    concrete_declaration_identity: u64;
+    public_shape_is_record: bool;
+}
+
+public data ByteSequenceArgumentRouteCheck [copy] {
+    is_byte_sequence_shape: bool;
+    is_borrowed_storage_parameter: bool;
+    has_stored_reference_access: bool;
+    has_borrowed_reference_ceiling: bool;
+    has_owned_descriptor_binding: bool;
+    has_borrowed_descriptor_binding: bool;
+    is_bounded_owned_carrier: bool;
+    parameter_access: u8;
+    argument_access: u8;
+    parameter_multiplicity: u8;
+    type_ids_match: bool;
+    projected_qualifications_empty: bool;
+    argument_path_empty: bool;
+    snapshot_length: u64;
+    carrier_capacity: u64;
+    qualifications_hold: bool;
+}
+
+// Mirrors `terminal_semantics::nominal_cleanup::validate_owned_cleanup_target`.
+public machine validate_owned_cleanup_target(
+    check: OwnedCleanupTargetCheck
+) -> u8
+    reaches none
+{
+    match check.has_nominal_cleanup_selection {
+        false -> CLEANUP_NO_SELECTION,
+        true -> {
+            let selection_matches: bool = (check.selection_cleanup_machine_id == check.invocation_cleanup_machine_id) && (check.selection_declaration_identity == check.declaration_identity)
+                && (check.subject_access == ACCESS_OWNED);
+            match selection_matches {
+                false -> CLEANUP_SELECTION_MISMATCH,
+                true -> {
+                    let target_matches: bool = (check.target_structural_parameter_count == 1u64) && check.target_result_is_unit && (check.target_scalar_parameter_count == 0u64)
+                        && (check.target_parameter_position == 0u64) && (check.target_parameter_type_id == check.declaration_type_id) && (check.target_parameter_access == ACCESS_OWNED)
+                        && (check.target_parameter_multiplicity == check.declaration_multiplicity);
+                    match target_matches {
+                        true -> CLEANUP_OK,
+                        false -> CLEANUP_BAD_TARGET_SIGNATURE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `frames::begin_structural_result_call` opened callable-contract
+// public-to-concrete structural result remapping guard.
+public machine validate_opened_contract_result_remap(
+    check: OpenedContractResultCheck
+) -> u8
+    reaches none
+{
+    match (!check.has_opened_contract) || (check.public_type_id == check.concrete_type_id) {
+        true -> OPENED_REMAP_SKIP,
+        false -> {
+            let valid: bool = (check.result_type_id == check.public_type_id) && (check.result_multiplicity == check.public_multiplicity) && check.qualifications_match_public
+                && check.projected_qualifications_match_public && check.qualification_establishments_empty && check.public_declaration_identity_present
+                && (check.public_declaration_identity == check.concrete_declaration_identity) && check.public_shape_is_record;
+            match valid {
+                true -> OPENED_REMAP_APPLY,
+                false -> OPENED_REMAP_MALFORMED
+            }
+        }
+    }
+}
+
+// Mirrors `frames::bind_byte_sequence_arguments` route selection.
+public machine classify_byte_sequence_argument_route(
+    check: ByteSequenceArgumentRouteCheck
+) -> u8
+    reaches none
+{
+    match check.is_byte_sequence_shape {
+        false -> BYTE_ARG_ROUTE_SKIP,
+        true ->
+            match check.is_borrowed_storage_parameter && check.has_stored_reference_access && (!check.has_borrowed_reference_ceiling) {
+                true -> BYTE_ARG_ROUTE_SKIP,
+                false ->
+                    match check.has_owned_descriptor_binding {
+                        true -> BYTE_ARG_ROUTE_OWNED_DESCRIPTOR,
+                        false ->
+                            match check.has_borrowed_descriptor_binding {
+                                true -> BYTE_ARG_ROUTE_BORROWED_DESCRIPTOR,
+                                false -> {
+                                    let bounded_ok: bool = check.is_bounded_owned_carrier && (check.parameter_access == ACCESS_OWNED) && (check.argument_access == ACCESS_OWNED)
+                                        && (check.parameter_multiplicity == MULT_UNRESTRICTED) && check.type_ids_match && check.projected_qualifications_empty
+                                        && check.argument_path_empty && (check.snapshot_length <= check.carrier_capacity) && check.qualifications_hold;
+                                    match bounded_ok {
+                                        true -> BYTE_ARG_ROUTE_BOUNDED_OWNED,
+                                        false -> BYTE_ARG_ROUTE_MALFORMED
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

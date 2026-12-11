@@ -219,17 +219,14 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
     Ok(())
 }
 
-/// An owned cleanup is selected by the exact carrier declaration, not by
-/// an attached method name or by a special kind of value parameter.
-pub fn owned_target<'t, 'm>(
-    types: impl crate::StructuralDeclarations<'t>,
-    machines: impl Iterator<Item = &'m TerminalMachine>,
+/// Validate an already-resolved owned cleanup subject declaration and target
+/// machine in O(1) lookup work.
+pub fn validate_owned_cleanup_target(
+    declaration: &StructuralTypeDeclaration,
+    target: &TerminalMachine,
     cleanup: &terminal_psi::OwnedCleanupInvocation,
-) -> Result<&'m TerminalMachine, &'static str> {
+) -> Result<(), &'static str> {
     use terminal_psi::StructuralAccess;
-    let declaration = types
-        .find_declaration(cleanup.structural_type)
-        .ok_or("owned cleanup subject declaration is absent")?;
     let selection = declaration
         .nominal_cleanup
         .as_ref()
@@ -240,11 +237,24 @@ pub fn owned_target<'t, 'm>(
     {
         return Err("owned cleanup does not match its retained carrier selection");
     }
+    validate_owned_target(declaration, target)
+}
+
+/// An owned cleanup is selected by the exact carrier declaration, not by
+/// an attached method name or by a special kind of value parameter.
+pub fn owned_target<'t, 'm>(
+    types: impl crate::StructuralDeclarations<'t>,
+    machines: impl Iterator<Item = &'m TerminalMachine>,
+    cleanup: &terminal_psi::OwnedCleanupInvocation,
+) -> Result<&'m TerminalMachine, &'static str> {
+    let declaration = types
+        .find_declaration(cleanup.structural_type)
+        .ok_or("owned cleanup subject declaration is absent")?;
     let target = machines
         .into_iter()
         .find(|machine| machine.id == cleanup.cleanup_machine)
         .ok_or("owned cleanup target is absent")?;
-    validate_owned_target(declaration, target)?;
+    validate_owned_cleanup_target(declaration, target, cleanup)?;
     Ok(target)
 }
 
