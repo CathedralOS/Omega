@@ -2917,7 +2917,7 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let a: |lcor|::ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, arg_i, base, |psi|::TY_NONE, ir);
+            let a: |lcor|::ExprResult = bit_operand(src, prog, mono, prov, ts, arg_i, base, |psi|::TY_NONE, ir);
             let bty: u16 = |psi|::strip_domains(prog, a.type_id);
             let out_ty: u16 = match bty {
                 25 -> |psi|::TY_U32,
@@ -2932,6 +2932,24 @@ public machine lower_qualified_atom(
             transition vid > 0 {
                 true -> |lcor|::ExprResult { val_id: vid, type_id: out_ty, next_tok: a.next_tok + 1 },
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
+            }
+        }
+        machine bit_operand(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream,
+            operand: u64,
+            base: u64,
+            expected: u16,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
+            transition operand < 4094 && |lcor|::tok_kind(ts, operand) == |lex|::TOK_PIPE {
+                true -> |lcal|::lower_nested_arg_call(src, prog, mono, prov, ts, operand, |lcor|::tok_abs_start(ts, operand, base), base, expected, ir),
+                _ -> |llfp|::lower_arg_expr(src, ts, operand, base, expected, ir)
             }
         }
         machine do_from_bits(
@@ -2953,7 +2971,7 @@ public machine lower_qualified_atom(
                 26 -> |psi|::TY_U64,
                 _ -> |psi|::TY_NONE
             };
-            let a: |lcor|::ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, arg_i, base, arg_exp, ir);
+            let a: |lcor|::ExprResult = bit_operand(src, prog, mono, prov, ts, arg_i, base, arg_exp, ir);
             let out_ty: u16 = match a.type_id {
                 4 -> |psi|::TY_F32,
                 5 -> |psi|::TY_F64,

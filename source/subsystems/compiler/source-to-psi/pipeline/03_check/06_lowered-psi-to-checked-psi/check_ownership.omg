@@ -4448,8 +4448,7 @@ public machine check_issuance_change(
     {
         let hit: bool = (mask & |arena|::bit_u64(bit as u8)) != 0 && prog.access_policies.has_policy[bit] != 0 && prog.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY;
         let parent: u8 = prog.domains[bit].parent_bit;
-        let inherited: bool = parent >= 4 && (parent as u64) < bit && prog.access_policies.has_policy[bit] == 3
-            && ((retained | mask) & |arena|::bit_u64(parent)) != 0;
+        let inherited: bool = parent >= 4 && (parent as u64) < bit && prog.access_policies.has_policy[bit] == 3 && ((retained | mask) & |arena|::bit_u64(parent)) != 0;
         let ok: bool = !hit || inherited || caller_in_routes(
             prog,
             prog.access_policies.issuance_first[bit] as u64,

@@ -1290,7 +1290,10 @@ public machine check_store_inst(
         };
         // Layout storage reserves the payload's logical field slots too.
         // Seed every slot before the zero-initialization probes read them.
-        let record_storage: bool = |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty);
+        let definition: u64 = ir.vals[vid].def_inst;
+        let zero_layout: bool = |psi|::is_layout_storage_type(bty) && definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT
+            && ir.insts[definition].imm == 0 && ir.insts[definition].arg0 == 0;
+        let record_storage: bool = |psi|::is_data_type(bty) || zero_layout;
         let decomposed: bool = record_storage && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
         let is_br_loc: bool = |psi|::is_borrow_type(bty) && p.elem_type != |psi|::TY_NONE;
         let sdi: u64 = ir.vals[vid].def_inst;

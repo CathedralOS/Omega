@@ -153,8 +153,12 @@ machine tws_step_app_args(
         let storage: bool = match idx == 1 && target_did > 0 && target_did < |arena|::MAX_DECLS {
             true -> {
                 let owner: |ptab|::Decl = prog.decls[target_did];
-                owner.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[owner.file_id] == |arena|::PKG_OMEGA
-                    && |mcor|::span_eq_lit(src, owner.name_start, owner.name_len, "LayoutStorage")
+                owner.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[owner.file_id] == |arena|::PKG_OMEGA && |mcor|::span_eq_lit(
+                    src,
+                    owner.name_start,
+                    owner.name_len,
+                    "LayoutStorage"
+                )
             },
             _ -> false
         };
@@ -174,9 +178,15 @@ machine tws_step_app_args(
     // FixedLayout target in its declaring file with the policy's arguments
     // before comparing it with the already closed storage argument.
     machine resolve_applied_layout(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable,
-        stk: @mutable |mcor|::TypeWorkStack, top: u64, requirement: |ptab|::GenericParam,
-        start: u64, length: u64, caller: @|mcor|::TypeSubst
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        requirement: |ptab|::GenericParam,
+        start: u64,
+        length: u64,
+        caller: @|mcor|::TypeSubst
     )
         requires top < 24
         terminates?
@@ -184,9 +194,8 @@ machine tws_step_app_args(
         let policy: |mcor|::SatAppSplit = |mcor|::split_and_lookup_trait_impl(src, prog, start, length);
         let selected: u64 = policy.sat_did;
         let valid: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, selected, policy.has_args, policy.args_s, policy.args_e, caller);
-        transition valid.ok && selected > 0 && selected < |arena|::MAX_DECLS && requirement.trait_decl_id > 0
-                && prog.decls[selected].const_val == requirement.trait_decl_id && !|mcor|::sat_drops_trait_crash(src, prog, selected)
-                && |mcor|::trim_start(src, stk.frames[top].u1, stk.frames[top].u2) == stk.frames[top].u2 {
+        transition valid.ok && selected > 0 && selected < |arena|::MAX_DECLS && requirement.trait_decl_id > 0 && prog.decls[selected].const_val == requirement.trait_decl_id
+                && !|mcor|::sat_drops_trait_crash(src, prog, selected) && |mcor|::trim_start(src, stk.frames[top].u1, stk.frames[top].u2) == stk.frames[top].u2 {
             true -> {
                 let declaration: |ptab|::Decl = prog.decls[selected];
                 mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
@@ -1793,8 +1802,10 @@ machine tws_step_deliver(
     }
 
     machine finish_layout(
-        prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable,
-        stk: @mutable |mcor|::TypeWorkStack, top: u64
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64
     )
         requires top < 24
         terminates?
@@ -1805,8 +1816,8 @@ machine tws_step_deliver(
         let payload: u16 = stk.app_subs[top].arg_types[0];
         let target: u64 = |psi|::data_decl_id(payload);
         let policy: u64 = frame.u0;
-        let storage: u16 = match stk.val.ok && stk.val.type_id == payload && target > 0 && target < |arena|::MAX_DECLS
-                && policy > 0 && policy < |arena|::MAX_DECLS && frame.u2 >= frame.u1 {
+        let storage: u16 = match stk.val.ok && stk.val.type_id == payload && target > 0 && target < |arena|::MAX_DECLS && policy > 0 && policy < |arena|::MAX_DECLS
+                && frame.u2 >= frame.u1 {
             true -> {
                 let key: u64 = |mcor|::hash_mono_key(policy, @frame.out_sub);
                 |lay|::intern_pending_plan(prog, target, policy, frame.u1, frame.u2 - frame.u1, key, frame.u3)
@@ -1814,10 +1825,17 @@ machine tws_step_deliver(
             _ -> 0
         };
         transition storage > 0 && (storage as u64) < |arena|::MAX_TYPES {
-            true -> |mcor|::tws_set_val(stk, |mcor|::ResolvedType {
-                type_id: |psi|::TY_LAYOUT_BASE + storage, elem_type: 0, array_len: 0,
-                copy_kind: prog.types[storage as u64].copy_kind, ok: true
-            }),
+            true ->
+                |mcor|::tws_set_val(
+                    stk,
+                    |mcor|::ResolvedType {
+                        type_id: |psi|::TY_LAYOUT_BASE + storage,
+                        elem_type: 0,
+                        array_len: 0,
+                        copy_kind: prog.types[storage as u64].copy_kind,
+                        ok: true
+                    }
+                ),
             _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_TRAIT_IMPL_MISMATCH, frame.u3)
         }
     }

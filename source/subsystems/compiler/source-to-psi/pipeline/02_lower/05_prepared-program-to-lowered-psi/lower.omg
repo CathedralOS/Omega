@@ -1663,7 +1663,16 @@ machine lower_machine_core(
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         // Both callee::<T> and Service::operation::<T> are expressions.
         // Dispatch on the whole path before applying the operation's binders.
-        let res: |lcor|::ExprResult = |lstm|::lower_expr(src, prog, mono, prov, ts, i, base, |psi|::TY_NONE, ir);
+        let caller: u64 = mono.cur_subst.template_decl;
+        let member: bool = |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT;
+        let open_ok: bool = match member && caller > 0 && caller < |arena|::MAX_DECLS && !subst_has_placeholder(prog, @mono.cur_subst) {
+            true -> queue_open_template(src, prog, mono, caller, false, true),
+            _ -> true
+        };
+        let res: |lcor|::ExprResult = match open_ok {
+            true -> |lstm|::lower_expr(src, prog, mono, prov, ts, i, base, |psi|::TY_NONE, ir),
+            _ -> |lcor|::err_expr_d(ir, 157, pos)
+        };
         transition res.val_id > 0 && res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
             true -> after_void(src, prog, mono, prov, ts, res.next_tok + 1, i, res.type_id, pos, base, ir),
             _ -> fail_if_unset(ir, pos)
@@ -3425,6 +3434,22 @@ public machine queue_open_sum_template(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
+    queue_open_template(src, prog, mt, did, project, false)
+}
+
+// Generic requirement applications must type-check with rigid parameters
+// even when every concrete caller happens to supply the same scalar type.
+machine queue_open_template(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mt: @mutable |mcor|::MonoTable,
+    did: u64,
+    project: bool,
+    generic_member: bool
+) -> bool
+    requires did < |arena|::MAX_DECLS
+    terminates?
+{
     let d: |ptab|::Decl = prog.decls[did];
     let is_user: bool = match d.file_id > 0 && d.file_id < |arena|::MAX_FILES {
         true -> (prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA),
@@ -3437,7 +3462,7 @@ public machine queue_open_sum_template(
         d.gparam_count,
         0,
         0
-    ) > 0 && has_guarded_sum_param(src, prog, d.file_id, d.first_param, d.param_count, 0);
+    ) > 0 && (generic_member || has_guarded_sum_param(src, prog, d.file_id, d.first_param, d.param_count, 0));
     transition elig {
         true -> do_inst(src, prog, mt, did, d.first_gparam, d.gparam_count),
         _ -> true
