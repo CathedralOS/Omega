@@ -173,7 +173,7 @@ impl TerminalExecution<'_> {
                 .get(&expected)
                 .is_some_and(|row| matches!(row.shape, StructuralTypeShape::ElementView { .. }))
             && terminal_semantics::borrowed_referent_matches(
-                self.structural_types().values(),
+                self.structural_types(),
                 value.structural_type,
                 expected,
             )
@@ -193,7 +193,7 @@ impl TerminalExecution<'_> {
             return Ok(value);
         }
         if !terminal_semantics::descriptor_value_transfer_matches(
-            self.structural_types().values(),
+            self.structural_types(),
             value.structural_type,
             expected,
             multiplicity,
@@ -701,12 +701,8 @@ impl TerminalExecution<'_> {
                 if let Some(loan) = &captured.collection_loan
                     && captured.aggregate_view.is_none()
                     && !suffix.is_empty()
-                    && terminal_semantics::primitive_projection_type(
-                        types.values(),
-                        referent_type,
-                        suffix,
-                    )
-                    .is_some()
+                    && terminal_semantics::primitive_projection_type(types, referent_type, suffix)
+                        .is_some()
                 {
                     primitive_storage = Some(
                         loan.scalar_storage(
@@ -741,7 +737,7 @@ impl TerminalExecution<'_> {
                     aggregate_view = Some(view);
                 } else {
                     if !terminal_semantics::reference_referent_compatible(
-                        types.values(),
+                        types,
                         value.structural_type,
                         referent_type,
                         authority,
@@ -774,7 +770,7 @@ impl TerminalExecution<'_> {
                         qualifications: field_qual.value_type.qualifications,
                     };
                     let Some(mirrored) = terminal_semantics::primitive_scalar_memberships(
-                        types.values(),
+                        types,
                         self.program.catalogs.types.structural_domains.iter(),
                         &self.program.catalogs.types.scalar_qualifications,
                         value.structural_type,

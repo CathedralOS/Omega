@@ -357,17 +357,12 @@ impl TerminalExecution<'_> {
         }
         let path = &source.path[allocation.path.len()..];
         let types = self.structural_types();
-        let (size, alignment) = terminal_semantics::reference_storage_layout(
-            types.values(),
-            allocation.structural_type,
-        )
-        .ok_or(malformed())?;
-        let region = terminal_semantics::reference_storage_region(
-            types.values(),
-            allocation.structural_type,
-            path,
-        )
-        .ok_or(malformed())?;
+        let (size, alignment) =
+            terminal_semantics::reference_storage_layout(types, allocation.structural_type)
+                .ok_or(malformed())?;
+        let region =
+            terminal_semantics::reference_storage_region(types, allocation.structural_type, path)
+                .ok_or(malformed())?;
         let tip = terminal_semantics::runtime_structural_path_tip(
             types,
             allocation.structural_type,

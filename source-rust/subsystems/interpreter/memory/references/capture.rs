@@ -216,7 +216,7 @@ impl TerminalExecution<'_> {
         let (referent_type, access) = self.reference_contract(reference_type)?;
         let mut normalized_source = source.clone();
         normalized_source.path = terminal_semantics::reference_source_storage_path(
-            self.structural_types().values(),
+            self.structural_types(),
             self.live_structural_type(source.place)?,
             &source.path,
         )
@@ -319,12 +319,12 @@ impl TerminalExecution<'_> {
         };
         let field_compatible = storage.is_none()
             && (terminal_semantics::reference_source_projection_compatible(
-                self.structural_types().values(),
+                self.structural_types(),
                 self.live_structural_type(source.place)?,
                 &source.path,
                 reference_type,
             ) || terminal_semantics::reference_byte_field_compatible(
-                self.structural_types().values(),
+                self.structural_types(),
                 self.program.catalogs.types.structural_domains.iter(),
                 self.live_structural_type(source.place)?,
                 &source.path,
@@ -375,7 +375,7 @@ impl TerminalExecution<'_> {
             let observed = (source.access == StructuralAccess::SharedBorrow)
                 .then(|| {
                     terminal_semantics::borrowed_primitive_projection_declaration(
-                        self.structural_types().values(),
+                        self.structural_types(),
                         root_type,
                         &source.path,
                         Some(referent_type),
@@ -393,7 +393,7 @@ impl TerminalExecution<'_> {
                 })
                 .or_else(|| {
                     terminal_semantics::primitive_projection_declaration(
-                        self.structural_types().values(),
+                        self.structural_types(),
                         root_type,
                         &source.path,
                     )
@@ -512,7 +512,7 @@ impl TerminalExecution<'_> {
                     if offset_type.is_address()
                         || offset_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
                         || !terminal_semantics::reference_storage_source_compatible(
-                            self.structural_types().values(),
+                            self.structural_types(),
                             original_type,
                             reference_type,
                             Some(stored_scalar),
@@ -583,7 +583,7 @@ impl TerminalExecution<'_> {
                 let inline_byte = match tip {
                     Some(_) => None,
                     None => terminal_semantics::primitive_projection_declaration(
-                        self.structural_types().values(),
+                        self.structural_types(),
                         root_type,
                         &source.path,
                     ),
@@ -832,13 +832,13 @@ impl TerminalExecution<'_> {
                             && domain.has_no_required_memberships()
                             && match &domain.predicate {
                                 Some(predicate) => terminal_semantics::domain_predicate_is_closed(
-                                    self.structural_types().values(),
+                                    self.structural_types(),
                                     domain.carrier,
                                     predicate,
                                 ),
                                 None => {
                                     terminal_semantics::byte_predicate_carrier(
-                                        self.structural_types().values(),
+                                        self.structural_types(),
                                         domain.carrier,
                                     ) && terminal_semantics::byte_qualification_predicates_in(
                                         self.program.catalogs.types.structural_domains.iter(),
@@ -960,7 +960,7 @@ impl TerminalExecution<'_> {
             || (aggregate_view.is_none()
                 && !field_compatible
                 && !terminal_semantics::reference_source_compatible(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     referent.structural_type,
                     reference_type,
                 ))
