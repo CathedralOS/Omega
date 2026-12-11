@@ -87,14 +87,16 @@ where
             &mut Vec::new(),
             &mut output,
         )?;
-        output.sort_unstable_by(|left, right| {
-            left.geometry.destination.cmp(&right.geometry.destination)
-        });
-        if output
-            .windows(2)
-            .any(|pair| pair[0].geometry.destination == pair[1].geometry.destination)
-        {
-            return Err("canonical callback storage repeats one exact inline path".into());
+        if output.len() > 1 {
+            output.sort_unstable_by(|left, right| {
+                left.geometry.destination.cmp(&right.geometry.destination)
+            });
+            if output
+                .windows(2)
+                .any(|pair| pair[0].geometry.destination == pair[1].geometry.destination)
+            {
+                return Err("canonical callback storage repeats one exact inline path".into());
+            }
         }
         Ok(output)
     }
@@ -137,13 +139,16 @@ where
             .record_fields(record)
             .map_err(|error| error.to_string())?;
         let mut natural_bytes = Vec::new();
-        for quantity in [
-            size,
-            alignment,
-            self.target.native_target().pointer_size as u64,
-            self.target.native_target().pointer_alignment as u64,
-        ] {
-            natural_bytes.extend_from_slice(&quantity.to_le_bytes());
+        if authored.is_none() {
+            natural_bytes.reserve(32 + fields.len() * 32);
+            for quantity in [
+                size,
+                alignment,
+                self.target.native_target().pointer_size as u64,
+                self.target.native_target().pointer_alignment as u64,
+            ] {
+                natural_bytes.extend_from_slice(&quantity.to_le_bytes());
+            }
         }
         let mut children = Vec::new();
         let mut occupied = Vec::new();
@@ -193,7 +198,7 @@ where
                     alignment: field.byte_alignment,
                 });
             }
-            occupied.extend(occupied_field_bits(&field, size)?);
+            push_occupied_field_bits(&field, size, &mut occupied)?;
         }
         let (layout, policy) = match &authored {
             Some(authored) => (
@@ -219,6 +224,7 @@ where
         let mut slots: Vec<CallbackSlotGeometry> = Vec::new();
         if let Some(authored) = authored {
             let pointer = self.target.native_target();
+            let mut occupied_slot_ranges: Vec<(u64, u64)> = Vec::new();
             for demand in &authored.realization.report.private_callback_demands {
                 if demand.layout_subject_identity != authored.policy_identity
                     || demand.slot_application.layout_identity != authored.policy_identity
@@ -242,21 +248,12 @@ where
                 }) {
                     return Err("callback slot overlaps semantic field storage".into());
                 }
-                for prior in &slots {
-                    let prior_ranges = layout_plans::validate_private_callback_placements(
-                        prior.placements.as_slice(),
-                        prior.size,
-                        prior.alignment,
-                        size,
-                        alignment,
-                    )?;
-                    if ranges.iter().any(|&(start, end)| {
-                        prior_ranges
-                            .iter()
-                            .any(|&(prior_start, prior_end)| prior_start < end && start < prior_end)
-                    }) {
-                        return Err("canonical callback private slots overlap".into());
-                    }
+                if ranges.iter().any(|&(start, end)| {
+                    occupied_slot_ranges
+                        .iter()
+                        .any(|&(prior_start, prior_end)| prior_start < end && start < prior_end)
+                }) {
+                    return Err("canonical callback private slots overlap".into());
                 }
                 let slot = callback_layout_slot_id(authored.slot_layout, &demand.slot_identity);
                 let requirement = callback_requirement_id(&demand.callback_requirement_identity);
@@ -269,6 +266,7 @@ where
                         "canonical callback nominal slot or requirement identity collides".into(),
                     );
                 }
+                occupied_slot_ranges.extend_from_slice(&ranges);
                 slots.push(CallbackSlotGeometry {
                     identity: demand.slot_identity.clone(),
                     policy: demand.layout_subject_identity.clone(),
@@ -310,42 +308,47 @@ where
         }
         active.push(record);
         let index = self.close_record(record)?;
-        for ordinal in 0..self.closed[index].slots.len() {
-            let terminal = self.closed[index].slots[ordinal].clone();
+        let slot_count = self.closed[index].slots.len();
+        if slot_count > 0 {
             let mut parent = root;
-            let mut field_path = Vec::with_capacity(path.len() + 1);
+            let mut base_field_path = Vec::with_capacity(path.len());
             for field in path.iter() {
-                field_path.push(callback_layout_field_slot_id(
+                base_field_path.push(callback_layout_field_slot_id(
                     parent.layout,
                     &field.identity,
                 ));
                 parent = &field.child;
             }
-            field_path.push(terminal.slot);
-            let layout = BoundaryCallbackLayout::new(
-                formal.formal_ordinal,
-                formal.native_ordinal,
-                NativePlace::Field {
-                    parameter: formal.parameter,
-                    layout: root.layout,
-                    field_path,
-                },
-                root.clone(),
-                path,
-                terminal,
-            );
-            layout.field_placements(self.target.native_target())?;
-            output.push(MaterializedCallbackLayout {
-                coordinates: CallbackLayoutCoordinates {
-                    destination: layout.destination.clone(),
-                    root: formal.record,
-                    fields: source_path.clone(),
-                    terminal_record: record,
-                    slot_ordinal: u32::try_from(ordinal)
-                        .map_err(|_| "callback slot roster exceeds u32")?,
-                },
-                geometry: layout,
-            });
+            for ordinal in 0..slot_count {
+                let terminal = self.closed[index].slots[ordinal].clone();
+                let mut field_path = Vec::with_capacity(base_field_path.len() + 1);
+                field_path.extend_from_slice(&base_field_path);
+                field_path.push(terminal.slot);
+                let layout = BoundaryCallbackLayout::new(
+                    formal.formal_ordinal,
+                    formal.native_ordinal,
+                    NativePlace::Field {
+                        parameter: formal.parameter,
+                        layout: root.layout,
+                        field_path,
+                    },
+                    root.clone(),
+                    path,
+                    terminal,
+                );
+                layout.field_placements(self.target.native_target())?;
+                output.push(MaterializedCallbackLayout {
+                    coordinates: CallbackLayoutCoordinates {
+                        destination: layout.destination.clone(),
+                        root: formal.record,
+                        fields: source_path.clone(),
+                        terminal_record: record,
+                        slot_ordinal: u32::try_from(ordinal)
+                            .map_err(|_| "callback slot roster exceeds u32")?,
+                    },
+                    geometry: layout,
+                });
+            }
         }
         for ordinal in 0..self.closed[index].children.len() {
             let field = self.closed[index].children[ordinal].clone();
@@ -421,11 +424,11 @@ impl OccupiedBits {
     }
 }
 
-fn occupied_field_bits(
+fn push_occupied_field_bits(
     field: &ReferenceRecordField<'_>,
     bound: u64,
-) -> Result<Vec<OccupiedBits>, String> {
-    let mut output = Vec::new();
+    output: &mut Vec<OccupiedBits>,
+) -> Result<(), String> {
     if let Some(AuthoredFieldStorage::Fragmented(fragments)) = field.storage {
         for fragment in fragments.fragments() {
             let end = fragment
@@ -435,19 +438,15 @@ fn occupied_field_bits(
             if end > bound {
                 return Err("callback transfer container exceeds its record".into());
             }
-            output.push(OccupiedBits::Contiguous {
-                start: fragment
-                    .container_byte_offset
-                    .checked_mul(8)
-                    .and_then(|base| base.checked_add(fragment.destination_lsb))
-                    .ok_or("callback semantic fragment start overflows")?,
-                end: fragment
-                    .container_byte_offset
-                    .checked_mul(8)
-                    .and_then(|base| base.checked_add(fragment.destination_lsb))
-                    .and_then(|start| start.checked_add(fragment.width))
-                    .ok_or("callback semantic fragment end overflows")?,
-            });
+            let start = fragment
+                .container_byte_offset
+                .checked_mul(8)
+                .and_then(|base| base.checked_add(fragment.destination_lsb))
+                .ok_or("callback semantic fragment start overflows")?;
+            let end = start
+                .checked_add(fragment.width)
+                .ok_or("callback semantic fragment end overflows")?;
+            output.push(OccupiedBits::Contiguous { start, end });
         }
     } else {
         let start = field
@@ -498,7 +497,7 @@ fn occupied_field_bits(
             });
         }
     }
-    Ok(output)
+    Ok(())
 }
 
 #[cfg(test)]

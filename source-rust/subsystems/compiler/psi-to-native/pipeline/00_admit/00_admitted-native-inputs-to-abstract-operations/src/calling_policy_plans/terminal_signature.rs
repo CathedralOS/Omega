@@ -40,6 +40,9 @@ impl CanonicalCallingSignature {
         validated: &ValidatedBoundaryEntryPlan,
         dispatch_only_formal: Option<u32>,
     ) -> Result<(), String> {
+        if self.opaque_uses.is_empty() {
+            return Ok(());
+        }
         let geometry = &self.policy.geometry;
         let movement =
             crate::calling_policy_plans::boundary_signatures::BoundaryOpaqueMovementGeometry {

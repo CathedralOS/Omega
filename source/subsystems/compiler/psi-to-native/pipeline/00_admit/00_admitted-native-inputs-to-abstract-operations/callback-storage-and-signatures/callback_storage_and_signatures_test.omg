@@ -1,0 +1,242 @@
+use callback_storage_and_signatures.omg;
+
+public trait AdmitCallbackStorageAndSignaturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_occupied_region(
+) -> |callback_storage_and_signatures|::OccupiedBitRegion {
+    |callback_storage_and_signatures|::OccupiedBitRegion {
+        region_kind: 0u64,
+        start_bit: 0u64,
+        end_or_element_bits: 0u64,
+        element_count: 0u64,
+        stride_bits: 0u64
+    }
+}
+
+machine empty_callback_slot(
+) -> |callback_storage_and_signatures|::CallbackSlotSpec {
+    |callback_storage_and_signatures|::CallbackSlotSpec {
+        start_bit: 0u64,
+        end_bit: 0u64,
+        slot_identifier: 0u64,
+        requirement_identifier: 0u64,
+        requirement_text_hash: 0u64
+    }
+}
+
+machine empty_native_formal(
+) -> |callback_storage_and_signatures|::NativeFormalIdentity {
+    |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 0u64, native_ordinal: 0u64 }
+}
+
+machine test_repeated_storage_overlap_and_bounds()
+    satisfies AdmitCallbackStorageAndSignaturesTests::run
+    crashes? Trap
+{
+    // Matches `repeated_storage_preserves_padding_and_half_open_edges`:
+    // 3 elements of 4 bits at stride 16 starting at bit 8 -> [8..12), [24..28), [40..44).
+    let repeated: |callback_storage_and_signatures|::OccupiedBitRegion = |callback_storage_and_signatures|::OccupiedBitRegion {
+        region_kind: |callback_storage_and_signatures|::OCCUPIED_REPEATED,
+        start_bit: 8u64,
+        end_or_element_bits: 4u64,
+        element_count: 3u64,
+        stride_bits: 16u64
+    };
+    assert_true(!|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 0u64, 8u64));
+    assert_true(|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 8u64, 12u64));
+    assert_true(!|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 12u64, 24u64));
+    assert_true(|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 23u64, 25u64));
+    assert_true(!|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 28u64, 40u64));
+    assert_true(|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 40u64, 44u64));
+    assert_true(!|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 44u64, 52u64));
+    assert_true(|callback_storage_and_signatures|::occupied_bit_region_overlaps(repeated, 0u64, 52u64));
+
+    // Matches `repeated_storage_queries_do_not_expand_the_element_count`: huge count O(1).
+    let huge_count: u64 = 18446744073709551615u64 / 16u64;
+    let huge_repeated: |callback_storage_and_signatures|::OccupiedBitRegion = |callback_storage_and_signatures|::OccupiedBitRegion {
+        region_kind: |callback_storage_and_signatures|::OCCUPIED_REPEATED,
+        start_bit: 0u64,
+        end_or_element_bits: 8u64,
+        element_count: huge_count,
+        stride_bits: 16u64
+    };
+    let last_start: u64 = (huge_count - 1u64) * 16u64;
+    assert_true(|callback_storage_and_signatures|::occupied_bit_region_overlaps(huge_repeated, last_start, last_start + 8u64));
+    assert_true(!|callback_storage_and_signatures|::occupied_bit_region_overlaps(huge_repeated, last_start + 8u64, last_start + 16u64));
+
+    // Bounds validation: stride < element_size refused, in-bounds accepted, overflowing record refused.
+    let valid_spec: |callback_storage_and_signatures|::RepeatedFieldSpec = |callback_storage_and_signatures|::RepeatedFieldSpec {
+        byte_offset: 8u64,
+        element_size_bytes: 4u64,
+        element_count: 3u64,
+        element_stride_bytes: 8u64
+    };
+    assert_true(|callback_storage_and_signatures|::validate_repeated_field_bounds(valid_spec, 32u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_ACCEPTED);
+    assert_true(|callback_storage_and_signatures|::validate_repeated_field_bounds(valid_spec, 20u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_FIELD_EXCEEDS_RECORD);
+    let overlapping_stride: |callback_storage_and_signatures|::RepeatedFieldSpec = |callback_storage_and_signatures|::RepeatedFieldSpec {
+        byte_offset: 0u64,
+        element_size_bytes: 8u64,
+        element_count: 2u64,
+        element_stride_bytes: 4u64
+    };
+    assert_true(|callback_storage_and_signatures|::validate_repeated_field_bounds(overlapping_stride, 64u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_REPEATED_STRIDE_OVERLAP);
+}
+
+machine test_callback_private_slot_validation()
+    satisfies AdmitCallbackStorageAndSignaturesTests::run
+    crashes? Trap
+{
+    let empty_region: |callback_storage_and_signatures|::OccupiedBitRegion = empty_occupied_region();
+    let occupied: [|callback_storage_and_signatures|::OccupiedBitRegion; 8] = [
+        |callback_storage_and_signatures|::OccupiedBitRegion {
+            region_kind: |callback_storage_and_signatures|::OCCUPIED_CONTIGUOUS,
+            start_bit: 0u64,
+            end_or_element_bits: 64u64,
+            element_count: 0u64,
+            stride_bits: 0u64
+        },
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region
+    ];
+    let empty_slot: |callback_storage_and_signatures|::CallbackSlotSpec = empty_callback_slot();
+    let disjoint_slots: [|callback_storage_and_signatures|::CallbackSlotSpec; 8] = [
+        |callback_storage_and_signatures|::CallbackSlotSpec {
+            start_bit: 64u64,
+            end_bit: 128u64,
+            slot_identifier: 1u64,
+            requirement_identifier: 10u64,
+            requirement_text_hash: 100u64
+        },
+        |callback_storage_and_signatures|::CallbackSlotSpec {
+            start_bit: 128u64,
+            end_bit: 192u64,
+            slot_identifier: 2u64,
+            requirement_identifier: 10u64,
+            requirement_text_hash: 100u64
+        },
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|callback_storage_and_signatures|::validate_callback_storage_slots(occupied, 1u64, disjoint_slots, 2u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_ACCEPTED);
+
+    // Negative twin: slot overlapping a prior slot is refused.
+    let overlapping_slots: [|callback_storage_and_signatures|::CallbackSlotSpec; 8] = [
+        |callback_storage_and_signatures|::CallbackSlotSpec {
+            start_bit: 64u64,
+            end_bit: 128u64,
+            slot_identifier: 1u64,
+            requirement_identifier: 10u64,
+            requirement_text_hash: 100u64
+        },
+        |callback_storage_and_signatures|::CallbackSlotSpec {
+            start_bit: 96u64,
+            end_bit: 160u64,
+            slot_identifier: 2u64,
+            requirement_identifier: 20u64,
+            requirement_text_hash: 200u64
+        },
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|callback_storage_and_signatures|::validate_callback_storage_slots(occupied, 1u64, overlapping_slots, 2u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_SLOT_OVERLAPS_PRIOR_SLOT);
+
+    // Negative twin: colliding requirement identifier with differing text hash is refused.
+    let colliding_slots: [|callback_storage_and_signatures|::CallbackSlotSpec; 8] = [
+        |callback_storage_and_signatures|::CallbackSlotSpec {
+            start_bit: 64u64,
+            end_bit: 128u64,
+            slot_identifier: 1u64,
+            requirement_identifier: 10u64,
+            requirement_text_hash: 100u64
+        },
+        |callback_storage_and_signatures|::CallbackSlotSpec {
+            start_bit: 128u64,
+            end_bit: 192u64,
+            slot_identifier: 2u64,
+            requirement_identifier: 10u64,
+            requirement_text_hash: 999u64
+        },
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|callback_storage_and_signatures|::validate_callback_storage_slots(occupied, 1u64, colliding_slots, 2u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_SLOT_IDENTITY_COLLISION);
+}
+
+machine test_terminal_calling_signature_invariants()
+    satisfies AdmitCallbackStorageAndSignaturesTests::run
+    crashes? Trap
+{
+    let empty_formal: |callback_storage_and_signatures|::NativeFormalIdentity = empty_native_formal();
+    let valid_formals: [|callback_storage_and_signatures|::NativeFormalIdentity; 8] = [
+        |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 1u64, native_ordinal: 0u64 },
+        |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 2u64, native_ordinal: 1u64 },
+        empty_formal,
+        empty_formal,
+        empty_formal,
+        empty_formal,
+        empty_formal,
+        empty_formal
+    ];
+    assert_true(|callback_storage_and_signatures|::validate_terminal_calling_signature(2u64, 2u64, valid_formals, 2u64, true, true, 55u64, 55u64, true, 900u64) == |callback_storage_and_signatures|::SIGNATURE_ACCEPTED);
+
+    // Negative twin: external completion with mismatched logical vs storage result is refused.
+    assert_true(|callback_storage_and_signatures|::validate_terminal_calling_signature(2u64, 2u64, valid_formals, 2u64, true, true, 55u64, 66u64, true, 900u64) == |callback_storage_and_signatures|::SIGNATURE_EXTERNAL_RESULT_MISMATCH);
+
+    // Negative twin: duplicate native ordinal is refused.
+    let duplicate_formals: [|callback_storage_and_signatures|::NativeFormalIdentity; 8] = [
+        |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 1u64, native_ordinal: 0u64 },
+        |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 2u64, native_ordinal: 0u64 },
+        empty_formal,
+        empty_formal,
+        empty_formal,
+        empty_formal,
+        empty_formal,
+        empty_formal
+    ];
+    assert_true(|callback_storage_and_signatures|::validate_terminal_calling_signature(
+        2u64,
+        2u64,
+        duplicate_formals,
+        2u64,
+        false,
+        false,
+        0u64,
+        0u64,
+        false,
+        0u64
+    ) == |callback_storage_and_signatures|::SIGNATURE_DUPLICATE_NATIVE_PARAMETER);
+}
