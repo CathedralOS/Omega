@@ -260,6 +260,10 @@ impl RootRecordRead<'_> {
         &self.bytes
     }
 
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
     pub fn replace(self, proposed: &[u8], limits: RecordFileLimits) -> Result<(), RecordFileError> {
         let root = self.root;
         self.replace_in(proposed, limits, root)
