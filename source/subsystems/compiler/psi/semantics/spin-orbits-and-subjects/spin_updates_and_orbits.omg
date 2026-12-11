@@ -1,0 +1,582 @@
+// 1:1 Omega port of `storage/synchronization/spin/{update.rs, orbit.rs}`:
+// - `apply_cell_update` and `next_scalar_fact`: idempotent atomic word
+//   transfers (Observe, Replace, BitwiseAnd, BitwiseOr, CompareExchange)
+//   including symbolic ScalarFact identity shortcuts.
+// - `orbit_additive_decide` & `orbit_xor_decide`: exact subgroup and paired
+//   orbit deciders over arbitrary signed/unsigned bit-widths (1..63) with
+//   masked comparisons, including the `free == 0` and `unknown == 0` fast
+//   paths matching our Rust backport.
+// - `orbit_trip`: 2-step concrete simulation (including FetchXor 2-cycle
+//   stuck check) + orbit decider + unique post-RMW exit word recovery.
+
+public const UPD_OBSERVE: u64 = 0u64;
+public const UPD_REPLACE: u64 = 1u64;
+public const UPD_BITAND: u64 = 2u64;
+public const UPD_BITOR: u64 = 3u64;
+public const UPD_CAS: u64 = 4u64;
+
+public const RMW_ADD: u64 = 0u64;
+public const RMW_SUB: u64 = 1u64;
+public const RMW_XOR: u64 = 2u64;
+
+public const ORD_LESS: u64 = 0u64;
+public const ORD_EQUAL: u64 = 1u64;
+public const ORD_GREATER: u64 = 2u64;
+
+public const DECIDE_NONE: u64 = 0u64;
+public const DECIDE_FALSE: u64 = 1u64;
+public const DECIDE_TRUE: u64 = 2u64;
+
+public const TRIP_NONE: u64 = 0u64;
+public const TRIP_STUCK: u64 = 1u64;
+public const TRIP_RETURNS_UNKNOWN: u64 = 2u64;
+public const TRIP_RETURNS_VALUE: u64 = 3u64;
+
+public data ScalarFact [copy] {
+    is_literal: bool;
+    // Literal word value or symbolic identifier.
+    val: u64;
+}
+
+public data CellUpdateFact [copy] {
+    kind: u64;
+    // Value/mask/expected
+    a: ScalarFact;
+    // Replacement for UPD_CAS
+    b: ScalarFact;
+}
+
+public data FactOption [copy] {
+    present: bool;
+    fact: ScalarFact;
+}
+
+public data OrbitCondition [copy] {
+    width: u64;
+    signed: bool;
+    pivot: u64;
+    mask: u64;
+    order: u64;
+    positive: bool;
+}
+
+public data TripResult [copy] {
+    kind: u64;
+    post_value: u64;
+}
+
+machine bit_clear(
+    a: u64,
+    b: u64
+) -> u64 {
+    a & (a ^ b)
+}
+
+machine fact_eq(
+    a: ScalarFact,
+    b: ScalarFact
+) -> bool {
+    a.is_literal == b.is_literal && a.val == b.val
+}
+
+public machine apply_cell_update_word(
+    kind: u64,
+    a: u64,
+    b: u64,
+    prior: u64
+) -> u64 {
+    transition (kind == UPD_OBSERVE) {
+        true -> prior,
+        false -> {
+            transition (kind == UPD_REPLACE) {
+                true -> a,
+                false -> {
+                    transition (kind == UPD_BITAND) {
+                        true -> {
+                            prior & a
+                        },
+                        false -> {
+                            transition (kind == UPD_BITOR) {
+                                true -> {
+                                    prior | a
+                                },
+                                false -> {
+                                    transition (prior == a) {
+                                        true -> b,
+                                        false -> prior
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine next_scalar_fact(
+    upd: CellUpdateFact,
+    prior: ScalarFact
+) -> FactOption {
+    transition (upd.kind == UPD_OBSERVE) {
+        true -> {
+            FactOption { present: true, fact: prior }
+        },
+        false -> {
+            transition (upd.kind == UPD_REPLACE) {
+                true -> {
+                    FactOption { present: true, fact: upd.a }
+                },
+                false -> {
+                    transition (upd.kind == UPD_CAS) {
+                        true -> {
+                            transition (fact_eq(prior, upd.a)) {
+                                true -> {
+                                    FactOption { present: true, fact: upd.b }
+                                },
+                                false -> {
+                                    let unchanged_sym: bool = fact_eq(upd.a, upd.b) || fact_eq(prior, upd.b) || (upd.a.is_literal && prior.is_literal);
+                                    transition (unchanged_sym) {
+                                        true -> {
+                                            FactOption { present: true, fact: prior }
+                                        },
+                                        false -> {
+                                            FactOption { present: false, fact: prior }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (fact_eq(upd.a, prior)) {
+                                true -> {
+                                    FactOption { present: true, fact: prior }
+                                },
+                                false -> {
+                                    transition (upd.a.is_literal && prior.is_literal) {
+                                        true -> {
+                                            let w: u64 = apply_cell_update_word(upd.kind, upd.a.val, upd.b.val, prior.val);
+                                            FactOption { present: true, fact: ScalarFact { is_literal: true, val: w } }
+                                        },
+                                        false -> {
+                                            FactOption { present: false, fact: prior }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine word_mask_for_width(
+    width: u64
+) -> u64 {
+    transition (width >= 1u64 && width <= 62u64) {
+        true -> {
+            (1u64 << width) - 1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine sign_bit_for_width(
+    width: u64,
+    signed: bool
+) -> u64 {
+    transition (signed && width >= 1u64 && width <= 62u64) {
+        true -> {
+            1u64 << (width - 1u64)
+        },
+        false -> 0u64
+    }
+}
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a < b) {
+        true -> ORD_LESS,
+        false -> {
+            transition (a > b) {
+                true -> ORD_GREATER,
+                false -> ORD_EQUAL
+            }
+        }
+    }
+}
+
+machine cond_accepts(
+    order: u64,
+    positive: bool,
+    actual: u64
+) -> bool {
+    transition (positive) {
+        true -> {
+            actual == order
+        },
+        false -> {
+            actual != order
+        }
+    }
+}
+
+machine blocks_rank(
+    cond: OrbitCondition,
+    sign: u64,
+    rank: u64
+) -> bool {
+    let target_rank: u64 = cond.pivot ^ sign;
+    cond_accepts(cond.order, cond.positive, cmp_u64(rank, target_rank))
+}
+
+public machine condition_matches_word(
+    cond: OrbitCondition,
+    raw: u64
+) -> bool {
+    let word: u64 = word_mask_for_width(cond.width);
+    let sign: u64 = sign_bit_for_width(cond.width, cond.signed);
+    let masked: u64 = raw & cond.mask & word;
+    blocks_rank(cond, sign, masked ^ sign)
+}
+
+public machine rmw_step_word(
+    rmw_op: u64,
+    width: u64,
+    prior: u64,
+    step: u64
+) -> u64 {
+    transition (width >= 1u64 && width <= 62u64) {
+        false -> 0u64,
+        true -> {
+            let modulus: u64 = 1u64 << width;
+            let word: u64 = modulus - 1u64;
+            let p: u64 = prior & word;
+            let s: u64 = step & word;
+            transition (rmw_op == RMW_XOR) {
+                true -> {
+                    (p ^ s) & word
+                },
+                false -> {
+                    transition (rmw_op == RMW_ADD) {
+                        true -> {
+                            transition (p <= word && s <= word) {
+                                true -> {
+                                    (p + s) & word
+                                },
+                                false -> 0u64
+                            }
+                        },
+                        false -> {
+                            transition (p <= word && s <= word) {
+                                true -> {
+                                    ((p + modulus) - s) & word
+                                },
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lowest_invariant_bits(
+    step: u64,
+    word: u64
+) -> u64 {
+    // Mirrors `step.wrapping_sub(1) & !step & word` safely without u64 underflow.
+    transition (step == 0u64) {
+        true -> word,
+        false -> {
+            let sm1: u64 = step - 1u64;
+            bit_clear(sm1, step) & word
+        }
+    }
+}
+
+machine bool_to_decide(
+    v: bool
+) -> u64 {
+    transition (v) {
+        true -> DECIDE_TRUE,
+        false -> DECIDE_FALSE
+    }
+}
+
+machine additive_blocked_residue(
+    cond: OrbitCondition,
+    sign: u64,
+    free: u64,
+    minimum: u64
+) -> bool {
+    // Skips redundant rank check when free == 0 (matching Rust backport).
+    blocks_rank(cond, sign, minimum) && (free == 0u64 || blocks_rank(cond, sign, minimum | free))
+}
+
+machine select_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine orbit_additive_decide(
+    cond: OrbitCondition,
+    step: u64,
+    has_seed: bool,
+    seed: u64
+) -> u64 {
+    let word: u64 = word_mask_for_width(cond.width);
+    let sign: u64 = sign_bit_for_width(cond.width, cond.signed);
+    let m: u64 = cond.mask & word;
+    let s: u64 = step & word;
+    let low: u64 = lowest_invariant_bits(s, word);
+    let free: u64 = bit_clear(m, low);
+    let fixed: u64 = select_u64(has_seed, seed & m & low, 0u64);
+    let unknown: u64 = select_u64(has_seed, 0u64, m & low);
+    transition (cond.order == ORD_EQUAL) {
+        true -> {
+            let possible: bool = bit_clear(cond.pivot & word, free | unknown) == fixed;
+            transition (!possible) {
+                true -> {
+                    bool_to_decide(!cond.positive)
+                },
+                false -> {
+                    transition (cond.positive && free != 0u64) {
+                        true -> DECIDE_FALSE,
+                        false -> {
+                            transition (unknown == 0u64) {
+                                true -> {
+                                    bool_to_decide(cond.positive)
+                                },
+                                false -> DECIDE_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let lowest: u64 = bit_clear(fixed ^ sign, free | unknown);
+            let first: bool = additive_blocked_residue(cond, sign, free, lowest);
+            // Skips redundant check when unknown == 0 (matching Rust backport).
+            let agrees: bool = unknown == 0u64 || first == additive_blocked_residue(cond, sign, free, lowest | unknown);
+            transition (agrees) {
+                true -> {
+                    bool_to_decide(first)
+                },
+                false -> DECIDE_NONE
+            }
+        }
+    }
+}
+
+machine msb_mask_loop(
+    v: u64,
+    bit: u64,
+    best: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> best,
+        false -> {
+            transition (bit < 63u64) {
+                false -> best,
+                true -> {
+                    let b: u64 = 1u64 << bit;
+                    transition ((v & b) != 0u64) {
+                        true -> {
+                            msb_mask_loop(v, bit + 1u64, b, fuel - 1u64)
+                        },
+                        false -> {
+                            msb_mask_loop(v, bit + 1u64, best, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_power_of_two(
+    x: u64
+) -> bool {
+    transition (x == 0u64) {
+        true -> false,
+        false -> {
+            (x & (x - 1u64)) == 0u64
+        }
+    }
+}
+
+public machine orbit_xor_decide(
+    cond: OrbitCondition,
+    step: u64
+) -> u64 {
+    let word: u64 = word_mask_for_width(cond.width);
+    let sign: u64 = sign_bit_for_width(cond.width, cond.signed);
+    let m: u64 = cond.mask & word;
+    let changed: u64 = step & m;
+    transition (cond.order == ORD_EQUAL) {
+        true -> {
+            transition (bit_clear(cond.pivot & word, m) != 0u64) {
+                true -> {
+                    bool_to_decide(!cond.positive)
+                },
+                false -> {
+                    transition (m == 0u64) {
+                        true -> {
+                            bool_to_decide(cond.positive)
+                        },
+                        false -> {
+                            transition (changed != 0u64 && (cond.positive || is_power_of_two(m))) {
+                                true -> DECIDE_FALSE,
+                                false -> DECIDE_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let minimum: u64 = bit_clear(sign, m);
+            let maximum: u64 = minimum | m;
+            let high: u64 = msb_mask_loop(changed, 0u64, 0u64, 64u64);
+            let accepts_less: bool = cond_accepts(cond.order, cond.positive, ORD_LESS);
+            transition (accepts_less) {
+                true -> {
+                    let all_b: bool = blocks_rank(cond, sign, maximum);
+                    let pos_b: bool = blocks_rank(cond, sign, minimum | high);
+                    transition (all_b == pos_b) {
+                        true -> {
+                            bool_to_decide(all_b)
+                        },
+                        false -> DECIDE_NONE
+                    }
+                },
+                false -> {
+                    let all_b: bool = blocks_rank(cond, sign, minimum);
+                    let pos_b: bool = blocks_rank(cond, sign, bit_clear(maximum, high));
+                    transition (all_b == pos_b) {
+                        true -> {
+                            bool_to_decide(all_b)
+                        },
+                        false -> DECIDE_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine orbit_trip(
+    rmw_op: u64,
+    cond: OrbitCondition,
+    step: u64,
+    has_initial: bool,
+    initial: u64
+) -> TripResult {
+    transition (cond.width < 1u64 || cond.width > 62u64) {
+        true -> {
+            TripResult { kind: TRIP_NONE, post_value: 0u64 }
+        },
+        false -> {
+            transition (has_initial) {
+                true -> {
+                    let next1: u64 = rmw_step_word(rmw_op, cond.width, initial, step);
+                    transition (!condition_matches_word(cond, initial)) {
+                        true -> {
+                            TripResult { kind: TRIP_RETURNS_VALUE, post_value: next1 }
+                        },
+                        false -> {
+                            transition (!condition_matches_word(cond, next1)) {
+                                true -> {
+                                    let next2: u64 = rmw_step_word(rmw_op, cond.width, next1, step);
+                                    TripResult { kind: TRIP_RETURNS_VALUE, post_value: next2 }
+                                },
+                                false -> {
+                                    transition (rmw_op == RMW_XOR) {
+                                        true -> {
+                                            TripResult { kind: TRIP_STUCK, post_value: 0u64 }
+                                        },
+                                        false -> {
+                                            let dec: u64 = orbit_additive_decide(cond, step, true, initial);
+                                            finish_trip(rmw_op, cond, step, dec)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let dec: u64 = decide_unknown_seed(rmw_op, cond, step);
+                    finish_trip(rmw_op, cond, step, dec)
+                }
+            }
+        }
+    }
+}
+
+machine decide_unknown_seed(
+    rmw_op: u64,
+    cond: OrbitCondition,
+    step: u64
+) -> u64 {
+    transition (rmw_op == RMW_XOR) {
+        true -> {
+            orbit_xor_decide(cond, step)
+        },
+        false -> {
+            orbit_additive_decide(cond, step, false, 0u64)
+        }
+    }
+}
+
+machine finish_trip(
+    rmw_op: u64,
+    cond: OrbitCondition,
+    step: u64,
+    dec: u64
+) -> TripResult {
+    transition (dec == DECIDE_NONE) {
+        true -> {
+            TripResult { kind: TRIP_NONE, post_value: 0u64 }
+        },
+        false -> {
+            transition (dec == DECIDE_TRUE) {
+                true -> {
+                    TripResult { kind: TRIP_STUCK, post_value: 0u64 }
+                },
+                false -> {
+                    let word: u64 = word_mask_for_width(cond.width);
+                    let unique_exit: bool = cond.order == ORD_EQUAL && !cond.positive && ((cond.mask & word) == word);
+                    transition (unique_exit) {
+                        true -> {
+                            TripResult {
+                                kind: TRIP_RETURNS_VALUE,
+                                post_value: rmw_step_word(rmw_op, cond.width, cond.pivot, step)
+                            }
+                        },
+                        false -> {
+                            TripResult { kind: TRIP_RETURNS_UNKNOWN, post_value: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

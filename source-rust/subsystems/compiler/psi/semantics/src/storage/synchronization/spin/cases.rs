@@ -24,30 +24,34 @@ impl CaseValue {
             OperationKind::EstablishScalarCase {
                 result_case,
                 fields,
-            } => Some(Self {
-                case: *result_case,
-                fields: fields
-                    .iter()
-                    .map(|field| Some((field.field, word(field.value)?)))
-                    .collect::<Option<_>>()?,
-            }),
+            } => {
+                let mut resolved = Vec::with_capacity(fields.len());
+                for field in fields {
+                    resolved.push((field.field, word(field.value)?));
+                }
+                Some(Self {
+                    case: *result_case,
+                    fields: resolved,
+                })
+            }
             OperationKind::EstablishStructuralCase {
                 result_case,
                 fields,
-            } => Some(Self {
-                case: *result_case,
-                fields: fields
-                    .iter()
-                    .map(|field| {
-                        let (RecordFieldValue::Scalar { value, .. }
-                        | RecordFieldValue::PendingScalar { value }) = field.value
-                        else {
-                            return None;
-                        };
-                        Some((field.field, word(value)?))
-                    })
-                    .collect::<Option<_>>()?,
-            }),
+            } => {
+                let mut resolved = Vec::with_capacity(fields.len());
+                for field in fields {
+                    let (RecordFieldValue::Scalar { value, .. }
+                    | RecordFieldValue::PendingScalar { value }) = field.value
+                    else {
+                        return None;
+                    };
+                    resolved.push((field.field, word(value)?));
+                }
+                Some(Self {
+                    case: *result_case,
+                    fields: resolved,
+                })
+            }
             OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
                 cases.get(source).cloned()
             }
