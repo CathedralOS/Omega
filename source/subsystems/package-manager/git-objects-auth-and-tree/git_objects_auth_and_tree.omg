@@ -1,0 +1,340 @@
+// Canonical Git tree-entry ordering (`git/objects/authentication.rs`) and
+// portable ls-tree path / Windows reserved device / symlink target validation
+// (`git/objects/tree.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/git/objects/.
+
+public const ORD_LESS: u64 = 0u64;
+public const ORD_EQUAL: u64 = 1u64;
+public const ORD_GREATER: u64 = 2u64;
+
+public const GIT_MODE_GITLINK: u64 = 160000u64;
+public const GIT_MODE_TREE: u64 = 40000u64;
+public const GIT_MODE_FILE_RO: u64 = 100644u64;
+public const GIT_MODE_FILE_EXEC: u64 = 100755u64;
+public const GIT_MODE_SYMLINK: u64 = 120000u64;
+
+public const CLASS_GITLINK_REJECT: u64 = 0u64;
+public const CLASS_GITLINK_SELECTED: u64 = 1u64;
+public const CLASS_TREE: u64 = 2u64;
+public const CLASS_FILE_RO: u64 = 3u64;
+public const CLASS_FILE_EXEC: u64 = 4u64;
+public const CLASS_SYMLINK: u64 = 5u64;
+public const CLASS_UNSUPPORTED: u64 = 6u64;
+
+public const COMP_OK: u64 = 0u64;
+public const COMP_ERR_FORBIDDEN_CHAR: u64 = 1u64;
+public const COMP_ERR_TRAILING_DOT_OR_SPACE: u64 = 2u64;
+public const COMP_ERR_RESERVED_DEVICE: u64 = 3u64;
+
+public const STEP_EMPTY_OR_DOT: u64 = 0u64;
+public const STEP_DOTDOT: u64 = 1u64;
+public const STEP_GIT_META: u64 = 2u64;
+public const STEP_BAD_COMP: u64 = 3u64;
+public const STEP_NORMAL: u64 = 4u64;
+
+public const SYMLINK_OK: u64 = 0u64;
+public const SYMLINK_ERR_ESCAPES: u64 = 1u64;
+public const SYMLINK_ERR_GIT_METADATA: u64 = 2u64;
+public const SYMLINK_ERR_BAD_COMPONENT: u64 = 3u64;
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine to_ascii_upper(
+    b: u8
+) -> u8 {
+    transition (b >= 97u8 && b <= 122u8) {
+        true -> {
+            b - 32u8
+        },
+        false -> b
+    }
+}
+
+machine cmp_prefix_loop(
+    left: @[u8; 16],
+    right: @[u8; 16],
+    common: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= common || idx >= 16u64) {
+        true -> ORD_EQUAL,
+        false -> {
+            let lb: u8 = left[idx];
+            let rb: u8 = right[idx];
+            transition (lb < rb) {
+                true -> ORD_LESS,
+                false -> {
+                    transition (lb > rb) {
+                        true -> ORD_GREATER,
+                        false -> cmp_prefix_loop(left, right, common, idx + 1u64, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine byte_at_or_sentinel(
+    name: @[u8; 16],
+    len: u64,
+    pos: u64,
+    is_tree: bool
+) -> u8 {
+    transition (pos < len && pos < 16u64) {
+        true -> name[pos],
+        false -> {
+            transition (is_tree) {
+                true -> 47u8, // '/'
+                false -> 0u8
+            }
+        }
+    }
+}
+
+public machine git_tree_entry_order(
+    left_name: @[u8; 16],
+    raw_left_len: u64,
+    left_is_tree: bool,
+    right_name: @[u8; 16],
+    raw_right_len: u64,
+    right_is_tree: bool
+) -> u64 {
+    let left_len: u64 = cap_u64(raw_left_len, 16u64);
+    let right_len: u64 = cap_u64(raw_right_len, 16u64);
+    let common: u64 = min_u64(left_len, right_len);
+    let prefix: u64 = cmp_prefix_loop(left_name, right_name, common, 0u64, 16u64);
+    transition (prefix != ORD_EQUAL) {
+        true -> prefix,
+        false -> {
+            let l_next: u8 = byte_at_or_sentinel(left_name, left_len, common, left_is_tree);
+            let r_next: u8 = byte_at_or_sentinel(right_name, right_len, common, right_is_tree);
+            transition (l_next < r_next) {
+                true -> ORD_LESS,
+                false -> {
+                    transition (l_next > r_next) {
+                        true -> ORD_GREATER,
+                        false -> ORD_EQUAL
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_git_tree_mode(
+    mode_code: u64,
+    is_whole_tree: bool
+) -> u64 {
+    transition (mode_code == GIT_MODE_GITLINK) {
+        true -> {
+            transition (is_whole_tree) {
+                true -> CLASS_GITLINK_REJECT,
+                false -> CLASS_GITLINK_SELECTED
+            }
+        },
+        false -> {
+            transition (mode_code == GIT_MODE_TREE) {
+                true -> CLASS_TREE,
+                false -> {
+                    transition (mode_code == GIT_MODE_FILE_RO) {
+                        true -> CLASS_FILE_RO,
+                        false -> {
+                            transition (mode_code == GIT_MODE_FILE_EXEC) {
+                                true -> CLASS_FILE_EXEC,
+                                false -> {
+                                    transition (mode_code == GIT_MODE_SYMLINK) {
+                                        true -> CLASS_SYMLINK,
+                                        false -> CLASS_UNSUPPORTED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_forbidden_windows_byte(
+    b: u8
+) -> bool {
+    b < 32u8 || b == 60u8 // '<'
+        || b == 62u8 // '>'
+        || b == 58u8 // ':'
+        || b == 34u8 // '"'
+        || b == 124u8 // '|'
+        || b == 63u8 // '?'
+        || b == 42u8 // '*'
+}
+
+machine has_forbidden_byte_loop(
+    bytes: @[u8; 16],
+    len: u64,
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= len || idx >= 16u64) {
+        true -> false,
+        false -> {
+            transition (is_forbidden_windows_byte(bytes[idx])) {
+                true -> true,
+                false -> has_forbidden_byte_loop(bytes, len, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine stem_len_loop(
+    bytes: @[u8; 16],
+    len: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= len || idx >= 16u64) {
+        true -> idx,
+        false -> {
+            transition (bytes[idx] == 46u8) {
+                true -> idx,
+                false -> stem_len_loop(bytes, len, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine is_reserved_windows_device_stem(
+    stem: @[u8; 16],
+    raw_len: u64
+) -> bool {
+    let len: u64 = cap_u64(raw_len, 16u64);
+    transition (len) {
+        3u64 -> {
+            let c0: u8 = to_ascii_upper(stem[0u64]);
+            let c1: u8 = to_ascii_upper(stem[1u64]);
+            let c2: u8 = to_ascii_upper(stem[2u64]);
+            (c0 == 67u8 && c1 == 79u8 && c2 == 78u8) || (c0 == 80u8 && c1 == 82u8 && c2 == 78u8) || (c0 == 65u8 && c1 == 85u8 && c2 == 88u8) || (c0 == 78u8
+                && c1 == 85u8 && c2 == 76u8)
+        },
+        4u64 -> {
+            let c0: u8 = to_ascii_upper(stem[0u64]);
+            let c1: u8 = to_ascii_upper(stem[1u64]);
+            let c2: u8 = to_ascii_upper(stem[2u64]);
+            let c3: u8 = stem[3u64];
+            let prefix_ok: bool = (c0 == 67u8 && c1 == 79u8 && c2 == 77u8) || (c0 == 76u8 && c1 == 80u8 && c2 == 84u8);
+            prefix_ok && c3 >= 49u8 && c3 <= 57u8
+        },
+        6u64 -> {
+            to_ascii_upper(stem[0u64]) == 67u8 && to_ascii_upper(stem[1u64]) == 79u8 && to_ascii_upper(stem[2u64]) == 78u8 && to_ascii_upper(stem[3u64]) == 73u8
+                && to_ascii_upper(stem[4u64]) == 78u8 && stem[5u64] == 36u8
+        },
+        7u64 -> {
+            to_ascii_upper(stem[0u64]) == 67u8 && to_ascii_upper(stem[1u64]) == 79u8 && to_ascii_upper(stem[2u64]) == 78u8 && to_ascii_upper(stem[3u64]) == 79u8
+                && to_ascii_upper(stem[4u64]) == 85u8 && to_ascii_upper(stem[5u64]) == 84u8 && stem[6u64] == 36u8
+        },
+        _ -> false
+    }
+}
+
+public machine validate_portable_git_component(
+    bytes: @[u8; 16],
+    raw_len: u64
+) -> u64 {
+    let len: u64 = cap_u64(raw_len, 16u64);
+    transition (has_forbidden_byte_loop(bytes, len, 0u64, 16u64)) {
+        true -> COMP_ERR_FORBIDDEN_CHAR,
+        false -> {
+            transition (len > 0u64) {
+                false -> COMP_OK,
+                true -> {
+                    let last_idx: u64 = (len - 1u64) & 15u64;
+                    let last: u8 = bytes[last_idx];
+                    transition (last == 46u8 || last == 32u8) {
+                        true -> COMP_ERR_TRAILING_DOT_OR_SPACE,
+                        false -> {
+                            let slen: u64 = stem_len_loop(bytes, len, 0u64, 16u64);
+                            transition (is_reserved_windows_device_stem(bytes, slen)) {
+                                true -> COMP_ERR_RESERVED_DEVICE,
+                                false -> COMP_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine symlink_depth_loop(
+    steps: @[u64; 8],
+    count: u64,
+    idx: u64,
+    depth: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> SYMLINK_OK,
+        false -> {
+            let step: u64 = steps[idx];
+            transition (step == STEP_EMPTY_OR_DOT) {
+                true -> symlink_depth_loop(steps, count, idx + 1u64, depth, rem - 1u64),
+                false -> {
+                    transition (step == STEP_DOTDOT) {
+                        true -> {
+                            transition (depth == 0u64) {
+                                true -> SYMLINK_ERR_ESCAPES,
+                                false -> symlink_depth_loop(steps, count, idx + 1u64, depth - 1u64, rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            transition (step == STEP_GIT_META) {
+                                true -> SYMLINK_ERR_GIT_METADATA,
+                                false -> {
+                                    transition (step == STEP_BAD_COMP) {
+                                        true -> SYMLINK_ERR_BAD_COMPONENT,
+                                        false -> symlink_depth_loop(steps, count, idx + 1u64, (depth & 255u64) + 1u64, rem - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_git_symlink_depth(
+    link_depth: u64,
+    steps: @[u64; 8],
+    raw_count: u64
+) -> u64 {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    symlink_depth_loop(steps, count, 0u64, link_depth & 255u64, 8u64)
+}
