@@ -1595,6 +1595,34 @@ public machine emit_declared_constant(
     }
 }
 
+public machine emit_fixed_array_element_borrow(
+    next_token: u64,
+    operation: u8,
+    borrow_type: u16,
+    element_type: u16,
+    array_place: u64,
+    element_index: u64,
+    access: u64,
+    element_stride: u64,
+    position: u64,
+    body: @mutable |psi|::TerminalMachine
+) -> ExprResult
+    requires element_index < 16, access <= 255, element_stride <= 65536
+    terminates?
+{
+    let location: u64 = (access << 32) | (element_index * element_stride);
+    let value: u64 = emit_val_inst_local(operation, borrow_type, array_place, element_index, location, position, body);
+    let instruction: u64 = body.inst_count;
+    transition value > 0 && value < |psi|::MAX_VALS && instruction < |psi|::MAX_INSTS {
+        true -> {
+            body.field_borrows[instruction].carrier = element_type;
+            body.val_elem_types[value] = element_type;
+            ExprResult { val_id: value, type_id: borrow_type, next_tok: next_token }
+        },
+        _ -> err_expr_d(body, 125, position)
+    }
+}
+
 public machine emit_val_inst_local(
     op: u8,
     ty: u16,

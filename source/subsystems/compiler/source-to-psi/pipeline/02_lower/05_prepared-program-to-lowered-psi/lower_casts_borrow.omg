@@ -2280,13 +2280,8 @@ public machine lower_borrow_expr(
                 },
                 !is_arr || !access_ok || elem_ty == |psi|::TY_NONE || arr_len == 0 || arr_len > 16 || access > 255 || stride > 65536 ->
                     |lcor|::err_expr_d(ir, 125, pos),
-                is_const && cval < arr_len -> {
-                    let cur_ic: u64 = ir.inst_count;
-                    match cur_ic < 1023 {
-                        true -> emit_op(next_i, op, bty, elem_ty, pid, cval, (access << 32) | (cval * stride), cur_ic + 1, pos, ir),
-                        _ -> |lcor|::err_expr_d(ir, 125, pos)
-                    }
-                },
+                is_const && cval < arr_len && cval < 16 && access <= 255 && stride <= 65536 ->
+                    |lcor|::emit_fixed_array_element_borrow(next_i, op, bty, elem_ty, pid, cval, access, stride, pos, ir),
                 is_const -> |lcor|::err_expr_d(ir, 125, pos),
                 _ -> emit_elem_dispatch(prog, pid, idx_v, next_i, op, access, bty, elem_ty, arr_len, stride, pos, ir)
             }
