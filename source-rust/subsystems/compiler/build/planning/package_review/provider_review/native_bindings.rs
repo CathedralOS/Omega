@@ -48,18 +48,29 @@ pub(in crate::planning::package_review) fn prepare(
     target: TargetProfile,
     declarations: &AcceptedDeclarations<'_>,
 ) -> Result<PreparedNativeBindings, Vec<Diagnostic>> {
-    let supplies = input
-        .declarations
-        .native_supplies()
-        .iter()
-        .filter(|supply| supply.selection.target.canonical_name() == target.target_name());
-    let mut rows = Vec::new();
-    let mut declared = Vec::new();
-    if supplies.clone().next().is_none() {
+    let target_name = target.target_name();
+    let mut origins = Vec::new();
+    let mut slots = Vec::new();
+    for supply in input.declarations.native_supplies() {
+        if supply.selection.target.canonical_name() != target_name {
+            continue;
+        }
+        let selection = &supply.selection;
+        origins.push((
+            (
+                selection.supplier_package,
+                selection.source_occurrence_digest,
+            ),
+            supply,
+            false,
+        ));
+        slots.push(selection.subject);
+    }
+    if origins.is_empty() {
         return Ok(PreparedNativeBindings {
             package,
             target,
-            rows,
+            rows: Vec::new(),
             unused: Vec::new(),
             declared: Vec::new(),
         });
@@ -71,25 +82,7 @@ pub(in crate::planning::package_review) fn prepare(
         .boundary_requirements_declared()
         .map_err(|reason| vec![reason])?;
     requirements.sort_unstable_by_key(|row| row.boundary);
-    let mut origins: Vec<_> = supplies
-        .clone()
-        .map(|supply| {
-            let selection = &supply.selection;
-            (
-                (
-                    selection.supplier_package,
-                    selection.source_occurrence_digest,
-                ),
-                supply,
-                false,
-            )
-        })
-        .collect();
     origins.sort_by_key(|row| row.0);
-    let mut slots = supplies
-        .clone()
-        .map(|supply| supply.selection.subject)
-        .collect::<Vec<_>>();
     slots.sort_unstable_by_key(|slot| symbol_key(*slot));
     slots.dedup();
     let schemas = slots
@@ -118,6 +111,8 @@ pub(in crate::planning::package_review) fn prepare(
         .bindings
         .as_ref()
         .map_err(Clone::clone)?;
+    let mut rows = Vec::with_capacity(reviewed.rows.len());
+    let mut declared = Vec::with_capacity(reviewed.rows.len());
     for reviewed_row in &reviewed.rows {
         let index = requirements
             .binary_search_by_key(&reviewed_row.boundary, |row| row.boundary)
@@ -304,7 +299,7 @@ pub(in crate::planning::package_review) fn prepare(
         let schema_index = schemas
             .binary_search_by_key(&symbol_key(slot), |(slot, _, _)| symbol_key(*slot))
             .map_err(|_| unavailable("the unused import's service declaration"))?;
-        let (_, schema, _) = &schemas[schema_index];
+        let (_, schema, methods) = &schemas[schema_index];
         if schema.declaration.declaration_commitment() != materialization.service_declaration {
             return Err(unavailable("the unused import's exact service contract"));
         }
@@ -313,6 +308,7 @@ pub(in crate::planning::package_review) fn prepare(
             unused.push(unused::project(
                 input,
                 schema,
+                methods,
                 supply.selection.requirement,
                 materialization.source_occurrence_digest,
                 import,
@@ -428,30 +424,34 @@ impl PreparedNativeBindings {
                 source.callable.as_str(),
             ));
         }
-        receipts.sort_unstable();
-        if receipts.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(unavailable("the complete selected native supply custody"));
-        }
-        for binding in selected {
-            let origin = binding
-                .receipt()
-                .build_origin()
-                .ok_or_else(|| unavailable("the selected native binding's Build origin"))?;
-            let requirement = realization
-                .evaluated_binding_identities()
-                .text(origin.requirement_identity)
-                .filter(|identity| !identity.is_empty())
-                .ok_or_else(|| {
-                    unavailable("the selected native binding's exact requirement identity")
-                })?;
-            if binding.target() != target
-                || !receipts.iter().any(|(_, receipt, callable)| {
-                    *receipt == binding.receipt().identity_digest() && *callable == requirement
-                })
-            {
-                return Err(unavailable("the complete selected native supply custody"));
+        verify_reviewed_receipt_boundaries_unique(&mut receipts)?;
+        if !selected.is_empty() {
+            sort_receipts_for_lookup(&mut receipts);
+            for binding in selected {
+                if binding.target() != target {
+                    return Err(unavailable("the complete selected native supply custody"));
+                }
+                let origin = binding
+                    .receipt()
+                    .build_origin()
+                    .ok_or_else(|| unavailable("the selected native binding's Build origin"))?;
+                let requirement = realization
+                    .evaluated_binding_identities()
+                    .text(origin.requirement_identity)
+                    .filter(|identity| !identity.is_empty())
+                    .ok_or_else(|| {
+                        unavailable("the selected native binding's exact requirement identity")
+                    })?;
+                if !receipt_matches_sorted_custody(
+                    &receipts,
+                    binding.receipt().identity_digest(),
+                    requirement,
+                ) {
+                    return Err(unavailable("the complete selected native supply custody"));
+                }
             }
         }
+        drop(receipts);
         // Package review stops before constant folding or entry binding: source
         // declarations and target realizations share the original published Psi.
         realization
@@ -463,9 +463,13 @@ impl PreparedNativeBindings {
                 "one validated calling application per native binding",
             ));
         }
+        let mut declared: Vec<Option<PackagePolicyServiceMethod>> =
+            self.declared.into_iter().map(Some).collect();
         let mut policies = self.unused;
         policies.reserve(self.rows.len());
-        for ((source, row), application) in self.rows.iter().zip(&reviewed.rows).zip(applications) {
+        for ((source, row), application) in
+            self.rows.into_iter().zip(&reviewed.rows).zip(applications)
+        {
             let requirement = row
                 .binding
                 .receipt()
@@ -476,30 +480,61 @@ impl PreparedNativeBindings {
                     "the native binding's exact calling requirement",
                 ));
             }
-            let mut method = self.declared[source.policy_index].clone();
-            method.calling.push(calling::project(
+            let Some(mut method) = declared[source.policy_index].take() else {
+                return Err(unavailable("the native binding's exact declared method"));
+            };
+            let projected_calling = calling::project(
                 application,
                 &method,
                 target,
                 opaque_selections,
                 &source.native_callbacks,
-            )?);
+            )?;
             // Every supply participates in target settlement. Its trust row belongs to the
             // package occurrence whose Build supplied it, including runtime-unselected rows.
             if source.producer.package != Some(self.package) {
                 continue;
             }
+            method.calling.push(projected_calling);
             policies.push(PackagePolicyNativeBinding {
                 application: review_evidence::record::PackagePolicyNativeApplication::Concrete(
-                    source.application.clone(),
+                    source.application,
                 ),
                 method,
-                binding: binding_policy(&row.binding, source.producer.clone()),
+                binding: binding_policy(&row.binding, source.producer),
             });
         }
         policies.sort_by(|left, right| left.key().cmp(&right.key()));
         Ok(policies)
     }
+}
+
+fn verify_reviewed_receipt_boundaries_unique(
+    receipts: &mut [(semantic_vocabulary::BoundaryMachineId, [u8; 32], &str)],
+) -> Result<(), Vec<Diagnostic>> {
+    receipts.sort_unstable();
+    if receipts.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(unavailable("the complete selected native supply custody"));
+    }
+    Ok(())
+}
+
+fn sort_receipts_for_lookup(
+    receipts: &mut [(semantic_vocabulary::BoundaryMachineId, [u8; 32], &str)],
+) {
+    receipts.sort_unstable_by(|left, right| (left.1, left.2).cmp(&(right.1, right.2)));
+}
+
+fn receipt_matches_sorted_custody(
+    receipts: &[(semantic_vocabulary::BoundaryMachineId, [u8; 32], &str)],
+    receipt_digest: [u8; 32],
+    requirement: &str,
+) -> bool {
+    receipts
+        .binary_search_by(|(_, receipt, callable)| {
+            (*receipt, *callable).cmp(&(receipt_digest, requirement))
+        })
+        .is_ok()
 }
 
 fn binding_policy(
@@ -606,5 +641,43 @@ mod tests {
         assert!(binding_producer(&product, dependency, &producer(root)).is_err());
         assert!(binding_producer(&product, root, &producer(dependency)).is_err());
         assert!(binding_producer(&product, outsider, &producer(outsider)).is_err());
+    }
+
+    #[test]
+    fn sorted_receipt_custody_rejects_duplicate_boundaries_and_matches_by_digest_and_callable() {
+        let first_boundary = semantic_vocabulary::BoundaryMachineId::new(1).expect("non-zero");
+        let second_boundary = semantic_vocabulary::BoundaryMachineId::new(2).expect("non-zero");
+        let mut duplicate_receipts = vec![
+            (first_boundary, [1; 32], "Service::first"),
+            (first_boundary, [2; 32], "Service::second"),
+        ];
+        assert!(verify_reviewed_receipt_boundaries_unique(&mut duplicate_receipts).is_err());
+
+        let mut valid_receipts = vec![
+            (second_boundary, [9; 32], "Service::second"),
+            (first_boundary, [3; 32], "Service::first"),
+        ];
+        verify_reviewed_receipt_boundaries_unique(&mut valid_receipts).unwrap();
+        sort_receipts_for_lookup(&mut valid_receipts);
+        assert!(receipt_matches_sorted_custody(
+            &valid_receipts,
+            [3; 32],
+            "Service::first"
+        ));
+        assert!(receipt_matches_sorted_custody(
+            &valid_receipts,
+            [9; 32],
+            "Service::second"
+        ));
+        assert!(!receipt_matches_sorted_custody(
+            &valid_receipts,
+            [3; 32],
+            "Service::second"
+        ));
+        assert!(!receipt_matches_sorted_custody(
+            &valid_receipts,
+            [7; 32],
+            "Service::first"
+        ));
     }
 }

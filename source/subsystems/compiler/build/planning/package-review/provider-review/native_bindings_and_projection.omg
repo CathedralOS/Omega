@@ -1,0 +1,797 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/planning/package_review/provider_review/native_bindings.rs
+//   - source-rust/subsystems/compiler/build/planning/package_review/provider_review/native_bindings/unused.rs
+//   - source-rust/subsystems/compiler/build/planning/package_review/provider_review/providers/projection.rs
+//
+// Pure custody, installation-reach resolution, remaining-boundary admission,
+// boundary coverage, and supplied-slot custody rules for provider review.
+
+public const NATIVE_CUSTODY_OK: u8 = 0u8;
+public const NATIVE_CUSTODY_TARGET_OR_BOUNDARY_MISMATCH: u8 = 1u8;
+public const NATIVE_CUSTODY_DUPLICATE_BOUNDARY: u8 = 2u8;
+public const NATIVE_CUSTODY_MISSING_ORIGIN: u8 = 3u8;
+public const NATIVE_CUSTODY_UNACCOUNTED_SELECTION: u8 = 4u8;
+
+public const NATIVE_ROW_INVALID: u8 = 0u8;
+public const NATIVE_ROW_EMIT: u8 = 1u8;
+public const NATIVE_ROW_SETTLED_EXTERNAL: u8 = 2u8;
+
+public const REACH_RESOLUTION_NONE: u8 = 0u8;
+public const REACH_RESOLUTION_MATCHED: u8 = 1u8;
+public const REACH_RESOLUTION_INVALID: u8 = 2u8;
+
+public const BOUNDARY_EXECUTION_OTHER: u8 = 0u8;
+public const BOUNDARY_EXECUTION_ACCESS_OR_RUN: u8 = 1u8;
+public const BOUNDARY_EXECUTION_OWNED_ACTIVATION: u8 = 2u8;
+
+public const REMAINING_BOUNDARY_ALREADY_REVIEWED: u8 = 0u8;
+public const REMAINING_BOUNDARY_COMPILER_ACCESS_OR_RUN: u8 = 1u8;
+public const REMAINING_BOUNDARY_OWNED_ACTIVATION: u8 = 2u8;
+public const REMAINING_BOUNDARY_HOSTED_PRIMITIVE: u8 = 3u8;
+public const REMAINING_BOUNDARY_SERVICE_REQUIREMENT: u8 = 4u8;
+public const REMAINING_BOUNDARY_UNREVIEWED: u8 = 5u8;
+
+public data ReviewedNativeReceipt [copy] {
+    source_boundary_id: u64;
+    reviewed_boundary_id: u64;
+    target_id: u64;
+    receipt_digest: u64;
+    callable_identity: u64;
+}
+
+public data SelectedNativeBindingSummary [copy] {
+    target_id: u64;
+    has_build_origin: bool;
+    has_requirement_identity: bool;
+    receipt_digest: u64;
+    requirement_identity: u64;
+}
+
+public data SortedReceiptEntry [copy] {
+    boundary_id: u64;
+    receipt_digest: u64;
+    callable_identity: u64;
+}
+
+public data InstallationReachEntry [copy] {
+    plan_fingerprint: u64;
+    requirement_identity: u64;
+    resolution_index: u64;
+}
+
+public data InstallationReachLookupResult [copy] {
+    status: u8;
+    resolution_index: u64;
+}
+
+public data AuthoredProviderSlotEntry [copy] {
+    slot_id: u64;
+    provider_id: u64;
+}
+
+public data InheritedAncestorSlot [copy] {
+    ancestor_slot_id: u64;
+    is_boundary_trait: bool;
+    effect_matches_declared_service: bool;
+}
+
+public data InstalledSlotProviderPair [copy] {
+    slot_id: u64;
+    provider_id: u64;
+}
+
+machine binary_search_u64_loop(
+    sorted_values: @[u64],
+    low_index: u64,
+    high_index: u64,
+    target_value: u64
+) -> bool
+    requires low_index <= high_index
+    requires high_index <= sorted_values.length
+    terminates?
+{
+    match low_index == high_index {
+        true -> false,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let middle_value: u64 = sorted_values[middle_index];
+            match middle_value == target_value {
+                true -> true,
+                false ->
+                    match middle_value < target_value {
+                        true -> binary_search_u64_loop(sorted_values, middle_index + 1u64, high_index, target_value),
+                        false -> binary_search_u64_loop(sorted_values, low_index, middle_index, target_value)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_native_binding_producer(
+    supplier_package_id: u64,
+    producer_package_id: u64,
+    sorted_closure_packages: @[u64],
+    closure_package_count: u64
+) -> bool
+    requires closure_package_count <= sorted_closure_packages.length
+    terminates?
+{
+    match producer_package_id != supplier_package_id {
+        true -> false,
+        false -> binary_search_u64_loop(sorted_closure_packages, 0u64, closure_package_count, supplier_package_id)
+    }
+}
+
+public machine classify_native_binding_policy_row(
+    requirement_matches: bool,
+    abi_matches: bool,
+    has_producer_package: bool,
+    producer_package_id: u64,
+    reviewed_package_id: u64
+) -> u8
+    terminates?
+{
+    match !requirement_matches || !abi_matches {
+        true -> NATIVE_ROW_INVALID,
+        false ->
+            match has_producer_package && producer_package_id == reviewed_package_id {
+                true -> NATIVE_ROW_EMIT,
+                false -> NATIVE_ROW_SETTLED_EXTERNAL
+            }
+    }
+}
+
+machine receipt_entry_less_by_digest_and_callable(
+    left_entry: SortedReceiptEntry,
+    right_entry: SortedReceiptEntry
+) -> bool
+    terminates?
+{
+    match left_entry.receipt_digest < right_entry.receipt_digest {
+        true -> true,
+        false -> left_entry.receipt_digest == right_entry.receipt_digest && left_entry.callable_identity < right_entry.callable_identity
+    }
+}
+
+machine receipt_entry_less_by_boundary(
+    left_entry: SortedReceiptEntry,
+    right_entry: SortedReceiptEntry
+) -> bool
+    terminates?
+{
+    left_entry.boundary_id < right_entry.boundary_id
+}
+
+machine insert_receipt_by_boundary_loop(
+    entries: @mutable [SortedReceiptEntry],
+    insert_index: u64,
+    candidate_entry: SortedReceiptEntry
+)
+    requires insert_index < entries.length
+    terminates?
+{
+    match insert_index == 0u64 {
+        true -> {
+            entries[0u64] = candidate_entry;
+        },
+        false -> {
+            let previous_index: u64 = insert_index - 1u64;
+            let previous_entry: SortedReceiptEntry = entries[previous_index];
+            match receipt_entry_less_by_boundary(candidate_entry, previous_entry) {
+                true -> {
+                    entries[insert_index] = previous_entry;
+                    insert_receipt_by_boundary_loop(entries, previous_index, candidate_entry)
+                },
+                false -> {
+                    entries[insert_index] = candidate_entry;
+                }
+            }
+        }
+    }
+}
+
+machine sort_receipts_by_boundary_loop(
+    entries: @mutable [SortedReceiptEntry],
+    entry_count: u64,
+    current_index: u64
+)
+    requires entry_count <= entries.length
+    requires current_index <= entry_count
+    terminates?
+{
+    match current_index == entry_count {
+        true -> {
+        },
+        false -> {
+            let candidate_entry: SortedReceiptEntry = entries[current_index];
+            insert_receipt_by_boundary_loop(entries, current_index, candidate_entry);
+            sort_receipts_by_boundary_loop(entries, entry_count, current_index + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_sorted_receipt_boundary_loop(
+    entries: @[SortedReceiptEntry],
+    entry_count: u64,
+    entry_index: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires entry_index <= entry_count
+    terminates?
+{
+    match entry_count <= 1u64 || entry_index >= entry_count - 1u64 {
+        true -> false,
+        false ->
+            match entries[entry_index].boundary_id == entries[entry_index + 1u64].boundary_id {
+                true -> true,
+                false -> has_duplicate_sorted_receipt_boundary_loop(entries, entry_count, entry_index + 1u64)
+            }
+    }
+}
+
+machine insert_receipt_by_digest_loop(
+    entries: @mutable [SortedReceiptEntry],
+    insert_index: u64,
+    candidate_entry: SortedReceiptEntry
+)
+    requires insert_index < entries.length
+    terminates?
+{
+    match insert_index == 0u64 {
+        true -> {
+            entries[0u64] = candidate_entry;
+        },
+        false -> {
+            let previous_index: u64 = insert_index - 1u64;
+            let previous_entry: SortedReceiptEntry = entries[previous_index];
+            match receipt_entry_less_by_digest_and_callable(candidate_entry, previous_entry) {
+                true -> {
+                    entries[insert_index] = previous_entry;
+                    insert_receipt_by_digest_loop(entries, previous_index, candidate_entry)
+                },
+                false -> {
+                    entries[insert_index] = candidate_entry;
+                }
+            }
+        }
+    }
+}
+
+machine sort_receipts_by_digest_loop(
+    entries: @mutable [SortedReceiptEntry],
+    entry_count: u64,
+    current_index: u64
+)
+    requires entry_count <= entries.length
+    requires current_index <= entry_count
+    terminates?
+{
+    match current_index == entry_count {
+        true -> {
+        },
+        false -> {
+            let candidate_entry: SortedReceiptEntry = entries[current_index];
+            insert_receipt_by_digest_loop(entries, current_index, candidate_entry);
+            sort_receipts_by_digest_loop(entries, entry_count, current_index + 1u64)
+        }
+    }
+}
+
+machine binary_search_receipt_custody_loop(
+    sorted_entries: @[SortedReceiptEntry],
+    low_index: u64,
+    high_index: u64,
+    receipt_digest: u64,
+    requirement_identity: u64
+) -> bool
+    requires low_index <= high_index
+    requires high_index <= sorted_entries.length
+    terminates?
+{
+    match low_index == high_index {
+        true -> false,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let middle_entry: SortedReceiptEntry = sorted_entries[middle_index];
+            match middle_entry.receipt_digest == receipt_digest && middle_entry.callable_identity == requirement_identity {
+                true -> true,
+                false ->
+                    match middle_entry.receipt_digest < receipt_digest || (middle_entry.receipt_digest == receipt_digest && middle_entry.callable_identity < requirement_identity) {
+                        true -> binary_search_receipt_custody_loop(sorted_entries, middle_index + 1u64, high_index, receipt_digest, requirement_identity),
+                        false -> binary_search_receipt_custody_loop(sorted_entries, low_index, middle_index, receipt_digest, requirement_identity)
+                    }
+            }
+        }
+    }
+}
+
+machine copy_and_check_reviewed_receipts_loop(
+    reviewed_rows: @[ReviewedNativeReceipt],
+    reviewed_row_count: u64,
+    expected_target_id: u64,
+    receipt_scratch: @mutable [SortedReceiptEntry],
+    row_index: u64
+) -> bool
+    requires reviewed_row_count <= reviewed_rows.length
+    requires reviewed_row_count <= receipt_scratch.length
+    requires row_index <= reviewed_row_count
+    terminates?
+{
+    match row_index == reviewed_row_count {
+        true -> true,
+        false -> {
+            let reviewed_row: ReviewedNativeReceipt = reviewed_rows[row_index];
+            match reviewed_row.source_boundary_id != reviewed_row.reviewed_boundary_id || reviewed_row.target_id != expected_target_id {
+                true -> false,
+                false -> {
+                    receipt_scratch[row_index] = SortedReceiptEntry {
+                        boundary_id: reviewed_row.reviewed_boundary_id,
+                        receipt_digest: reviewed_row.receipt_digest,
+                        callable_identity: reviewed_row.callable_identity
+                    };
+                    copy_and_check_reviewed_receipts_loop(reviewed_rows, reviewed_row_count, expected_target_id, receipt_scratch, row_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine verify_selected_bindings_loop(
+    selected_bindings: @[SelectedNativeBindingSummary],
+    selected_binding_count: u64,
+    expected_target_id: u64,
+    sorted_receipts: @[SortedReceiptEntry],
+    receipt_count: u64,
+    selected_index: u64
+) -> u8
+    requires selected_binding_count <= selected_bindings.length
+    requires receipt_count <= sorted_receipts.length
+    requires selected_index <= selected_binding_count
+    terminates?
+{
+    match selected_index == selected_binding_count {
+        true -> NATIVE_CUSTODY_OK,
+        false -> {
+            let selected_binding: SelectedNativeBindingSummary = selected_bindings[selected_index];
+            match selected_binding.target_id != expected_target_id {
+                true -> NATIVE_CUSTODY_TARGET_OR_BOUNDARY_MISMATCH,
+                false ->
+                    match !selected_binding.has_build_origin || !selected_binding.has_requirement_identity {
+                        true -> NATIVE_CUSTODY_MISSING_ORIGIN,
+                        false ->
+                            match binary_search_receipt_custody_loop(
+                                    sorted_receipts,
+                                    0u64,
+                                    receipt_count,
+                                    selected_binding.receipt_digest,
+                                    selected_binding.requirement_identity
+                                ) {
+                                false -> NATIVE_CUSTODY_UNACCOUNTED_SELECTION,
+                                true ->
+                                    verify_selected_bindings_loop(
+                                        selected_bindings,
+                                        selected_binding_count,
+                                        expected_target_id,
+                                        sorted_receipts,
+                                        receipt_count,
+                                        selected_index + 1u64
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_native_receipt_custody(
+    reviewed_rows: @[ReviewedNativeReceipt],
+    reviewed_row_count: u64,
+    selected_bindings: @[SelectedNativeBindingSummary],
+    selected_binding_count: u64,
+    expected_target_id: u64,
+    receipt_scratch: @mutable [SortedReceiptEntry]
+) -> u8
+    requires reviewed_row_count <= reviewed_rows.length
+    requires reviewed_row_count <= receipt_scratch.length
+    requires selected_binding_count <= selected_bindings.length
+    terminates?
+{
+    match !copy_and_check_reviewed_receipts_loop(reviewed_rows, reviewed_row_count, expected_target_id, receipt_scratch, 0u64) {
+        true -> NATIVE_CUSTODY_TARGET_OR_BOUNDARY_MISMATCH,
+        false -> {
+            sort_receipts_by_boundary_loop(receipt_scratch, reviewed_row_count, 0u64);
+            match has_duplicate_sorted_receipt_boundary_loop(receipt_scratch, reviewed_row_count, 0u64) {
+                true -> NATIVE_CUSTODY_DUPLICATE_BOUNDARY,
+                false ->
+                    match selected_binding_count == 0u64 {
+                        true -> NATIVE_CUSTODY_OK,
+                        false -> {
+                            sort_receipts_by_digest_loop(receipt_scratch, reviewed_row_count, 0u64);
+                            verify_selected_bindings_loop(
+                                selected_bindings,
+                                selected_binding_count,
+                                expected_target_id,
+                                receipt_scratch,
+                                reviewed_row_count,
+                                0u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine reach_entry_less_than_key(
+    entry: InstallationReachEntry,
+    plan_fingerprint: u64,
+    requirement_identity: u64
+) -> bool
+    terminates?
+{
+    match entry.plan_fingerprint < plan_fingerprint {
+        true -> true,
+        false -> entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity < requirement_identity
+    }
+}
+
+machine reach_entry_less_or_equal_key(
+    entry: InstallationReachEntry,
+    plan_fingerprint: u64,
+    requirement_identity: u64
+) -> bool
+    terminates?
+{
+    match entry.plan_fingerprint < plan_fingerprint {
+        true -> true,
+        false -> entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity <= requirement_identity
+    }
+}
+
+machine lower_bound_installation_reach_loop(
+    sorted_entries: @[InstallationReachEntry],
+    low_index: u64,
+    high_index: u64,
+    plan_fingerprint: u64,
+    requirement_identity: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= sorted_entries.length
+    ensures result <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match reach_entry_less_than_key(sorted_entries[middle_index], plan_fingerprint, requirement_identity) {
+                true -> lower_bound_installation_reach_loop(sorted_entries, middle_index + 1u64, high_index, plan_fingerprint, requirement_identity),
+                false -> lower_bound_installation_reach_loop(sorted_entries, low_index, middle_index, plan_fingerprint, requirement_identity)
+            }
+        }
+    }
+}
+
+machine upper_bound_installation_reach_loop(
+    sorted_entries: @[InstallationReachEntry],
+    low_index: u64,
+    high_index: u64,
+    plan_fingerprint: u64,
+    requirement_identity: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= sorted_entries.length
+    ensures result <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match reach_entry_less_or_equal_key(sorted_entries[middle_index], plan_fingerprint, requirement_identity) {
+                true -> upper_bound_installation_reach_loop(sorted_entries, middle_index + 1u64, high_index, plan_fingerprint, requirement_identity),
+                false -> upper_bound_installation_reach_loop(sorted_entries, low_index, middle_index, plan_fingerprint, requirement_identity)
+            }
+        }
+    }
+}
+
+public machine resolve_installation_reach_row(
+    installation_bound: bool,
+    plan_fingerprint: u64,
+    requirement_identity: u64,
+    sorted_reach_entries: @[InstallationReachEntry],
+    reach_entry_count: u64
+) -> InstallationReachLookupResult
+    requires reach_entry_count <= sorted_reach_entries.length
+    terminates?
+{
+    let first_match_index: u64 = lower_bound_installation_reach_loop(sorted_reach_entries, 0u64, reach_entry_count, plan_fingerprint, requirement_identity);
+    let last_match_index: u64 = upper_bound_installation_reach_loop(
+        sorted_reach_entries,
+        first_match_index,
+        reach_entry_count,
+        plan_fingerprint,
+        requirement_identity
+    );
+    match installation_bound {
+        false ->
+            match first_match_index == last_match_index {
+                true -> InstallationReachLookupResult { status: REACH_RESOLUTION_NONE, resolution_index: 0u64 },
+                false -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 }
+            },
+        true ->
+            match last_match_index > first_match_index && last_match_index - first_match_index == 1u64 {
+                true ->
+                    InstallationReachLookupResult {
+                        status: REACH_RESOLUTION_MATCHED,
+                        resolution_index: sorted_reach_entries[first_match_index].resolution_index
+                    },
+                false -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 }
+            }
+    }
+}
+
+public machine classify_remaining_boundary_admission(
+    already_reviewed: bool,
+    has_owning_service: bool,
+    has_service_ceiling: bool,
+    has_synchronous_entries: bool,
+    has_crash_routes: bool,
+    execution_kind: u8,
+    in_access_view_plans: bool,
+    is_hosted_primitive: bool
+) -> u8
+    terminates?
+{
+    match already_reviewed {
+        true -> REMAINING_BOUNDARY_ALREADY_REVIEWED,
+        false ->
+            match !has_owning_service && !has_service_ceiling && !has_synchronous_entries && !has_crash_routes && (execution_kind == BOUNDARY_EXECUTION_ACCESS_OR_RUN
+                    || in_access_view_plans) {
+                true -> REMAINING_BOUNDARY_COMPILER_ACCESS_OR_RUN,
+                false ->
+                    match !has_owning_service && !has_service_ceiling && execution_kind == BOUNDARY_EXECUTION_OWNED_ACTIVATION {
+                        true -> REMAINING_BOUNDARY_OWNED_ACTIVATION,
+                        false ->
+                            match is_hosted_primitive {
+                                true -> REMAINING_BOUNDARY_HOSTED_PRIMITIVE,
+                                false ->
+                                    match has_owning_service {
+                                        true -> REMAINING_BOUNDARY_SERVICE_REQUIREMENT,
+                                        false -> REMAINING_BOUNDARY_UNREVIEWED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_reviewed_boundary_coverage_loop(
+    reviewed_boundaries: @[u64],
+    accepted_boundaries: @[u64],
+    boundary_count: u64,
+    boundary_index: u64
+) -> bool
+    requires boundary_count <= reviewed_boundaries.length
+    requires boundary_count <= accepted_boundaries.length
+    requires boundary_index <= boundary_count
+    terminates?
+{
+    match boundary_index == boundary_count {
+        true -> true,
+        false ->
+            match reviewed_boundaries[boundary_index] != accepted_boundaries[boundary_index] {
+                true -> false,
+                false ->
+                    match boundary_index > 0u64 && reviewed_boundaries[boundary_index - 1u64] == reviewed_boundaries[boundary_index] {
+                        true -> false,
+                        false -> validate_reviewed_boundary_coverage_loop(reviewed_boundaries, accepted_boundaries, boundary_count, boundary_index + 1u64)
+                    }
+            }
+    }
+}
+
+public machine validate_reviewed_boundary_coverage(
+    reviewed_boundaries: @[u64],
+    reviewed_boundary_count: u64,
+    accepted_boundaries: @[u64],
+    accepted_boundary_count: u64
+) -> bool
+    requires reviewed_boundary_count <= reviewed_boundaries.length
+    requires accepted_boundary_count <= accepted_boundaries.length
+    terminates?
+{
+    match reviewed_boundary_count != accepted_boundary_count {
+        true -> false,
+        false -> validate_reviewed_boundary_coverage_loop(reviewed_boundaries, accepted_boundaries, reviewed_boundary_count, 0u64)
+    }
+}
+
+machine binary_search_installed_pair_loop(
+    sorted_installed_pairs: @[InstalledSlotProviderPair],
+    low_index: u64,
+    high_index: u64,
+    slot_id: u64,
+    provider_id: u64
+) -> bool
+    requires low_index <= high_index
+    requires high_index <= sorted_installed_pairs.length
+    terminates?
+{
+    match low_index == high_index {
+        true -> false,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let middle_pair: InstalledSlotProviderPair = sorted_installed_pairs[middle_index];
+            match middle_pair.slot_id == slot_id && middle_pair.provider_id == provider_id {
+                true -> true,
+                false ->
+                    match middle_pair.slot_id < slot_id || (middle_pair.slot_id == slot_id && middle_pair.provider_id < provider_id) {
+                        true -> binary_search_installed_pair_loop(sorted_installed_pairs, middle_index + 1u64, high_index, slot_id, provider_id),
+                        false -> binary_search_installed_pair_loop(sorted_installed_pairs, low_index, middle_index, slot_id, provider_id)
+                    }
+            }
+        }
+    }
+}
+
+machine provider_covered_by_ancestors_loop(
+    slot_id: u64,
+    provider_id: u64,
+    ancestor_slots: @[InheritedAncestorSlot],
+    ancestor_count: u64,
+    sorted_installed_pairs: @[InstalledSlotProviderPair],
+    installed_pair_count: u64,
+    has_calling_applications: bool,
+    ancestor_index: u64
+) -> bool
+    requires ancestor_count <= ancestor_slots.length
+    requires installed_pair_count <= sorted_installed_pairs.length
+    requires ancestor_index <= ancestor_count
+    terminates?
+{
+    match ancestor_index == ancestor_count {
+        true -> false,
+        false -> {
+            let ancestor: InheritedAncestorSlot = ancestor_slots[ancestor_index];
+            match !ancestor.is_boundary_trait {
+                true ->
+                    provider_covered_by_ancestors_loop(
+                        slot_id,
+                        provider_id,
+                        ancestor_slots,
+                        ancestor_count,
+                        sorted_installed_pairs,
+                        installed_pair_count,
+                        has_calling_applications,
+                        ancestor_index + 1u64
+                    ),
+                false ->
+                    match binary_search_installed_pair_loop(sorted_installed_pairs, 0u64, installed_pair_count, ancestor.ancestor_slot_id, provider_id)
+                            || (ancestor.ancestor_slot_id != slot_id && has_calling_applications && ancestor.effect_matches_declared_service) {
+                        true -> true,
+                        false ->
+                            provider_covered_by_ancestors_loop(
+                                slot_id,
+                                provider_id,
+                                ancestor_slots,
+                                ancestor_count,
+                                sorted_installed_pairs,
+                                installed_pair_count,
+                                has_calling_applications,
+                                ancestor_index + 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine check_authored_slot_providers_loop(
+    slot_id: u64,
+    authored_entries: @[AuthoredProviderSlotEntry],
+    authored_count: u64,
+    ancestor_slots: @[InheritedAncestorSlot],
+    ancestor_count: u64,
+    sorted_installed_pairs: @[InstalledSlotProviderPair],
+    installed_pair_count: u64,
+    has_calling_applications: bool,
+    entry_index: u64,
+    found_slot_provider: bool
+) -> bool
+    requires authored_count <= authored_entries.length
+    requires ancestor_count <= ancestor_slots.length
+    requires installed_pair_count <= sorted_installed_pairs.length
+    requires entry_index <= authored_count
+    terminates?
+{
+    match entry_index == authored_count {
+        true -> found_slot_provider,
+        false -> {
+            let authored_entry: AuthoredProviderSlotEntry = authored_entries[entry_index];
+            match authored_entry.slot_id != slot_id {
+                true ->
+                    check_authored_slot_providers_loop(
+                        slot_id,
+                        authored_entries,
+                        authored_count,
+                        ancestor_slots,
+                        ancestor_count,
+                        sorted_installed_pairs,
+                        installed_pair_count,
+                        has_calling_applications,
+                        entry_index + 1u64,
+                        found_slot_provider
+                    ),
+                false ->
+                    match provider_covered_by_ancestors_loop(
+                            slot_id,
+                            authored_entry.provider_id,
+                            ancestor_slots,
+                            ancestor_count,
+                            sorted_installed_pairs,
+                            installed_pair_count,
+                            has_calling_applications,
+                            0u64
+                        ) {
+                        false -> false,
+                        true ->
+                            check_authored_slot_providers_loop(
+                                slot_id,
+                                authored_entries,
+                                authored_count,
+                                ancestor_slots,
+                                ancestor_count,
+                                sorted_installed_pairs,
+                                installed_pair_count,
+                                has_calling_applications,
+                                entry_index + 1u64,
+                                true
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine supplied_slot_has_valid_custody(
+    slot_id: u64,
+    is_boundary_trait: bool,
+    sorted_reviewed_slots: @[u64],
+    reviewed_slot_count: u64,
+    authored_entries: @[AuthoredProviderSlotEntry],
+    authored_count: u64,
+    ancestor_slots: @[InheritedAncestorSlot],
+    ancestor_count: u64,
+    sorted_installed_pairs: @[InstalledSlotProviderPair],
+    installed_pair_count: u64,
+    has_calling_applications: bool
+) -> bool
+    requires reviewed_slot_count <= sorted_reviewed_slots.length
+    requires authored_count <= authored_entries.length
+    requires ancestor_count <= ancestor_slots.length
+    requires installed_pair_count <= sorted_installed_pairs.length
+    terminates?
+{
+    match binary_search_u64_loop(sorted_reviewed_slots, 0u64, reviewed_slot_count, slot_id) {
+        true -> true,
+        false ->
+            match !is_boundary_trait {
+                true -> false,
+                false ->
+                    check_authored_slot_providers_loop(
+                        slot_id,
+                        authored_entries,
+                        authored_count,
+                        ancestor_slots,
+                        ancestor_count,
+                        sorted_installed_pairs,
+                        installed_pair_count,
+                        has_calling_applications,
+                        0u64,
+                        false
+                    )
+            }
+    }
+}
