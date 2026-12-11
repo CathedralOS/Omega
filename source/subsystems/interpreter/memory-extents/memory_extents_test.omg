@@ -309,3 +309,77 @@ machine test_mapping_activation_revocation_and_unmap()
     assert_true(unmapped.status == |map|::MAP_OK);
     assert_true(unmapped.restored_destination.rights_mask == 15u64 && unmapped.restored_destination.provenance == 21u64 && unmapped.restored_destination.era == 31u64);
 }
+
+machine test_role_set_bitmask_and_detailed_coverage()
+    satisfies InterpreterMemoryExtentsTests::run
+    crashes? Trap
+{
+    let raw_roles: [u8; 4] = [
+        |lc|::ROLE_ACQUISITION,
+        |lc|::ROLE_PUBLICATION,
+        |lc|::ROLE_ACQUISITION,
+        |lc|::ROLE_COMPLETION
+    ];
+    let required: u8 = |lc|::role_set_from_bits(@raw_roles[..], 4u64);
+    let expected_mask: u8 = |lc|::ROLE_PUBLICATION | |lc|::ROLE_COMPLETION | |lc|::ROLE_ACQUISITION;
+    assert_true(required == expected_mask);
+
+    let auth: |lc|::OrderingAuthority = |lc|::OrderingAuthority {
+        address_space: 1u64,
+        provenance: 2u64,
+        era: 3u64,
+        lineage_root: 4u64
+    };
+    let ev_pub: |lc|::OrderingEvent = |lc|::OrderingEvent {
+        identity: 1u64,
+        role_bit: |lc|::ROLE_PUBLICATION,
+        device: 10u64,
+        scope: 20u64,
+        request: 30u64,
+        authority: auth
+    };
+    let ev_comp: |lc|::OrderingEvent = |lc|::OrderingEvent {
+        identity: 2u64,
+        role_bit: |lc|::ROLE_COMPLETION,
+        device: 10u64,
+        scope: 20u64,
+        request: 30u64,
+        authority: auth
+    };
+    let ev_acq: |lc|::OrderingEvent = |lc|::OrderingEvent {
+        identity: 3u64,
+        role_bit: |lc|::ROLE_ACQUISITION,
+        device: 10u64,
+        scope: 20u64,
+        request: 30u64,
+        authority: auth
+    };
+    let ev_extra: |lc|::OrderingEvent = |lc|::OrderingEvent {
+        identity: 4u64,
+        role_bit: |lc|::ROLE_NOTIFICATION,
+        device: 10u64,
+        scope: 20u64,
+        request: 30u64,
+        authority: auth
+    };
+
+    // Positive: complete roster covers required bitmask with zero missing roles.
+    let complete: [|lc|::OrderingEvent; 3] = [ev_pub, ev_comp, ev_acq];
+    let ok: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @complete[..], 3u64);
+    assert_true(ok.status == |lc|::LC_OK && ok.covered_mask == expected_mask && ok.missing_mask == 0u8);
+
+    // Negative twin 1: missing Acquisition reports exact missing_mask == ROLE_ACQUISITION.
+    let partial: [|lc|::OrderingEvent; 2] = [ev_pub, ev_comp];
+    let miss: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @partial[..], 2u64);
+    assert_true(miss.status == |lc|::LC_ERR_MISSING_ROLE && miss.missing_mask == |lc|::ROLE_ACQUISITION);
+
+    // Negative twin 2: extra unrequired role rejected.
+    let with_extra: [|lc|::OrderingEvent; 2] = [ev_pub, ev_extra];
+    let extra: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @with_extra[..], 2u64);
+    assert_true(extra.status == |lc|::LC_ERR_EXTRA_ROLE);
+
+    // Negative twin 3: duplicate role rejected.
+    let with_dup: [|lc|::OrderingEvent; 2] = [ev_pub, ev_pub];
+    let dup: |lc|::RoleCoverageOutcome = |lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, required, @with_dup[..], 2u64);
+    assert_true(dup.status == |lc|::LC_ERR_DUPLICATE_ROLE);
+}

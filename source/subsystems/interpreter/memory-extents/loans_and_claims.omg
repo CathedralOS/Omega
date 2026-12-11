@@ -683,3 +683,133 @@ public machine admit_acquisition_after_completion(
         false -> LC_OK
     }
 }
+
+public const ROLE_ALL_MASK: u8 = 31u8;
+
+public data RoleCoverageOutcome [copy] {
+    status: u8;
+    covered_mask: u8;
+    missing_mask: u8;
+}
+
+machine role_set_from_bits_loop(
+    bits: @[u8],
+    count: u64,
+    idx: u64,
+    acc: u8
+) -> u8
+    requires count <= bits.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> acc,
+        true -> {
+            let masked: u8 = bits[idx] & ROLE_ALL_MASK;
+            role_set_from_bits_loop(bits, count, idx + 1u64, acc | masked)
+        }
+    }
+}
+
+// Mirrors `DeviceOrderingRoleSet::from_iter`: folds an arbitrary role slice
+// into the canonical 5-bit mask with zero heap allocation.
+public machine role_set_from_bits(
+    bits: @[u8],
+    count: u64
+) -> u8
+    requires count <= bits.length
+{
+    role_set_from_bits_loop(bits, count, 0u64, 0u8)
+}
+
+// Computes the exact missing-role bitmask `required & !covered`.
+public machine role_set_missing_mask(
+    required_mask: u8,
+    covered_mask: u8
+) -> u8 {
+    required_mask & (ROLE_ALL_MASK ^ (covered_mask & ROLE_ALL_MASK))
+}
+
+machine admit_role_coverage_detailed_loop(
+    device: u64,
+    scope: u64,
+    request: u64,
+    authority: OrderingAuthority,
+    required_roles: u8,
+    events: @[OrderingEvent],
+    event_count: u64,
+    idx: u64,
+    covered_mask: u8
+) -> RoleCoverageOutcome
+    requires event_count <= events.length
+    requires idx <= event_count
+    terminates by event_count - idx
+{
+    transition idx >= event_count {
+        true -> {
+            let missing: u8 = role_set_missing_mask(required_roles, covered_mask);
+            transition missing != 0u8 {
+                true -> RoleCoverageOutcome {
+                        status: LC_ERR_MISSING_ROLE,
+                        covered_mask: covered_mask,
+                        missing_mask: missing
+                    },
+                false -> RoleCoverageOutcome { status: LC_OK, covered_mask: covered_mask, missing_mask: 0u8 }
+            }
+        },
+        false -> {
+            let ev: OrderingEvent = events[idx];
+            transition (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority)) {
+                true -> RoleCoverageOutcome {
+                        status: LC_ERR_MISMATCH,
+                        covered_mask: covered_mask,
+                        missing_mask: 0u8
+                    },
+                false -> {
+                    transition (required_roles & ev.role_bit) == 0u8 {
+                        true -> RoleCoverageOutcome {
+                                status: LC_ERR_EXTRA_ROLE,
+                                covered_mask: covered_mask,
+                                missing_mask: 0u8
+                            },
+                        false -> {
+                            transition (covered_mask & ev.role_bit) != 0u8 {
+                                true -> RoleCoverageOutcome {
+                                        status: LC_ERR_DUPLICATE_ROLE,
+                                        covered_mask: covered_mask,
+                                        missing_mask: 0u8
+                                    },
+                                false ->
+                                    admit_role_coverage_detailed_loop(
+                                        device,
+                                        scope,
+                                        request,
+                                        authority,
+                                        required_roles,
+                                        events,
+                                        event_count,
+                                        idx + 1u64,
+                                        covered_mask | ev.role_bit
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine admit_role_coverage_detailed(
+    device: u64,
+    scope: u64,
+    request: u64,
+    authority: OrderingAuthority,
+    required_roles: u8,
+    events: @[OrderingEvent],
+    event_count: u64
+) -> RoleCoverageOutcome
+    requires event_count <= events.length
+{
+    admit_role_coverage_detailed_loop(device, scope, request, authority, required_roles, events, event_count, 0u64, 0u8)
+}
