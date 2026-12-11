@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::borrowed_storage::Projection;
 use crate::descriptor_lifetimes::{
@@ -78,38 +80,12 @@ enum PolicyRequirement {
     Scalar(semantic_vocabulary::ScalarDomainId),
 }
 
-struct SortedTable<K, V>(Vec<(K, V)>);
-
-impl<K: Ord, V> SortedTable<K, V> {
-    fn new() -> Self {
-        Self(Vec::new())
-    }
-
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    fn get(&self, key: &K) -> Option<&V> {
-        self.0
-            .binary_search_by(|(k, _)| k.cmp(key))
-            .ok()
-            .map(|position| &self.0[position].1)
-    }
-
-    fn insert(&mut self, key: K, value: V) {
-        match self.0.binary_search_by(|(k, _)| k.cmp(&key)) {
-            Ok(position) => self.0[position].1 = value,
-            Err(position) => self.0.insert(position, (key, value)),
-        }
-    }
-}
-
 struct RuleJudgment<'a> {
     target: &'a Subject,
     allowed: &'a [Caller],
     original: &'a Subject,
     denial: &'static str,
-    answers: SortedTable<(Subject, bool, bool), Option<Judged<bool>>>,
+    answers: BTreeMap<(Subject, bool, bool), Option<Judged<bool>>>,
 }
 
 enum IncomingAccess<'a> {
@@ -149,7 +125,7 @@ struct PermissionsContext<'a> {
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
     analysis: DescriptorAnalysis<'a>,
-    subject_callers: SortedTable<Subject, SubjectCallers>,
+    subject_callers: BTreeMap<Subject, SubjectCallers>,
 }
 
 impl<'a> std::ops::Deref for Permissions<'_, 'a> {
@@ -165,7 +141,7 @@ impl<'ctx, 'a> Permissions<'ctx, 'a> {
         Self {
             ctx,
             analysis,
-            subject_callers: SortedTable::new(),
+            subject_callers: BTreeMap::new(),
         }
     }
 }
@@ -1140,7 +1116,7 @@ impl<'a> Permissions<'_, 'a> {
                     allowed,
                     original,
                     denial: denied,
-                    answers: SortedTable::new(),
+                    answers: BTreeMap::new(),
                 };
                 if self.route(original.clone(), false, false, &mut judgment)? {
                     Ok(())
@@ -1199,7 +1175,7 @@ impl<'a> Permissions<'_, 'a> {
         // alternative intersection nor a bare formal can erase them.
         self.rules(&original, &original, operation, requirements)?;
         let mut pending = vec![(original.clone(), false)];
-        let mut visited = SortedTable::new();
+        let mut visited: BTreeMap<Subject, bool> = BTreeMap::new();
         while let Some((subject, completed)) = pending.pop() {
             if completed {
                 visited.insert(subject, true);
@@ -1734,7 +1710,7 @@ impl<'a> Permissions<'_, 'a> {
             public_input: None,
         };
         let mut pending = vec![(original, false)];
-        let mut visited = SortedTable::new();
+        let mut visited: BTreeMap<Subject, bool> = BTreeMap::new();
         while let Some((subject, completed)) = pending.pop() {
             if completed {
                 visited.insert(subject, true);
@@ -2556,14 +2532,18 @@ fn validate_collecting(
                 .unwrap_or("memory access storage history cannot be reconstructed"),
         })?;
     let mut by_id = graph.iter().collect::<Vec<_>>();
-    by_id.sort_by_key(|row| row.id);
+    if !by_id.is_sorted_by_key(|row| row.id) {
+        by_id.sort_unstable_by_key(|row| row.id);
+    }
     let mut declarations = module
         .machines
         .iter()
         .filter(|body| by_id.binary_search_by_key(&body.id, |row| row.id).is_ok())
         .map(|body| {
             let mut blocks = body.blocks.iter().collect::<Vec<_>>();
-            blocks.sort_unstable_by_key(|block| block.id);
+            if !blocks.is_sorted_by_key(|block| block.id) {
+                blocks.sort_unstable_by_key(|block| block.id);
+            }
             if blocks.windows(2).any(|rows| rows[0].id == rows[1].id) {
                 return Err(failure(
                     body.id,
@@ -2573,7 +2553,9 @@ fn validate_collecting(
             Ok((body, blocks))
         })
         .collect::<Judged<Vec<_>>>()?;
-    declarations.sort_unstable_by_key(|(body, _)| body.id);
+    if !declarations.is_sorted_by_key(|(body, _)| body.id) {
+        declarations.sort_unstable_by_key(|(body, _)| body.id);
+    }
     if let Some(rows) = declarations
         .windows(2)
         .find(|rows| rows[0].0.id == rows[1].0.id)
@@ -2732,14 +2714,6 @@ fn validate_collecting(
         // of the SCC entry (both in package mode and in entry/witness closures
         // when `closed_callers` returns `None`). Keep only private helpers
         // reachable from an entry, provider, callback, or separately callable root.
-        let mut worklist: Vec<MachineId> = module
-            .machines
-            .iter()
-            .map(|machine| machine.id)
-            .filter(|id| ctx.private_helpers.binary_search(id).is_err())
-            .collect();
-        let mut reachable: Vec<MachineId> = worklist.clone();
-        reachable.sort_unstable();
         let mut edges: Vec<(MachineId, MachineId)> = ctx
             .incoming
             .iter()
@@ -2752,27 +2726,58 @@ fn validate_collecting(
             .collect();
         edges.sort_unstable();
         edges.dedup();
+        let mut machine_ids: Vec<MachineId> = module
+            .machines
+            .iter()
+            .map(|machine| machine.id)
+            .chain(edges.iter().flat_map(|&(caller, callee)| [caller, callee]))
+            .collect();
+        machine_ids.sort_unstable();
+        machine_ids.dedup();
+        let mut reachable_machines = vec![false; machine_ids.len()];
+        let mut worklist: Vec<MachineId> = Vec::new();
+        for machine in &module.machines {
+            if ctx.private_helpers.binary_search(&machine.id).is_err()
+                && let Ok(machine_index) = machine_ids.binary_search(&machine.id)
+                && !reachable_machines[machine_index]
+            {
+                reachable_machines[machine_index] = true;
+                worklist.push(machine.id);
+            }
+        }
         while let Some(caller) = worklist.pop() {
             let start = edges.partition_point(|&(from, _)| from < caller);
             for &(_, callee) in edges[start..]
                 .iter()
                 .take_while(|&&(from, _)| from == caller)
             {
-                if let Err(pos) = reachable.binary_search(&callee) {
-                    reachable.insert(pos, callee);
+                if let Ok(callee_index) = machine_ids.binary_search(&callee)
+                    && !reachable_machines[callee_index]
+                {
+                    reachable_machines[callee_index] = true;
                     worklist.push(callee);
                 }
             }
         }
         ctx.incoming.retain(|(_, caller, ..)| {
             ctx.private_helpers.binary_search(caller).is_err()
-                || reachable.binary_search(caller).is_ok()
+                || machine_ids
+                    .binary_search(caller)
+                    .is_ok_and(|machine_index| reachable_machines[machine_index])
         });
         roots.retain(|id| {
-            ctx.private_helpers.binary_search(id).is_err() || reachable.binary_search(id).is_ok()
+            ctx.private_helpers.binary_search(id).is_err()
+                || machine_ids
+                    .binary_search(id)
+                    .is_ok_and(|machine_index| reachable_machines[machine_index])
         });
     }
-    ctx.incoming.sort_by_key(|row| (row.0, row.1, row.2, row.3));
+    if !ctx
+        .incoming
+        .is_sorted_by_key(|row| (row.0, row.1, row.2, row.3))
+    {
+        ctx.incoming.sort_by_key(|row| (row.0, row.1, row.2, row.3));
+    }
     // A dependency used only to recover the worker's eventual result is not
     // an executing helper. Charge the worker's own accesses only when stepped.
     let mut policies = module
@@ -2802,17 +2807,25 @@ fn validate_collecting(
                         .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
                 })
         };
-    let mut checked: Vec<MachineId> = Vec::new();
+    let mut checked_declarations = vec![false; ctx.declarations.len()];
+    let mut checked_missing: Vec<MachineId> = Vec::new();
     let mut work = Vec::new();
     while let Some(identity) = roots.pop() {
-        match checked.binary_search(&identity) {
-            Ok(_) => continue,
-            Err(position) => checked.insert(position, identity),
-        }
-        match ctx.machine(identity) {
-            Ok(body) if body.blocks.is_empty() => continue,
-            Ok(_) => {}
+        match ctx.declaration(identity) {
+            Ok(declaration_index) => {
+                if checked_declarations[declaration_index] {
+                    continue;
+                }
+                checked_declarations[declaration_index] = true;
+                if ctx.declarations[declaration_index].0.blocks.is_empty() {
+                    continue;
+                }
+            }
             Err(error) => {
+                match checked_missing.binary_search(&identity) {
+                    Ok(_) => continue,
+                    Err(insert_position) => checked_missing.insert(insert_position, identity),
+                }
                 work.push(Err(error));
                 continue;
             }

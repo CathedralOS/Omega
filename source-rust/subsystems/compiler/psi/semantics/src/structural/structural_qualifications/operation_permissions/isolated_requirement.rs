@@ -321,10 +321,10 @@ pub(super) fn sites(
     if candidates.is_empty() {
         return None;
     }
-    let mut exposed: Vec<DescriptorPosition> = Vec::new();
+    let mut exposed: std::collections::BTreeSet<DescriptorPosition> =
+        std::collections::BTreeSet::new();
     while let Some(position) = pending.pop() {
-        if let Err(insert_at) = exposed.binary_search(&position) {
-            exposed.insert(insert_at, position);
+        if exposed.insert(position) {
             pending.extend(
                 graph
                     .flow
@@ -335,7 +335,7 @@ pub(super) fn sites(
             );
         }
     }
-    candidates.retain(|(position, _)| exposed.binary_search(position).is_err());
+    candidates.retain(|(position, _)| !exposed.contains(position));
     if candidates.len() > 1 {
         candidates.sort_unstable();
     }
