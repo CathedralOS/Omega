@@ -138,6 +138,8 @@ fn edge_copy_forbidding_vector128_falls_back_to_scalar_chunks() {
                 instruction.kind,
                 SelectedInstructionKind::PackedLoad128 { .. }
                     | SelectedInstructionKind::PackedStore128 { .. }
+                    | SelectedInstructionKind::PackedLoad256 { .. }
+                    | SelectedInstructionKind::PackedStore256 { .. }
             )));
             let reads: Vec<_> = memory
                 .iter()
@@ -155,23 +157,51 @@ fn edge_copy_forbidding_vector128_falls_back_to_scalar_chunks() {
 #[test]
 fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
-        for (size, chunks) in [(0, 0), (1, 1), (15, 4), (16, 2), (32, 2), (64, 4)] {
+        let cases: &[(u32, usize)] = if target.architecture == target::Architecture::X86_64 {
+            &[(0, 0), (1, 1), (15, 4), (16, 2), (32, 1), (48, 2), (64, 2)]
+        } else {
+            &[(0, 0), (1, 1), (15, 4), (16, 2), (32, 2), (48, 3), (64, 4)]
+        };
+        for &(size, chunks) in cases {
             let (instructions, memory, _, _) = emitted(target, size, 0);
             assert_eq!(instructions.len(), 2 + 4 * chunks);
             if size >= 32 {
-                assert!(instructions.iter().any(|instruction| matches!(
-                    instruction.kind,
-                    SelectedInstructionKind::PackedLoad128 { .. }
-                )));
-                assert!(instructions.iter().any(|instruction| matches!(
-                    instruction.kind,
-                    SelectedInstructionKind::PackedStore128 { .. }
-                )));
+                if target.architecture == target::Architecture::X86_64 {
+                    assert!(instructions.iter().any(|instruction| matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedLoad256 { .. }
+                    )));
+                    assert!(instructions.iter().any(|instruction| matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedStore256 { .. }
+                    )));
+                    if size == 48 {
+                        assert!(instructions.iter().any(|instruction| matches!(
+                            instruction.kind,
+                            SelectedInstructionKind::PackedLoad128 { .. }
+                        )));
+                        assert!(instructions.iter().any(|instruction| matches!(
+                            instruction.kind,
+                            SelectedInstructionKind::PackedStore128 { .. }
+                        )));
+                    }
+                } else {
+                    assert!(instructions.iter().any(|instruction| matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedLoad128 { .. }
+                    )));
+                    assert!(instructions.iter().any(|instruction| matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedStore128 { .. }
+                    )));
+                }
             } else {
                 assert!(!instructions.iter().any(|instruction| matches!(
                     instruction.kind,
                     SelectedInstructionKind::PackedLoad128 { .. }
                         | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedLoad256 { .. }
+                        | SelectedInstructionKind::PackedStore256 { .. }
                 )));
             }
             assert!(

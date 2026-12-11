@@ -28,17 +28,36 @@ pub(crate) fn copy(
     if byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk(builder, origin, provenance, from, to, byte_size, false);
     }
-    let vector128_keys = (builder.allow_vector128_copy
+    let vector256_keys = (builder.allow_vector128_copy
         && byte_size >= extent_copy::VECTOR128_MIN_BYTES
-        && builder.environment.target().architecture == target::Architecture::Aarch64)
+        && builder.environment.target().architecture == target::Architecture::X86_64)
         .then(|| {
             Some((
-                builder.constraints.keys.packed_load_128?,
-                builder.constraints.keys.packed_store_128?,
+                builder.constraints.keys.packed_load_256?,
+                builder.constraints.keys.packed_store_256?,
             ))
         })
         .flatten();
-    let max_width = if vector128_keys.is_some() { 16 } else { 8 };
+    let vector128_keys = (builder.allow_vector128_copy
+        && byte_size >= extent_copy::VECTOR128_MIN_BYTES
+        && matches!(
+            builder.environment.target().architecture,
+            target::Architecture::Aarch64 | target::Architecture::X86_64
+        ))
+    .then(|| {
+        Some((
+            builder.constraints.keys.packed_load_128?,
+            builder.constraints.keys.packed_store_128?,
+        ))
+    })
+    .flatten();
+    let max_width = if vector256_keys.is_some() {
+        32
+    } else if vector128_keys.is_some() {
+        16
+    } else {
+        8
+    };
     for (cursor, width) in extent_copy::chunks_with_max(byte_size, max_width) {
         let offset = from
             .byte_offset
@@ -53,6 +72,43 @@ pub(crate) fn copy(
                 u32::from(width),
                 provenance.clone(),
             )?;
+        if width == 32
+            && let Some((load256_key, store256_key)) = vector256_keys
+        {
+            let value = vector256_transport_register(builder, load256_key, from.place, offset)?;
+            access(builder, origin, &from, cursor, 32, Written::None)?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad256 {
+                    byte_offset: displacement,
+                },
+                load256_key,
+                &[input, value],
+                provenance.clone(),
+            )?;
+            let offset = to
+                .byte_offset
+                .checked_add(cursor)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let (output, displacement) =
+                crate::instruction_selection::selection::construction::scalar_graph::structural::displaced_memory_pointer(
+                    builder,
+                    to.place,
+                    to.pointer,
+                    offset,
+                    32,
+                    provenance.clone(),
+                )?;
+            access(builder, origin, &to, cursor, 32, Written::Structural)?;
+            builder.emit(
+                SelectedInstructionKind::PackedStore256 {
+                    byte_offset: displacement,
+                },
+                store256_key,
+                &[output, value],
+                provenance.clone(),
+            )?;
+            continue;
+        }
         if width == 16
             && let Some((load128_key, store128_key)) = vector128_keys
         {
@@ -185,11 +241,30 @@ pub(crate) fn bulk(
     builder.emit(kind, key, &operands, provenance)
 }
 
+pub(crate) fn vector256_transport_register(
+    builder: &mut Builder<'_>,
+    load256_key: register_model::RegisterConstraintKey,
+    place: PlaceId,
+    byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    vector_transport_register(builder, load256_key, place, byte_offset, 256)
+}
+
 pub(crate) fn vector128_transport_register(
     builder: &mut Builder<'_>,
     load128_key: register_model::RegisterConstraintKey,
     place: PlaceId,
     byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    vector_transport_register(builder, load128_key, place, byte_offset, 128)
+}
+
+fn vector_transport_register(
+    builder: &mut Builder<'_>,
+    load_key: register_model::RegisterConstraintKey,
+    place: PlaceId,
+    byte_offset: u32,
+    bits: u16,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let instruction = selected_instructions::SelectedInstructionId(
         builder
@@ -201,8 +276,8 @@ pub(crate) fn vector128_transport_register(
     let constraint_row = builder
         .catalog
         .catalog()
-        .constraint(load128_key)
-        .ok_or(SelectedInstructionError::MissingConstraint(load128_key))?;
+        .constraint(load_key)
+        .ok_or(SelectedInstructionError::MissingConstraint(load_key))?;
     let class = constraint_row
         .operands
         .get(1)
@@ -216,7 +291,7 @@ pub(crate) fn vector128_transport_register(
             .map_err(|_| SelectedInstructionError::custody())?,
     );
     let scalar_type = semantic_vocabulary::ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, bits)
             .map_err(|_| SelectedInstructionError::custody())?,
     );
     builder

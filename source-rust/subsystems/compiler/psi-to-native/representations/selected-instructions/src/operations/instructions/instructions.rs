@@ -768,6 +768,8 @@ pub enum SelectedInstructionKind {
     PackedStore256 {
         byte_offset: u32,
     },
+    /// `vpxor ymm, ymm, ymm`: zero-input 256-bit all-zero vector materialization.
+    PackedMaterializeZero256,
     /// `vpbroadcastq ymm, m64`: one eight-byte load repeated into all four quadwords.
     PackedBroadcastLoad64To256 {
         byte_offset: u32,
@@ -1667,6 +1669,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::VZeroUpper
             | $crate::SelectedInstructionKind::PackedLoad256 { .. }
             | $crate::SelectedInstructionKind::PackedStore256 { .. }
+            | $crate::SelectedInstructionKind::PackedMaterializeZero256
             | $crate::SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
             | $crate::SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
             | $crate::SelectedInstructionKind::PackedCopy256Reg

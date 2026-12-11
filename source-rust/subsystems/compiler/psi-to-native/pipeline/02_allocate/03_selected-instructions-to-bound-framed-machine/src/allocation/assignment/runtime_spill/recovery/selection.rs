@@ -1446,7 +1446,8 @@ fn rematerializable_kind(
     let defined = body.blocks[block_index].instructions.get(inst_index)?;
     match defined.kind {
         // Hosted targets regenerate a zero vector with one MOVI or VPXOR.
-        selected_instructions::SelectedInstructionKind::PackedMaterializeZero => {
+        selected_instructions::SelectedInstructionKind::PackedMaterializeZero
+        | selected_instructions::SelectedInstructionKind::PackedMaterializeZero256 => {
             Some(RematerializableKind::CheapImmediate)
         }
         selected_instructions::SelectedInstructionKind::MaterializeI64 { value } => {

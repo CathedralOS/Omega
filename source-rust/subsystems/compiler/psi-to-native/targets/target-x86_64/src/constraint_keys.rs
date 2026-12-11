@@ -395,6 +395,7 @@ fn build_x86_64_selected_constraint_keys(
             vzeroupper: Some(crate::X86_64_VZEROUPPER),
             packed_load_256: Some(crate::X86_64_PACKED_LOAD_256),
             packed_store_256: Some(crate::X86_64_PACKED_STORE_256),
+            packed_materialize_zero_256: Some(crate::X86_64_PACKED_MATERIALIZE_ZERO_256),
             packed_copy_256_reg: Some(crate::X86_64_PACKED_COPY_256_REG),
             packed_splat_f32x8_reg: Some(crate::X86_64_PACKED_SPLAT_F32X8_REG),
             packed_add_f32x8_reg: Some(crate::X86_64_PACKED_ADD_F32X8_REG),

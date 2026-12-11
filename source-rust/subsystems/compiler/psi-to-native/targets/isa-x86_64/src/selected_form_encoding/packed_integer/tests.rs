@@ -326,6 +326,18 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf9, 0xef, 0xc0],
         ),
         (
+            Kind::PackedMaterializeZero256,
+            Family::PackedMaterializeZero256,
+            &["ymm0"],
+            &[0xc5, 0xfd, 0xef, 0xc0],
+        ),
+        (
+            Kind::PackedMaterializeZero256,
+            Family::PackedMaterializeZero256,
+            &["ymm8"],
+            &[0xc4, 0x41, 0x3d, 0xef, 0xc0],
+        ),
+        (
             Kind::PackedAddI16x8Reg,
             Family::PackedAddI16x8Reg,
             &["xmm1", "xmm2", "xmm0"],

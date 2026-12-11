@@ -149,6 +149,7 @@ pub(crate) fn execute_with_frame(
 ) -> (u64, u64) {
     let mut compared = (0_u64, 0_u64);
     let mut vectors = vec![[0_u8; 16]; registers.len()];
+    let mut vectors256 = vec![[0_u8; 32]; registers.len()];
     for instruction in instructions {
         let register =
             |operand: u16| instruction.operand(operand).unwrap().virtual_register.0 as usize;
@@ -317,6 +318,10 @@ pub(crate) fn execute_with_frame(
                 vectors[register(0)] = [0; 16];
                 continue;
             }
+            SelectedInstructionKind::PackedMaterializeZero256 => {
+                vectors256[register(0)] = [0; 32];
+                continue;
+            }
             SelectedInstructionKind::PackedLoad128 { byte_offset } => {
                 let address = (value(0) + u64::from(byte_offset)) as usize;
                 vectors[register(1)].copy_from_slice(&bytes[address..address + 16]);
@@ -325,6 +330,16 @@ pub(crate) fn execute_with_frame(
             SelectedInstructionKind::PackedStore128 { byte_offset } => {
                 let address = (value(0) + u64::from(byte_offset)) as usize;
                 bytes[address..address + 16].copy_from_slice(&vectors[register(1)]);
+                continue;
+            }
+            SelectedInstructionKind::PackedLoad256 { byte_offset } => {
+                let address = (value(0) + u64::from(byte_offset)) as usize;
+                vectors256[register(1)].copy_from_slice(&bytes[address..address + 32]);
+                continue;
+            }
+            SelectedInstructionKind::PackedStore256 { byte_offset } => {
+                let address = (value(0) + u64::from(byte_offset)) as usize;
+                bytes[address..address + 32].copy_from_slice(&vectors256[register(1)]);
                 continue;
             }
             ref unexpected => panic!("unexpected resident codec instruction: {unexpected:?}"),

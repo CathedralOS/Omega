@@ -401,6 +401,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         vzeroupper: None,
         packed_load_256: None,
         packed_store_256: None,
+        packed_materialize_zero_256: None,
         packed_copy_256_reg: None,
         packed_splat_f32x8_reg: None,
         packed_add_f32x8_reg: None,

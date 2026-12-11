@@ -1994,6 +1994,7 @@ fn encoded_effects(
         | S::PackedWidenLowInLanesU8x32Reg
         | S::PackedWidenHighInLanesU8x32Reg
         | S::PackedCopy256Reg
+        | S::PackedMaterializeZero256
         | S::PackedSplatF32x8Reg
         | S::PackedAddF32x8Reg
         | S::PackedSubF32x8Reg
@@ -2269,7 +2270,9 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::PackedMulHighI16x8
         | MachineSemanticKind::PackedMulHighU16x8
         | MachineSemanticKind::PackedMulAddWordsToI32x4 => MachineSizeKnowledge::ExactBytes(24),
-        MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8 => MachineSizeKnowledge::ExactBytes(48),
+        MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8 => {
+            MachineSizeKnowledge::ExactBytes(48)
+        }
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg
         | MachineSemanticKind::PackedShiftLeftBytesU8x16Reg

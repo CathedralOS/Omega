@@ -69,6 +69,7 @@ pub(super) fn handles(kind: Kind) -> bool {
         Kind::VZeroUpper
             | Kind::PackedLoad256 { .. }
             | Kind::PackedStore256 { .. }
+            | Kind::PackedMaterializeZero256
             | Kind::PackedCopy256Reg
             | Kind::PackedSplatF32x8Reg
             | Kind::PackedAddF32x8Reg
@@ -247,6 +248,27 @@ fn spec(
                     byte_count: 32,
                 },
                 trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedMaterializeZero256 => {
+            check_alt(physical, alternative, Family::PackedMaterializeZero256)?;
+            let &[dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let d = resolve_ymm(physical, dst_id)?;
+            Ok(Vector256Spec {
+                instructions: vec![Insn::VpxorYmm {
+                    destination_ymm: d,
+                    left_ymm: d,
+                    right_ymm: d,
+                }],
+                reads: Vec::new(),
+                writes: vec![dst_id],
+                ext_reads: Vec::new(),
+                ext_writes: vec![0],
+                clobbers: Vec::new(),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
             })
         }
         Kind::PackedBroadcastLoad64To256 { byte_offset }
