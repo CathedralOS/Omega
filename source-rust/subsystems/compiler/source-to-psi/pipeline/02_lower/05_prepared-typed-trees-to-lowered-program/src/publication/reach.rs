@@ -91,13 +91,15 @@ impl ServiceMap {
                 })?;
             identities.push(identity_text);
         }
-        let mut ordered = identities.iter().map(String::as_str).collect::<Vec<_>>();
-        ordered.sort_unstable();
-        if ordered.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(identity(
-                context,
-                "distinct source services have one application identity",
-            ));
+        if identities.len() > 1 {
+            let mut ordered = identities.iter().map(String::as_str).collect::<Vec<_>>();
+            ordered.sort_unstable();
+            if ordered.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(identity(
+                    context,
+                    "distinct source services have one application identity",
+                ));
+            }
         }
         let applications = registry
             .iter()
@@ -163,12 +165,17 @@ impl ServiceMap {
         context: MachineId,
         sources: &[ServiceReachId],
     ) -> Checked<Vec<ServiceId>> {
+        if sources.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut row = sources
             .iter()
             .map(|source| self.service(context, *source))
             .collect::<Checked<Vec<_>>>()?;
-        row.sort();
-        row.dedup();
+        if row.len() > 1 {
+            row.sort();
+            row.dedup();
+        }
         Ok(row)
     }
     pub(crate) fn envelope(
@@ -181,8 +188,10 @@ impl ServiceMap {
             .iter()
             .map(|target| target.try_map_service(|id| self.service(context, *id)))
             .collect::<Checked<Vec<_>>>()?;
-        invocations.sort();
-        invocations.dedup();
+        if invocations.len() > 1 {
+            invocations.sort();
+            invocations.dedup();
+        }
         Ok(TerminalCallableEnvelope {
             service_reach: self.row(context, &source.service_reach)?,
             invocations,
@@ -250,6 +259,9 @@ pub(crate) fn source_closure(
     context: MachineId,
     roots: &[ServiceReachId],
 ) -> Checked<Vec<ServiceReachId>> {
+    if roots.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut pending = roots.iter().map(|id| (*id, false)).collect::<Vec<_>>();
     let mut active = Vec::new();
     let mut completed = Vec::new();
@@ -283,8 +295,10 @@ pub(crate) fn source_closure(
         pending.push((id, true));
         pending.extend(definition.parents.iter().map(|parent| (*parent, false)));
     }
-    completed.sort_by_key(|id| id.0);
-    completed.dedup();
+    if completed.len() > 1 {
+        completed.sort_by_key(|id| id.0);
+        completed.dedup();
+    }
     Ok(completed)
 }
 
@@ -373,6 +387,7 @@ fn operation_reach(
     machine: &terminal_psi::TerminalMachine,
 ) -> Checked<Vec<ServiceId>> {
     let mut reached = Vec::new();
+    let mut pending = Vec::new();
     for operation in machine.operations() {
         let row = terminal_semantics::storage::native_borrows::required_services(module, operation)
             .map_err(|reason| crate::read::services::unavailable(machine.id, reason))?;
@@ -380,7 +395,8 @@ fn operation_reach(
         if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
             operation.kind.external_reach()
         {
-            let mut pending = vec![service];
+            pending.clear();
+            pending.push(service);
             while let Some(service) = pending.pop() {
                 if reached.binary_search(&service).is_ok() {
                     continue;
@@ -471,6 +487,7 @@ pub(crate) fn publish(
             terminal_semantics::callable_values::terminal_callable_values(&elaboration.module).ok()
         })
         .flatten();
+    let mut contributed = Vec::new();
     loop {
         let mut changed = false;
         for machine in &elaboration.module.machines {
@@ -482,7 +499,7 @@ pub(crate) fn publish(
             {
                 continue;
             }
-            let mut contributed = Vec::new();
+            contributed.clear();
             for call in machine.module_invocations() {
                 let row = published
                     .get(position(call.inputs.callee)?)
@@ -680,9 +697,33 @@ pub(crate) fn publish(
     Ok(())
 }
 fn union<T: Ord + Clone>(to: &mut Vec<T>, from: &[T]) {
-    to.extend_from_slice(from);
-    to.sort();
-    to.dedup();
+    if from.is_empty() {
+        return;
+    }
+    if let [item] = from {
+        if let Err(pos) = to.binary_search(item) {
+            to.insert(pos, item.clone());
+        }
+        return;
+    }
+    if to.is_empty() {
+        to.extend_from_slice(from);
+        if to.len() > 1 {
+            to.sort();
+            to.dedup();
+        }
+        return;
+    }
+    let prefix_len = to.len();
+    for item in from {
+        if to[..prefix_len].binary_search(item).is_err() {
+            to.push(item.clone());
+        }
+    }
+    if to.len() != prefix_len {
+        to.sort();
+        to.dedup();
+    }
 }
 
 /// A conformance witness can call a generic helper whose service reach closes
@@ -694,7 +735,9 @@ pub(crate) fn retain_check_form_envelopes(
     if !elaboration.check_form_envelopes.is_empty() {
         return Err("check-form envelopes were already retained");
     }
-    elaboration.undeclared.sort_unstable_by_key(|(id, _)| *id);
+    if elaboration.undeclared.len() > 1 {
+        elaboration.undeclared.sort_unstable_by_key(|(id, _)| *id);
+    }
     for &(id, _) in &elaboration.undeclared {
         let slot = &mut elaboration.module.execution.callables.machine_envelopes;
         if let Some(row) = slot.get_mut((id.get() - 1) as usize).and_then(Option::take) {
@@ -796,5 +839,25 @@ mod tests {
             refusal.detail,
             "ordinary trait cannot enter the service namespace"
         );
+    }
+
+    #[test]
+    fn sorted_union_fast_paths_preserve_sorted_deduplicated_set() {
+        let mut target = Vec::new();
+        union(&mut target, &[]);
+        assert!(target.is_empty());
+
+        union(&mut target, &[5u32]);
+        union(&mut target, &[2u32]);
+        union(&mut target, &[5u32]);
+        assert_eq!(target, vec![2, 5]);
+
+        // Subset merge leaves the vector untouched.
+        union(&mut target, &[5, 2]);
+        assert_eq!(target, vec![2, 5]);
+
+        // Unsorted superset merges and deduplicates cleanly.
+        union(&mut target, &[7, 2, 4, 7]);
+        assert_eq!(target, vec![2, 4, 5, 7]);
     }
 }
