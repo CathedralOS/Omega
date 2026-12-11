@@ -628,3 +628,121 @@ public machine filter_product_subject_paths(
 {
     filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, 0u64, 0u64)
 }
+
+public data InsertPathResult [copy] {
+    inserted: bool;
+    new_len: u64;
+}
+
+machine lower_bound_sorted_paths(
+    pool: @[u8],
+    sorted_paths: @[PathSlice],
+    target: PathSlice,
+    lo: u64,
+    len: u64
+) -> SearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires lo <= sorted_paths.length
+    requires len <= sorted_paths.length - lo
+    ensures result.index <= sorted_paths.length
+    terminates by len
+{
+    transition len == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            transition half < len && half <= sorted_paths.length - lo {
+                false -> SearchResult { found: false, index: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: PathSlice = sorted_paths[mid];
+                    let es: u64 = entry.start;
+                    let el: u64 = entry.len;
+                    match es <= pool.length && el <= pool.length - es {
+                        false -> SearchResult { found: false, index: lo },
+                        true -> {
+                            let ord: i8 = compare_bytes_at(pool, es, el, target.start, target.len, 0u64);
+                            match ord == 0i8 {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> lower_bound_sorted_paths(pool, sorted_paths, target, mid + 1u64, rem - 1u64),
+                                                false -> SearchResult { found: false, index: mid + 1u64 }
+                                            }
+                                        },
+                                        false -> lower_bound_sorted_paths(pool, sorted_paths, target, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_paths_right(
+    paths: @mutable [PathSlice],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < paths.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            paths[cursor] = paths[prev];
+            shift_paths_right(paths, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+// Mirrors `RegisteredPackageRoot::contains_build_file` in `frontier.rs`.
+public machine contains_sorted_build_file(
+    pool: @[u8],
+    build_files: @[PathSlice],
+    len: u64,
+    target: PathSlice
+) -> bool
+    requires len <= build_files.length
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+{
+    bsearch_sorted_paths(pool, @build_files[0u64..len], target, 0u64, len)
+}
+
+// Mirrors `RegisteredPackageRoot::insert_build_file` in `frontier.rs`:
+// maintains a flat sorted unique `build_files` slice without `BTreeSet`.
+public machine insert_sorted_build_file(
+    pool: @[u8],
+    build_files: @mutable [PathSlice],
+    len: u64,
+    path: PathSlice
+) -> InsertPathResult
+    requires len <= build_files.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+    ensures result.new_len <= build_files.length
+{
+    let search: SearchResult = lower_bound_sorted_paths(pool, @build_files[0u64..len], path, 0u64, len);
+    match search.found {
+        true -> InsertPathResult { inserted: false, new_len: len },
+        false ->
+            match len < build_files.length && search.index <= len {
+                true -> {
+                    shift_paths_right(build_files, search.index, len);
+                    build_files[search.index] = path;
+                    InsertPathResult { inserted: true, new_len: len + 1u64 }
+                },
+                false -> InsertPathResult { inserted: false, new_len: len }
+            }
+    }
+}

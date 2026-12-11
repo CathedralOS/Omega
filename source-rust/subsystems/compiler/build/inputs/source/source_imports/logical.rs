@@ -64,7 +64,7 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
         // operator homes as any other admitted Product unit.
         let selected_build = self
             .iter()
-            .any(|owner| owner.root == root && owner.build_files.contains(source));
+            .any(|owner| owner.root == root && owner.contains_build_file(source));
         let inventory = owner_inventory(self, root, filesystem, excluded_paths, catalogue)?;
         if !selected_build && !inventory.contains_path(source) {
             return Ok(Vec::new());
@@ -399,9 +399,7 @@ mod tests {
     fn owner_with_build_file(file: &str) -> Vec<RegisteredPackageRoot> {
         let root = capture_root();
         let mut owners = Vec::new();
-        RegisteredPackageRoot::for_root(&mut owners, &root)
-            .build_files
-            .insert(root.join(file));
+        RegisteredPackageRoot::for_root(&mut owners, &root).extend_build_files([root.join(file)]);
         owners
     }
 

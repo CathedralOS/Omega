@@ -44,12 +44,30 @@ pub(crate) struct RegisteredPackageRoot {
     pub(crate) root: PathBuf,
     local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
     pub(crate) identity: Option<PackageKeyIdentity>,
-    /// Files actually selected for Build execution. Exclude these from implicit Product discovery.
-    pub(crate) build_files: std::collections::BTreeSet<PathBuf>,
+    /// Files actually selected for Build execution (flat sorted unique list).
+    /// Exclude these from implicit Product discovery.
+    pub(crate) build_files: Vec<PathBuf>,
     pub(crate) logical_inventory: Option<super::logical::LogicalSourceInventory>,
 }
 
 impl RegisteredPackageRoot {
+    pub(crate) fn contains_build_file(&self, path: &Path) -> bool {
+        self.build_files
+            .binary_search_by(|existing| existing.as_path().cmp(path))
+            .is_ok()
+    }
+
+    pub(crate) fn extend_build_files(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+        let prev_len = self.build_files.len();
+        self.build_files.extend(files);
+        if self.build_files.len() > prev_len
+            && !self.build_files.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            self.build_files.sort_unstable();
+            self.build_files.dedup();
+        }
+    }
+
     pub(super) fn for_root<'a>(roots: &'a mut Vec<Self>, root: &Path) -> &'a mut Self {
         let position = roots
             .iter()
@@ -59,7 +77,7 @@ impl RegisteredPackageRoot {
                     root: root.to_path_buf(),
                     local_lineage: None,
                     identity: None,
-                    build_files: Default::default(),
+                    build_files: Vec::new(),
                     logical_inventory: None,
                 });
                 roots.len() - 1
@@ -895,7 +913,7 @@ impl SourceStorage {
         // The graph and the selected stages both supply canonical captured paths.
         let owner = RegisteredPackageRoot::for_root(&mut self.package_roots, root);
         owner.identity = owner.identity.or(identity);
-        owner.build_files.extend(build_files);
+        owner.extend_build_files(build_files);
         owner
     }
 
@@ -1466,5 +1484,39 @@ mod tests {
             implicit,
             supplied.source_metadata(&path, Some(SourceOrigin::Toolchain))
         );
+    }
+
+    #[test]
+    fn registered_package_root_build_files_keeps_sorted_unique_paths() {
+        let root = PathBuf::from("/pkg");
+        let mut owners = Vec::new();
+        let owner = super::RegisteredPackageRoot::for_root(&mut owners, &root);
+        owner.extend_build_files([
+            root.join("z_build.omg"),
+            root.join("a_build.omg"),
+            root.join("z_build.omg"),
+            root.join("m_build.omg"),
+        ]);
+        assert_eq!(
+            owner.build_files,
+            vec![
+                root.join("a_build.omg"),
+                root.join("m_build.omg"),
+                root.join("z_build.omg"),
+            ]
+        );
+        assert!(owner.contains_build_file(&root.join("m_build.omg")));
+        assert!(!owner.contains_build_file(&root.join("other.omg")));
+        owner.extend_build_files([root.join("b_build.omg"), root.join("a_build.omg")]);
+        assert_eq!(
+            owner.build_files,
+            vec![
+                root.join("a_build.omg"),
+                root.join("b_build.omg"),
+                root.join("m_build.omg"),
+                root.join("z_build.omg"),
+            ]
+        );
+        assert!(owner.contains_build_file(&root.join("b_build.omg")));
     }
 }
