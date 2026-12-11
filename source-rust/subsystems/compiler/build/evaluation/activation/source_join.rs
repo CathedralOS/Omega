@@ -87,10 +87,8 @@ impl ReturnedBuild {
 
     /// Match each registration's delegated resources to its purpose-local ordinal.
     /// Incoming libraries follow the issued requests and retain their frozen sources.
-    pub fn dependency_backings(
-        &self,
-    ) -> std::collections::BTreeMap<(DependencyPurpose, usize), DependencyBacking> {
-        let mut backings = std::collections::BTreeMap::new();
+    pub fn dependency_backings(&self) -> Vec<((DependencyPurpose, usize), DependencyBacking)> {
+        let mut backings = Vec::new();
         let mut next = [0usize; 2];
         for issued in &self.requests {
             if let BuildRequest::Dependency { purpose, .. } = issued.request() {
@@ -102,15 +100,16 @@ impl ReturnedBuild {
                     || backing.delegated_filesystem.is_some()
                     || backing.network.is_some()
                 {
-                    backings.insert((*purpose, *ordinal), backing.clone());
+                    backings.push(((*purpose, *ordinal), backing.clone()));
                 }
                 *ordinal += 1;
             }
         }
         if let Some(sources) = &self.original_sources {
             let first = next[usize::from(DependencyPurpose::Build.canonical_tag())];
+            backings.reserve(sources.libraries.len());
             for index in 0..sources.libraries.len() {
-                backings.insert(
+                backings.push((
                     (DependencyPurpose::Build, first + index),
                     DependencyBacking {
                         frozen: Some(
@@ -121,8 +120,11 @@ impl ReturnedBuild {
                         ),
                         ..Default::default()
                     },
-                );
+                ));
             }
+        }
+        if !backings.is_sorted_by_key(|(key, _)| *key) {
+            backings.sort_unstable_by_key(|(key, _)| *key);
         }
         backings
     }

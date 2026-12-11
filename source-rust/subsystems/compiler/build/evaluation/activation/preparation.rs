@@ -432,16 +432,16 @@ fn validate_native_exports(
     }
 
     const SMALL_EXPORT_LIMIT: usize = 8;
-    let use_hash_sets = exports.len() > SMALL_EXPORT_LIMIT;
+    let use_sorted_tables = exports.len() > SMALL_EXPORT_LIMIT;
     let mut seen_small: [(ProductTarget, Option<&[u8]>, Option<u16>); SMALL_EXPORT_LIMIT] =
         [(ProductTarget::LinuxX86_64, None, None); SMALL_EXPORT_LIMIT];
     let mut seen_small_count = 0usize;
-    let mut seen_names = if use_hash_sets {
-        std::collections::HashSet::with_capacity(exports.len())
+    let mut seen_names: Vec<(&'static str, &[u8])> = if use_sorted_tables {
+        Vec::with_capacity(exports.len())
     } else {
-        std::collections::HashSet::new()
+        Vec::new()
     };
-    let mut seen_ordinals = std::collections::HashSet::new();
+    let mut seen_ordinals: Vec<(&'static str, u16)> = Vec::new();
 
     for export in exports {
         if !export_locator_matches_target(&export.locator, export.target) {
@@ -459,22 +459,37 @@ fn validate_native_exports(
         let current_name = export_symbol_name(&export.locator);
         let current_ordinal = export_pe_ordinal(&export.locator);
 
-        if use_hash_sets {
-            if let Some(name) = current_name
-                && !seen_names.insert((export.target, name))
-            {
-                return Err(format!(
-                    "Build::export_native repeats export symbol name on target `{}`",
-                    export.target.canonical_name()
-                ));
+        if use_sorted_tables {
+            let target_name = export.target.canonical_name();
+            if let Some(name) = current_name {
+                let key = (target_name, name);
+                if seen_names.last().is_none_or(|last| *last < key) {
+                    seen_names.push(key);
+                } else {
+                    match seen_names.binary_search(&key) {
+                        Ok(_) => {
+                            return Err(format!(
+                                "Build::export_native repeats export symbol name on target `{target_name}`"
+                            ));
+                        }
+                        Err(insert_index) => seen_names.insert(insert_index, key),
+                    }
+                }
             }
-            if let Some(ordinal) = current_ordinal
-                && !seen_ordinals.insert((export.target, ordinal))
-            {
-                return Err(format!(
-                    "Build::export_native repeats PE export ordinal {ordinal} on target `{}`",
-                    export.target.canonical_name()
-                ));
+            if let Some(ordinal) = current_ordinal {
+                let key = (target_name, ordinal);
+                if seen_ordinals.last().is_none_or(|last| *last < key) {
+                    seen_ordinals.push(key);
+                } else {
+                    match seen_ordinals.binary_search(&key) {
+                        Ok(_) => {
+                            return Err(format!(
+                                "Build::export_native repeats PE export ordinal {ordinal} on target `{target_name}`"
+                            ));
+                        }
+                        Err(insert_index) => seen_ordinals.insert(insert_index, key),
+                    }
+                }
             }
         } else {
             for &(prior_target, prior_name, prior_ordinal) in &seen_small[..seen_small_count] {
@@ -626,5 +641,30 @@ mod tests {
             },
         ));
         assert!(validate_native_exports(Some(&shared), &many_exports).is_err());
+
+        let mut reversed_exports: Vec<_> = (0u16..10)
+            .rev()
+            .map(|ordinal| {
+                export_entry(
+                    ProductTarget::WindowsArm64,
+                    ForeignExportCandidate::PeByOrdinal {
+                        ordinal: ordinal + 1,
+                        export: format!("fn_{ordinal}").into_bytes(),
+                        section: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        assert!(validate_native_exports(Some(&shared), &reversed_exports).is_ok());
+
+        reversed_exports.push(export_entry(
+            ProductTarget::WindowsArm64,
+            ForeignExportCandidate::PeByOrdinal {
+                ordinal: 5,
+                export: b"unique_name".to_vec(),
+                section: Vec::new(),
+            },
+        ));
+        assert!(validate_native_exports(Some(&shared), &reversed_exports).is_err());
     }
 }
