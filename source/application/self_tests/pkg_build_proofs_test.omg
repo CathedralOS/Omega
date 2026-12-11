@@ -27,19 +27,19 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/lockfile.omg as lock;
-use {omega_package_manager}/graph.omg as graph;
+use {omega_package_manager}/graph.omg;
 use {omega_package_manager}/security.omg as sec;
 use {omega_package_manager}/review.omg as rev;
 use cli/standalone.omg as cli;
@@ -48,30 +48,45 @@ use app_test_fixtures.omg as fix;
 
 // --- Compact IR helper for Pass 3 M19 opcode twins ---
 
-machine begin_m19_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
-    |fir|::reset_flat_ir(ir);
+machine begin_m19_ir(
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_UNIT;
+    ir.ret_type = |psi|::TY_UNIT;
     ir.ok = true;
-    |fir|::open_block(ir, 0) > 0
+    |psi|::open_block(ir, 0) > 0
 }
 
-machine finish_m19_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
-    let r: u64 = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0
-    }, 0);
-    r > 0 && |fir|::close_block(ir, r, 0)
+machine finish_m19_ir(
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let r: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    r > 0 && |psi|::close_block(ir, r, 0)
 }
 
-machine push_m19_op(ir: @mutable |fir|::FlatIR, op: u8, arg0: u64, arg1: u64, imm: u64) -> bool terminates? {
-    |fir|::push_inst(ir, |fir|::Inst {
-        op: op, type_id: |fir|::TY_UNIT, dst: 0, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0
-    }, 0) > 0
+machine push_m19_op(
+    ir: @mutable |psi|::TerminalMachine,
+    op: u8,
+    arg0: u64,
+    arg1: u64,
+    imm: u64
+) -> bool
+    terminates?
+{
+    |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: |psi|::TY_UNIT, dst: 0, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0 }, 0) > 0
 }
 
 // --- Group 1: `PackageKeyIdentity` BLAKE3 vectors (`compiler_request.md`) & 6 lineage families ---
 
-machine g1_package_key() -> bool terminates? {
+machine g1_package_key(
+) -> bool
+    terminates?
+{
     let name: [u8; 7] = "program";
     let gh_owner: [u8; 7] = "example";
     let gh_repo: [u8; 3] = "pkg";
@@ -84,14 +99,54 @@ machine g1_package_key() -> bool terminates? {
     let git_path: [u8; 7] = "org/pkg";
     let want_git: [u8; 64] = "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa";
     let k_git: |pkey|::PackageKeyIdentity = |pkey|::compute_key_git(
-        @name[..], |pkey|::GIT_TRANS_SSH_URL, true, @git_user[..], @git_host[..], true, 2222, @git_path[..]
+        @name[..],
+        |pkey|::GIT_TRANS_SSH_URL,
+        true,
+        @git_user[..],
+        @git_host[..],
+        true,
+        2222,
+        @git_path[..]
     );
     let ok_git: bool = k_git.ok && |pkey|::digest_matches_hex(k_git.digest, @want_git[..]);
 
     // Other 4 families (GitLab, Workspace, ExternalLocal, Bundled) produce distinct valid digests:
     let gl_path: [u8; 11] = "group/mydep";
     let k_gl: |pkey|::PackageKeyIdentity = |pkey|::compute_key_gitlab(@name[..], @gl_path[..]);
-    let mut_d: [u8; 32] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+    let mut_d: [u8; 32] = [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32
+    ];
     let p_ws: [u8; 6] = "crates";
     let k_ws: |pkey|::PackageKeyIdentity = |pkey|::compute_key_digest_path(@name[..], |pkey|::LIN_WORKSPACE, @mut_d[..], @p_ws[..]);
     let k_ex: |pkey|::PackageKeyIdentity = |pkey|::compute_key_digest_path(@name[..], |pkey|::LIN_EXTERNAL_LOCAL, @mut_d[..], @p_ws[..]);
@@ -99,11 +154,10 @@ machine g1_package_key() -> bool terminates? {
     let ok_fams: bool = k_gl.ok && k_ws.ok && k_ex.ok && k_bu.ok && !|pkey|::digest_eq(k_ws.digest, k_ex.digest) && !|pkey|::digest_eq(k_ex.digest, k_bu.digest);
 
     // Wire lineage validation: valid GitLab [tag=1, len=2, 'a', 'b'] vs trailing byte vs unknown tag 9:
-    let wire_ok: [u8; 7]    = [1, 2, 0, 0, 0, 97, 98];
+    let wire_ok: [u8; 7] = [1, 2, 0, 0, 0, 97, 98];
     let wire_trail: [u8; 8] = [1, 2, 0, 0, 0, 97, 98, 99];
-    let wire_bad: [u8; 7]   = [9, 2, 0, 0, 0, 97, 98];
-    let ok_wire: bool = |pkey|::validate_lineage_wire(@wire_ok[..]) == 0
-        && |pkey|::validate_lineage_wire(@wire_trail[..]) == |pkey|::CHK_PKG_KEY_INVALID
+    let wire_bad: [u8; 7] = [9, 2, 0, 0, 0, 97, 98];
+    let ok_wire: bool = |pkey|::validate_lineage_wire(@wire_ok[..]) == 0 && |pkey|::validate_lineage_wire(@wire_trail[..]) == |pkey|::CHK_PKG_KEY_INVALID
         && |pkey|::validate_lineage_wire(@wire_bad[..]) == |pkey|::CHK_PKG_KEY_INVALID;
 
     ok_gh && ok_git && ok_fams && ok_wire
@@ -111,41 +165,47 @@ machine g1_package_key() -> bool terminates? {
 
 // --- Group 2: v4 LF lockfile, stale-input check, control-state exclusion, assumed-binding reject ---
 
-machine g2_lockfile() -> bool terminates? {
+machine g2_lockfile(
+) -> bool
+    terminates?
+{
     mutable ls: |lock|::LockState;
     let good_v4: [u8; 25] = "version = 4\nroot = \"app\"\n";
-    let bad_v3: [u8; 25]  = "version = 3\nroot = \"app\"\n";
+    let bad_v3: [u8; 25] = "version = 3\nroot = \"app\"\n";
     let bad_crlf: [u8; 13] = [118, 101, 114, 115, 105, 111, 110, 32, 61, 32, 52, 13, 10];
     let bad_assumed: [u8; 32] = "version = 4\nassumed_binding = 1\n";
 
-    let ok_v4: bool = |lock|::parse_lockfile_v4(@good_v4[..], @mutable ls)
-        && |lock|::register_lock_pkg(@mutable ls, 1001, 2002, 3003, 16)
-        && |lock|::verify_lock_inputs(@ls, 1001, 2002, 3003, 16) == 0
+    let ok_v4: bool = |lock|::parse_lockfile_v4(@good_v4[..], @mutable ls) && |lock|::register_lock_pkg(@mutable ls, 1001, 2002, 3003, 16) && |lock|::verify_lock_inputs(
+        @ls,
+        1001,
+        2002,
+        3003,
+        16
+    ) == 0
         // Stale source hash, stale compiler hash, and missing target section all refuse (never fallback to unlocked):
-        && |lock|::verify_lock_inputs(@ls, 1001, 9999, 3003, 16) == |lock|::CHK_LOCK_STALE_INPUT
-        && |lock|::verify_lock_inputs(@ls, 1001, 2002, 9999, 16) == |lock|::CHK_LOCK_STALE_INPUT
-        && |lock|::verify_lock_inputs(@ls, 1001, 2002, 3003, 2)  == |lock|::CHK_LOCK_STALE_INPUT;
+        && |lock|::verify_lock_inputs(@ls, 1001, 9999, 3003, 16) == |lock|::CHK_LOCK_STALE_INPUT && |lock|::verify_lock_inputs(@ls, 1001, 2002, 9999, 16) == |lock|::CHK_LOCK_STALE_INPUT
+        && |lock|::verify_lock_inputs(@ls, 1001, 2002, 3003, 2) == |lock|::CHK_LOCK_STALE_INPUT;
 
     let neg_v3: bool = !|lock|::parse_lockfile_v4(@bad_v3[..], @mutable ls) && ls.err_code == |lock|::CHK_LOCK_VERSION_INVALID;
     let neg_crlf: bool = !|lock|::parse_lockfile_v4(@bad_crlf[..], @mutable ls) && ls.err_code == |lock|::CHK_LOCK_VERSION_INVALID;
     let neg_assumed: bool = !|lock|::parse_lockfile_v4(@bad_assumed[..], @mutable ls) && ls.err_code == |lock|::CHK_LOCK_ASSUMED_BINDING;
 
     // Control-state exclusion: root `omega.lock` / `OMEGA.LOCK` excluded, nested `sub/omega.lock` kept, symlink rejected:
-    let p_root: [u8; 10]   = "omega.lock";
-    let p_upper: [u8; 10]  = "OMEGA.LOCK";
+    let p_root: [u8; 10] = "omega.lock";
+    let p_upper: [u8; 10] = "OMEGA.LOCK";
     let p_nested: [u8; 14] = "sub/omega.lock";
-    let ok_ctrl: bool = |lock|::is_excluded_control_file(@p_root[..])
-        && |lock|::is_excluded_control_file(@p_upper[..])
-        && !|lock|::is_excluded_control_file(@p_nested[..])
-        && |lock|::check_control_symlink(true, @p_root[..]) == |lock|::CHK_LOCK_CONTROL_STATE
-        && |lock|::check_control_symlink(true, @p_nested[..]) == 0;
+    let ok_ctrl: bool = |lock|::is_excluded_control_file(@p_root[..]) && |lock|::is_excluded_control_file(@p_upper[..]) && !|lock|::is_excluded_control_file(@p_nested[..])
+        && |lock|::check_control_symlink(true, @p_root[..]) == |lock|::CHK_LOCK_CONTROL_STATE && |lock|::check_control_symlink(true, @p_nested[..]) == 0;
 
     ok_v4 && neg_v3 && neg_crlf && neg_assumed && ok_ctrl
 }
 
 // --- Group 3: Dep graph, diamond dedup, conflict/cycle reject, staged reach & carried-type boundaries ---
 
-machine g3_dep_graph() -> bool terminates? {
+machine g3_dep_graph(
+) -> bool
+    terminates?
+{
     mutable g: |graph|::DepGraph;
     |graph|::reset_dep_graph(@mutable g);
     // Positive diamond: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3 (same key+res deduplicates to node 3):
@@ -154,12 +214,23 @@ machine g3_dep_graph() -> bool terminates? {
     let n2: u8 = |graph|::add_or_dedup_node(@mutable g, 30, 300, 1, 502);
     let n3a: u8 = |graph|::add_or_dedup_node(@mutable g, 40, 400, 1, 503);
     let n3b: u8 = |graph|::add_or_dedup_node(@mutable g, 40, 400, 1, 503);
-    let ok_pos: bool = n0 == 0 && n1 == 1 && n2 == 2 && n3a == 3 && n3b == 3 && g.node_count == 4
-        && |graph|::add_dep_edge(@mutable g, 0, 1, |graph|::SCOPE_PRODUCT, 11, 3, 501)
-        && |graph|::add_dep_edge(@mutable g, 0, 2, |graph|::SCOPE_PRODUCT, 12, 3, 502)
-        && |graph|::add_dep_edge(@mutable g, 1, 3, |graph|::SCOPE_PRODUCT, 13, 3, 503)
-        && |graph|::add_dep_edge(@mutable g, 2, 3, |graph|::SCOPE_PRODUCT, 14, 3, 503)
-        && |graph|::validate_dep_graph(@mutable g, 7) == 0;
+    let ok_pos: bool = n0 == 0 && n1 == 1 && n2 == 2 && n3a == 3 && n3b == 3 && g.node_count == 4 && |graph|::add_dep_edge(
+        @mutable g,
+        0,
+        1,
+        |graph|::SCOPE_PRODUCT,
+        11,
+        3,
+        501
+    ) && |graph|::add_dep_edge(@mutable g, 0, 2, |graph|::SCOPE_PRODUCT, 12, 3, 502) && |graph|::add_dep_edge(
+        @mutable g,
+        1,
+        3,
+        |graph|::SCOPE_PRODUCT,
+        13,
+        3,
+        503
+    ) && |graph|::add_dep_edge(@mutable g, 2, 3, |graph|::SCOPE_PRODUCT, 14, 3, 503) && |graph|::validate_dep_graph(@mutable g, 7) == 0;
 
     // Negative 1: diamond conflict (same key 40, different resolution 999):
     let n_bad: u8 = |graph|::add_or_dedup_node(@mutable g, 40, 999, 1, 503);
@@ -192,32 +263,29 @@ machine g3_dep_graph() -> bool terminates? {
 
 // --- Group 4: Resolver security & 14-service critical review transaction ---
 
-machine g4_security_and_review() -> bool terminates? {
+machine g4_security_and_review(
+) -> bool
+    terminates?
+{
     let u_https: [u8; 30] = "https://github.com/example/pkg";
-    let u_ssh: [u8; 34]   = "ssh://git@git.example:2222/org/pkg";
-    let u_scp: [u8; 26]   = "git@github.com:example/pkg";
-    let u_http: [u8; 29]  = "http://github.com/example/pkg";
-    let u_cred: [u8; 34]  = "https://tok@github.com/example/pkg";
-    let u_file: [u8; 16]  = "file:///tmp/repo";
-    let ok_trans: bool = |sec|::check_transport_locator(@u_https[..]) == 0
-        && |sec|::check_transport_locator(@u_ssh[..]) == 0
-        && |sec|::check_transport_locator(@u_scp[..]) == 0
-        && |sec|::check_transport_locator(@u_http[..]) == |sec|::CHK_RESOLVER_SECURITY
-        && |sec|::check_transport_locator(@u_cred[..]) == |sec|::CHK_RESOLVER_SECURITY
+    let u_ssh: [u8; 34] = "ssh://git@git.example:2222/org/pkg";
+    let u_scp: [u8; 26] = "git@github.com:example/pkg";
+    let u_http: [u8; 29] = "http://github.com/example/pkg";
+    let u_cred: [u8; 34] = "https://tok@github.com/example/pkg";
+    let u_file: [u8; 16] = "file:///tmp/repo";
+    let ok_trans: bool = |sec|::check_transport_locator(@u_https[..]) == 0 && |sec|::check_transport_locator(@u_ssh[..]) == 0 && |sec|::check_transport_locator(@u_scp[..]) == 0
+        && |sec|::check_transport_locator(@u_http[..]) == |sec|::CHK_RESOLVER_SECURITY && |sec|::check_transport_locator(@u_cred[..]) == |sec|::CHK_RESOLVER_SECURITY
         && |sec|::check_transport_locator(@u_file[..]) == |sec|::CHK_RESOLVER_SECURITY;
 
-    let p_ok: [u8; 12]   = "src/main.omg";
+    let p_ok: [u8; 12] = "src/main.omg";
     let p_trav: [u8; 14] = "../etc/passwd!";
-    let p_gm: [u8; 11]   = ".gitmodules";
-    let ok_snap: bool = |sec|::check_snapshot_entry(@p_ok[..], 33188) == 0
-        && |sec|::check_snapshot_entry(@p_trav[..], 33188) == |sec|::CHK_RESOLVER_SECURITY
-        && |sec|::check_snapshot_entry(@p_ok[..], |sec|::GIT_MODE_GITLINK) == |sec|::CHK_RESOLVER_SECURITY
-        && |sec|::check_snapshot_entry(@p_gm[..], 33188) == |sec|::CHK_RESOLVER_SECURITY;
+    let p_gm: [u8; 11] = ".gitmodules";
+    let ok_snap: bool = |sec|::check_snapshot_entry(@p_ok[..], 33188) == 0 && |sec|::check_snapshot_entry(@p_trav[..], 33188) == |sec|::CHK_RESOLVER_SECURITY
+        && |sec|::check_snapshot_entry(@p_ok[..], |sec|::GIT_MODE_GITLINK) == |sec|::CHK_RESOLVER_SECURITY && |sec|::check_snapshot_entry(@p_gm[..], 33188) == |sec|::CHK_RESOLVER_SECURITY;
 
-    let exe_ok: [u8; 24]  = "C:\\Program Files\\git.exe";
+    let exe_ok: [u8; 24] = "C:\\Program Files\\git.exe";
     let exe_bat: [u8; 16] = "C:\\tools\\git.bat";
-    let ok_exe: bool = |sec|::check_git_executable(@exe_ok[..], true, false) == 0
-        && |sec|::check_git_executable(@exe_bat[..], true, false) == |sec|::CHK_RESOLVER_SECURITY
+    let ok_exe: bool = |sec|::check_git_executable(@exe_ok[..], true, false) == 0 && |sec|::check_git_executable(@exe_bat[..], true, false) == |sec|::CHK_RESOLVER_SECURITY
         && |sec|::check_git_executable(@exe_ok[..], true, true) == |sec|::CHK_RESOLVER_SECURITY;
 
     // Review transaction: pending blocks pre-execution, custom audit service union, accept enables exact req, reject blocks:
@@ -226,11 +294,8 @@ machine g4_security_and_review() -> bool terminates? {
     let custom_motor: u64 = 32768; // bit 15
     |rev|::audit_add_custom_service(@mutable txn, custom_motor);
     |rev|::project_audit_findings(@mutable txn, |rev|::CRIT_NETWORK | custom_motor, 1);
-    let pre_blocked: bool = |rev|::can_execute_build_action(@txn, 1) == |rev|::CHK_REVIEW_PRE_EXEC
-        && txn.critical_findings_mask == (|rev|::CRIT_NETWORK | custom_motor);
-    let acc_ok: bool = |rev|::review_accept(@mutable txn) == 0
-        && |rev|::can_execute_build_action(@txn, 1) == 0
-        && |rev|::can_execute_build_action(@txn, 2) == |rev|::CHK_REVIEW_PRE_EXEC
+    let pre_blocked: bool = |rev|::can_execute_build_action(@txn, 1) == |rev|::CHK_REVIEW_PRE_EXEC && txn.critical_findings_mask == (|rev|::CRIT_NETWORK | custom_motor);
+    let acc_ok: bool = |rev|::review_accept(@mutable txn) == 0 && |rev|::can_execute_build_action(@txn, 1) == 0 && |rev|::can_execute_build_action(@txn, 2) == |rev|::CHK_REVIEW_PRE_EXEC
         && |rev|::review_reject(@mutable txn) == |rev|::CHK_REVIEW_PRE_EXEC; // cannot re-transition after accept
 
     ok_trans && ok_snap && ok_exe && pre_blocked && acc_ok
@@ -238,22 +303,42 @@ machine g4_security_and_review() -> bool terminates? {
 
 // --- Group 5: Requirement-based test groups & `omega build --compare-tests` ---
 
-machine g5_test_groups_and_compare() -> bool terminates? {
+machine g5_test_groups_and_compare(
+) -> bool
+    terminates?
+{
     mutable tg: |sa_cor|::TestGroupTable;
     |cli|::reset_test_groups(@mutable tg);
-    let ok_reg: bool = |cli|::register_test_group(@mutable tg, 1001, true) == 0
-        && |cli|::register_test_group(@mutable tg, 1002, false) == 0
-        && tg.count == 2
+    let ok_reg: bool = |cli|::register_test_group(@mutable tg, 1001, true) == 0 && |cli|::register_test_group(@mutable tg, 1002, false) == 0 && tg.count == 2
         && tg.private_fs[0] == 1
         // Duplicate requirement registration rejects:
         && |cli|::register_test_group(@mutable tg, 1001, false) == |arena|::CHK_TEST_COMPARE_MISMATCH;
 
-    let run_a: |sa_cor|::TestEngineRun = |sa_cor|::TestEngineRun { completed: true, exit_code: 0, stdout_hash: 4242, stderr_hash: 0 };
-    let run_b: |sa_cor|::TestEngineRun = |sa_cor|::TestEngineRun { completed: true, exit_code: 0, stdout_hash: 4242, stderr_hash: 0 };
-    let run_diff: |sa_cor|::TestEngineRun = |sa_cor|::TestEngineRun { completed: true, exit_code: 0, stdout_hash: 9999, stderr_hash: 0 };
-    let run_inc: |sa_cor|::TestEngineRun  = |sa_cor|::TestEngineRun { completed: false, exit_code: 0, stdout_hash: 4242, stderr_hash: 0 };
-    let ok_cmp: bool = |cli|::compare_native_psi_test(run_a, run_b) == 0
-        && |cli|::compare_native_psi_test(run_a, run_diff) == |arena|::CHK_TEST_COMPARE_MISMATCH
+    let run_a: |sa_cor|::TestEngineRun = |sa_cor|::TestEngineRun {
+        completed: true,
+        exit_code: 0,
+        stdout_hash: 4242,
+        stderr_hash: 0
+    };
+    let run_b: |sa_cor|::TestEngineRun = |sa_cor|::TestEngineRun {
+        completed: true,
+        exit_code: 0,
+        stdout_hash: 4242,
+        stderr_hash: 0
+    };
+    let run_diff: |sa_cor|::TestEngineRun = |sa_cor|::TestEngineRun {
+        completed: true,
+        exit_code: 0,
+        stdout_hash: 9999,
+        stderr_hash: 0
+    };
+    let run_inc: |sa_cor|::TestEngineRun = |sa_cor|::TestEngineRun {
+        completed: false,
+        exit_code: 0,
+        stdout_hash: 4242,
+        stderr_hash: 0
+    };
+    let ok_cmp: bool = |cli|::compare_native_psi_test(run_a, run_b) == 0 && |cli|::compare_native_psi_test(run_a, run_diff) == |arena|::CHK_TEST_COMPARE_MISMATCH
         && |cli|::compare_native_psi_test(run_a, run_inc) == |arena|::CHK_TEST_COMPARE_MISMATCH;
 
     ok_reg && ok_cmp
@@ -261,12 +346,19 @@ machine g5_test_groups_and_compare() -> bool terminates? {
 
 // --- Group 6: Component attenuation, linear W^X placement state machine & macOS GUI bundle ---
 
-machine g6_component_wx_macos() -> bool terminates? {
-    let ok_att: bool = |cli|::attenuate_component_ceiling(7, 15) == 7
-        && |cli|::attenuate_component_ceiling(7, 3) == 3;
+machine g6_component_wx_macos(
+) -> bool
+    terminates?
+{
+    let ok_att: bool = |cli|::attenuate_component_ceiling(7, 15) == 7 && |cli|::attenuate_component_ceiling(7, 3) == 3;
 
     // Linear W^X placement lifecycle: UNINIT -> ALLOC_W -> MATERIALIZED -> FROZEN_R -> VALIDATED -> INSTALLED_RX -> RETIRED
-    let p0: |sa_cor|::WxPlacement = |sa_cor|::WxPlacement { state: |cli|::WX_UNINIT, provider_mode: |cli|::WX_PROV_HW_ENFORCED, bytes_hash: 0, spent: 0 };
+    let p0: |sa_cor|::WxPlacement = |sa_cor|::WxPlacement {
+        state: |cli|::WX_UNINIT,
+        provider_mode: |cli|::WX_PROV_HW_ENFORCED,
+        bytes_hash: 0,
+        spent: 0
+    };
     let p1: |sa_cor|::WxPlacement = |cli|::wx_transition(p0, |cli|::WX_ALLOC_W, 0);
     let p2: |sa_cor|::WxPlacement = |cli|::wx_transition(p1, |cli|::WX_MATERIALIZED, 0);
     let p3: |sa_cor|::WxPlacement = |cli|::wx_transition(p2, |cli|::WX_FROZEN_R, 0);
@@ -276,51 +368,69 @@ machine g6_component_wx_macos() -> bool terminates? {
     // Negative: skipping freeze/validate, tampered bytes hash, or Unsupported provider all reject (state == 255):
     let bad_skip: |sa_cor|::WxPlacement = |cli|::wx_transition(p2, |cli|::WX_INSTALLED_RX, 7777);
     let bad_hash: |sa_cor|::WxPlacement = |cli|::wx_transition(p4, |cli|::WX_INSTALLED_RX, 8888);
-    let unsup0: |sa_cor|::WxPlacement   = |sa_cor|::WxPlacement { state: |cli|::WX_UNINIT, provider_mode: |cli|::WX_PROV_UNSUPPORTED, bytes_hash: 0, spent: 0 };
+    let unsup0: |sa_cor|::WxPlacement = |sa_cor|::WxPlacement {
+        state: |cli|::WX_UNINIT,
+        provider_mode: |cli|::WX_PROV_UNSUPPORTED,
+        bytes_hash: 0,
+        spent: 0
+    };
     let bad_unsup: |sa_cor|::WxPlacement = |cli|::wx_transition(unsup0, |cli|::WX_ALLOC_W, 0);
-    let ok_wx: bool = p6.state == |cli|::WX_RETIRED && p5.spent == 1
-        && bad_skip.state == 255 && bad_hash.state == 255 && bad_unsup.state == 255;
+    let ok_wx: bool = p6.state == |cli|::WX_RETIRED && p5.spent == 1 && bad_skip.state == 255 && bad_hash.state == 255 && bad_unsup.state == 255;
 
     // macOS GUI bundle identifier validation & Info.plist / CS_CodeDirectory match:
-    let bid_ok: [u8; 18]   = "com.omega.window-1";
-    let bid_bad: [u8; 11]  = "com..bad.id";
+    let bid_ok: [u8; 18] = "com.omega.window-1";
+    let bid_bad: [u8; 11] = "com..bad.id";
     let bid_diff: [u8; 18] = "com.omega.window-2";
-    let bid_emp: [u8; 0]   = [];
-    let ok_mac: bool = |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_ok[..], @bid_ok[..], @bid_ok[..]) == 0
-        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_bad[..], @bid_bad[..], @bid_bad[..]) == |macho|::CHK_MACOS_BUNDLE_ID
-        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_ok[..], @bid_ok[..], @bid_diff[..]) == |macho|::CHK_MACOS_BUNDLE_ID
-        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_emp[..], @bid_emp[..], @bid_emp[..]) == |macho|::CHK_MACOS_BUNDLE_ID
-        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_CONSOLE, @bid_emp[..], @bid_emp[..], @bid_emp[..]) == 0;
+    let bid_emp: [u8; 0] = [];
+    let ok_mac: bool = |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_ok[..], @bid_ok[..], @bid_ok[..]) == 0 && |macho|::verify_macos_gui_bundle(
+        |macho|::SUBSYS_GUI,
+        @bid_bad[..],
+        @bid_bad[..],
+        @bid_bad[..]
+    ) == |macho|::CHK_MACOS_BUNDLE_ID && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_ok[..], @bid_ok[..], @bid_diff[..]) == |macho|::CHK_MACOS_BUNDLE_ID
+        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_emp[..], @bid_emp[..], @bid_emp[..]) == |macho|::CHK_MACOS_BUNDLE_ID && |macho|::verify_macos_gui_bundle(
+        |macho|::SUBSYS_CONSOLE,
+        @bid_emp[..],
+        @bid_emp[..],
+        @bid_emp[..]
+    ) == 0;
 
     ok_att && ok_wx && ok_mac
 }
 
 // --- Group 7: Program launch delegation, two-axis 16-bit PhysicalAuthorityClass, Network + 5 children ---
 
-machine g7_launch_phys_network(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
-    let g_ok: |sa_cor|::LaunchGrant  = |sa_cor|::LaunchGrant { explicitly_delegated: true, allowed_exe_hash: 5555 };
+machine g7_launch_phys_network(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    let g_ok: |sa_cor|::LaunchGrant = |sa_cor|::LaunchGrant { explicitly_delegated: true, allowed_exe_hash: 5555 };
     let g_def: |sa_cor|::LaunchGrant = |sa_cor|::LaunchGrant { explicitly_delegated: false, allowed_exe_hash: 5555 };
-    let ok_launch: bool = |cli|::check_program_launch(g_ok, 5555) == 0
-        && |cli|::check_program_launch(g_ok, 9999) == |arena|::CHK_PHYS_AUTHORITY
+    let ok_launch: bool = |cli|::check_program_launch(g_ok, 5555) == 0 && |cli|::check_program_launch(g_ok, 9999) == |arena|::CHK_PHYS_AUTHORITY
         && |cli|::check_program_launch(g_def, 5555) == |arena|::CHK_PHYS_AUTHORITY;
 
     // Two-axis 16-bit containment (direct + Pass 3 OP_PHYS_AUTH_CHK):
     let loopback_ex: u16 = |cli|::PHYS_HOST_NET_STACK;
-    let remote_ex: u16   = |cli|::PHYS_HOST_NET_STACK | |cli|::PHYS_OFF_NET_TX;
-    let ok_phys: bool = |cli|::check_two_axis_containment(loopback_ex, |cli|::PHYS_HOST_NET_STACK, true) == 0
-        && |cli|::check_two_axis_containment(remote_ex, |cli|::PHYS_HOST_NET_STACK, true) == |arena|::CHK_PHYS_AUTHORITY
-        && |cli|::check_two_axis_containment(0, 65535, false) == |arena|::CHK_PHYS_AUTHORITY;
+    let remote_ex: u16 = |cli|::PHYS_HOST_NET_STACK | |cli|::PHYS_OFF_NET_TX;
+    let ok_phys: bool = |cli|::check_two_axis_containment(loopback_ex, |cli|::PHYS_HOST_NET_STACK, true) == 0 && |cli|::check_two_axis_containment(
+        remote_ex,
+        |cli|::PHYS_HOST_NET_STACK,
+        true
+    ) == |arena|::CHK_PHYS_AUTHORITY && |cli|::check_two_axis_containment(0, 65535, false) == |arena|::CHK_PHYS_AUTHORITY;
 
     // Pass 3 OP_PHYS_AUTH_CHK positive & negative twins:
-    let p3_pos: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_PHYS_AUTH_CHK, loopback_ex as u64, (|cli|::PHYS_HOST_NET_STACK | |cli|::PHYS_PROC_OUT) as u64, 1)
-        && finish_m19_ir(ir)
-        && |chk|::check_machine(prog, ir, cs);
-    let p3_neg: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_PHYS_AUTH_CHK, remote_ex as u64, |cli|::PHYS_HOST_NET_STACK as u64, 1)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_PHYS_AUTHORITY;
+    let p3_pos: bool = begin_m19_ir(ir) && push_m19_op(
+        ir,
+        |psi|::OP_PHYS_AUTH_CHK,
+        loopback_ex as u64,
+        (|cli|::PHYS_HOST_NET_STACK | |cli|::PHYS_PROC_OUT) as u64,
+        1
+    ) && finish_m19_ir(ir) && |chk|::check_machine(prog, ir, cs);
+    let p3_neg: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_PHYS_AUTH_CHK, remote_ex as u64, |cli|::PHYS_HOST_NET_STACK as u64, 1) && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_PHYS_AUTHORITY;
 
     // Network + 5 children closure:
     let closed_send: u64 = |cli|::close_network_reach(|cli|::SVC_NET_SEND);
@@ -332,42 +442,117 @@ machine g7_launch_phys_network(prog: @mutable |pops|::ProgramArena, ir: @mutable
 
 // --- Group 8: Scoped execution, configuration (`index_expansion_terms`, 64 KiB ELF), OCREQ v1 / OCOUT ---
 
-machine g8_scoped_config_ocreq() -> bool terminates? {
-    let sc_ok: |sa_cor|::ScopedExecConfig  = |sa_cor|::ScopedExecConfig { required_output: true, artifact_only: true, live_host_requested: false };
-    let sc_bad: |sa_cor|::ScopedExecConfig = |sa_cor|::ScopedExecConfig { required_output: true, artifact_only: true, live_host_requested: true };
-    let ok_sc: bool = |cli|::validate_scoped_exec(sc_ok) == 0
-        && |cli|::validate_scoped_exec(sc_bad) == |arena|::CHK_PHYS_AUTHORITY;
+machine g8_scoped_config_ocreq(
+) -> bool
+    terminates?
+{
+    let sc_ok: |sa_cor|::ScopedExecConfig = |sa_cor|::ScopedExecConfig {
+        required_output: true,
+        artifact_only: true,
+        live_host_requested: false
+    };
+    let sc_bad: |sa_cor|::ScopedExecConfig = |sa_cor|::ScopedExecConfig {
+        required_output: true,
+        artifact_only: true,
+        live_host_requested: true
+    };
+    let ok_sc: bool = |cli|::validate_scoped_exec(sc_ok) == 0 && |cli|::validate_scoped_exec(sc_bad) == |arena|::CHK_PHYS_AUTHORITY;
 
-    let ok_cfg: bool = |cli|::validate_index_expansion_terms(|cli|::DEFAULT_INDEX_EXPANSION_TERMS, true, 64) == 0
-        && |cli|::validate_index_expansion_terms(128, true, 64) == 0
-        && |cli|::validate_index_expansion_terms(0, true, 64) == |arena|::CHK_OPT_INVALID
-        && |cli|::validate_index_expansion_terms(128, false, 64) == |arena|::CHK_OPT_INVALID;
+    let ok_cfg: bool = |cli|::validate_index_expansion_terms(|cli|::DEFAULT_INDEX_EXPANSION_TERMS, true, 64) == 0 && |cli|::validate_index_expansion_terms(
+        128,
+        true,
+        64
+    ) == 0 && |cli|::validate_index_expansion_terms(0, true, 64) == |arena|::CHK_OPT_INVALID && |cli|::validate_index_expansion_terms(128, false, 64) == |arena|::CHK_OPT_INVALID;
 
     let interp_x64: [u8; 27] = "/lib64/ld-linux-x86-64.so.2";
     let interp_a64: [u8; 26] = "/lib/ld-linux-aarch64.so.1";
-    let interp_bad: [u8; 8]  = "/bin/sh!";
-    let ok_elf: bool = |elf64|::validate_elf_load_align_64k(65536)
-        && !|elf64|::validate_elf_load_align_64k(4096)
-        && |elf64|::validate_elf_pt_interp(@interp_x64[..])
-        && !|elf64|::validate_elf_pt_interp(@interp_bad[..])
-        && |elf64_a64|::validate_elf_arm64_load_align_64k(65536)
-        && |elf64_a64|::validate_elf_arm64_pt_interp(@interp_a64[..]);
+    let interp_bad: [u8; 8] = "/bin/sh!";
+    let ok_elf: bool = |elf64|::validate_elf_load_align_64k(65536) && !|elf64|::validate_elf_load_align_64k(4096) && |elf64|::validate_elf_pt_interp(@interp_x64[..])
+        && !|elf64|::validate_elf_pt_interp(@interp_bad[..]) && |elf64_a64|::validate_elf_arm64_load_align_64k(65536) && |elf64_a64|::validate_elf_arm64_pt_interp(@interp_a64[..]);
 
     // OCREQ v1 outer 16-byte framing: magic "OCREQ\x01\x00\x00" + subject_len=2 + invoc_len=2 + 4 payload bytes:
-    let f_ok: [u8; 20]    = [79, 67, 82, 69, 81, 1, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4];
-    let f_bad_m: [u8; 20] = [79, 67, 82, 69, 81, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4];
-    let f_bad_l: [u8; 20] = [79, 67, 82, 69, 81, 1, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3, 4];
-    let ok_ocreq: bool = |cli|::validate_ocreq_v1_frame(@f_ok[..]) == 0
-        && |cli|::validate_ocreq_v1_frame(@f_bad_m[..]) == |arena|::CHK_OCREQ_FRAMING
-        && |cli|::validate_ocreq_v1_frame(@f_bad_l[..]) == |arena|::CHK_OCREQ_FRAMING
-        && |cli|::OCOUT_COMPLETE == 1 && |cli|::OCOUT_REJECT == 2 && |cli|::OCOUT_INCOMPLETE == 3 && |cli|::OCOUT_INTERNAL_FAILURE == 4;
+    let f_ok: [u8; 20] = [
+        79,
+        67,
+        82,
+        69,
+        81,
+        1,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        1,
+        2,
+        3,
+        4
+    ];
+    let f_bad_m: [u8; 20] = [
+        79,
+        67,
+        82,
+        69,
+        81,
+        2,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        1,
+        2,
+        3,
+        4
+    ];
+    let f_bad_l: [u8; 20] = [
+        79,
+        67,
+        82,
+        69,
+        81,
+        1,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        1,
+        2,
+        3,
+        4
+    ];
+    let ok_ocreq: bool = |cli|::validate_ocreq_v1_frame(@f_ok[..]) == 0 && |cli|::validate_ocreq_v1_frame(@f_bad_m[..]) == |arena|::CHK_OCREQ_FRAMING
+        && |cli|::validate_ocreq_v1_frame(@f_bad_l[..]) == |arena|::CHK_OCREQ_FRAMING && |cli|::OCOUT_COMPLETE == 1 && |cli|::OCOUT_REJECT == 2
+        && |cli|::OCOUT_INCOMPLETE == 3 && |cli|::OCOUT_INTERNAL_FAILURE == 4;
 
     ok_sc && ok_cfg && ok_elf && ok_ocreq
 }
 
 // --- Group 9: Pre-opt behavior exclusions, opt rollback & boundary shapes ---
 
-machine g9_exclusions_opt_shapes(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g9_exclusions_opt_shapes(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
     // Slot 1: clean pre-opt summary (no Trap, no Console, history retained).
     // Slot 2: pre-opt had Trap (even if post-opt pruned it), history retained.
@@ -376,58 +561,46 @@ machine g9_exclusions_opt_shapes(prog: @mutable |pops|::ProgramArena, ir: @mutab
     let s2: u64 = |index|::register_preopt_summary(prog, 2, |arena|::CRASH_TRAP, 0, 0, 1, 1);
     let s3: u64 = |index|::register_preopt_summary(prog, 3, 0, 0, 0, 0, 0);
 
-    let excl_pos: bool = s1 == 1 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s1, |arena|::CRASH_TRAP as u64, 0)
-        && finish_m19_ir(ir)
+    let excl_pos: bool = s1 == 1 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_BEHAVIOR_EXCL_CHK, s1, |arena|::CRASH_TRAP as u64, 0) && finish_m19_ir(ir)
         && |chk|::check_machine(prog, ir, cs);
-    let excl_neg_trap: bool = s2 == 2 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s2, |arena|::CRASH_TRAP as u64, 0)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_BEHAVIOR_EXCLUDED;
-    let excl_neg_hist: bool = s3 == 3 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s3, 0, 0)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_BEHAVIOR_EXCLUDED;
+    let excl_neg_trap: bool = s2 == 2 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_BEHAVIOR_EXCL_CHK, s2, |arena|::CRASH_TRAP as u64, 0) && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_BEHAVIOR_EXCLUDED;
+    let excl_neg_hist: bool = s3 == 3 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_BEHAVIOR_EXCL_CHK, s3, 0, 0) && finish_m19_ir(ir) && !|chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_BEHAVIOR_EXCLUDED;
 
     // Optimizations empty-default + `--disable-optimization` rollback + unknown pass refusal:
     let opt0: |sa_cor|::OptSelection = |sa_cor|::OptSelection { enabled_mask: 0, rollback_mask: 0, ok: true };
     let opt1: |sa_cor|::OptSelection = |cli|::opt_select_enable(opt0, 1);
     let opt_rb: |sa_cor|::OptSelection = |cli|::opt_disable_all(opt1);
     let opt_bad: |sa_cor|::OptSelection = |cli|::opt_select_enable(opt0, 1024);
-    let ok_opt: bool = opt0.enabled_mask == 0 && opt1.ok && opt1.enabled_mask == 1
-        && opt_rb.ok && opt_rb.enabled_mask == 0 && opt_rb.rollback_mask == 1
+    let ok_opt: bool = opt0.enabled_mask == 0 && opt1.ok && opt1.enabled_mask == 1 && opt_rb.ok && opt_rb.enabled_mask == 0 && opt_rb.rollback_mask == 1
         && !opt_bad.ok;
 
     // Boundary shapes: fixed record & Darwin arm64 IntegerAggregate ok; all-erased & bare slice rejected:
-    let sh_pos: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_DARWIN_INT_AGG, 2, 1)
-        && finish_m19_ir(ir)
+    let sh_pos: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_BOUNDARY_SHAPE_CHK, |psi|::BSHAPE_DARWIN_INT_AGG, 2, 1) && finish_m19_ir(ir)
         && |chk|::check_machine(prog, ir, cs);
-    let sh_neg_erased: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_ALL_ERASED, 0, 0)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_BOUNDARY_SHAPE;
-    let sh_neg_slice: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_BARE_SLICE, 1, 0)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_BOUNDARY_SHAPE;
+    let sh_neg_erased: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_BOUNDARY_SHAPE_CHK, |psi|::BSHAPE_ALL_ERASED, 0, 0) && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_BOUNDARY_SHAPE;
+    let sh_neg_slice: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_BOUNDARY_SHAPE_CHK, |psi|::BSHAPE_BARE_SLICE, 1, 0) && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_BOUNDARY_SHAPE;
 
     excl_pos && excl_neg_trap && excl_neg_hist && ok_opt && sh_pos && sh_neg_erased && sh_neg_slice
 }
 
 machine g9_build_exclude_service_part1(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // 1. Negative syntax/arity & receiver-style forms for Build::exclude_service:
     let b_recv: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.exclude_service::<Console>(); }";
     let b_empty: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::exclude_service::<>(builder); }";
@@ -435,45 +608,74 @@ machine g9_build_exclude_service_part1(
     let b_param: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::exclude_service::<Console<u32>>(builder); }";
     let b_noarg: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::exclude_service::<Console>(); }";
     let b_intarg: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::exclude_service::<Console>(1); }";
-    let syn_neg: bool = !|cli|::parse_build_file(b_recv, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED
-        && !|cli|::parse_build_file(b_empty, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED
-        && !|cli|::parse_build_file(b_two, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED
-        && !|cli|::parse_build_file(b_param, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED
-        && !|cli|::parse_build_file(b_noarg, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED
-        && !|cli|::parse_build_file(b_intarg, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let syn_neg: bool = !|cli|::parse_build_file(b_recv, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED && !|cli|::parse_build_file(
+        b_empty,
+        ts,
+        cfg,
+        prov
+    ) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED && !|cli|::parse_build_file(b_two, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED
+        && !|cli|::parse_build_file(b_param, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED && !|cli|::parse_build_file(
+        b_noarg,
+        ts,
+        cfg,
+        prov
+    ) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED && !|cli|::parse_build_file(b_intarg, ts, cfg, prov) && cfg.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     // 2. Negative: invalid operand inside an UNCALLED helper MUST still be rejected during resolution:
     let b_uncalled_bad: @[u8] = "machine unused(b: @mutable BuildPlan) { Build::exclude_service::<NotABoundary>(b); } machine build(builder: @mutable BuildPlan) {}";
     let p_simple: @[u8] = "public data NotABoundary { x: u64; } machine main() {}";
     mutable excl_mask: u64 = 0;
     mutable err_pos: u64 = 0;
-    let neg_uncalled_op: bool = |cli|::parse_build_file(b_uncalled_bad, ts, cfg, prov)
-        && |index|::scan_file(p_simple, ts, prog)
-        && |cli|::resolve_build_policies_with_prog(b_uncalled_bad, cfg, p_simple, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let neg_uncalled_op: bool = |cli|::parse_build_file(b_uncalled_bad, ts, cfg, prov) && |index|::scan_file(p_simple, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_uncalled_bad,
+        cfg,
+        p_simple,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable excl_mask,
+        @mutable err_pos
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     // 3. Positive: uncalled helper exclusion ignored + dormant machine ignored + conservative `reaches TermOut` noop body passes:
     let b_pos: @[u8] = "machine unused(b: @mutable BuildPlan) { Build::exclude_service::<Disk>(b); } machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, windows_x86_64); Build::select_provider::<Disk, SilentDisk>(builder, windows_x86_64); Build::exclude_service::<TermOut>(builder); Build::exclude_service::<TermOut>(builder); }";
     let p_pos: @[u8] = "public boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait Disk { machine sync() reaches Disk; } public SilentOut satisfies TermOut { machine emit() reaches none {} } public SilentDisk satisfies Disk { machine sync() reaches none {} } machine noop_log() reaches TermOut {} machine dormant() reaches TermOut { TermOut::emit(); } machine dormant_disk() reaches Disk { Disk::sync(); } machine main() reaches TermOut { noop_log(); }";
     excl_mask = 0;
-    let pos_ok: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_pos, ts, prog)
-        && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_pos, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == 0
-        && excl_mask != 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_pos, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, excl_mask) == 0;
+    let pos_ok: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov) && |index|::scan_file(p_pos, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_pos,
+        cfg,
+        p_pos,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable excl_mask,
+        @mutable err_pos
+    ) == 0 && excl_mask != 0 && |cli|::cli_check_loaded_prog_prov_excl(p_pos, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
+        p_pos,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        excl_mask
+    ) == 0;
 
     syn_neg && neg_uncalled_op && pos_ok
 }
 
 machine g9_build_exclude_service_part2(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let b_pos: @[u8] = "machine unused(b: @mutable BuildPlan) { Build::exclude_service::<Disk>(b); } machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, windows_x86_64); Build::select_provider::<Disk, SilentDisk>(builder, windows_x86_64); Build::exclude_service::<TermOut>(builder); Build::exclude_service::<TermOut>(builder); }";
     mutable excl_mask: u64 = 0;
     mutable err_pos: u64 = 0;
@@ -481,21 +683,51 @@ machine g9_build_exclude_service_part2(
     // 4. Negative twin: reachable `TermOut::emit()` (even through SilentOut) violates `exclude_service::<TermOut>` -> CHK_BEHAVIOR_EXCLUDED
     let p_neg_call: @[u8] = "public boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait Disk { machine sync() reaches Disk; } public SilentOut satisfies TermOut { machine emit() reaches none {} } public SilentDisk satisfies Disk { machine sync() reaches none {} } machine main() reaches TermOut { TermOut::emit(); }";
     excl_mask = 0;
-    let neg_call: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_neg_call, ts, prog)
-        && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_neg_call, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_neg_call, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts(p_neg_call, prog, prov, ef, true, 0, 0, 0, excl_mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let neg_call: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov) && |index|::scan_file(p_neg_call, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_pos,
+        cfg,
+        p_neg_call,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable excl_mask,
+        @mutable err_pos
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_neg_call, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
+        p_neg_call,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        excl_mask
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     // 5. Negative twin: excluding parent boundary trait `OutputParent` rejects reachable child boundary `SubOut::emit()`:
     let b_par: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::select_provider::<SubOut, SilentSub>(builder, windows_x86_64); Build::exclude_service::<OutputParent>(builder); }";
     let p_par: @[u8] = "public boundary trait OutputParent {} public boundary trait SubOut: OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     excl_mask = 0;
-    let neg_parent: bool = |cli|::parse_build_file(b_par, ts, cfg, prov)
-        && |index|::scan_file(p_par, ts, prog)
-        && |cli|::resolve_build_policies_with_prog(b_par, cfg, p_par, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_par, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts(p_par, prog, prov, ef, true, 0, 0, 0, excl_mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let neg_parent: bool = |cli|::parse_build_file(b_par, ts, cfg, prov) && |index|::scan_file(p_par, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_par,
+        cfg,
+        p_par,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable excl_mask,
+        @mutable err_pos
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_par, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
+        p_par,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        excl_mask
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     neg_call && neg_parent
 }
@@ -506,9 +738,11 @@ machine g9_m5a_twins_b1(
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable mask: u64 = 0;
     mutable ep: u64 = 0;
 
@@ -518,40 +752,127 @@ machine g9_m5a_twins_b1(
     let b_excl_err: @[u8] = "use io_api.omg as io; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|io|::StandardError>(builder); }";
     let b_excl_in: @[u8] = "use io_api.omg as io; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|io|::StandardInput>(builder); }";
     |arena|::reset_program(prog);
-    let sc_io1: bool = |index|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
-        && |index|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 10, 8, 414, 129, ts, prog);
+    let sc_io1: bool = |index|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog) && |index|::scan_file_in_pkg(
+        p_io,
+        |arena|::PKG_ROOT,
+        0,
+        10,
+        8,
+        414,
+        129,
+        ts,
+        prog
+    );
     mask = 0;
-    let b1_out_rej: bool = sc_io1
-        && |cli|::parse_build_file(b_excl_out, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_excl_out, cfg, p_io, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_io, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts(p_io, prog, prov, ef, true, 0, 0, 0, mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let b1_out_rej: bool = sc_io1 && |cli|::parse_build_file(b_excl_out, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_excl_out,
+        cfg,
+        p_io,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_io, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
+        p_io,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        mask
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
     mask = 0;
-    let b1_err_ok: bool = sc_io1
-        && |cli|::parse_build_file(b_excl_err, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_excl_err, cfg, p_io, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_io, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts(p_io, prog, prov, ef, true, 0, 0, 0, mask) == 0;
+    let b1_err_ok: bool = sc_io1 && |cli|::parse_build_file(b_excl_err, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_excl_err,
+        cfg,
+        p_io,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_io, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
+        p_io,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        mask
+    ) == 0;
     let p_err_call: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; machine read_line(buf: u64) -> u64 reaches StandardInput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardError { |io|::ErrorConsole::write(\"err\"); }";
     |arena|::reset_program(prog);
-    let sc_io2: bool = |index|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
-        && |index|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 10, 8, 414, 102, ts, prog);
+    let sc_io2: bool = |index|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog) && |index|::scan_file_in_pkg(
+        p_err_call,
+        |arena|::PKG_ROOT,
+        0,
+        10,
+        8,
+        414,
+        102,
+        ts,
+        prog
+    );
     mask = 0;
-    let b1_stderr_rej: bool = sc_io2
-        && |cli|::parse_build_file(b_excl_err, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_excl_err, cfg, p_err_call, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_err_call, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts(p_err_call, prog, prov, ef, true, 0, 0, 0, mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let b1_stderr_rej: bool = sc_io2 && |cli|::parse_build_file(b_excl_err, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_excl_err,
+        cfg,
+        p_err_call,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_err_call, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
+        p_err_call,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        mask
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
     let p_in_call: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; machine read_line(buf: u64) -> u64 reaches StandardInput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardInput terminates? { let x: u64 = |io|::Console::read_line(0); }";
     |arena|::reset_program(prog);
-    let sc_io3: bool = |index|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
-        && |index|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 10, 8, 414, 122, ts, prog);
+    let sc_io3: bool = |index|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog) && |index|::scan_file_in_pkg(
+        p_in_call,
+        |arena|::PKG_ROOT,
+        0,
+        10,
+        8,
+        414,
+        122,
+        ts,
+        prog
+    );
     mask = 0;
-    let b1_stdin_rej: bool = sc_io3
-        && |cli|::parse_build_file(b_excl_in, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_excl_in, cfg, p_in_call, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_in_call, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts(p_in_call, prog, prov, ef, true, 0, 0, 0, mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let b1_stdin_rej: bool = sc_io3 && |cli|::parse_build_file(b_excl_in, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_excl_in,
+        cfg,
+        p_in_call,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_in_call, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
+        p_in_call,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        mask
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     b1_out_rej && b1_err_ok && b1_stderr_rej && b1_stdin_rej
 }
@@ -561,58 +882,103 @@ machine g9_m5a_twins_b3_m1(
     prog: @mutable |pops|::ProgramArena,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable mask: u64 = 0;
     mutable ep: u64 = 0;
 
     // B3: Two-file same-named boundary trait disambiguation + bogus alias rejection
     let src_2f: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc2f_ok: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
+    let sc2f_ok: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        src_2f,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        153,
+        ts,
+        prog
+    );
     let b_2f_pos: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder); Build::exclude_service::<|app|::TermOut>(builder); }";
     let b_2f_bogus: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|bogus|::TermOut>(builder); }";
     mask = 0;
-    let b3_pos_ok: bool = sc2f_ok
-        && |cli|::parse_build_file(b_2f_pos, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_2f_pos, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
-        && mask != 0;
+    let b3_pos_ok: bool = sc2f_ok && |cli|::parse_build_file(b_2f_pos, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_2f_pos,
+        cfg,
+        src_2f,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == 0 && mask != 0;
     mask = 0;
-    let b3_bogus_rej: bool = sc2f_ok
-        && |cli|::parse_build_file(b_2f_bogus, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_2f_bogus, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let b3_bogus_rej: bool = sc2f_ok && |cli|::parse_build_file(b_2f_bogus, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_2f_bogus,
+        cfg,
+        src_2f,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     // B5: Nested uncalled machine inside `build` does not inherit `build` scope
     let b_nested: @[u8] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { machine never_called(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); } }";
     mask = 0;
-    let b5_ok: bool = sc2f_ok
-        && |cli|::parse_build_file(b_nested, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_nested, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
-        && mask == 0;
+    let b5_ok: bool = sc2f_ok && |cli|::parse_build_file(b_nested, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_nested,
+        cfg,
+        src_2f,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == 0 && mask == 0;
 
     // Minor 1 (>32 machines fail closed) & Minor 2 (`select_provider` invalid target rejected)
     let b_bad_tgt: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, mars_x86_64); }";
     let m2_ok: bool = !|cli|::parse_build_file(b_bad_tgt, ts, cfg, prov) && cfg.err_code == |cli|::CHK_BUILD_UNKNOWN_TARGET;
     let b_33m: @[u8] = "use main.omg as app; machine build(builder: @mutable BuildPlan) {} machine m0(){} machine m1(){} machine m2(){} machine m3(){} machine m4(){} machine m5(){} machine m6(){} machine m7(){} machine m8(){} machine m9(){} machine m10(){} machine m11(){} machine m12(){} machine m13(){} machine m14(){} machine m15(){} machine m16(){} machine m17(){} machine m18(){} machine m19(){} machine m20(){} machine m21(){} machine m22(){} machine m23(){} machine m24(){} machine m25(){} machine m26(){} machine m27(){} machine m28(){} machine m29(){} machine m30(){} machine m32(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); }";
     mask = 0;
-    let m1_ok: bool = sc2f_ok
-        && |cli|::parse_build_file(b_33m, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_33m, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
-        && mask == 0;
+    let m1_ok: bool = sc2f_ok && |cli|::parse_build_file(b_33m, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_33m,
+        cfg,
+        src_2f,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask,
+        @mutable ep
+    ) == 0 && mask == 0;
 
     b3_pos_ok && b3_bogus_rej && b5_ok && m2_ok && m1_ok
 }
 
-machine g9_find_first_bnd_op(prog: @|pops|::ProgramArena, d: u64) -> u64 terminates? {
+machine g9_find_first_bnd_op(
+    prog: @|pops|::ProgramArena,
+    d: u64
+) -> u64
+    terminates?
+{
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_bo(prog, d),
         _ -> 0
     }
-    machine step_bo(prog: @|pops|::ProgramArena, d: u64) -> u64
-    requires d < |arena|::MAX_DECLS terminates? {
+    machine step_bo(
+        prog: @|pops|::ProgramArena,
+        d: u64
+    ) -> u64
+        requires d < |arena|::MAX_DECLS
+        terminates?
+    {
         let dc: |ptab|::Decl = prog.decls[d];
-        let is_bo: bool = dc.kind == |arena|::DECL_MACHINE && dc.parent_decl > 0 && dc.parent_decl < |arena|::MAX_DECLS
-            && prog.decls[dc.parent_decl].kind == |arena|::DECL_BOUNDARY;
+        let is_bo: bool = dc.kind == |arena|::DECL_MACHINE && dc.parent_decl > 0 && dc.parent_decl < |arena|::MAX_DECLS && prog.decls[dc.parent_decl].kind == |arena|::DECL_BOUNDARY;
         transition is_bo {
             true -> d,
             _ -> g9_find_first_bnd_op(prog, d + 1)
@@ -620,13 +986,23 @@ machine g9_find_first_bnd_op(prog: @|pops|::ProgramArena, d: u64) -> u64 termina
     }
 }
 
-machine g9_find_first_top_machine(prog: @|pops|::ProgramArena, d: u64) -> u64 terminates? {
+machine g9_find_first_top_machine(
+    prog: @|pops|::ProgramArena,
+    d: u64
+) -> u64
+    terminates?
+{
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_tm(prog, d),
         _ -> 0
     }
-    machine step_tm(prog: @|pops|::ProgramArena, d: u64) -> u64
-    requires d < |arena|::MAX_DECLS terminates? {
+    machine step_tm(
+        prog: @|pops|::ProgramArena,
+        d: u64
+    ) -> u64
+        requires d < |arena|::MAX_DECLS
+        terminates?
+    {
         let dc: |ptab|::Decl = prog.decls[d];
         transition dc.kind == |arena|::DECL_MACHINE && dc.parent_decl == 0 {
             true -> d,
@@ -641,9 +1017,11 @@ machine g9_r2_twins_clk_fs(
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -657,63 +1035,149 @@ machine g9_r2_twins_clk_fs(
     let b_clk: @[u8] = "use {system}/clock.omg; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|clock|::Clock, |clock|::NoopClk>(builder, windows_x86_64); Build::exclude_service::<|clock|::Clock>(builder); }";
     let b_delay: @[u8] = "use {system}/clock.omg; use {omega}/language/core/authority/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|clock|::Clock, |clock|::NoopClk>(builder, windows_x86_64); Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
     |arena|::reset_program(prog);
-    let sc_clk: bool = |index|::scan_file_in_pkg(p_clk, |arena|::PKG_OMEGA, 0, 0, 16, 24, 143, ts, prog)
-        && |index|::scan_file_in_pkg(p_clk, |arena|::PKG_ROOT, 0, 16, 8, 167, 17, ts, prog);
-    let clk_op_d: u64 = match sc_clk { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
-    let clk_main_d: u64 = match sc_clk { true -> g9_find_first_top_machine(prog, 1), _ -> 0 };
-    let rec_clk_ok: bool = clk_op_d > 0 && clk_main_d > 0
-        && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_CALL, clk_op_d, 0, 0)
-        && finish_m19_ir(ir);
+    let sc_clk: bool = |index|::scan_file_in_pkg(p_clk, |arena|::PKG_OMEGA, 0, 0, 16, 24, 143, ts, prog) && |index|::scan_file_in_pkg(
+        p_clk,
+        |arena|::PKG_ROOT,
+        0,
+        16,
+        8,
+        167,
+        17,
+        ts,
+        prog
+    );
+    let clk_op_d: u64 = match sc_clk {
+        true -> g9_find_first_bnd_op(prog, 1),
+        _ -> 0
+    };
+    let clk_main_d: u64 = match sc_clk {
+        true -> g9_find_first_top_machine(prog, 1),
+        _ -> 0
+    };
+    let rec_clk_ok: bool = clk_op_d > 0 && clk_main_d > 0 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_CALL, clk_op_d, 0, 0) && finish_m19_ir(ir);
     match rec_clk_ok {
         true -> {
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_clk, prog, ir, cs, clk_main_d, ef);
         },
-        _ -> {}
+        _ -> {
+        }
     };
-    svc_m = 0; std_m = 0;
-    let clk_neg: bool = rec_clk_ok
-        && |cli|::parse_build_file(b_clk, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_clk, cfg, p_clk, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_CLOCK as u64))) != 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_clk, prog, prov, ef, true, 0, 0, 0, 0, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let clk_delay_pos: bool = rec_clk_ok
-        && |cli|::parse_build_file(b_delay, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_delay, cfg, p_clk, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_clk, prog, prov, ef, true, 0, 0, 0, 0, std_m) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let clk_neg: bool = rec_clk_ok && |cli|::parse_build_file(b_clk, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_clk,
+        cfg,
+        p_clk,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && (std_m & (1u64 << (|cli|::STD_BIT_CLOCK as u64))) != 0 && |cli|::verify_excluded_services_closure_with_facts_ex(
+        p_clk,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        0,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let clk_delay_pos: bool = rec_clk_ok && |cli|::parse_build_file(b_delay, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_delay,
+        cfg,
+        p_clk,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(p_clk, prog, prov, ef, true, 0, 0, 0, 0, std_m) == 0;
 
     let p_fs: @[u8] = "system/filesystem.omgmain.omgpublic boundary trait Filesystem { machine exists(p: u64) reaches Filesystem; } public NoopFs satisfies Filesystem { machine exists(p: u64) reaches none {} }machine main() {}";
     let b_fs_mq: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
     let b_fs_wr: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemContentWrite>(builder); }";
     |arena|::reset_program(prog);
-    let sc_fs: bool = |index|::scan_file_in_pkg(p_fs, |arena|::PKG_OMEGA, 0, 0, 21, 29, 157, ts, prog)
-        && |index|::scan_file_in_pkg(p_fs, |arena|::PKG_ROOT, 0, 21, 8, 186, 17, ts, prog);
-    let fs_op_d: u64 = match sc_fs { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
-    let fs_main_d: u64 = match sc_fs { true -> g9_find_first_top_machine(prog, 1), _ -> 0 };
-    let rec_fs_ok: bool = fs_op_d > 0 && fs_main_d > 0
-        && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_CALL, fs_op_d, 0, 0)
-        && finish_m19_ir(ir);
+    let sc_fs: bool = |index|::scan_file_in_pkg(p_fs, |arena|::PKG_OMEGA, 0, 0, 21, 29, 157, ts, prog) && |index|::scan_file_in_pkg(
+        p_fs,
+        |arena|::PKG_ROOT,
+        0,
+        21,
+        8,
+        186,
+        17,
+        ts,
+        prog
+    );
+    let fs_op_d: u64 = match sc_fs {
+        true -> g9_find_first_bnd_op(prog, 1),
+        _ -> 0
+    };
+    let fs_main_d: u64 = match sc_fs {
+        true -> g9_find_first_top_machine(prog, 1),
+        _ -> 0
+    };
+    let rec_fs_ok: bool = fs_op_d > 0 && fs_main_d > 0 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_CALL, fs_op_d, 0, 0) && finish_m19_ir(ir);
     match rec_fs_ok {
         true -> {
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_fs, prog, ir, cs, fs_main_d, ef);
         },
-        _ -> {}
+        _ -> {
+        }
     };
-    svc_m = 0; std_m = 0;
-    let fs_mq_neg: bool = rec_fs_ok
-        && |cli|::parse_build_file(b_fs_mq, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_fs_mq, cfg, p_fs, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_FS_META_Q as u64))) != 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_fs, prog, prov, ef, true, 0, 0, 0, 0, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let fs_wr_pos: bool = rec_fs_ok
-        && |cli|::parse_build_file(b_fs_wr, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_fs_wr, cfg, p_fs, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_fs, prog, prov, ef, true, 0, 0, 0, 0, std_m) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let fs_mq_neg: bool = rec_fs_ok && |cli|::parse_build_file(b_fs_mq, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_fs_mq,
+        cfg,
+        p_fs,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && (std_m & (1u64 << (|cli|::STD_BIT_FS_META_Q as u64))) != 0 && |cli|::verify_excluded_services_closure_with_facts_ex(
+        p_fs,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        0,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let fs_wr_pos: bool = rec_fs_ok && |cli|::parse_build_file(b_fs_wr, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_fs_wr,
+        cfg,
+        p_fs,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(p_fs, prog, prov, ef, true, 0, 0, 0, 0, std_m) == 0;
 
     clk_neg && clk_delay_pos && fs_mq_neg && fs_wr_pos
 }
@@ -725,9 +1189,11 @@ machine g9_r2_twins_alias_ambig(
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -740,47 +1206,124 @@ machine g9_r2_twins_alias_ambig(
     let b_un_par: @[u8] = "use {omega}/language/core/memory/unsafe.omg; use {omega}/language/core/process/process_exit.omg; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|unsafe|::Unsafe>(builder); Build::exclude_service::<|process_exit|::ProcessExit>(builder); }";
     let p_empty: @[u8] = "machine main() {}";
     |arena|::reset_program(prog);
-    svc_m = 0; std_m = 0;
-    let un_par_ok: bool = |index|::scan_file(p_empty, ts, prog)
-        && |cli|::parse_build_file(b_un_par, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_un_par, cfg, p_empty, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_BORROW_UPGRADE as u64))) != 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_PROCESS_EXIT as u64))) != 0;
+    svc_m = 0;
+    std_m = 0;
+    let un_par_ok: bool = |index|::scan_file(p_empty, ts, prog) && |cli|::parse_build_file(b_un_par, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_un_par,
+        cfg,
+        p_empty,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && (std_m & (1u64 << (|cli|::STD_BIT_BORROW_UPGRADE as u64))) != 0 && (std_m & (1u64 << (|cli|::STD_BIT_PROCESS_EXIT as u64))) != 0;
 
     // R2-B3: Two files both define `TermOut`; main.omg imports `other.omg as other;` + calls unqualified `TermOut::emit()`
     let src_2h4: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; } public OtherSilent satisfies TermOut { machine emit() reaches none {} }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut { machine emit() reaches none {} } machine main() reaches TermOut { TermOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_2h4: bool = |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog)
-        && |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 9, 8, 154, 211, ts, prog);
+    let sc_2h4: bool = |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog) && |index|::scan_file_in_pkg(
+        src_2h4,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        154,
+        211,
+        ts,
+        prog
+    );
     let b_2h4_app: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |other|::OtherSilent>(builder, windows_x86_64); Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder, windows_x86_64); Build::exclude_service::<|app|::TermOut>(builder); }";
     let b_2h4_oth: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |other|::OtherSilent>(builder, windows_x86_64); Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder, windows_x86_64); Build::exclude_service::<|other|::TermOut>(builder); }";
-    svc_m = 0; std_m = 0;
-    let r2_b3_neg: bool = sc_2h4
-        && |cli|::parse_build_file(b_2h4_app, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_2h4_app, cfg, src_2h4, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && et.count == 1
-        && |cli|::cli_check_loaded_prog_prov_excl(src_2h4, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_2h4, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let r2_b3_pos: bool = sc_2h4
-        && |cli|::parse_build_file(b_2h4_oth, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_2h4_oth, cfg, src_2h4, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_2h4, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let r2_b3_neg: bool = sc_2h4 && |cli|::parse_build_file(b_2h4_app, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_2h4_app,
+        cfg,
+        src_2h4,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && et.count == 1 && |cli|::cli_check_loaded_prog_prov_excl(src_2h4, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts_ex(
+        src_2h4,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        svc_m,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let r2_b3_pos: bool = sc_2h4 && |cli|::parse_build_file(b_2h4_oth, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_2h4_oth,
+        cfg,
+        src_2h4,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(src_2h4, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
 
     // R2-B4: `select_provider` bogus alias, nonexistent impl, and two-file unqualified ambiguity rejection
     |arena|::reset_program(prog);
-    let sc_2f: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
+    let sc_2f: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        src_2f,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        153,
+        ts,
+        prog
+    );
     let b_sp_alias: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|bogus|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
     let b_sp_impl: @[u8] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::TermOut, |app|::NoSuchImpl>(builder, windows_x86_64); }";
     let b_sp_ambig: @[u8] = "use other.omg; use main.omg; machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, windows_x86_64); }";
-    let r2_b4_ok: bool = sc_2f
-        && |cli|::parse_build_file(b_sp_alias, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_sp_alias, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND
-        && |cli|::parse_build_file(b_sp_impl, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_sp_impl, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND
-        && |cli|::parse_build_file(b_sp_ambig, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog(b_sp_ambig, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
+    let r2_b4_ok: bool = sc_2f && |cli|::parse_build_file(b_sp_alias, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_sp_alias,
+        cfg,
+        src_2f,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND && |cli|::parse_build_file(b_sp_impl, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_sp_impl,
+        cfg,
+        src_2f,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND && |cli|::parse_build_file(b_sp_ambig, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+        b_sp_ambig,
+        cfg,
+        src_2f,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND;
 
     un_par_ok && r2_b3_neg && r2_b3_pos && r2_b4_ok
 }
@@ -791,7 +1334,9 @@ machine g9_r3_twins_f1_b1(
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -802,36 +1347,82 @@ machine g9_r3_twins_f1_b1(
 
     // Finding 1 (`ADV_sel_prov_cross_file_mismatch`): reject `select_provider::<|other|::TermOut, |app|::SilentOut>` when `main.omg` declares local `TermOut`, accept `CrossSilent satisfies |other|::TermOut`
     |arena|::reset_program(prog);
-    let sc_2h4: bool = |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog)
-        && |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 9, 8, 154, 211, ts, prog);
+    let sc_2h4: bool = |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog) && |index|::scan_file_in_pkg(
+        src_2h4,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        154,
+        211,
+        ts,
+        prog
+    );
     let b_sp_mismatch: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
-    let f1_neg: bool = sc_2h4
-        && |cli|::parse_build_file(b_sp_mismatch, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sp_mismatch, cfg, src_2h4, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
+    let f1_neg: bool = sc_2h4 && |cli|::parse_build_file(b_sp_mismatch, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sp_mismatch,
+        cfg,
+        src_2h4,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND;
 
     let src_cross: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public CrossSilent satisfies |other|::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_cross: bool = |index|::scan_file_in_pkg(src_cross, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_cross, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog);
+    let sc_cross: bool = |index|::scan_file_in_pkg(src_cross, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        src_cross,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        188,
+        ts,
+        prog
+    );
     let b_sp_cross: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::CrossSilent>(builder, windows_x86_64); }";
-    svc_m = 0; std_m = 0;
-    let f1_pos: bool = sc_cross
-        && |cli|::parse_build_file(b_sp_cross, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sp_cross, cfg, src_cross, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let f1_pos: bool = sc_cross && |cli|::parse_build_file(b_sp_cross, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sp_cross,
+        cfg,
+        src_cross,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0;
 
     // R3-B1: all 5 fixed length-bucket stdlib traits resolve cleanly under `Build::exclude_service`
     let p_empty: @[u8] = "machine main() {}";
     let b_r3b1: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; use {omega}/language/core/authority/network_authority.omg as na; use {omega}/language/core/authority/presentation_authority.omg as pa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemContentRead>(builder); Build::exclude_service::<|na|::NetworkSend>(builder); Build::exclude_service::<|na|::NetworkInitiateContact>(builder); Build::exclude_service::<|pa|::WindowEventDispatch>(builder); Build::exclude_service::<|pa|::WindowEventObservation>(builder); }";
     |arena|::reset_program(prog);
-    svc_m = 0; std_m = 0;
-    let r3b1_ok: bool = |index|::scan_file(p_empty, ts, prog)
-        && |cli|::parse_build_file(b_r3b1, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_r3b1, cfg, p_empty, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_FS_READ as u64))) != 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_NET_SEND as u64))) != 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_NET_CONNECT as u64))) != 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_WIN_EVT_DISP as u64))) != 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_WIN_EVT_OBS as u64))) != 0;
+    svc_m = 0;
+    std_m = 0;
+    let r3b1_ok: bool = |index|::scan_file(p_empty, ts, prog) && |cli|::parse_build_file(b_r3b1, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_r3b1,
+        cfg,
+        p_empty,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && (std_m & (1u64 << (|cli|::STD_BIT_FS_READ as u64))) != 0 && (std_m & (1u64 << (|cli|::STD_BIT_NET_SEND as u64))) != 0 && (std_m & (1u64 << (|cli|::STD_BIT_NET_CONNECT as u64))) != 0
+        && (std_m & (1u64 << (|cli|::STD_BIT_WIN_EVT_DISP as u64))) != 0 && (std_m & (1u64 << (|cli|::STD_BIT_WIN_EVT_OBS as u64))) != 0;
 
     f1_neg && f1_pos && r3b1_ok
 }
@@ -842,9 +1433,11 @@ machine g9_r3_twins_b2_b3(
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -857,57 +1450,135 @@ machine g9_r3_twins_b2_b3(
     let p_r3b2: @[u8] = "use {omega}/language/core/authority/time_authority.omg as ta; use {omega}/language/core/authority/filesystem_authority.omg as fsa; public boundary trait MyDelay { machine pause() reaches MyDelay + |ta|::ExecutionDelay; } public boundary trait MyFs { machine check_it() reaches MyFs + |fsa|::FilesystemMetadataQuery; } machine main() reaches MyDelay + MyFs { MyDelay::pause(); MyFs::check_it(); }";
     |arena|::reset_program(prog);
     let sc_r3b2: bool = |index|::scan_file(p_r3b2, ts, prog);
-    let op_delay_d: u64 = match sc_r3b2 { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
-    let r3b2_main_d: u64 = match sc_r3b2 { true -> g9_find_first_top_machine(prog, 1), _ -> 0 };
-    let rec_r3b2_ok: bool = op_delay_d > 0 && op_delay_d < |arena|::MAX_DECLS && r3b2_main_d > 0
-        && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_CALL, op_delay_d, 0, 0)
-        && push_m19_op(ir, |fir|::OP_CALL, op_delay_d + 2, 0, 0)
-        && finish_m19_ir(ir);
+    let op_delay_d: u64 = match sc_r3b2 {
+        true -> g9_find_first_bnd_op(prog, 1),
+        _ -> 0
+    };
+    let r3b2_main_d: u64 = match sc_r3b2 {
+        true -> g9_find_first_top_machine(prog, 1),
+        _ -> 0
+    };
+    let rec_r3b2_ok: bool = op_delay_d > 0 && op_delay_d < |arena|::MAX_DECLS && r3b2_main_d > 0 && begin_m19_ir(ir) && push_m19_op(
+        ir,
+        |psi|::OP_CALL,
+        op_delay_d,
+        0,
+        0
+    ) && push_m19_op(ir, |psi|::OP_CALL, op_delay_d + 2, 0, 0) && finish_m19_ir(ir);
     match rec_r3b2_ok {
         true -> {
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_r3b2, prog, ir, cs, r3b2_main_d, ef);
         },
-        _ -> {}
+        _ -> {
+        }
     };
     let b_ta: @[u8] = "use {omega}/language/core/authority/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
     let b_fsq: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
     let b_fsw: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemContentWrite>(builder); }";
-    svc_m = 0; std_m = 0;
-    let r3b2_ta_neg: bool = rec_r3b2_ok
-        && |cli|::parse_build_file(b_ta, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_ta, cfg, p_r3b2, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_r3b2, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let r3b2_fsq_neg: bool = rec_r3b2_ok
-        && |cli|::parse_build_file(b_fsq, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_fsq, cfg, p_r3b2, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_r3b2, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let r3b2_fsw_pos: bool = rec_r3b2_ok
-        && |cli|::parse_build_file(b_fsw, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_fsw, cfg, p_r3b2, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_r3b2, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let r3b2_ta_neg: bool = rec_r3b2_ok && |cli|::parse_build_file(b_ta, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_ta,
+        cfg,
+        p_r3b2,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(p_r3b2, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let r3b2_fsq_neg: bool = rec_r3b2_ok && |cli|::parse_build_file(b_fsq, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_fsq,
+        cfg,
+        p_r3b2,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(p_r3b2, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let r3b2_fsw_pos: bool = rec_r3b2_ok && |cli|::parse_build_file(b_fsw, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_fsw,
+        cfg,
+        p_r3b2,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(p_r3b2, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
 
     // R3-B3: parent-trait inheritance across two files both declaring `OutputParent`
     let src_r3b3: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait SubOut : OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_r3b3: bool = |index|::scan_file_in_pkg(src_r3b3, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
-        && |index|::scan_file_in_pkg(src_r3b3, |arena|::PKG_ROOT, 0, 9, 8, 54, 259, ts, prog);
+    let sc_r3b3: bool = |index|::scan_file_in_pkg(src_r3b3, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog) && |index|::scan_file_in_pkg(
+        src_r3b3,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        54,
+        259,
+        ts,
+        prog
+    );
     let b_par_app: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|app|::OutputParent>(builder); }";
     let b_par_oth: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|other|::OutputParent>(builder); }";
-    svc_m = 0; std_m = 0;
-    let r3b3_neg: bool = sc_r3b3
-        && |cli|::parse_build_file(b_par_app, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_app, cfg, src_r3b3, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(src_r3b3, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_r3b3, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let r3b3_pos: bool = sc_r3b3
-        && |cli|::parse_build_file(b_par_oth, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_oth, cfg, src_r3b3, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_r3b3, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let r3b3_neg: bool = sc_r3b3 && |cli|::parse_build_file(b_par_app, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_app,
+        cfg,
+        src_r3b3,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(src_r3b3, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts_ex(
+        src_r3b3,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        svc_m,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let r3b3_pos: bool = sc_r3b3 && |cli|::parse_build_file(b_par_oth, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_oth,
+        cfg,
+        src_r3b3,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(src_r3b3, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
 
     r3b2_ta_neg && r3b2_fsq_neg && r3b2_fsw_pos && r3b3_neg && r3b3_pos
 }
@@ -918,7 +1589,9 @@ machine g9_r3_twins_b4(
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -929,23 +1602,50 @@ machine g9_r3_twins_b4(
 
     // R3-B4: `>32` machines in `build.omg` (called `#34` active, uncalled `#35` ignored, `build()` last `#34`, and `>128` fails closed)
     |arena|::reset_program(prog);
-    let sc_2f: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
+    let sc_2f: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        src_2f,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        153,
+        ts,
+        prog
+    );
     let b_36: @[u8] = "use other.omg as other; use main.omg as app; use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { h34(builder); } machine m0() {} machine m1() {} machine m2() {} machine m3() {} machine m4() {} machine m5() {} machine m6() {} machine m7() {} machine m8() {} machine m9() {} machine m10() {} machine m11() {} machine m12() {} machine m13() {} machine m14() {} machine m15() {} machine m16() {} machine m17() {} machine m18() {} machine m19() {} machine m20() {} machine m21() {} machine m22() {} machine m23() {} machine m24() {} machine m25() {} machine m26() {} machine m27() {} machine m28() {} machine m29() {} machine m30() {} machine m31() {} machine h34(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(b); } machine h35(b: @mutable BuildPlan) { Build::exclude_service::<|other|::TermOut>(b); }";
     let b_36_last: @[u8] = "use main.omg as app; machine h0(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); } machine m0() {} machine m1() {} machine m2() {} machine m3() {} machine m4() {} machine m5() {} machine m6() {} machine m7() {} machine m8() {} machine m9() {} machine m10() {} machine m11() {} machine m12() {} machine m13() {} machine m14() {} machine m15() {} machine m16() {} machine m17() {} machine m18() {} machine m19() {} machine m20() {} machine m21() {} machine m22() {} machine m23() {} machine m24() {} machine m25() {} machine m26() {} machine m27() {} machine m28() {} machine m29() {} machine m30() {} machine m31() {} machine m32() {} machine build(builder: @mutable BuildPlan) {}";
-    svc_m = 0; std_m = 0;
-    let r3b4_first_ok: bool = sc_2f
-        && |cli|::parse_build_file(b_36, ts, cfg, prov)
-        && prov.admitted_unsafe_mask == |arena|::REACH_BIT_BORROW_UPGRADE
-        && |cli|::resolve_build_policies_with_prog_ex(b_36, cfg, src_2f, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && et.count == 1
-        && svc_m != 0;
-    svc_m = 0; std_m = 0;
-    let r3b4_last_ok: bool = sc_2f
-        && |cli|::parse_build_file(b_36_last, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_36_last, cfg, src_2f, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && et.count == 0
-        && svc_m == 0;
+    svc_m = 0;
+    std_m = 0;
+    let r3b4_first_ok: bool = sc_2f && |cli|::parse_build_file(b_36, ts, cfg, prov) && prov.admitted_unsafe_mask == |arena|::REACH_BIT_BORROW_UPGRADE
+        && |cli|::resolve_build_policies_with_prog_ex(
+        b_36,
+        cfg,
+        src_2f,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && et.count == 1 && svc_m != 0;
+    svc_m = 0;
+    std_m = 0;
+    let r3b4_last_ok: bool = sc_2f && |cli|::parse_build_file(b_36_last, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_36_last,
+        cfg,
+        src_2f,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && et.count == 0 && svc_m == 0;
     let r3b4_cap_fail: bool = g9_r3_b4_cap129(ts, cfg, prov);
 
     r3b4_first_ok && r3b4_last_ok && r3b4_cap_fail
@@ -955,50 +1655,85 @@ machine g9_r3_b4_cap129(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable buf: [u8; 1952];
     let tpl: @[u8] = "machine f00(){}";
     let bld: @[u8] = "machine build(){}";
     fill_machines(@mutable buf, tpl, 0);
     copy_slice(@mutable buf, bld, 1935, 0);
-    !|cli|::parse_build_file(@buf[..], ts, cfg, prov)
-        && cfg.err_code == |arena|::CHK_SLAB_CAPACITY
+    !|cli|::parse_build_file(@buf[..], ts, cfg, prov) && cfg.err_code == |arena|::CHK_SLAB_CAPACITY
 
-    machine fill_machines(dst: @mutable [u8; 1952], tpl: @[u8], idx: u64) terminates? {
+    machine fill_machines(
+        dst: @mutable [u8; 1952],
+        tpl: @[u8],
+        idx: u64
+    )
+        terminates?
+    {
         transition idx < 129 {
             true -> step_m(dst, tpl, idx),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_m(dst: @mutable [u8; 1952], tpl: @[u8], idx: u64)
-        requires idx < 129 terminates? {
+        machine step_m(
+            dst: @mutable [u8; 1952],
+            tpl: @[u8],
+            idx: u64
+        )
+            requires idx < 129
+            terminates?
+        {
             let off: u64 = idx * 15;
             transition off <= 1920 {
                 true -> write_one(dst, tpl, idx, off),
-                _ -> {}
+                _ -> {
+                }
             }
         }
-        machine write_one(dst: @mutable [u8; 1952], tpl: @[u8], idx: u64, off: u64)
-        requires idx < 129, off <= 1920 terminates? {
+        machine write_one(
+            dst: @mutable [u8; 1952],
+            tpl: @[u8],
+            idx: u64,
+            off: u64
+        )
+            requires idx < 129, off <= 1920
+            terminates?
+        {
             copy_slice(dst, tpl, off, 0);
             dst[off + 9] = (97 + (idx / 26)) as u8;
             dst[off + 10] = (97 + (idx % 26)) as u8;
             fill_machines(dst, tpl, idx + 1)
         }
     }
-    machine copy_slice(dst: @mutable [u8; 1952], src: @[u8], dst_off: u64, k: u64) terminates? {
+    machine copy_slice(
+        dst: @mutable [u8; 1952],
+        src: @[u8],
+        dst_off: u64,
+        k: u64
+    )
+        terminates?
+    {
         transition k < src.length && k < 64 && dst_off <= 1935 && dst_off + k < 1952 {
             true -> step_c(dst, src, dst_off, k),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_c(dst: @mutable [u8; 1952], src: @[u8], dst_off: u64, k: u64)
-        requires k < 64, dst_off <= 1935, k < src.length, dst_off + k < 1952 terminates? {
+        machine step_c(
+            dst: @mutable [u8; 1952],
+            src: @[u8],
+            dst_off: u64,
+            k: u64
+        )
+            requires k < 64, dst_off <= 1935, k < src.length, dst_off + k < 1952
+            terminates?
+        {
             dst[dst_off + k] = src[k];
             copy_slice(dst, src, dst_off, k + 1)
         }
     }
 }
-
-
 
 machine g9_r4_twins_req_col(
     ts: @mutable |lex|::TokenStream,
@@ -1006,9 +1741,11 @@ machine g9_r4_twins_req_col(
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -1020,42 +1757,121 @@ machine g9_r4_twins_req_col(
     // Finding 1 (`ADV_r3_requires_after_op_neg`): `requires OutputParent;` after `machine emit() reaches SubOut;` + positive twin
     let src_req_op: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait SubOut { machine emit() reaches SubOut; requires OutputParent; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_req_op: bool = |index|::scan_file_in_pkg(src_req_op, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
-        && |index|::scan_file_in_pkg(src_req_op, |arena|::PKG_ROOT, 0, 9, 8, 54, 267, ts, prog);
+    let sc_req_op: bool = |index|::scan_file_in_pkg(src_req_op, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog) && |index|::scan_file_in_pkg(
+        src_req_op,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        54,
+        267,
+        ts,
+        prog
+    );
     let b_par_app: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|app|::OutputParent>(builder); }";
     let b_par_oth: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|other|::OutputParent>(builder); }";
-    svc_m = 0; std_m = 0;
-    let req_after_op_neg: bool = sc_req_op
-        && |cli|::parse_build_file(b_par_app, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_app, cfg, src_req_op, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(src_req_op, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_req_op, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let req_after_op_pos: bool = sc_req_op
-        && |cli|::parse_build_file(b_par_oth, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_oth, cfg, src_req_op, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_req_op, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let req_after_op_neg: bool = sc_req_op && |cli|::parse_build_file(b_par_app, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_app,
+        cfg,
+        src_req_op,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(src_req_op, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts_ex(
+        src_req_op,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        svc_m,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let req_after_op_pos: bool = sc_req_op && |cli|::parse_build_file(b_par_oth, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_oth,
+        cfg,
+        src_req_op,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(src_req_op, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
 
     // Finding 1 (`ADV_r3_requires_comment_first_neg`): `// parent requirement\n requires OutputParent;`
     let p_req_cmt: @[u8] = "public boundary trait OutputParent {} public boundary trait SubOut {\n// parent requirement\n requires OutputParent; machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     let b_par_local: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::select_provider::<SubOut, SilentSub>(builder, windows_x86_64); Build::exclude_service::<OutputParent>(builder); }";
     |arena|::reset_program(prog);
-    svc_m = 0; std_m = 0;
-    let req_cmt_neg: bool = |index|::scan_file(p_req_cmt, ts, prog)
-        && |cli|::parse_build_file(b_par_local, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_local, cfg, p_req_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_req_cmt, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_req_cmt, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let req_cmt_neg: bool = |index|::scan_file(p_req_cmt, ts, prog) && |cli|::parse_build_file(b_par_local, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_local,
+        cfg,
+        p_req_cmt,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_req_cmt, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts_ex(
+        p_req_cmt,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        svc_m,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     // R4-B2 (`R4_bnd_comment_before_colon_neg`): `SubOut // comment before colon\n : OutputParent`
     let p_col_cmt: @[u8] = "public boundary trait OutputParent {} public boundary trait SubOut // comment before colon\n : OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
-    svc_m = 0; std_m = 0;
-    let col_cmt_neg: bool = |index|::scan_file(p_col_cmt, ts, prog)
-        && |cli|::parse_build_file(b_par_local, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_local, cfg, p_col_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(p_col_cmt, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_col_cmt, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let col_cmt_neg: bool = |index|::scan_file(p_col_cmt, ts, prog) && |cli|::parse_build_file(b_par_local, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_local,
+        cfg,
+        p_col_cmt,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_col_cmt, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts_ex(
+        p_col_cmt,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        svc_m,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     req_after_op_neg && req_after_op_pos && req_cmt_neg && col_cmt_neg
 }
@@ -1066,9 +1882,11 @@ machine g9_r4_twins_plus_sat(
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -1085,39 +1903,118 @@ machine g9_r4_twins_plus_sat(
     let src_plus_cmt_idx: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait P1 {} public boundary trait SubOut : P1                        { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     let src_plus_cmt: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait P1 {} public boundary trait SubOut : P1 // cmt\n + OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_plus: bool = |index|::scan_file_in_pkg(src_plus_cmt_idx, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
-        && |index|::scan_file_in_pkg(src_plus_cmt_idx, |arena|::PKG_ROOT, 0, 9, 8, 54, 300, ts, prog);
-    svc_m = 0; std_m = 0;
-    let plus_cmt_neg: bool = sc_plus
-        && |cli|::parse_build_file(b_par_app, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_app, cfg, src_plus_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::cli_check_loaded_prog_prov_excl(src_plus_cmt, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_plus_cmt, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let plus_cmt_pos: bool = sc_plus
-        && |cli|::parse_build_file(b_par_oth, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_par_oth, cfg, src_plus_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(src_plus_cmt, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
+    let sc_plus: bool = |index|::scan_file_in_pkg(src_plus_cmt_idx, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog) && |index|::scan_file_in_pkg(
+        src_plus_cmt_idx,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        54,
+        300,
+        ts,
+        prog
+    );
+    svc_m = 0;
+    std_m = 0;
+    let plus_cmt_neg: bool = sc_plus && |cli|::parse_build_file(b_par_app, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_app,
+        cfg,
+        src_plus_cmt,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(src_plus_cmt, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts_ex(
+        src_plus_cmt,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        svc_m,
+        std_m
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let plus_cmt_pos: bool = sc_plus && |cli|::parse_build_file(b_par_oth, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_par_oth,
+        cfg,
+        src_plus_cmt,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(src_plus_cmt, prog, prov, ef, true, 0, 0, 0, svc_m, std_m) == 0;
 
     // R4-B1: `pol_sat_matches_slot` comment skipping (`// |other|::` rejected; `// { fake brace\n |other|::TermOut` accepted)
     let src_sat_cmt_neg: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut // |other|::\n{ machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_sat_neg: bool = |index|::scan_file_in_pkg(src_sat_cmt_neg, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_sat_cmt_neg, |arena|::PKG_ROOT, 0, 9, 8, 82, 190, ts, prog);
+    let sc_sat_neg: bool = |index|::scan_file_in_pkg(src_sat_cmt_neg, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        src_sat_cmt_neg,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        190,
+        ts,
+        prog
+    );
     let b_sat_cross: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
-    svc_m = 0; std_m = 0;
-    let sat_cmt_neg: bool = sc_sat_neg
-        && |cli|::parse_build_file(b_sat_cross, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sat_cross, cfg, src_sat_cmt_neg, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
+    svc_m = 0;
+    std_m = 0;
+    let sat_cmt_neg: bool = sc_sat_neg && |cli|::parse_build_file(b_sat_cross, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sat_cross,
+        cfg,
+        src_sat_cmt_neg,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND;
 
     let src_sat_cmt_pos: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies // { fake brace\n |other|::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_sat_pos: bool = |index|::scan_file_in_pkg(src_sat_cmt_pos, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_sat_cmt_pos, |arena|::PKG_ROOT, 0, 9, 8, 82, 203, ts, prog);
-    svc_m = 0; std_m = 0;
-    let sat_cmt_pos: bool = sc_sat_pos
-        && |cli|::parse_build_file(b_sat_cross, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sat_cross, cfg, src_sat_cmt_pos, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
+    let sc_sat_pos: bool = |index|::scan_file_in_pkg(src_sat_cmt_pos, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        src_sat_cmt_pos,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        203,
+        ts,
+        prog
+    );
+    svc_m = 0;
+    std_m = 0;
+    let sat_cmt_pos: bool = sc_sat_pos && |cli|::parse_build_file(b_sat_cross, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sat_cross,
+        cfg,
+        src_sat_cmt_pos,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0;
 
     plus_cmt_neg && plus_cmt_pos && sat_cmt_neg && sat_cmt_pos
 }
@@ -1127,7 +2024,9 @@ machine g9_r4_twins_sys_dep(
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -1143,22 +2042,51 @@ machine g9_r4_twins_sys_dep(
     let b_sys_withdep: @[u8] = "use {omega}/build/dependency.omg; use {system}/console.omg as con; machine build(builder: @mutable BuildPlan) { let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" }); _ = |dependency|::add(builder, sys); Build::exclude_service::<|con|::Console>(builder); }";
     |arena|::reset_program(prog);
     let sc_clean: bool = |index|::scan_file(p_clean, ts, prog);
-    svc_m = 0; std_m = 0;
-    let sys_nodep_neg: bool = sc_clean
-        && |cli|::parse_build_file(b_sys_nodep, ts, cfg, prov)
-        && !cfg.has_system_dep
-        && |cli|::resolve_build_policies_with_prog_ex(b_sys_nodep, cfg, p_clean, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let sys_uncalled_neg: bool = sc_clean
-        && |cli|::parse_build_file(b_sys_uncalled, ts, cfg, prov)
-        && !cfg.has_system_dep
-        && |cli|::resolve_build_policies_with_prog_ex(b_sys_uncalled, cfg, p_clean, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    svc_m = 0; std_m = 0;
-    let sys_withdep_pos: bool = sc_clean
-        && |cli|::parse_build_file(b_sys_withdep, ts, cfg, prov)
-        && cfg.has_system_dep
-        && |cli|::resolve_build_policies_with_prog_ex(b_sys_withdep, cfg, p_clean, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && (std_m & (1u64 << (|cli|::STD_BIT_CONSOLE as u64))) != 0;
+    svc_m = 0;
+    std_m = 0;
+    let sys_nodep_neg: bool = sc_clean && |cli|::parse_build_file(b_sys_nodep, ts, cfg, prov) && !cfg.has_system_dep && |cli|::resolve_build_policies_with_prog_ex(
+        b_sys_nodep,
+        cfg,
+        p_clean,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let sys_uncalled_neg: bool = sc_clean && |cli|::parse_build_file(b_sys_uncalled, ts, cfg, prov) && !cfg.has_system_dep && |cli|::resolve_build_policies_with_prog_ex(
+        b_sys_uncalled,
+        cfg,
+        p_clean,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    svc_m = 0;
+    std_m = 0;
+    let sys_withdep_pos: bool = sc_clean && |cli|::parse_build_file(b_sys_withdep, ts, cfg, prov) && cfg.has_system_dep && |cli|::resolve_build_policies_with_prog_ex(
+        b_sys_withdep,
+        cfg,
+        p_clean,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && (std_m & (1u64 << (|cli|::STD_BIT_CONSOLE as u64))) != 0;
 
     sys_nodep_neg && sys_uncalled_neg && sys_withdep_pos
 }
@@ -1168,7 +2096,9 @@ machine g9_r5_twins_interp_policy(
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -1183,24 +2113,34 @@ machine g9_r5_twins_interp_policy(
     let b_interp_sel: @[u8] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
     let b_prod_nosys: @[u8] = "use {system}/console.omg as con; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"app\" }; Build::exclude_service::<|con|::Console>(builder); }";
 
-    let ok_sys: bool = |cli|::parse_build_file_policies(b_interp_sys, ts, cfg, prov)
-        && cfg.interp_entry_len > 0 && cfg.has_system_dep && !cfg.has_interp_disallowed_policy && !|cli|::cli_cfg_has_reachable_excl(cfg);
-    let ok_excl: bool = |cli|::parse_build_file_policies(b_interp_excl, ts, cfg, prov)
-        && cfg.interp_entry_len > 0 && cfg.has_interp_disallowed_policy && |cli|::cli_cfg_has_reachable_excl(cfg);
-    let ok_eu: bool = |cli|::parse_build_file_policies(b_interp_eu, ts, cfg, prov)
-        && cfg.interp_entry_len > 0 && !cfg.has_interp_disallowed_policy && prov.admitted_unsafe_mask != 0;
+    let ok_sys: bool = |cli|::parse_build_file_policies(b_interp_sys, ts, cfg, prov) && cfg.interp_entry_len > 0 && cfg.has_system_dep && !cfg.has_interp_disallowed_policy
+        && !|cli|::cli_cfg_has_reachable_excl(cfg);
+    let ok_excl: bool = |cli|::parse_build_file_policies(b_interp_excl, ts, cfg, prov) && cfg.interp_entry_len > 0 && cfg.has_interp_disallowed_policy
+        && |cli|::cli_cfg_has_reachable_excl(cfg);
+    let ok_eu: bool = |cli|::parse_build_file_policies(b_interp_eu, ts, cfg, prov) && cfg.interp_entry_len > 0 && !cfg.has_interp_disallowed_policy
+        && prov.admitted_unsafe_mask != 0;
     let b_interp_bind: @[u8] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main); }";
-    let ok_bind: bool = |cli|::parse_build_file_policies(b_interp_bind, ts, cfg, prov)
-        && cfg.interp_entry_len > 0 && cfg.has_interp_disallowed_policy && cfg.bound_targets != 0;
-    let ok_sel: bool = |cli|::parse_build_file_policies(b_interp_sel, ts, cfg, prov)
-        && cfg.interp_entry_len > 0 && !cfg.has_interp_disallowed_policy && !|cli|::cli_cfg_has_reachable_excl(cfg);
+    let ok_bind: bool = |cli|::parse_build_file_policies(b_interp_bind, ts, cfg, prov) && cfg.interp_entry_len > 0 && cfg.has_interp_disallowed_policy
+        && cfg.bound_targets != 0;
+    let ok_sel: bool = |cli|::parse_build_file_policies(b_interp_sel, ts, cfg, prov) && cfg.interp_entry_len > 0 && !cfg.has_interp_disallowed_policy
+        && !|cli|::cli_cfg_has_reachable_excl(cfg);
 
     |arena|::reset_program(prog);
     let p_clean: @[u8] = "machine main() {}";
-    let ok_nosys: bool = |index|::scan_file(p_clean, ts, prog)
-        && |cli|::parse_build_file_policies(b_prod_nosys, ts, cfg, prov)
-        && !cfg.has_system_dep
-        && |cli|::resolve_build_policies_with_prog_ex(b_prod_nosys, cfg, p_clean, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let ok_nosys: bool = |index|::scan_file(p_clean, ts, prog) && |cli|::parse_build_file_policies(b_prod_nosys, ts, cfg, prov) && !cfg.has_system_dep
+        && |cli|::resolve_build_policies_with_prog_ex(
+        b_prod_nosys,
+        cfg,
+        p_clean,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     ok_sys && ok_excl && ok_eu && ok_bind && ok_sel && ok_nosys
 }
@@ -1210,7 +2150,9 @@ machine g9_r5_twins_sat_space(
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -1224,41 +2166,125 @@ machine g9_r5_twins_sat_space(
     // R5-B1 positive 1: space between `|other|` and `::TermOut`
     let s_sp: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_sp: bool = |index|::scan_file_in_pkg(s_sp, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_sp, |arena|::PKG_ROOT, 0, 9, 8, 82, 187, ts, prog)
-        && |cli|::parse_build_file(b_sat, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_sp, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
+    let ok_sp: bool = |index|::scan_file_in_pkg(s_sp, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        s_sp,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        187,
+        ts,
+        prog
+    ) && |cli|::parse_build_file(b_sat, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sat,
+        cfg,
+        s_sp,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0;
 
     // R5-B1 positive 2: block comment between `|other|` and `::TermOut`
     let s_cmt: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| /* c */ ::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_cmt: bool = |index|::scan_file_in_pkg(s_cmt, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_cmt, |arena|::PKG_ROOT, 0, 9, 8, 82, 195, ts, prog)
-        && |cli|::parse_build_file(b_sat, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
+    let ok_cmt: bool = |index|::scan_file_in_pkg(s_cmt, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        s_cmt,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        195,
+        ts,
+        prog
+    ) && |cli|::parse_build_file(b_sat, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sat,
+        cfg,
+        s_cmt,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0;
 
     // R5-B1 negative 1: wrong trait name after `|other| ::`
     // Unknown `|other| ::WrongOut` is rejected at `scan_file_in_pkg` (`resolve_trait_refs`),
     // while a known non-matching `|other| ::WrongOut` is rejected by `resolve_build_policies_with_prog_ex`.
     let s_unk_name: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::WrongOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_unk_name: bool = |index|::scan_file_in_pkg(s_unk_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && !|index|::scan_file_in_pkg(s_unk_name, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog);
+    let ok_unk_name: bool = |index|::scan_file_in_pkg(s_unk_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && !|index|::scan_file_in_pkg(
+        s_unk_name,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        188,
+        ts,
+        prog
+    );
     let s_bad_name: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait WrongOut { machine emit() reaches WrongOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::WrongOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_bad_name: bool = ok_unk_name
-        && |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 133, ts, prog)
-        && |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 9, 8, 150, 188, ts, prog)
-        && |cli|::parse_build_file(b_sat, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_bad_name, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
+    let ok_bad_name: bool = ok_unk_name && |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 133, ts, prog) && |index|::scan_file_in_pkg(
+        s_bad_name,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        150,
+        188,
+        ts,
+        prog
+    ) && |cli|::parse_build_file(b_sat, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sat,
+        cfg,
+        s_bad_name,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND;
 
     // R5-B1 negative 2: wrong alias `|wrong| ::TermOut`
     let s_bad_alias: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use main.omg as wrong; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |wrong| ::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_bad_alias: bool = |index|::scan_file_in_pkg(s_bad_alias, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_bad_alias, |arena|::PKG_ROOT, 0, 9, 8, 82, 186, ts, prog)
-        && |cli|::parse_build_file(b_sat, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_bad_alias, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
+    let ok_bad_alias: bool = |index|::scan_file_in_pkg(s_bad_alias, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        s_bad_alias,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        186,
+        ts,
+        prog
+    ) && |cli|::parse_build_file(b_sat, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_sat,
+        cfg,
+        s_bad_alias,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND;
 
     ok_sp && ok_cmt && ok_bad_name && ok_bad_alias
 }
@@ -1269,9 +2295,11 @@ machine g9_r7_eu_sel(
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
@@ -1286,45 +2314,121 @@ machine g9_r7_eu_sel(
     let b_no_eu: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"app\" }; }";
     let b_ok_eu: @[u8] = "use {omega}/language/core/memory/unsafe.omg as un; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|un|::RawMemoryRead>(builder); }";
     |arena|::reset_program(prog);
-    let miss_all: bool = |cli|::parse_build_file_policies(b_no_eu, ts, cfg, prov)
-        && |index|::scan_file(p_eu_call, ts, prog)
-        && |cli|::cli_check_loaded_prog_prov_excl(p_eu_call, ts, prog, prov, ef, ir, cs);
-    let eu_call_neg: bool = miss_all
-        && (ef.any_direct_std_reach & |cli|::cli_missing_unsafe_std_mask(prov)) != 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_eu_call, prog, prov, ef, true, 0, 0, 0, 0, |cli|::cli_missing_unsafe_std_mask(prov)) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let miss_all: bool = |cli|::parse_build_file_policies(b_no_eu, ts, cfg, prov) && |index|::scan_file(p_eu_call, ts, prog) && |cli|::cli_check_loaded_prog_prov_excl(
+        p_eu_call,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs
+    );
+    let eu_call_neg: bool = miss_all && (ef.any_direct_std_reach & |cli|::cli_missing_unsafe_std_mask(prov)) != 0 && |cli|::verify_excluded_services_closure_with_facts_ex(
+        p_eu_call,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        0,
+        |cli|::cli_missing_unsafe_std_mask(prov)
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
     |arena|::reset_program(prog);
-    let eu_call_pos: bool = |cli|::parse_build_file_policies(b_ok_eu, ts, cfg, prov)
-        && |index|::scan_file(p_eu_call, ts, prog)
-        && |cli|::cli_check_loaded_prog_prov_excl(p_eu_call, ts, prog, prov, ef, ir, cs)
-        && (ef.any_direct_std_reach & |cli|::cli_missing_unsafe_std_mask(prov)) == 0
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_eu_call, prog, prov, ef, true, 0, 0, 0, 0, |cli|::cli_missing_unsafe_std_mask(prov)) == 0;
+    let eu_call_pos: bool = |cli|::parse_build_file_policies(b_ok_eu, ts, cfg, prov) && |index|::scan_file(p_eu_call, ts, prog) && |cli|::cli_check_loaded_prog_prov_excl(
+        p_eu_call,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs
+    ) && (ef.any_direct_std_reach & |cli|::cli_missing_unsafe_std_mask(prov)) == 0 && |cli|::verify_excluded_services_closure_with_facts_ex(
+        p_eu_call,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        0,
+        |cli|::cli_missing_unsafe_std_mask(prov)
+    ) == 0;
     |arena|::reset_program(prog);
-    let eu_uncalled_pos: bool = |cli|::parse_build_file_policies(b_no_eu, ts, cfg, prov)
-        && |index|::scan_file(p_eu_uncalled, ts, prog)
-        && |cli|::cli_check_loaded_prog_prov_excl(p_eu_uncalled, ts, prog, prov, ef, ir, cs)
-        && |cli|::verify_excluded_services_closure_with_facts_ex(p_eu_uncalled, prog, prov, ef, true, 0, 0, 0, 0, |cli|::cli_missing_unsafe_std_mask(prov)) == 0;
+    let eu_uncalled_pos: bool = |cli|::parse_build_file_policies(b_no_eu, ts, cfg, prov) && |index|::scan_file(p_eu_uncalled, ts, prog) && |cli|::cli_check_loaded_prog_prov_excl(
+        p_eu_uncalled,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs
+    ) && |cli|::verify_excluded_services_closure_with_facts_ex(p_eu_uncalled, prog, prov, ef, true, 0, 0, 0, 0, |cli|::cli_missing_unsafe_std_mask(prov)) == 0;
 
     // Reviewer Finding 1 (`p1`/`p3`): non-terminal `select_provider` on non-`interpreter` target skips missing-impl check (`p3`).
     let src_p3: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_p3: bool = |index|::scan_file_in_pkg(src_p3, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_p3, |arena|::PKG_ROOT, 0, 9, 8, 82, 107, ts, prog);
+    let sc_p3: bool = |index|::scan_file_in_pkg(src_p3, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog) && |index|::scan_file_in_pkg(
+        src_p3,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        82,
+        107,
+        ts,
+        prog
+    );
     let b_nt_win: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"step.omg\" }; Build::select_provider::<|other|::TermOut, |app|::MissingImpl>(builder, windows_x86_64); }";
     let b_nt_interp_bad: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"step.omg\" }; Build::select_provider::<|other|::TermOut, |app|::MissingImpl>(builder, interpreter); }";
     let b_uncalled_sel: @[u8] = "use other.omg as other; use main.omg as app; machine unused(b: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::MissingImpl>(b, interpreter); } machine build(builder: @mutable BuildPlan) {}";
-    svc_m = 0; std_m = 0;
-    let p3_win_ok: bool = sc_p3
-        && |cli|::parse_build_file_policies(b_nt_win, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_nt_win, cfg, src_p3, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
-        && prov.count == 0;
-    svc_m = 0; std_m = 0;
-    let p3_interp_neg: bool = sc_p3
-        && |cli|::parse_build_file_policies(b_nt_interp_bad, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_nt_interp_bad, cfg, src_p3, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
-    svc_m = 0; std_m = 0;
-    let uncalled_sel_ok: bool = sc_p3
-        && |cli|::parse_build_file_policies(b_uncalled_sel, ts, cfg, prov)
-        && |cli|::resolve_build_policies_with_prog_ex(b_uncalled_sel, cfg, src_p3, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
+    svc_m = 0;
+    std_m = 0;
+    let p3_win_ok: bool = sc_p3 && |cli|::parse_build_file_policies(b_nt_win, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_nt_win,
+        cfg,
+        src_p3,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0 && prov.count == 0;
+    svc_m = 0;
+    std_m = 0;
+    let p3_interp_neg: bool = sc_p3 && |cli|::parse_build_file_policies(b_nt_interp_bad, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_nt_interp_bad,
+        cfg,
+        src_p3,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == |arena|::CHK_BOUNDARY_UNBOUND;
+    svc_m = 0;
+    std_m = 0;
+    let uncalled_sel_ok: bool = sc_p3 && |cli|::parse_build_file_policies(b_uncalled_sel, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
+        b_uncalled_sel,
+        cfg,
+        src_p3,
+        prog,
+        @sidx,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable svc_m,
+        @mutable std_m,
+        @mutable et,
+        @mutable ep
+    ) == 0;
 
     eu_call_neg && eu_call_pos && eu_uncalled_pos && p3_win_ok && p3_interp_neg && uncalled_sel_ok
 }
@@ -1333,7 +2437,9 @@ machine g9_r7_nt1(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // B-NT-1: all 7 EvaluatedBuildSettings fields vs explicit defaults and reads.
     let b_proof: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"s.omg\" }; builder.proof.index_expansion_terms = 4; }";
     let b_sub: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"s.omg\" }; builder.subsystem = Subsystem::Gui; }";
@@ -1345,17 +2451,28 @@ machine g9_r7_nt1(
     let b_opt: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"s.omg\" }; builder.optimizations = x; }";
     let b_defs: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"s.omg\" }; let rd: bool = builder.tests.disabled; builder.subsystem = Subsystem::Console; builder.x86_deployment_features = X86DeploymentFeatures::Baseline; builder.identifier = \"\"; builder.elf_interpreter.linux_x86_64 = \"\"; builder.tests.disabled = false; builder.proof.index_expansion_terms = 64u64; }";
 
-    let nt1_neg: bool =
-        |cli|::parse_build_file_policies(b_proof, ts, cfg, prov) && cfg.has_interp_disallowed_policy
-        && |cli|::parse_build_file_policies(b_sub, ts, cfg, prov) && cfg.has_interp_disallowed_policy
-        && |cli|::parse_build_file_policies(b_id, ts, cfg, prov) && cfg.has_interp_disallowed_policy
-        && |cli|::parse_build_file_policies(b_x86, ts, cfg, prov) && cfg.has_interp_disallowed_policy
-        && |cli|::parse_build_file_policies(b_elf, ts, cfg, prov) && cfg.has_interp_disallowed_policy
-        && |cli|::parse_build_file_policies(b_tst, ts, cfg, prov) && cfg.has_interp_disallowed_policy
-        && |cli|::parse_build_file_policies(b_grp, ts, cfg, prov) && cfg.has_interp_disallowed_policy
-        && |cli|::parse_build_file_policies(b_opt, ts, cfg, prov) && cfg.has_interp_disallowed_policy;
-    let nt1_pos: bool = |cli|::parse_build_file_policies(b_defs, ts, cfg, prov)
-        && cfg.interp_entry_len > 0 && !cfg.has_interp_disallowed_policy;
+    let nt1_neg: bool = |cli|::parse_build_file_policies(b_proof, ts, cfg, prov) && cfg.has_interp_disallowed_policy && |cli|::parse_build_file_policies(
+        b_sub,
+        ts,
+        cfg,
+        prov
+    ) && cfg.has_interp_disallowed_policy && |cli|::parse_build_file_policies(b_id, ts, cfg, prov) && cfg.has_interp_disallowed_policy && |cli|::parse_build_file_policies(
+        b_x86,
+        ts,
+        cfg,
+        prov
+    ) && cfg.has_interp_disallowed_policy && |cli|::parse_build_file_policies(b_elf, ts, cfg, prov) && cfg.has_interp_disallowed_policy && |cli|::parse_build_file_policies(
+        b_tst,
+        ts,
+        cfg,
+        prov
+    ) && cfg.has_interp_disallowed_policy && |cli|::parse_build_file_policies(b_grp, ts, cfg, prov) && cfg.has_interp_disallowed_policy && |cli|::parse_build_file_policies(
+        b_opt,
+        ts,
+        cfg,
+        prov
+    ) && cfg.has_interp_disallowed_policy;
+    let nt1_pos: bool = |cli|::parse_build_file_policies(b_defs, ts, cfg, prov) && cfg.interp_entry_len > 0 && !cfg.has_interp_disallowed_policy;
 
     nt1_neg && nt1_pos
 }
@@ -1364,31 +2481,40 @@ machine g9_r7_nt23_sys(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // B-NT-2 & B-NT-3: uncalled helpers with InterpretedBuild / bind / bind_native.
     let b_nt2: @[u8] = "machine unused_ib(b: @mutable BuildPlan) { b.product = BuildProduct::InterpretedBuild { entry: \"bad.omg\" }; } machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"app\" }; }";
     let b_nt2_ow: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"bad.omg\" }; builder.product = BuildProduct::Application { name: \"app\" }; }";
     let b_nt3: @[u8] = "use main.omg as app; machine unused_binds(b: @mutable BuildPlan) { Build::bind(b, windows_x86_64::ProgramEntry, |app|::main); Build::bind_native(b, windows_x86_64, lib); } machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"step.omg\" }; }";
-    let nt23_ok: bool =
-        |cli|::parse_build_file_policies(b_nt2, ts, cfg, prov) && cfg.interp_entry_len == 0
-        && |cli|::parse_build_file_policies(b_nt2_ow, ts, cfg, prov) && cfg.interp_entry_len == 0
-        && |cli|::parse_build_file_policies(b_nt3, ts, cfg, prov) && cfg.interp_entry_len > 0 && cfg.bound_targets == 0 && cfg.native_bind_count == 0 && !cfg.has_interp_disallowed_policy;
+    let nt23_ok: bool = |cli|::parse_build_file_policies(b_nt2, ts, cfg, prov) && cfg.interp_entry_len == 0 && |cli|::parse_build_file_policies(
+        b_nt2_ow,
+        ts,
+        cfg,
+        prov
+    ) && cfg.interp_entry_len == 0 && |cli|::parse_build_file_policies(b_nt3, ts, cfg, prov) && cfg.interp_entry_len > 0 && cfg.bound_targets == 0
+        && cfg.native_bind_count == 0 && !cfg.has_interp_disallowed_policy;
 
     // B-SYS-1: `|dependency|::input(builder, "system")` and `BuildRequestOperations::input_binding(..., "system")`.
     let b_inp_ok: @[u8] = "use {omega}/build/dependency.omg; machine build(builder: @mutable BuildPlan) { let s: PackageBinding = |dependency|::input(builder, \"system\"); _ = |dependency|::add(builder, s); }";
     let b_bro_ok: @[u8] = "machine build(builder: @mutable BuildPlan) { let s: PackageBinding = BuildRequestOperations::input_binding(builder, \"system\"); _ = BuildRequestOperations::add_binding(builder, s, opts); }";
     let b_inp_noadd: @[u8] = "use {omega}/build/dependency.omg; machine build(builder: @mutable BuildPlan) { _ = |dependency|::input(builder, \"system\"); }";
     let b_inp_uncalled: @[u8] = "use {omega}/build/dependency.omg; machine unused(b: @mutable BuildPlan) { let s: PackageBinding = |dependency|::input(b, \"system\"); _ = |dependency|::add(b, s); } machine build(builder: @mutable BuildPlan) {}";
-    let sys1_ok: bool =
-        |cli|::parse_build_file_policies(b_inp_ok, ts, cfg, prov) && cfg.has_system_dep
-        && |cli|::parse_build_file_policies(b_bro_ok, ts, cfg, prov) && cfg.has_system_dep
-        && |cli|::parse_build_file_policies(b_inp_noadd, ts, cfg, prov) && !cfg.has_system_dep
-        && |cli|::parse_build_file_policies(b_inp_uncalled, ts, cfg, prov) && !cfg.has_system_dep;
+    let sys1_ok: bool = |cli|::parse_build_file_policies(b_inp_ok, ts, cfg, prov) && cfg.has_system_dep && |cli|::parse_build_file_policies(
+        b_bro_ok,
+        ts,
+        cfg,
+        prov
+    ) && cfg.has_system_dep && |cli|::parse_build_file_policies(b_inp_noadd, ts, cfg, prov) && !cfg.has_system_dep && |cli|::parse_build_file_policies(
+        b_inp_uncalled,
+        ts,
+        cfg,
+        prov
+    ) && !cfg.has_system_dep;
 
     nt23_ok && sys1_ok
 }
-
-
 
 machine g9_excl_opt_invariance_leaf(
     b_pos: @[u8],
@@ -1399,138 +2525,179 @@ machine g9_excl_opt_invariance_leaf(
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable pbuf: |pw_cod|::PsiBuffer;
     mutable mask_p: u64 = 0;
     mutable ep: u64 = 0;
-    let pos0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_pos, ts, prog)
-        && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_pos, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask_p, @mutable ep) == 0
-        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_pos, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
-        && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, mask_p) == 0;
-    let pos_all: bool = |index|::scan_file(p_pos, ts, prog)
-        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_pos, 0, 0, 0, |popt|::OPT_ALL_MASK, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
-        && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, mask_p) == 0;
+    let pos0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov) && |index|::scan_file(p_pos, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_pos,
+        cfg,
+        p_pos,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask_p,
+        @mutable ep
+    ) == 0 && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_pos, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf) && |cli|::verify_excluded_services_closure_with_facts(
+        p_pos,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        mask_p
+    ) == 0;
+    let pos_all: bool = |index|::scan_file(p_pos, ts, prog) && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
+        p_pos,
+        0,
+        0,
+        0,
+        |popt|::OPT_ALL_MASK,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs,
+        @mutable pm,
+        @mutable pbuf
+    ) && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, mask_p) == 0;
 
     mutable mask_n: u64 = 0;
-    let neg0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_neg, ts, prog)
-        && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_neg, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask_n, @mutable ep) == 0
-        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_neg, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
-        && |cli|::verify_excluded_services_closure_with_facts(p_neg, prog, prov, ef, true, 0, 0, 0, mask_n) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    let neg_all: bool = |index|::scan_file(p_neg, ts, prog)
-        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_neg, 0, 0, 0, |popt|::OPT_ALL_MASK, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
-        && |cli|::verify_excluded_services_closure_with_facts(p_neg, prog, prov, ef, true, 0, 0, 0, mask_n) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let neg0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov) && |index|::scan_file(p_neg, ts, prog) && |cli|::resolve_build_policies_with_prog(
+        b_pos,
+        cfg,
+        p_neg,
+        prog,
+        |cli|::TGT_WINDOWS_X86_64,
+        prov,
+        @mutable mask_n,
+        @mutable ep
+    ) == 0 && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_neg, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf) && |cli|::verify_excluded_services_closure_with_facts(
+        p_neg,
+        prog,
+        prov,
+        ef,
+        true,
+        0,
+        0,
+        0,
+        mask_n
+    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let neg_all: bool = |index|::scan_file(p_neg, ts, prog) && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
+        p_neg,
+        0,
+        0,
+        0,
+        |popt|::OPT_ALL_MASK,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs,
+        @mutable pm,
+        @mutable pbuf
+    ) && |cli|::verify_excluded_services_closure_with_facts(p_neg, prog, prov, ef, true, 0, 0, 0, mask_n) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     pos0 && pos_all && neg0 && neg_all
 }
 
 // --- Group 10: Quotients (`MereEquivalence`/`IsMere`, opacity, `lift`/`define`, `DecidesEquivalence`) ---
 
-machine g10_quotients(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g10_quotients(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
     let fl_full: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE | |arena|::QUOTF_DECIDES_EQ;
     let fl_nomere: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_OPAQUE;
     let fl_nodec: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE;
-    let q_ok: u64     = |index|::register_quotient_decl(prog, 1, 2, fl_full, 12345);
+    let q_ok: u64 = |index|::register_quotient_decl(prog, 1, 2, fl_full, 12345);
     let q_nomere: u64 = |index|::register_quotient_decl(prog, 3, 2, fl_nomere, 12346);
-    let q_nodec: u64  = |index|::register_quotient_decl(prog, 4, 2, fl_nodec, 12347);
+    let q_nodec: u64 = |index|::register_quotient_decl(prog, 4, 2, fl_nodec, 12347);
 
     // Positive: project + lift with congruence + decides_eq:
-    let pos: bool = q_ok == 1 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_QUOTIENT_PROJECT, q_ok, 1, 0)
-        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 1, 3) // is_define=1, decides_eq=1, opaque_breach=0
-        && finish_m19_ir(ir)
-        && |chk|::check_machine(prog, ir, cs);
+    let pos: bool = q_ok == 1 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_QUOTIENT_PROJECT, q_ok, 1, 0) && push_m19_op(
+        ir,
+        |psi|::OP_QUOTIENT_LIFT,
+        q_ok,
+        1,
+        3
+    ) // is_define=1, decides_eq=1, opaque_breach=0
+        && finish_m19_ir(ir) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: missing IsMere on project:
-    let neg_mere: bool = q_nomere == 2 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_QUOTIENT_PROJECT, q_nomere, 1, 0)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
+    let neg_mere: bool = q_nomere == 2 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_QUOTIENT_PROJECT, q_nomere, 1, 0) && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     // Negative 2: opacity breach on lift:
-    let neg_opaque: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 1, 4) // opaque_breach = 1
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
+    let neg_opaque: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_QUOTIENT_LIFT, q_ok, 1, 4) // opaque_breach = 1
+        && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     // Negative 3: missing congruence proof on lift:
-    let neg_cong: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 0, 1) // cong_proved = 0
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
+    let neg_cong: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_QUOTIENT_LIFT, q_ok, 0, 1) // cong_proved = 0
+        && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     // Negative 4: requesting DecidesEquivalence without conformance:
-    let neg_dec: bool = q_nodec == 3 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_nodec, 1, 2) // decides_eq = 1
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
+    let neg_dec: bool = q_nodec == 3 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_QUOTIENT_LIFT, q_nodec, 1, 2) // decides_eq = 1
+        && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     pos && neg_mere && neg_opaque && neg_cong && neg_dec
 }
 
 // --- Group 11: Classicality audit (zero Classical rules), scoped contradiction elim & kernel metatheory ---
 
-machine g11_classicality_and_kernel(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g11_classicality_and_kernel(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
     // Exhaustive audit of all 32 proof evidence rules:
-    let ok_audit: bool = |chk|::audit_all_proof_rules_constructive()
-        && |chk|::classify_proof_rule(2) == |fir|::PROOF_FOUND_TRUSTED
-        && |chk|::classify_proof_rule(99) == |fir|::PROOF_FOUND_CLASSICAL;
+    let ok_audit: bool = |chk|::audit_all_proof_rules_constructive() && |chk|::classify_proof_rule(2) == |psi|::PROOF_FOUND_TRUSTED && |chk|::classify_proof_rule(99) == |psi|::PROOF_FOUND_CLASSICAL;
 
     // Positive: provisional tag 28 under marker 9 (accepted) + scoped contradiction elim + kernel sig/convert:
-    let pos: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_PROOF_RULE_CHECK, 28, 1, |fir|::PROOF_SYSTEM_MARKER_V9)
-        && push_m19_op(ir, |fir|::OP_CONTRA_ELIM, 1, 7, 0)
-        && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 3, 257) // ref 3 < decl 5, strict_pos=1, assum bit 1
-        && push_m19_op(ir, |fir|::OP_KERNEL_CONVERT, 50, 100, 1)
-        && finish_m19_ir(ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && cs.classicality_ok == 1
-        && cs.proof_assumption_mask == 1
-        && cs.proof_steps_used == 50;
+    let pos: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_PROOF_RULE_CHECK, 28, 1, |psi|::PROOF_SYSTEM_MARKER_V9) && push_m19_op(
+        ir,
+        |psi|::OP_CONTRA_ELIM,
+        1,
+        7,
+        0
+    ) && push_m19_op(ir, |psi|::OP_KERNEL_SIG_CHECK, 5, 3, 257) // ref 3 < decl 5, strict_pos=1, assum bit 1
+        && push_m19_op(ir, |psi|::OP_KERNEL_CONVERT, 50, 100, 1) && finish_m19_ir(ir) && |chk|::check_machine(prog, ir, cs) && cs.classicality_ok == 1
+        && cs.proof_assumption_mask == 1 && cs.proof_steps_used == 50;
 
     // Negative 1: forbidden classical rule tag 99:
-    let neg_class: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_PROOF_RULE_CHECK, 99, 1, |fir|::PROOF_SYSTEM_MARKER_V9)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_CLASSICAL_RULE;
+    let neg_class: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_PROOF_RULE_CHECK, 99, 1, |psi|::PROOF_SYSTEM_MARKER_V9) && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CLASSICAL_RULE;
 
     // Negative 2: contradiction elimination escaping local scope:
-    let neg_contra: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_CONTRA_ELIM, 1, 7, 1) // escapes_scope = 1
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_CLASSICAL_RULE;
+    let neg_contra: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_CONTRA_ELIM, 1, 7, 1) // escapes_scope = 1
+        && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CLASSICAL_RULE;
 
     // Negative 3: kernel prefix-order violation (ref_decl 5 >= decl 5):
-    let neg_pref: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 5, 1)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
+    let neg_pref: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_KERNEL_SIG_CHECK, 5, 5, 1) && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_KERNEL_PREFIX_ORDER;
 
     // Negative 4: non-strictly-positive inductive constructor:
-    let neg_pos: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 2, 0) // strict_pos = 0
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_KERNEL_STRICT_POS;
+    let neg_pos: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_KERNEL_SIG_CHECK, 5, 2, 0) // strict_pos = 0
+        && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_KERNEL_STRICT_POS;
 
     // Negative 5: budgeted conversion exceeds StepCeiling -> Incomplete:
-    let neg_bud: bool = begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_KERNEL_CONVERT, 150, 100, 0)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
+    let neg_bud: bool = begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_KERNEL_CONVERT, 150, 100, 0) && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_KERNEL_STEP_CEILING;
 
     ok_audit && pos && neg_class && neg_contra && neg_pref && neg_pos && neg_bud
@@ -1538,20 +2705,38 @@ machine g11_classicality_and_kernel(prog: @mutable |pops|::ProgramArena, ir: @mu
 
 // --- Group 12: `psi-execution-admission`, pre-opt history retention & `structural_predicates` ---
 
-machine g12_psi_admission_and_struct_pred(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g12_psi_admission_and_struct_pred(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
     // `psi-execution-admission` rules:
-    let ok_admit: bool = |psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, true, true)
-        && !|psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, false, true)
-        && |psi|::admit_psi_execution(|psi|::PSI_ADMIT_UNTRUSTED, |psi|::PSI_USE_INTERPRET, false, false)
-        && !|psi|::admit_psi_execution(|psi|::PSI_ADMIT_UNTRUSTED, |psi|::PSI_USE_NATIVE, true, true)
-        && |psi|::admit_psi_execution(|psi|::PSI_ADMIT_INSPECT, |psi|::PSI_USE_INSPECT, false, false)
-        && !|psi|::admit_psi_execution(|psi|::PSI_ADMIT_INSPECT, |psi|::PSI_USE_INTERPRET, true, true);
+    let ok_admit: bool = |psi_wire|::admit_psi_execution(|psi_wire|::PSI_ADMIT_TRUSTED, |psi_wire|::PSI_USE_NATIVE, true, true) && !|psi_wire|::admit_psi_execution(
+        |psi_wire|::PSI_ADMIT_TRUSTED,
+        |psi_wire|::PSI_USE_NATIVE,
+        false,
+        true
+    ) && |psi_wire|::admit_psi_execution(|psi_wire|::PSI_ADMIT_UNTRUSTED, |psi_wire|::PSI_USE_INTERPRET, false, false) && !|psi_wire|::admit_psi_execution(
+        |psi_wire|::PSI_ADMIT_UNTRUSTED,
+        |psi_wire|::PSI_USE_NATIVE,
+        true,
+        true
+    ) && |psi_wire|::admit_psi_execution(|psi_wire|::PSI_ADMIT_INSPECT, |psi_wire|::PSI_USE_INSPECT, false, false) && !|psi_wire|::admit_psi_execution(
+        |psi_wire|::PSI_ADMIT_INSPECT,
+        |psi_wire|::PSI_USE_INTERPRET,
+        true,
+        true
+    );
 
     // Pre-opt history retention:
-    let ok_hist: bool = |psi|::psi_verify_preopt_history(true, 7, 3)
-        && !|psi|::psi_verify_preopt_history(false, 7, 3)
-        && !|psi|::psi_verify_preopt_history(true, 3, 7);
+    let ok_hist: bool = |psi_wire|::psi_verify_preopt_history(true, 7, 3) && !|psi_wire|::psi_verify_preopt_history(false, 7, 3) && !|psi_wire|::psi_verify_preopt_history(
+        true,
+        3,
+        7
+    );
 
     // Structural predicates standard `Equatable` expansion (Psi + Pass 3):
     let fl_ok: u8 = |arena|::SPREDF_CANON_ORDER | |arena|::SPREDF_NO_DUP | |arena|::SPREDF_HAS_IEEE | |arena|::SPREDF_IEEE_EXACT;
@@ -1560,24 +2745,30 @@ machine g12_psi_admission_and_struct_pred(prog: @mutable |pops|::ProgramArena, i
     let sp_erased: u64 = |index|::register_struct_pred(prog, 2, |arena|::SPRED_SHAPE_ALL_ERASED, 1, 0, fl_ok);
     let sp_ieee_bad: u64 = |index|::register_struct_pred(prog, 3, |arena|::SPRED_SHAPE_RECORD, 1, 1, fl_bad_ieee);
 
-    let ok_sp_psi: bool = |psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_ZERO_REC, true, true, false, false)
-        && !|psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_ALL_ERASED, true, true, false, false)
-        && !|psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_RECORD, false, true, false, false);
+    let ok_sp_psi: bool = |psi_wire|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_ZERO_REC, true, true, false, false) && !|psi_wire|::psi_validate_struct_pred_canon(
+        |arena|::SPRED_SHAPE_ALL_ERASED,
+        true,
+        true,
+        false,
+        false
+    ) && !|psi_wire|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_RECORD, false, true, false, false);
 
-    let p3_pos: bool = sp_rec == 1 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_rec, 0, |arena|::SPRED_SHAPE_RECORD as u64)
-        && finish_m19_ir(ir)
-        && |chk|::check_machine(prog, ir, cs);
-    let p3_neg_erased: bool = sp_erased == 2 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_erased, 0, |arena|::SPRED_SHAPE_ALL_ERASED as u64)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_STRUCT_PRED_CANON;
-    let p3_neg_ieee: bool = sp_ieee_bad == 3 && begin_m19_ir(ir)
-        && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_ieee_bad, 0, |arena|::SPRED_SHAPE_RECORD as u64)
-        && finish_m19_ir(ir)
-        && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |cst|::CHK_STRUCT_PRED_CANON;
+    let p3_pos: bool = sp_rec == 1 && begin_m19_ir(ir) && push_m19_op(ir, |psi|::OP_STRUCT_PRED_EQ, sp_rec, 0, |arena|::SPRED_SHAPE_RECORD as u64)
+        && finish_m19_ir(ir) && |chk|::check_machine(prog, ir, cs);
+    let p3_neg_erased: bool = sp_erased == 2 && begin_m19_ir(ir) && push_m19_op(
+        ir,
+        |psi|::OP_STRUCT_PRED_EQ,
+        sp_erased,
+        0,
+        |arena|::SPRED_SHAPE_ALL_ERASED as u64
+    ) && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_STRUCT_PRED_CANON;
+    let p3_neg_ieee: bool = sp_ieee_bad == 3 && begin_m19_ir(ir) && push_m19_op(
+        ir,
+        |psi|::OP_STRUCT_PRED_EQ,
+        sp_ieee_bad,
+        0,
+        |arena|::SPRED_SHAPE_RECORD as u64
+    ) && finish_m19_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_STRUCT_PRED_CANON;
 
     ok_admit && ok_hist && ok_sp_psi && p3_pos && p3_neg_erased && p3_neg_ieee
 }
@@ -1632,7 +2823,7 @@ machine m19_g6_component_wx_macos()
 
 machine m19_g7_launch_phys_network(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1652,7 +2843,7 @@ machine m19_g8_scoped_config_ocreq()
 
 machine m19_g9_exclusions_opt_shapes(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1665,7 +2856,7 @@ machine m19_g9_exclusions_opt_shapes(
 machine m19_g9_exclude_svc_part1(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1681,7 +2872,7 @@ machine m19_g9_exclude_svc_part1(
 machine m19_g9_exclude_svc_part2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1697,7 +2888,7 @@ machine m19_g9_exclude_svc_part2(
 machine m19_g9_excl_opt_invariance(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1716,7 +2907,7 @@ machine m19_g9_excl_opt_invariance(
 machine m19_g9_m5a_twins_b1(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1745,7 +2936,7 @@ machine m19_g9_m5a_twins_b3_m1(
 machine m19_g9_r2_twins_clk_fs(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1761,7 +2952,7 @@ machine m19_g9_r2_twins_clk_fs(
 machine m19_g9_r2_twins_alias_ambig(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1792,7 +2983,7 @@ machine m19_g9_r3_twins_f1_b1(
 machine m19_g9_r3_twins_b2_b3(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1822,7 +3013,7 @@ machine m19_g9_r3_twins_b4(
 machine m19_g9_r4_twins_req_col(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1838,7 +3029,7 @@ machine m19_g9_r4_twins_req_col(
 machine m19_g9_r4_twins_plus_sat(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1893,7 +3084,7 @@ machine m19_g9_r5_twins_sat_space(
 machine m19_g9_r7_eu_sel(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1932,7 +3123,7 @@ machine m19_g9_r7_nt23_sys(
 
 machine m19_g10_quotients(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1944,7 +3135,7 @@ machine m19_g10_quotients(
 
 machine m19_g11_classicality_and_kernel(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1956,7 +3147,7 @@ machine m19_g11_classicality_and_kernel(
 
 machine m19_g12_psi_admission_and_struct_pred(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run

@@ -1,13 +1,13 @@
 /*
 Stage 00_admit/00_published-psi-to-target-program:
-Admits a checked `FlatIR` body for one of the six hosted targets and resolves
+Admits a checked `TerminalMachine` body for one of the six hosted targets and resolves
 its target architecture, ABI, image container format, and regalloc profile.
 Refuses unchecked bodies, empty bodies, or unknown target IDs fail-closed.
 */
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
 use representations/operation-evidence/value_ranges.omg as vr;
@@ -44,7 +44,7 @@ machine fail_hdr(
 public machine admit_target_program(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState
 ) -> |tp|::TargetProgramHeader
     terminates?
@@ -57,11 +57,11 @@ public machine admit_target_program(
     machine check_body(
         target: u8,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR
+        ir: @|psi|::TerminalMachine
     ) -> |tp|::TargetProgramHeader
         terminates?
     {
-        let empty: bool = ir.block_count == 0 || ir.inst_count == 0 || ir.place_count > |fir|::MAX_PLACES || ir.val_count > |fir|::MAX_VALS || ir.block_count >= |fir|::MAX_BLOCKS;
+        let empty: bool = ir.block_count == 0 || ir.inst_count == 0 || ir.place_count > |psi|::MAX_PLACES || ir.val_count > |psi|::MAX_VALS || ir.block_count >= |psi|::MAX_BLOCKS;
         let bad_decl: bool = prog.decl_count > 0 && ir.decl_id > prog.decl_count;
         transition {
             empty || bad_decl -> fail_hdr(|tp|::NATIVE_ERR_EMPTY_BODY, target),
@@ -73,7 +73,7 @@ public machine admit_target_program(
     machine check_wasm_body(
         target: u8,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR
+        ir: @|psi|::TerminalMachine
     ) -> |tp|::TargetProgramHeader
         terminates?
     {
@@ -87,26 +87,26 @@ public machine admit_target_program(
     machine scan_wasm_insts(
         target: u8,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         idx: u64
     ) -> bool
         terminates?
     {
-        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
             true -> step_inst(target, prog, ir, idx),
             _ -> false
         }
         machine step_inst(
             target: u8,
             prog: @|pops|::ProgramArena,
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             idx: u64
         ) -> bool
-            requires idx < |fir|::MAX_INSTS
+            requires idx < |psi|::MAX_INSTS
             terminates?
         {
-            let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-            let inst: |fir|::Inst = ir.insts[idx];
+            let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+            let inst: |psi|::Inst = ir.insts[idx];
             let bad: bool = !erased && inst_disallowed_for_wasm(target, prog, inst);
             transition bad {
                 true -> true,
@@ -118,21 +118,21 @@ public machine admit_target_program(
     machine inst_disallowed_for_wasm(
         target: u8,
         prog: @|pops|::ProgramArena,
-        inst: |fir|::Inst
+        inst: |psi|::Inst
     ) -> bool
         terminates?
     {
         let op: u8 = inst.op;
-        let is_hw_or_asm: bool = (op >= |fir|::OP_ASM_BEGIN && op <= |fir|::OP_UEFI_IMAGE) || op == |fir|::OP_EXT_ROOT_INSTALL || op == |fir|::OP_AP_TRANSITION
-            || op == |fir|::OP_ASM_HALT || op == |fir|::OP_DMA_LOAN || op == |fir|::OP_DMA_BARRIER || op == |fir|::OP_IRQ_LOCK_USE;
-        let freest_io: bool = |tp|::target_is_wasm_freestanding(target) && op == |fir|::OP_IO_CALL;
-        let bad_syscall: bool = op == |fir|::OP_FOREIGN_CALL && inst.arg0 < 64 && prog.foreign_binds.kind[inst.arg0] == |arena|::FBIND_SYSCALL;
+        let is_hw_or_asm: bool = (op >= |psi|::OP_ASM_BEGIN && op <= |psi|::OP_UEFI_IMAGE) || op == |psi|::OP_EXT_ROOT_INSTALL || op == |psi|::OP_AP_TRANSITION
+            || op == |psi|::OP_ASM_HALT || op == |psi|::OP_DMA_LOAN || op == |psi|::OP_DMA_BARRIER || op == |psi|::OP_IRQ_LOCK_USE;
+        let freest_io: bool = |tp|::target_is_wasm_freestanding(target) && op == |psi|::OP_IO_CALL;
+        let bad_syscall: bool = op == |psi|::OP_FOREIGN_CALL && inst.arg0 < 64 && prog.foreign_binds.kind[inst.arg0] == |arena|::FBIND_SYSCALL;
         is_hw_or_asm || freest_io || bad_syscall
     }
 
     machine resolve_target(
         target: u8,
-        ir: @|fir|::FlatIR
+        ir: @|psi|::TerminalMachine
     ) -> |tp|::TargetProgramHeader
         terminates?
     {
@@ -331,7 +331,7 @@ public machine admit_target_program(
 // `00_admit` boundary (additive zero-copy; `admit_target_program` is unchanged).
 public machine admit_value_ranges(
     hdr: |tp|::TargetProgramHeader,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     out: @mutable |vr|::MachineValueRanges
 ) -> bool
@@ -344,7 +344,7 @@ public machine admit_value_ranges(
 // `00_admit` boundary. Fails closed on unchecked or un-admitted bodies.
 public machine admit_fuse_counted_loops(
     hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @|chk|::CheckState
 ) -> |lf|::LoopFusionStats
     terminates?
@@ -357,7 +357,7 @@ public machine admit_fuse_counted_loops(
 
 public machine admit_fuse_counted_loops_with_scratch(
     hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 ) -> |lf|::LoopFusionStats

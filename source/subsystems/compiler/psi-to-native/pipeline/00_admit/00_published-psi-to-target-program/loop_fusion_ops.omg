@@ -1,11 +1,11 @@
 /*
 Stage 00_admit/00_published-psi-to-target-program — Loop Fusion IR & Opcode Helpers:
-Stateless `FlatIR` opcode allowlists, value-use queries, SSA remapping, block
+Stateless `TerminalMachine` opcode allowlists, value-use queries, SSA remapping, block
 predicates, and instruction copy/elimination helpers shared by `loop_fusion.omg`.
 Zero `Unsafe`, zero heap allocations.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 
 public machine to_u16(
     x: u64
@@ -53,13 +53,13 @@ public machine inc_bounded_u64(
 }
 
 public machine next_inst_pos(
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
-    match ir.inst_count < |fir|::MAX_INSTS {
+    match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
-        _ -> |fir|::MAX_INSTS
+        _ -> |psi|::MAX_INSTS
     }
 }
 
@@ -68,7 +68,7 @@ public machine is_int_iv_type(
 ) -> bool
     terminates?
 {
-    ty != |fir|::TY_BOOL && |fir|::int_bit_width(ty) > 0
+    ty != |psi|::TY_BOOL && |psi|::int_bit_width(ty) > 0
 }
 
 public machine inst_produces_val(
@@ -115,12 +115,12 @@ public machine inst_produces_val(
 // Pure scalar / length ops allowed in loop headers, pure bridges, and loop bodies.
 // Zero calls, zero foreign/IO ops, zero traps (no ARITH_TRAP, no div/mod), zero atomics/barriers.
 public machine is_pure_scalar_op(
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> bool
     terminates?
 {
     let op: u8 = ins.op;
-    let non_trap: bool = ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP;
+    let non_trap: bool = ins.imm == |psi|::ARITH_EXACT || ins.imm == |psi|::ARITH_WRAP;
     match op {
         0 -> true,
         1 -> true,
@@ -161,7 +161,7 @@ public machine is_indexed_mem_read(
 ) -> bool
     terminates?
 {
-    op == |fir|::OP_SLICE_READ || op == |fir|::OP_INDEX_READ
+    op == |psi|::OP_SLICE_READ || op == |psi|::OP_INDEX_READ
 }
 
 public machine is_indexed_mem_write(
@@ -169,11 +169,11 @@ public machine is_indexed_mem_write(
 ) -> bool
     terminates?
 {
-    op == |fir|::OP_SLICE_WRITE || op == |fir|::OP_INDEX_WRITE
+    op == |psi|::OP_SLICE_WRITE || op == |psi|::OP_INDEX_WRITE
 }
 
 public machine is_allowed_body_op(
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> bool
     terminates?
 {
@@ -181,54 +181,54 @@ public machine is_allowed_body_op(
 }
 
 public machine is_const_int_eq(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     vid: u64,
     target: u64
 ) -> bool
     terminates?
 {
-    transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+    transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
         true -> chk_def(ir, vid, target),
         _ -> false
     }
     machine chk_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         target: u64
     ) -> bool
-        requires vid < |fir|::MAX_VALS
+        requires vid < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> chk_ins(ir, di, target),
             _ -> false
         }
     }
     machine chk_ins(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         target: u64
     ) -> bool
-        requires di < |fir|::MAX_INSTS
+        requires di < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
-        ins.op == |fir|::OP_CONST_INT && ins.imm == target
+        let ins: |psi|::Inst = ir.insts[di];
+        ins.op == |psi|::OP_CONST_INT && ins.imm == target
     }
 }
 
 public machine is_unit_add_op(
-    ins: |fir|::Inst,
+    ins: |psi|::Inst,
     iv_ty: u16
 ) -> bool
     terminates?
 {
-    ins.type_id == iv_ty && (ins.op == |fir|::OP_ADD_WRAP || (ins.op == |fir|::OP_ADD_TRAP && (ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP)))
+    ins.type_id == iv_ty && (ins.op == |psi|::OP_ADD_WRAP || (ins.op == |psi|::OP_ADD_TRAP && (ins.imm == |psi|::ARITH_EXACT || ins.imm == |psi|::ARITH_WRAP)))
 }
 
 public machine inst_uses_val(
-    ins: |fir|::Inst,
+    ins: |psi|::Inst,
     vid: u64
 ) -> bool
     terminates?
@@ -238,7 +238,7 @@ public machine inst_uses_val(
         _ -> chk_op(ins, vid)
     }
     machine chk_op(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         vid: u64
     ) -> bool
         terminates?
@@ -295,7 +295,7 @@ public machine remap_val_id(
 ) -> u64
     terminates?
 {
-    transition v > 0 && v < |fir|::MAX_VALS {
+    transition v > 0 && v < |psi|::MAX_VALS {
         true -> read_map(v, map),
         _ -> v
     }
@@ -303,7 +303,7 @@ public machine remap_val_id(
         v: u64,
         map: @[u16; 1024]
     ) -> u64
-        requires v < |fir|::MAX_VALS
+        requires v < |psi|::MAX_VALS
         terminates?
     {
         let m: u64 = map[v] as u64;
@@ -315,9 +315,9 @@ public machine remap_val_id(
 }
 
 public machine remap_inst_vals(
-    ins: |fir|::Inst,
+    ins: |psi|::Inst,
     map: @[u16; 1024]
-) -> |fir|::Inst
+) -> |psi|::Inst
     terminates?
 {
     let op: u8 = ins.op;
@@ -383,11 +383,11 @@ public machine remap_inst_vals(
         true -> remap_val_id(ins.arg1, map),
         _ -> ins.arg1
     };
-    let new_im: u64 = match op == |fir|::OP_SELECT {
+    let new_im: u64 = match op == |psi|::OP_SELECT {
         true -> remap_val_id(ins.imm, map),
         _ -> ins.imm
     };
-    |fir|::Inst {
+    |psi|::Inst {
         op: op,
         type_id: ins.type_id,
         dst: ins.dst,
@@ -399,32 +399,32 @@ public machine remap_inst_vals(
 }
 
 public machine block_inits_place_to_zero(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk_id: u64,
     iv_place: u64
 ) -> bool
     terminates?
 {
-    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, iv_place),
         _ -> false
     }
     machine run(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         blk_id: u64,
         iv_place: u64
     ) -> bool
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[blk_id];
-        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+        let blk: |psi|::Block = ir.blocks[blk_id];
+        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> scan(ir, blk.first_inst, blk.first_inst + blk.inst_count, iv_place, 0),
             _ -> false
         }
     }
     machine scan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         iv_place: u64,
@@ -432,7 +432,7 @@ public machine block_inits_place_to_zero(
     ) -> bool
         terminates?
     {
-        transition i < end_excl && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> step(ir, i, end_excl, iv_place, last_val),
             _ -> {
                 last_val > 0 && is_const_int_eq(ir, last_val, 0)
@@ -440,18 +440,18 @@ public machine block_inits_place_to_zero(
         }
     }
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         iv_place: u64,
         last_val: u64
     ) -> bool
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[i];
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let next_v: u64 = match !erased && ins.op == |fir|::OP_STORE && ins.dst == iv_place {
+        let ins: |psi|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let next_v: u64 = match !erased && ins.op == |psi|::OP_STORE && ins.dst == iv_place {
             true -> ins.arg0,
             _ -> last_val
         };
@@ -462,55 +462,55 @@ public machine block_inits_place_to_zero(
 }
 
 public machine block_stores_place(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk_id: u64,
     place: u64
 ) -> bool
     terminates?
 {
-    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, place),
         _ -> false
     }
     machine run(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         blk_id: u64,
         place: u64
     ) -> bool
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[blk_id];
-        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+        let blk: |psi|::Block = ir.blocks[blk_id];
+        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> scan(ir, blk.first_inst, blk.first_inst + blk.inst_count, place),
             _ -> false
         }
     }
     machine scan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         place: u64
     ) -> bool
         terminates?
     {
-        transition i < end_excl && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> step(ir, i, end_excl, place),
             _ -> false
         }
     }
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         place: u64
     ) -> bool
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[i];
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        transition !erased && ins.op == |fir|::OP_STORE && ins.dst == place {
+        let ins: |psi|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        transition !erased && ins.op == |psi|::OP_STORE && ins.dst == place {
             true -> true,
             _ -> scan(ir, i + 1, end_excl, place)
         }
@@ -518,55 +518,55 @@ public machine block_stores_place(
 }
 
 public machine block_reads_place(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk_id: u64,
     place: u64
 ) -> bool
     terminates?
 {
-    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, place),
         _ -> false
     }
     machine run(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         blk_id: u64,
         place: u64
     ) -> bool
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[blk_id];
-        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+        let blk: |psi|::Block = ir.blocks[blk_id];
+        transition blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> scan(ir, blk.first_inst, blk.first_inst + blk.inst_count, place),
             _ -> false
         }
     }
     machine scan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         place: u64
     ) -> bool
         terminates?
     {
-        transition i < end_excl && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> step(ir, i, end_excl, place),
             _ -> false
         }
     }
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         place: u64
     ) -> bool
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[i];
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        transition !erased && ins.op == |fir|::OP_READ && ins.arg0 == place {
+        let ins: |psi|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        transition !erased && ins.op == |psi|::OP_READ && ins.arg0 == place {
             true -> true,
             _ -> scan(ir, i + 1, end_excl, place)
         }
@@ -574,7 +574,7 @@ public machine block_reads_place(
 }
 
 public machine val_used_outside_inst(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     vid: u64,
     except_inst: u64
 ) -> bool
@@ -583,30 +583,30 @@ public machine val_used_outside_inst(
     scan_blks(ir, 1, vid, except_inst)
 
     machine scan_blks(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         b: u64,
         vid: u64,
         except_inst: u64
     ) -> bool
         terminates?
     {
-        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
             true -> step_b(ir, b, vid, except_inst),
             _ -> false
         }
     }
     machine step_b(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         b: u64,
         vid: u64,
         except_inst: u64
     ) -> bool
-        requires b < |fir|::MAX_BLOCKS
+        requires b < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[b];
-        let hit: bool = match blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS
-                && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+        let blk: |psi|::Block = ir.blocks[b];
+        let hit: bool = match blk.inst_count > 0 && blk.first_inst > 0 && blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS
+                && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> scan_is(ir, blk.first_inst, blk.first_inst + blk.inst_count, vid, except_inst),
             _ -> false
         };
@@ -616,7 +616,7 @@ public machine val_used_outside_inst(
         }
     }
     machine scan_is(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         vid: u64,
@@ -624,22 +624,22 @@ public machine val_used_outside_inst(
     ) -> bool
         terminates?
     {
-        transition i < end_excl && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> step_i(ir, i, end_excl, vid, except_inst),
             _ -> false
         }
     }
     machine step_i(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         vid: u64,
         except_inst: u64
     ) -> bool
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
         let used: bool = !erased && i != except_inst && inst_uses_val(ir.insts[i], vid);
         transition used {
             true -> true,
@@ -649,14 +649,14 @@ public machine val_used_outside_inst(
 }
 
 public machine emit_copied_inst(
-    ir: @mutable |fir|::FlatIR,
-    ins: |fir|::Inst,
+    ir: @mutable |psi|::TerminalMachine,
+    ins: |psi|::Inst,
     flags: u8
 ) -> u64
     terminates?
 {
-    let id: u64 = |fir|::push_inst(ir, ins, 0);
-    match id > 0 && id < |fir|::MAX_INSTS {
+    let id: u64 = |psi|::push_inst(ir, ins, 0);
+    match id > 0 && id < |psi|::MAX_INSTS {
         true -> {
             set_flag_and_def(ir, id, ins, flags);
         },
@@ -666,16 +666,16 @@ public machine emit_copied_inst(
     id
 
     machine set_flag_and_def(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         id: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         flags: u8
     )
-        requires id < |fir|::MAX_INSTS
+        requires id < |psi|::MAX_INSTS
         terminates?
     {
         ir.inst_flags[id] = flags;
-        match inst_produces_val(ins.op) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+        match inst_produces_val(ins.op) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
             true -> {
                 upd_def(ir, ins.dst, id);
             },
@@ -685,11 +685,11 @@ public machine emit_copied_inst(
     }
 
     machine upd_def(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         vid: u64,
         id: u64
     )
-        requires vid < |fir|::MAX_VALS
+        requires vid < |psi|::MAX_VALS
         terminates?
     {
         ir.vals[vid].def_inst = id;
@@ -697,41 +697,41 @@ public machine emit_copied_inst(
 }
 
 public machine nop_block_range(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     first: u64,
     count: u64
 )
     terminates?
 {
-    let end_excl: u64 = match first <= |fir|::MAX_INSTS && count <= |fir|::MAX_INSTS && first + count <= |fir|::MAX_INSTS {
+    let end_excl: u64 = match first <= |psi|::MAX_INSTS && count <= |psi|::MAX_INSTS && first + count <= |psi|::MAX_INSTS {
         true -> first + count,
         _ -> 0
     };
     loop_nop(ir, first, end_excl);
 
     machine loop_nop(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
         end_excl: u64
     )
         terminates?
     {
-        transition i < end_excl && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> step(ir, i, end_excl),
             _ -> {
             }
         }
     }
     machine step(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
         end_excl: u64
     )
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        ir.insts[i] = |fir|::Inst {
-            op: |fir|::OP_NOP,
+        ir.insts[i] = |psi|::Inst {
+            op: |psi|::OP_NOP,
             type_id: 0u16,
             dst: 0,
             arg0: 0,
@@ -747,25 +747,25 @@ public machine nop_block_range(
 }
 
 public machine eliminate_block(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     blk_id: u64
 )
     terminates?
 {
-    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> do_elim(ir, blk_id),
         _ -> {
         }
     }
     machine do_elim(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         blk_id: u64
     )
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[blk_id];
+        let blk: |psi|::Block = ir.blocks[blk_id];
         nop_block_range(ir, blk.first_inst, blk.inst_count);
-        ir.blocks[blk_id] = |fir|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+        ir.blocks[blk_id] = |psi|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
     }
 }

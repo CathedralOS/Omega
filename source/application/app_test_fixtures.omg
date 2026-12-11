@@ -4,26 +4,37 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use cli/command_spec.omg as cspec;
 
-public machine require_true(ok: bool) crashes? Trap {
+public machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes? Trap { crash Trap; }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
 public trait AppUnitTests {
-    machine run() crashes? Trap terminates?;
+    machine run()
+        crashes? Trap
+        terminates?;
 }
 
 public trait AppEmitTests {
@@ -31,29 +42,31 @@ public trait AppEmitTests {
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppEmitTestFn = machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) crashes? Trap terminates?;
 
 public machine with_emit_arenas<const Test: AppEmitTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
     mutable mono: |mcor|::MonoTable;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     Test(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
@@ -64,31 +77,33 @@ public trait AppPe64Tests {
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
         img: @mutable |pe64|::Pe64Image
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppPe64TestFn = machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) crashes? Trap terminates?;
 
 public machine with_pe64_arenas<const Test: AppPe64TestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
     mutable mono: |mcor|::MonoTable;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     mutable img: |pe64|::Pe64Image;
@@ -96,42 +111,54 @@ terminates?
 }
 
 public trait AppTsTests {
-    machine run(ts: @mutable |lex|::TokenStream) crashes? Trap terminates?;
+    machine run(
+        ts: @mutable |lex|::TokenStream
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppTsTestFn = machine(ts: @mutable |lex|::TokenStream) crashes? Trap terminates?;
 
 public machine with_ts_arena<const Test: AppTsTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     Test(@mutable ts);
 }
 
 public trait AppProgTests {
-    machine run(prog: @mutable |pops|::ProgramArena) crashes? Trap terminates?;
+    machine run(
+        prog: @mutable |pops|::ProgramArena
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppProgTestFn = machine(prog: @mutable |pops|::ProgramArena) crashes? Trap terminates?;
 
 public machine with_prog_arena<const Test: AppProgTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable prog: |pops|::ProgramArena;
     Test(@mutable prog);
 }
 
 public trait AppOutTests {
-    machine run(out: @mutable |obuf|::OutputBuffer) crashes? Trap terminates?;
+    machine run(
+        out: @mutable |obuf|::OutputBuffer
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppOutTestFn = machine(out: @mutable |obuf|::OutputBuffer) crashes? Trap terminates?;
 
 public machine with_out_arena<const Test: AppOutTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable out: |obuf|::OutputBuffer;
     Test(@mutable out);
@@ -141,17 +168,16 @@ public trait AppTsProgTests {
     machine run(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
-public data AppTsProgTestFn = machine(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
-) crashes? Trap terminates?;
+public data AppTsProgTestFn = machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) crashes? Trap terminates?;
 
 public machine with_ts_prog_arenas<const Test: AppTsProgTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
@@ -161,23 +187,21 @@ terminates?
 public trait AppProgIrCsTests {
     machine run(
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
-public data AppProgIrCsTestFn = machine(
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
-) crashes? Trap terminates?;
+public data AppProgIrCsTestFn = machine(prog: @mutable |pops|::ProgramArena, ir: @mutable |psi|::TerminalMachine, cs: @mutable |cst|::CheckState) crashes? Trap terminates?;
 
 public machine with_prog_ir_cs_arenas<const Test: AppProgIrCsTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     Test(@mutable prog, @mutable ir, @mutable cs);
 }
@@ -186,25 +210,27 @@ public trait AppTsProgIrCsTests {
     machine run(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppTsProgIrCsTestFn = machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) crashes? Trap terminates?;
 
 public machine with_ts_prog_ir_cs_arenas<const Test: AppTsProgIrCsTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     Test(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
 }
@@ -214,27 +240,29 @@ public trait AppTsProgMonoIrCsTests {
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppTsProgMonoIrCsTestFn = machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) crashes? Trap terminates?;
 
 public machine with_ts_prog_mono_ir_cs_arenas<const Test: AppTsProgMonoIrCsTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
     mutable mono: |mcor|::MonoTable;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     Test(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
 }
@@ -244,18 +272,16 @@ public trait AppTsProgOutTests {
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         out: @mutable |obuf|::OutputBuffer
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
-public data AppTsProgOutTestFn = machine(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    out: @mutable |obuf|::OutputBuffer
-) crashes? Trap terminates?;
+public data AppTsProgOutTestFn = machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, out: @mutable |obuf|::OutputBuffer) crashes? Trap terminates?;
 
 public machine with_ts_prog_out_arenas<const Test: AppTsProgOutTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
@@ -266,25 +292,27 @@ terminates?
 public trait AppProgIrCsOutTests {
     machine run(
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppProgIrCsOutTestFn = machine(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) crashes? Trap terminates?;
 
 public machine with_prog_ir_cs_out_arenas<const Test: AppProgIrCsOutTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     Test(@mutable prog, @mutable ir, @mutable cs, @mutable out);
@@ -294,69 +322,83 @@ public trait AppTsProgIrCsOutTests {
     machine run(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppTsProgIrCsOutTestFn = machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) crashes? Trap terminates?;
 
 public machine with_ts_prog_ir_cs_out_arenas<const Test: AppTsProgIrCsOutTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     Test(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out);
 }
 
 public trait AppCsTests {
-    machine run(cs: @mutable |cst|::CheckState) crashes? Trap terminates?;
+    machine run(
+        cs: @mutable |cst|::CheckState
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppCsTestFn = machine(cs: @mutable |cst|::CheckState) crashes? Trap terminates?;
 
 public machine with_cs_arena<const Test: AppCsTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable cs: |cst|::CheckState;
     Test(@mutable cs);
 }
 
 public trait AppSlab80kTests {
-    machine run(buf: @mutable [u8]) crashes? Trap terminates?;
+    machine run(
+        buf: @mutable [u8]
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppSlab80kTestFn = machine(buf: @mutable [u8]) crashes? Trap terminates?;
 
 public machine with_slab_80k<const Test: AppSlab80kTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable raw: [u8; 81920];
     Test(@mutable raw[..]);
 }
 
 public trait AppPsiMemTests {
-    machine run(arena: @mutable |pmem|::PsiMemArena) crashes? Trap terminates?;
+    machine run(
+        arena: @mutable |pmem|::PsiMemArena
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppPsiMemTestFn = machine(arena: @mutable |pmem|::PsiMemArena) crashes? Trap terminates?;
 
 public machine with_psi_mem<const Test: AppPsiMemTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable arena: |pmem|::PsiMemArena;
     Test(@mutable arena);
@@ -366,17 +408,16 @@ public trait AppPsiMemHostTests {
     machine run(
         arena: @mutable |pmem|::PsiMemArena,
         env: @mutable |phost|::PsiHostEnv
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
-public data AppPsiMemHostTestFn = machine(
-    arena: @mutable |pmem|::PsiMemArena,
-    env: @mutable |phost|::PsiHostEnv
-) crashes? Trap terminates?;
+public data AppPsiMemHostTestFn = machine(arena: @mutable |pmem|::PsiMemArena, env: @mutable |phost|::PsiHostEnv) crashes? Trap terminates?;
 
 public machine with_psi_mem_host<const Test: AppPsiMemHostTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable arena: |pmem|::PsiMemArena;
     mutable env: |phost|::PsiHostEnv;
@@ -384,14 +425,18 @@ terminates?
 }
 
 public trait AppCliArgvTests {
-    machine run(argv: @mutable |cspec|::CliArgv) crashes? Trap terminates?;
+    machine run(
+        argv: @mutable |cspec|::CliArgv
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data AppCliArgvTestFn = machine(argv: @mutable |cspec|::CliArgv) crashes? Trap terminates?;
 
 public machine with_cli_argv<const Test: AppCliArgvTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable argv: |cspec|::CliArgv;
     Test(@mutable argv);

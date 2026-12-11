@@ -23,13 +23,13 @@ nest simultaneously under Windows' 1 MiB stack limit.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
@@ -114,7 +114,7 @@ machine has_a64_word(
 }
 
 machine seed_u64_place(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     kind: u8,
     mut_f: u8,
     copy_k: u8,
@@ -122,14 +122,14 @@ machine seed_u64_place(
 ) -> u64
     terminates?
 {
-    |fir|::push_place_sized(
+    |psi|::push_place_sized(
         ir,
-        |fir|::Place {
+        |psi|::Place {
             kind: kind,
             mutable_flag: mut_f,
             copy_kind: copy_k,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
+            type_id: |psi|::TY_U64,
             elem_type: 0,
             name_start: 0,
             name_len: 0,
@@ -144,7 +144,7 @@ machine seed_u64_place(
 }
 
 machine emit_const_u64(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     val: u64
 ) -> u64
     terminates?
@@ -153,8 +153,8 @@ machine emit_const_u64(
         true -> ir.inst_count + 1,
         _ -> 0
     };
-    let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: di, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: v, arg0: 0, arg1: 0, imm: val, src_tok: 0 }, 0);
+    let v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: di, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: v, arg0: 0, arg1: 0, imm: val, src_tok: 0 }, 0);
     v
 }
 
@@ -163,7 +163,7 @@ machine emit_const_u64(
 machine g1_suspension(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -179,37 +179,37 @@ machine g1_suspension(
     // Positive: valid OP_PARK after exiting critical section with retained home + affinity
     |arena|::reset_program(prog);
     prog.ok = true;
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b1: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CRITICAL_SECTION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 2, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CRITICAL_SECTION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 258, src_tok: 0 }, 0);
-    let vr: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
-    let ok_flags: u64 = ((|arena|::ACT_PLAN_FIXED as u64) << 8) | ((|fir|::CROSS_RETAINED_HOME | |fir|::CROSS_AFFINITY_OK) as u64);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PARK, type_id: |fir|::TY_U64, dst: vr, arg0: 1, arg1: 0, imm: ok_flags, src_tok: 0 }, 0);
-    let i_ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b1: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CRITICAL_SECTION, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CRITICAL_SECTION, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 258, src_tok: 0 }, 0);
+    let vr: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let ok_flags: u64 = ((|arena|::ACT_PLAN_FIXED as u64) << 8) | ((|psi|::CROSS_RETAINED_HOME | |psi|::CROSS_AFFINITY_OK) as u64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PARK, type_id: |psi|::TY_U64, dst: vr, arg0: 1, arg1: 0, imm: ok_flags, src_tok: 0 }, 0);
+    let i_ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = b1 > 0 && |fir|::close_block(ir, i_ret, 0) && ir.has_suspend == 1 && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_ret, 0) && ir.has_suspend == 1 && |chk|::check_machine(prog, ir, cs);
 
     // Negative 3: OP_PARK inside `suspends false` critical section -> CHK_SUSP_AFFINITY_VIOLATION
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CRITICAL_SECTION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 2, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PARK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: ok_flags, src_tok: 0 }, 0);
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CRITICAL_SECTION, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PARK, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: ok_flags, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_cs: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SUSP_AFFINITY_VIOLATION;
+    let neg_cs: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SUSP_AFFINITY_VIOLATION;
 
     // Negative 4: OP_PARK with exposed address and no retained home -> CHK_SUSP_LOAN_INVALID
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b3: u64 = |fir|::open_block(ir, 0);
-    let bad_flags: u64 = ((|arena|::ACT_PLAN_SPLIT as u64) << 8) | (|fir|::CROSS_ADDR_EXPOSED as u64);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PARK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: bad_flags, src_tok: 0 }, 0);
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b3: u64 = |psi|::open_block(ir, 0);
+    let bad_flags: u64 = ((|arena|::ACT_PLAN_SPLIT as u64) << 8) | (|psi|::CROSS_ADDR_EXPOSED as u64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PARK, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: bad_flags, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_addr: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SUSP_LOAN_INVALID;
+    let neg_addr: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SUSP_LOAN_INVALID;
 
     r_c1 && r_c2 && pos_ok && neg_cs && neg_addr
 }
@@ -218,7 +218,7 @@ machine g1_suspension(
 
 machine g2_task_runtime(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -228,16 +228,16 @@ machine g2_task_runtime(
     let ap2: u64 = |arena|::push_act_plan(prog, 2, |arena|::ACT_PLAN_SPLIT, |arena|::ACTF_HAS_AUTHORITY, 1024, 2048, 3072);
 
     // Positive: start(Fixed) -> request_cancel (retains claim) -> finish (consumes linear Task<T>)
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let p_auth: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
-    let p_task: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b1: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let p_auth: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
+    let p_task: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b1: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_TASK_START,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_TASK_START,
+            type_id: |psi|::TY_U64,
             dst: p_task,
             arg0: 1,
             arg1: p_auth,
@@ -246,46 +246,46 @@ machine g2_task_runtime(
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_TASK_CONTROL,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_TASK_CONTROL,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: p_task,
             arg1: 0,
-            imm: |fir|::TASK_CTL_CANCEL,
+            imm: |psi|::TASK_CTL_CANCEL,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_TASK_CONTROL,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_TASK_CONTROL,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: p_task,
             arg1: 0,
-            imm: |fir|::TASK_CTL_FINISH,
+            imm: |psi|::TASK_CTL_FINISH,
             src_tok: 0
         },
         0
     );
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = ap1 == 1 && ap2 == 2 && b1 > 0 && |fir|::close_block(ir, i_r1, 0) && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = ap1 == 1 && ap2 == 2 && b1 > 0 && |psi|::close_block(ir, i_r1, 0) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: missing authority (arg1 = 0) -> CHK_TASK_AUTHORITY
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let p_t2: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let p_t2: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_TASK_START,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_TASK_START,
+            type_id: |psi|::TY_U64,
             dst: p_t2,
             arg0: 1,
             arg1: 0,
@@ -294,21 +294,21 @@ machine g2_task_runtime(
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_auth: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_AUTHORITY;
+    let neg_auth: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_AUTHORITY;
 
     // Negative 2: Split plan passed to worker lowered for Fixed -> CHK_TASK_PLAN_MISMATCH
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let p_a3: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
-    let p_t3: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b3: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let p_a3: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
+    let p_t3: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b3: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_TASK_START,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_TASK_START,
+            type_id: |psi|::TY_U64,
             dst: p_t3,
             arg0: 1,
             arg1: p_a3,
@@ -317,21 +317,21 @@ machine g2_task_runtime(
         },
         0
     );
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_plan: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
+    let neg_plan: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
 
     // Negative 3: unconsumed linear Task<T> leaked at OP_RETURN -> CHK_LINEAR_UNCONSUMED
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let p_a4: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
-    let p_t4: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b4: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let p_a4: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
+    let p_t4: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b4: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_TASK_START,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_TASK_START,
+            type_id: |psi|::TY_U64,
             dst: p_t4,
             arg0: 2,
             arg1: p_a4,
@@ -340,9 +340,9 @@ machine g2_task_runtime(
         },
         0
     );
-    let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_leak: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED;
+    let neg_leak: bool = b4 > 0 && |psi|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED;
 
     pos_ok && neg_auth && neg_plan && neg_leak && g2_task_runtime_psi_exec(prog)
 
@@ -357,12 +357,12 @@ machine g2_task_runtime(
 
         // Positive: TASK_START -> TASK_CONTROL(finish) wire round-trip + execution (asserts tid == 1 and result == 0)
         prog.ok = true;
-        |psi|::reset_psi_module(@mutable pm);
+        |psi_wire|::reset_psi_module(@mutable pm);
         pm.ok = true;
         pm.entry_machine_id = 1;
         pm.machine_count = 1;
         pm.machine_ids[1] = 1;
-        pm.machine_ret_ty[1] = |fir|::TY_U64;
+        pm.machine_ret_ty[1] = |psi|::TY_U64;
         pm.machine_first_blk[1] = 1;
         pm.machine_blk_count[1] = 1;
         pm.machine_first_param[1] = 1;
@@ -371,65 +371,73 @@ machine g2_task_runtime(
         pm.blk_ids[1] = 1;
         pm.blk_first_op[1] = 1;
         pm.blk_op_count[1] = 5;
-        pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+        pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
         pm.blk_term_arg0[1] = 5;
         pm.op_count = 5;
-        pm.op_tag[1] = |psi|::P_OP_TASK_START;
-        pm.op_res_ty[1] = |fir|::TY_U64;
+        pm.op_tag[1] = |psi_wire|::P_OP_TASK_START;
+        pm.op_res_ty[1] = |psi|::TY_U64;
         pm.op_dst[1] = 1;
         pm.op_arg0[1] = 2;
-        pm.op_tag[2] = |psi|::P_OP_TASK_CONTROL;
-        pm.op_res_ty[2] = |fir|::TY_U64;
+        pm.op_tag[2] = |psi_wire|::P_OP_TASK_CONTROL;
+        pm.op_res_ty[2] = |psi|::TY_U64;
         pm.op_dst[2] = 2;
         pm.op_arg0[2] = 1;
-        pm.op_imm[2] = |fir|::TASK_CTL_FINISH;
-        pm.op_tag[3] = |psi|::P_OP_READ;
-        pm.op_res_ty[3] = |fir|::TY_U64;
+        pm.op_imm[2] = |psi|::TASK_CTL_FINISH;
+        pm.op_tag[3] = |psi_wire|::P_OP_READ;
+        pm.op_res_ty[3] = |psi|::TY_U64;
         pm.op_dst[3] = 3;
         pm.op_arg0[3] = 1;
         pm.op_tag[4] = 1;
-        pm.op_res_ty[4] = |fir|::TY_U64;
+        pm.op_res_ty[4] = |psi|::TY_U64;
         pm.op_dst[4] = 4;
         pm.op_imm[4] = 10;
-        pm.op_tag[5] = |psi|::P_OP_ADD_WRAP;
-        pm.op_res_ty[5] = |fir|::TY_U64;
+        pm.op_tag[5] = |psi_wire|::P_OP_ADD_WRAP;
+        pm.op_res_ty[5] = |psi|::TY_U64;
         pm.op_dst[5] = 5;
         pm.op_arg0[5] = 3;
         pm.op_arg1[5] = 2;
-        let rt_pos: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf) && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+        let rt_pos: bool = |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+            @mutable buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            @mutable pm
+        );
         let res_pos: |pw_cod|::PsiExecResult = match rt_pos {
-            true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
+            true -> |psi_wire|::run_psi_module(@pm, 1000, @mutable st),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0
                 }
         };
-        let ok_pos: bool = res_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && res_pos.exit_code == 1;
+        let ok_pos: bool = res_pos.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res_pos.exit_code == 1;
 
         // Negative: TASK_START -> TASK_CONTROL(cancel) -> TASK_CONTROL(finish) faults!
         pm.blk_op_count[1] = 3;
         pm.op_count = 3;
-        pm.op_tag[2] = |psi|::P_OP_TASK_CONTROL;
-        pm.op_res_ty[2] = |fir|::TY_UNIT;
+        pm.op_tag[2] = |psi_wire|::P_OP_TASK_CONTROL;
+        pm.op_res_ty[2] = |psi|::TY_UNIT;
         pm.op_dst[2] = 0;
         pm.op_arg0[2] = 1;
-        pm.op_imm[2] = |fir|::TASK_CTL_CANCEL;
-        pm.op_tag[3] = |psi|::P_OP_TASK_CONTROL;
-        pm.op_res_ty[3] = |fir|::TY_UNIT;
+        pm.op_imm[2] = |psi|::TASK_CTL_CANCEL;
+        pm.op_tag[3] = |psi_wire|::P_OP_TASK_CONTROL;
+        pm.op_res_ty[3] = |psi|::TY_UNIT;
         pm.op_dst[3] = 0;
         pm.op_arg0[3] = 1;
-        pm.op_imm[3] = |fir|::TASK_CTL_FINISH;
-        let rt_neg: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf) && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+        pm.op_imm[3] = |psi|::TASK_CTL_FINISH;
+        let rt_neg: bool = |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+            @mutable buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            @mutable pm
+        );
         let res_neg: |pw_cod|::PsiExecResult = match rt_neg {
-            true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
+            true -> |psi_wire|::run_psi_module(@pm, 1000, @mutable st),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_RETURNED,
+                    outcome: |psi_wire|::PSI_OUTCOME_RETURNED,
                     exit_code: 0,
                     steps_used: 0
                 }
         };
-        let ok_neg: bool = res_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+        let ok_neg: bool = res_neg.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
         ok_pos && ok_neg
     }
@@ -439,7 +447,7 @@ machine g2_task_runtime(
 
 machine g3_owned_activations(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -453,87 +461,87 @@ machine g3_owned_activations(
 
     |arena|::reset_program(prog);
     prog.ok = true;
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_U64;
-    let cid: u64 = |fir|::push_crossing(
+    ir.ret_type = |psi|::TY_U64;
+    let cid: u64 = |psi|::push_crossing(
         ir,
-        |fir|::SuspensionCrossing {
+        |psi|::SuspensionCrossing {
             inst_id: 1,
             plan: |arena|::ACT_PLAN_FIXED,
-            flags: |fir|::CROSS_RETAINED_HOME,
+            flags: |psi|::CROSS_RETAINED_HOME,
             live_loan_mask: 0,
             live_claim_mask: 0,
             req_tag: 7,
             reply_tag: 42
         }
     );
-    let b1: u64 = |fir|::open_block(ir, 0);
-    let vp: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    let b1: u64 = |psi|::open_block(ir, 0);
+    let vp: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_PARK,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_PARK,
+            type_id: |psi|::TY_U64,
             dst: vp,
             arg0: cid,
             arg1: 0,
-            imm: |fir|::CROSS_RETAINED_HOME as u64,
+            imm: |psi|::CROSS_RETAINED_HOME as u64,
             src_tok: 0
         },
         0
     );
-    let i_ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: vp, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: vp, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let chk_ok: bool = cid == 1 && b1 > 0 && |fir|::close_block(ir, i_ret, 0) && |chk|::check_machine(prog, ir, cs);
+    let chk_ok: bool = cid == 1 && b1 > 0 && |psi|::close_block(ir, i_ret, 0) && |chk|::check_machine(prog, ir, cs);
 
     // Encode -> Decode -> Step in PsiActivationPool -> PSI_OUTCOME_PARKED (4) -> Resume
-    |psi|::reset_psi_module(@mutable pm);
-    |psi|::reset_psi_module(@mutable pm2);
-    |psi|::reset_psi_buffer(@mutable buf);
-    |psi|::reset_act_pool(@mutable pool);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm2);
+    |psi_wire|::reset_psi_buffer(@mutable buf);
+    |psi_wire|::reset_act_pool(@mutable pool);
     pm.entry_machine_id = 1;
-    let wire_ok: bool = chk_ok && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, 65536, @mutable pm2);
+    let wire_ok: bool = chk_ok && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi_wire|::decode_psi_module(@mutable buf, 65536, @mutable pm2);
 
-    let act_id: u64 = |psi|::psi_act_prepare(@mutable pool, 1, |arena|::ACT_PLAN_FIXED, 42);
+    let act_id: u64 = |psi_wire|::psi_act_prepare(@mutable pool, 1, |arena|::ACT_PLAN_FIXED, 42);
     // Negative: StepSplit on Fixed activation faults
-    let bad_step: |pw_cod|::PsiExecResult = |psi|::psi_act_step(@mutable pool, act_id, |fir|::ACT_OP_STEP_SPLIT, @pm2, 1000, @mutable st);
+    let bad_step: |pw_cod|::PsiExecResult = |psi_wire|::psi_act_step(@mutable pool, act_id, |psi|::ACT_OP_STEP_SPLIT, @pm2, 1000, @mutable st);
     // Positive: StepFixed parks with PSI_OUTCOME_PARKED (4) and crossing_id == 1
-    let step_res: |pw_cod|::PsiExecResult = |psi|::psi_act_step(@mutable pool, act_id, |fir|::ACT_OP_STEP_FIXED, @pm2, 1000, @mutable st);
+    let step_res: |pw_cod|::PsiExecResult = |psi_wire|::psi_act_step(@mutable pool, act_id, |psi|::ACT_OP_STEP_FIXED, @pm2, 1000, @mutable st);
     // Negative: Resume with wrong reply tag (99 != 42) rejected
-    let bad_res: bool = !|psi|::psi_act_resume(@mutable pool, act_id, 1, 99, 123);
+    let bad_res: bool = !|psi_wire|::psi_act_resume(@mutable pool, act_id, 1, 99, 123);
     // Positive: Resume with matching crossing (1) & reply tag (42) succeeds
-    let good_res: bool = |psi|::psi_act_resume(@mutable pool, act_id, 1, 42, 777) && pool.result_val[1] == 777;
+    let good_res: bool = |psi_wire|::psi_act_resume(@mutable pool, act_id, 1, 42, 777) && pool.result_val[1] == 777;
 
     // Negative: unassigned owned-activation tag `1` rejected in wire decoder AND Pass 3
-    pm.op_imm[1] = (|fir|::ACT_OP_UNASSIGNED << 8) | (|arena|::ACT_PLAN_FIXED as u64);
-    |psi|::reset_psi_buffer(@mutable buf);
-    |psi|::reset_psi_module(@mutable pm2);
-    let tag1_wire_rej: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf) && !|psi|::decode_psi_module(@mutable buf, 65536, @mutable pm2)
-        && buf.err_code == |psi|::PSI_ERR_UNKNOWN_TAG;
+    pm.op_imm[1] = (|psi|::ACT_OP_UNASSIGNED << 8) | (|arena|::ACT_PLAN_FIXED as u64);
+    |psi_wire|::reset_psi_buffer(@mutable buf);
+    |psi_wire|::reset_psi_module(@mutable pm2);
+    let tag1_wire_rej: bool = |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && !|psi_wire|::decode_psi_module(@mutable buf, 65536, @mutable pm2)
+        && buf.err_code == |psi_wire|::PSI_ERR_UNKNOWN_TAG;
 
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_ACT_OP,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: 1,
             arg1: 0,
-            imm: (|fir|::ACT_OP_UNASSIGNED << 8) | 1,
+            imm: (|psi|::ACT_OP_UNASSIGNED << 8) | 1,
             src_tok: 0
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let tag1_chk_rej: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
+    let tag1_chk_rej: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
 
-    wire_ok && act_id == 1 && bad_step.outcome == |psi|::PSI_OUTCOME_FAULTED && step_res.outcome == |psi|::PSI_OUTCOME_PARKED && step_res.exit_code == 1
+    wire_ok && act_id == 1 && bad_step.outcome == |psi_wire|::PSI_OUTCOME_FAULTED && step_res.outcome == |psi_wire|::PSI_OUTCOME_PARKED && step_res.exit_code == 1
         && bad_res && good_res && tag1_wire_rej && tag1_chk_rej
 }
 
@@ -541,7 +549,7 @@ machine g3_owned_activations(
 
 machine g4_activation_claims(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
@@ -549,56 +557,56 @@ machine g4_activation_claims(
 {
     |arena|::reset_program(prog);
     // Positive: nested claims (64 + 128 = 192 <= 256) released in strict LIFO order + native emission
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let c1: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let c2: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b1: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let c1: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let c2: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b1: u64 = |psi|::open_block(ir, 0);
     let v48: u64 = emit_const_u64(ir, 48);
     let v96: u64 = emit_const_u64(ir, 96);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c1, arg0: v48, arg1: 256, imm: 64, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c2, arg0: v96, arg1: 256, imm: 128, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_RELEASE, type_id: |fir|::TY_UNIT, dst: 0, arg0: c2, arg1: 0, imm: 128, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_RELEASE, type_id: |fir|::TY_UNIT, dst: 0, arg0: c1, arg1: 0, imm: 64, src_tok: 0 }, 0);
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_CLAIM, type_id: |psi|::TY_U64, dst: c1, arg0: v48, arg1: 256, imm: 64, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_CLAIM, type_id: |psi|::TY_U64, dst: c2, arg0: v96, arg1: 256, imm: 128, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_RELEASE, type_id: |psi|::TY_UNIT, dst: 0, arg0: c2, arg1: 0, imm: 128, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_RELEASE, type_id: |psi|::TY_UNIT, dst: 0, arg0: c1, arg1: 0, imm: 64, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = b1 > 0 && |fir|::close_block(ir, i_r1, 0) && ir.has_act_claim == 1 && |chk|::check_machine(prog, ir, cs) && cs.aux.act_claim_wcsu == 192;
+    let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_act_claim == 1 && |chk|::check_machine(prog, ir, cs) && cs.aux.act_claim_wcsu == 192;
     let x64_ok: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len >= 4;
     let a64_ok: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len >= 16;
 
     // Negative 1: out-of-order release (c1 before c2) -> CHK_ACT_CLAIM_ORDER
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let c1b: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let c2b: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c1b, arg0: 0, arg1: 256, imm: 64, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c2b, arg0: 0, arg1: 256, imm: 64, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_RELEASE, type_id: |fir|::TY_UNIT, dst: 0, arg0: c1b, arg1: 0, imm: 64, src_tok: 0 }, 0);
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let c1b: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let c2b: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_CLAIM, type_id: |psi|::TY_U64, dst: c1b, arg0: 0, arg1: 256, imm: 64, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_CLAIM, type_id: |psi|::TY_U64, dst: c2b, arg0: 0, arg1: 256, imm: 64, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_RELEASE, type_id: |psi|::TY_UNIT, dst: 0, arg0: c1b, arg1: 0, imm: 64, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_lifo: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_ORDER;
+    let neg_lifo: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_ORDER;
 
     // Negative 2: unreleased/escaping claim at return -> CHK_ACT_CLAIM_ORDER
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let c3: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b3: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c3, arg0: 0, arg1: 256, imm: 64, src_tok: 0 }, 0);
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let c3: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b3: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_CLAIM, type_id: |psi|::TY_U64, dst: c3, arg0: 0, arg1: 256, imm: 64, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_esc: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_ORDER;
+    let neg_esc: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_ORDER;
 
     // Negative 3: committed > bound -> CHK_ACT_CLAIM_BOUND
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let c4: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b4: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let c4: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b4: u64 = |psi|::open_block(ir, 0);
     let v80: u64 = emit_const_u64(ir, 80);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c4, arg0: v80, arg1: 256, imm: 64, src_tok: 0 }, 0);
-    let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_CLAIM, type_id: |psi|::TY_U64, dst: c4, arg0: v80, arg1: 256, imm: 64, src_tok: 0 }, 0);
+    let i_r4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_bnd: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_BOUND;
+    let neg_bnd: bool = b4 > 0 && |psi|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_BOUND;
 
     x64_ok && a64_ok && neg_lifo && neg_esc && neg_bnd
 }
@@ -607,29 +615,29 @@ machine g4_activation_claims(
 
 machine g5_typed_runs(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
 {
     |arena|::reset_program(prog);
     // Positive: init(count=4, stride=8) -> split(cut=1) -> merge(adj=1) -> relocate -> extract(singleton ZST)
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let r0: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let rL: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let rR: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let rM: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let rZ: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let b1: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let r0: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let rL: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let rR: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let rM: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let rZ: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let b1: u64 = |psi|::open_block(ir, 0);
     let v4: u64 = emit_const_u64(ir, 4);
     let v1: u64 = emit_const_u64(ir, 1);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_INIT, type_id: |fir|::TY_U64, dst: r0, arg0: v4, arg1: 1, imm: 8, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_INIT, type_id: |psi|::TY_U64, dst: r0, arg0: v4, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_RUN_SPLIT,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_RUN_SPLIT,
+            type_id: |psi|::TY_U64,
             dst: rL,
             arg0: r0,
             arg1: v1,
@@ -638,30 +646,30 @@ machine g5_typed_runs(
         },
         0
     );
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_MERGE, type_id: |fir|::TY_U64, dst: rM, arg0: rL, arg1: rR, imm: (1u64 << 8) | 8, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_EXTRACT, type_id: |fir|::TY_U64, dst: 0, arg0: rM, arg1: 0, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_MERGE, type_id: |psi|::TY_U64, dst: rM, arg0: rL, arg1: rR, imm: (1u64 << 8) | 8, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_EXTRACT, type_id: |psi|::TY_U64, dst: 0, arg0: rM, arg1: 0, imm: 8, src_tok: 0 }, 0);
     // ZST run (stride=0) init + extract
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_INIT, type_id: |fir|::TY_U64, dst: rZ, arg0: v1, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_EXTRACT, type_id: |fir|::TY_U64, dst: 0, arg0: rZ, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_INIT, type_id: |psi|::TY_U64, dst: rZ, arg0: v1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_EXTRACT, type_id: |psi|::TY_U64, dst: 0, arg0: rZ, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = b1 > 0 && |fir|::close_block(ir, i_r1, 0) && ir.has_run_op == 1 && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_run_op == 1 && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: OOB split (cut = 5 > count = 4) -> CHK_RUN_CUSTODY
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let p0: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let pL: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let pR: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let b2: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let p0: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let pL: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let pR: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let b2: u64 = |psi|::open_block(ir, 0);
     let c4: u64 = emit_const_u64(ir, 4);
     let c5: u64 = emit_const_u64(ir, 5);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_INIT, type_id: |fir|::TY_U64, dst: p0, arg0: c4, arg1: 1, imm: 8, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_INIT, type_id: |psi|::TY_U64, dst: p0, arg0: c4, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_RUN_SPLIT,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_RUN_SPLIT,
+            type_id: |psi|::TY_U64,
             dst: pL,
             arg0: p0,
             arg1: c5,
@@ -670,33 +678,33 @@ machine g5_typed_runs(
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_oob: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
+    let neg_oob: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
 
     // Negative 2: non-adjacent merge (adj = 0) -> CHK_RUN_CUSTODY
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let qL: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let qR: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let qM: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let b3: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_INIT, type_id: |fir|::TY_U64, dst: qL, arg0: 0, arg1: 1, imm: 8, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_INIT, type_id: |fir|::TY_U64, dst: qR, arg0: 0, arg1: 1, imm: 8, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_MERGE, type_id: |fir|::TY_U64, dst: qM, arg0: qL, arg1: qR, imm: 8, src_tok: 0 }, 0);
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let qL: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let qR: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let qM: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let b3: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_INIT, type_id: |psi|::TY_U64, dst: qL, arg0: 0, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_INIT, type_id: |psi|::TY_U64, dst: qR, arg0: 0, arg1: 1, imm: 8, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_MERGE, type_id: |psi|::TY_U64, dst: qM, arg0: qL, arg1: qR, imm: 8, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_adj: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
+    let neg_adj: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
 
     // Negative 3: leaked ZST Run::Live at OP_RETURN -> CHK_RUN_CUSTODY
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let z0: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let b4: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_INIT, type_id: |fir|::TY_U64, dst: z0, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let z0: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let b4: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RUN_INIT, type_id: |psi|::TY_U64, dst: z0, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    let i_r4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_leak: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
+    let neg_leak: bool = b4 > 0 && |psi|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
 
     pos_ok && neg_oob && neg_adj && neg_leak
 }
@@ -705,7 +713,7 @@ machine g5_typed_runs(
 
 machine g6_device_access(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
@@ -713,104 +721,104 @@ machine g6_device_access(
 {
     |arena|::reset_program(prog);
     // Positive: DMA read loan with confinement + full 5-role sequence + release + real x86-64/ARM64 barriers
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let buf_p: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
-    let b1: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let buf_p: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
+    let b1: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_LOAN,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_LOAN,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: buf_p,
             arg1: 0,
-            imm: (1u64 << 4) | |fir|::DMA_DIR_READ,
+            imm: (1u64 << 4) | |psi|::DMA_DIR_READ,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_BARRIER,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_BARRIER,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: buf_p,
             arg1: 0,
-            imm: |fir|::DMA_ROLE_PUBLICATION,
+            imm: |psi|::DMA_ROLE_PUBLICATION,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_BARRIER,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_BARRIER,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: buf_p,
             arg1: 0,
-            imm: |fir|::DMA_ROLE_CACHE_MAINT,
+            imm: |psi|::DMA_ROLE_CACHE_MAINT,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_BARRIER,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_BARRIER,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: buf_p,
             arg1: 0,
-            imm: |fir|::DMA_ROLE_NOTIFICATION,
+            imm: |psi|::DMA_ROLE_NOTIFICATION,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_BARRIER,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_BARRIER,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: buf_p,
             arg1: 0,
-            imm: |fir|::DMA_ROLE_COMPLETION,
+            imm: |psi|::DMA_ROLE_COMPLETION,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_BARRIER,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_BARRIER,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: buf_p,
             arg1: 0,
-            imm: |fir|::DMA_ROLE_ACQUISITION,
+            imm: |psi|::DMA_ROLE_ACQUISITION,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_LOAN,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_LOAN,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: buf_p,
             arg1: 0,
-            imm: (1u64 << 8) | (1u64 << 4) | |fir|::DMA_DIR_READ,
+            imm: (1u64 << 8) | (1u64 << 4) | |psi|::DMA_DIR_READ,
             src_tok: 0
         },
         0
     );
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = b1 > 0 && |fir|::close_block(ir, i_r1, 0) && ir.has_device_op == 1 && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_device_op == 1 && |chk|::check_machine(prog, ir, cs);
     // Verify real non-erased x86-64 sfence (0F AE F8), mfence (0F AE F0), lfence (0F AE E8) & ARM64 DMB ISHST/SY/ISHLD
     let x64_bar: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 248) && has_x64_seq3(out, 15, 174, 240)
         && has_x64_seq3(out, 15, 174, 232);
@@ -820,100 +828,100 @@ machine g6_device_access(
     ) && has_a64_word(out, 3573758399u32);
 
     // Negative 1: missing confinement receipt (conf_ok = 0) -> CHK_DMA_CONFINEMENT
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b_p2: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b_p2: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_LOAN,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_LOAN,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: b_p2,
             arg1: 0,
-            imm: |fir|::DMA_DIR_READ,
+            imm: |psi|::DMA_DIR_READ,
             src_tok: 0
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_conf: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_CONFINEMENT;
+    let neg_conf: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_CONFINEMENT;
 
     // Negative 2: CPU write during DMA bidir loan between Publication and Notification invalidates publication -> CHK_DMA_ORDERING_ROLE
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b_p3: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
-    let b3: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b_p3: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
+    let b3: u64 = |psi|::open_block(ir, 0);
     let v9: u64 = emit_const_u64(ir, 9);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_LOAN,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_LOAN,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: b_p3,
             arg1: 0,
-            imm: (1u64 << 4) | |fir|::DMA_DIR_BIDIR,
+            imm: (1u64 << 4) | |psi|::DMA_DIR_BIDIR,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_BARRIER,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_BARRIER,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: b_p3,
             arg1: 0,
-            imm: |fir|::DMA_ROLE_PUBLICATION,
+            imm: |psi|::DMA_ROLE_PUBLICATION,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: b_p3, arg0: v9, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: b_p3, arg0: v9, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_BARRIER,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_BARRIER,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: b_p3,
             arg1: 0,
-            imm: |fir|::DMA_ROLE_NOTIFICATION,
+            imm: |psi|::DMA_ROLE_NOTIFICATION,
             src_tok: 0
         },
         0
     );
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_pub: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_ORDERING_ROLE;
+    let neg_pub: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_ORDERING_ROLE;
 
     // Negative 3: CPU write excluded while DMA read loan active -> CHK_DMA_CONFINEMENT
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b_p4: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
-    let b4: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b_p4: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 1, |arena|::COPY_COPY, 1);
+    let b4: u64 = |psi|::open_block(ir, 0);
     let v7: u64 = emit_const_u64(ir, 7);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_DMA_LOAN,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_DMA_LOAN,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: b_p4,
             arg1: 0,
-            imm: (1u64 << 4) | |fir|::DMA_DIR_READ,
+            imm: (1u64 << 4) | |psi|::DMA_DIR_READ,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: b_p4, arg0: v7, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: b_p4, arg0: v7, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_excl: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_CONFINEMENT;
+    let neg_excl: bool = b4 > 0 && |psi|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_CONFINEMENT;
 
     x64_bar && a64_bar && neg_conf && neg_pub && neg_excl
 }
@@ -922,7 +930,7 @@ machine g6_device_access(
 
 machine g7_content_custody(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -963,103 +971,103 @@ machine g7_content_custody(
         && prog.err_kind == |arena|::CHK_CONTENT_PROJECTION;
 
     // Positive: [0, 100) == [0, 40) U [40, 100) AND CountedQuantity 100 == 40 + 60
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b1: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b1: u64 = |psi|::open_block(ir, 0);
     let v0: u64 = emit_const_u64(ir, 0);
     let v40: u64 = emit_const_u64(ir, 40);
     let v60: u64 = emit_const_u64(ir, 60);
     let v100: u64 = emit_const_u64(ir, 100);
-    let fa_iv: u64 = |fir|::push_call_arg(ir, v0, 0);
-    _ = |fir|::push_call_arg(ir, v100, 0);
-    _ = |fir|::push_call_arg(ir, v0, 0);
-    _ = |fir|::push_call_arg(ir, v40, 0);
-    _ = |fir|::push_call_arg(ir, v40, 0);
-    _ = |fir|::push_call_arg(ir, v100, 0);
-    _ = |fir|::push_inst(
+    let fa_iv: u64 = |psi|::push_call_arg(ir, v0, 0);
+    _ = |psi|::push_call_arg(ir, v100, 0);
+    _ = |psi|::push_call_arg(ir, v0, 0);
+    _ = |psi|::push_call_arg(ir, v40, 0);
+    _ = |psi|::push_call_arg(ir, v40, 0);
+    _ = |psi|::push_call_arg(ir, v100, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CONTENT_CHECK,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CONTENT_CHECK,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: s_iv,
             arg1: fa_iv,
-            imm: (|fir|::CONT_CHK_VERIFY_ARGS << 8) | (|arena|::ALG_INTERVAL_SET as u64),
+            imm: (|psi|::CONT_CHK_VERIFY_ARGS << 8) | (|arena|::ALG_INTERVAL_SET as u64),
             src_tok: 0
         },
         0
     );
-    let fa_qt: u64 = |fir|::push_call_arg(ir, v100, 0);
-    _ = |fir|::push_call_arg(ir, v40, 0);
-    _ = |fir|::push_call_arg(ir, v60, 0);
-    _ = |fir|::push_inst(
+    let fa_qt: u64 = |psi|::push_call_arg(ir, v100, 0);
+    _ = |psi|::push_call_arg(ir, v40, 0);
+    _ = |psi|::push_call_arg(ir, v60, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CONTENT_CHECK,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CONTENT_CHECK,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: s_qt,
             arg1: fa_qt,
-            imm: (|fir|::CONT_CHK_VERIFY_ARGS << 8) | (|arena|::ALG_COUNTED_QUANTITY as u64),
+            imm: (|psi|::CONT_CHK_VERIFY_ARGS << 8) | (|arena|::ALG_COUNTED_QUANTITY as u64),
             src_tok: 0
         },
         0
     );
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = s_iv == 1 && s_qt == 2 && b1 > 0 && |fir|::close_block(ir, i_r1, 0) && ir.has_content_op == 1 && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = s_iv == 1 && s_qt == 2 && b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_content_op == 1 && |chk|::check_machine(prog, ir, cs);
 
     // Negative 2: overlapping intervals [0, 60) + [40, 100) -> CHK_CONTENT_CONSERVATION
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b2: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b2: u64 = |psi|::open_block(ir, 0);
     let w0: u64 = emit_const_u64(ir, 0);
     let w40: u64 = emit_const_u64(ir, 40);
     let w60: u64 = emit_const_u64(ir, 60);
     let w100: u64 = emit_const_u64(ir, 100);
-    let fa2: u64 = |fir|::push_call_arg(ir, w0, 0);
-    _ = |fir|::push_call_arg(ir, w100, 0);
-    _ = |fir|::push_call_arg(ir, w0, 0);
-    _ = |fir|::push_call_arg(ir, w60, 0);
-    _ = |fir|::push_call_arg(ir, w40, 0);
-    _ = |fir|::push_call_arg(ir, w100, 0);
-    _ = |fir|::push_inst(
+    let fa2: u64 = |psi|::push_call_arg(ir, w0, 0);
+    _ = |psi|::push_call_arg(ir, w100, 0);
+    _ = |psi|::push_call_arg(ir, w0, 0);
+    _ = |psi|::push_call_arg(ir, w60, 0);
+    _ = |psi|::push_call_arg(ir, w40, 0);
+    _ = |psi|::push_call_arg(ir, w100, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CONTENT_CHECK,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CONTENT_CHECK,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: s_iv,
             arg1: fa2,
-            imm: (|fir|::CONT_CHK_VERIFY_ARGS << 8) | (|arena|::ALG_INTERVAL_SET as u64),
+            imm: (|psi|::CONT_CHK_VERIFY_ARGS << 8) | (|arena|::ALG_INTERVAL_SET as u64),
             src_tok: 0
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_ov: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CONTENT_CONSERVATION;
+    let neg_ov: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CONTENT_CONSERVATION;
 
     // Negative 3: nested `separate(...)` rejected -> CHK_CONTENT_CONSERVATION
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b3: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b3: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CONTENT_CHECK,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CONTENT_CHECK,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: s_iv,
             arg1: 0,
-            imm: ((|fir|::CONT_CHK_NESTED_SEP | |fir|::CONT_CHK_CONSERVED_OK) << 8) | (|arena|::ALG_INTERVAL_SET as u64),
+            imm: ((|psi|::CONT_CHK_NESTED_SEP | |psi|::CONT_CHK_CONSERVED_OK) << 8) | (|arena|::ALG_INTERVAL_SET as u64),
             src_tok: 0
         },
         0
     );
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_nest: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CONTENT_CONSERVATION;
+    let neg_nest: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CONTENT_CONSERVATION;
 
     neg_dup && neg_own && pos_ok && neg_ov && neg_nest
 }
@@ -1068,160 +1076,160 @@ machine g7_content_custody(
 
 machine g8_bounded_growth(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
 {
     |arena|::reset_program(prog);
     // Positive: FixedVec<u8, 16> init_zero -> push(4) -> loop_append(3 * 4 = 12) -> borrow_slice(16)
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let fv: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let b1: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let fv: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let b1: u64 = |psi|::open_block(ir, 0);
     let v4: u64 = emit_const_u64(ir, 4);
     let v3: u64 = emit_const_u64(ir, 3);
     let v16: u64 = emit_const_u64(ir, 16);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv,
             arg1: 0,
-            imm: (|fir|::GROW_INIT_ZERO << 16) | 16,
+            imm: (|psi|::GROW_INIT_ZERO << 16) | 16,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv,
             arg1: v4,
-            imm: (|fir|::GROW_PUSH << 16),
+            imm: (|psi|::GROW_PUSH << 16),
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv,
             arg1: v3,
-            imm: (|fir|::GROW_LOOP_APPEND << 16) | 4,
+            imm: (|psi|::GROW_LOOP_APPEND << 16) | 4,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv,
             arg1: v16,
-            imm: (|fir|::GROW_BORROW_SLICE << 16),
+            imm: (|psi|::GROW_BORROW_SLICE << 16),
             src_tok: 0
         },
         0
     );
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = b1 > 0 && |fir|::close_block(ir, i_r1, 0) && ir.has_bounded_growth == 1 && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && ir.has_bounded_growth == 1 && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: unconstrained symbolic product -> CHK_GROWTH_UNBOUNDED
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let fv2: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let fv2: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv2,
             arg1: 0,
-            imm: (|fir|::GROW_INIT_ZERO << 16) | 16,
+            imm: (|psi|::GROW_INIT_ZERO << 16) | 16,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv2,
             arg1: 0,
-            imm: (|fir|::GROW_UNCONSTRAINED_PROD << 16),
+            imm: (|psi|::GROW_UNCONSTRAINED_PROD << 16),
             src_tok: 0
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_prod: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_GROWTH_UNBOUNDED;
+    let neg_prod: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_GROWTH_UNBOUNDED;
 
     // Negative 2: borrowing spare capacity (> live_len) -> CHK_GROWTH_UNBOUNDED
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let fv3: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
-    let b3: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let fv3: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_AFFINE, 1);
+    let b3: u64 = |psi|::open_block(ir, 0);
     let v4b: u64 = emit_const_u64(ir, 4);
     let v8b: u64 = emit_const_u64(ir, 8);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv3,
             arg1: 0,
-            imm: (|fir|::GROW_INIT_ZERO << 16) | 16,
+            imm: (|psi|::GROW_INIT_ZERO << 16) | 16,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv3,
             arg1: v4b,
-            imm: (|fir|::GROW_PUSH << 16),
+            imm: (|psi|::GROW_PUSH << 16),
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_CARRIER_GROW,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_CARRIER_GROW,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: fv3,
             arg1: v8b,
-            imm: (|fir|::GROW_BORROW_SLICE << 16),
+            imm: (|psi|::GROW_BORROW_SLICE << 16),
             src_tok: 0
         },
         0
     );
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_spare: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_GROWTH_UNBOUNDED;
+    let neg_spare: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_GROWTH_UNBOUNDED;
 
     pos_ok && neg_prod && neg_spare
 }
@@ -1230,154 +1238,154 @@ machine g8_bounded_growth(
 
 machine g9_bounded_input(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
 {
     |arena|::reset_program(prog);
     // Positive: LineComplete(12 <= 32) -> explicit UTF-8 re-validation -> UTF-8 use
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let dest: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
-    let b1: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let dest: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
+    let b1: u64 = |psi|::open_block(ir, 0);
     let v12: u64 = emit_const_u64(ir, 12);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: dest,
             arg1: v12,
-            imm: |fir|::LINE_RES_COMPLETE,
+            imm: |psi|::LINE_RES_COMPLETE,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: dest,
             arg1: 0,
-            imm: |fir|::LINE_RES_VALIDATE_UTF8,
+            imm: |psi|::LINE_RES_VALIDATE_UTF8,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: dest,
             arg1: 0,
-            imm: |fir|::LINE_RES_USE_UTF8,
+            imm: |psi|::LINE_RES_USE_UTF8,
             src_tok: 0
         },
         0
     );
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = b1 > 0 && |fir|::close_block(ir, i_r1, 0) && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = b1 > 0 && |psi|::close_block(ir, i_r1, 0) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: LineReadResult::Invalid (0) returned normally -> CHK_INPUT_INVALID_RESULT
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let d2: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let d2: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: d2,
             arg1: 0,
-            imm: |fir|::LINE_RES_INVALID,
+            imm: |psi|::LINE_RES_INVALID,
             src_tok: 0
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_inv: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
+    let neg_inv: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
 
     // Negative 2: count > dest.length (33 > 32) -> CHK_INPUT_INVALID_RESULT
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let d3: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
-    let b3: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let d3: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
+    let b3: u64 = |psi|::open_block(ir, 0);
     let v33: u64 = emit_const_u64(ir, 33);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: d3,
             arg1: v33,
-            imm: |fir|::LINE_RES_FULL,
+            imm: |psi|::LINE_RES_FULL,
             src_tok: 0
         },
         0
     );
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_len: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
+    let neg_len: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
 
     // Negative 3: UTF-8 invalidated by read_line until re-validated -> CHK_INPUT_INVALID_RESULT
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let d4: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
-    let b4: u64 = |fir|::open_block(ir, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let d4: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_COPY, 32);
+    let b4: u64 = |psi|::open_block(ir, 0);
     let v8: u64 = emit_const_u64(ir, 8);
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: d4,
             arg1: 0,
-            imm: |fir|::LINE_RES_VALIDATE_UTF8,
+            imm: |psi|::LINE_RES_VALIDATE_UTF8,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_U64,
             dst: 0,
             arg0: d4,
             arg1: v8,
-            imm: |fir|::LINE_RES_EOF,
+            imm: |psi|::LINE_RES_EOF,
             src_tok: 0
         },
         0
     );
-    _ = |fir|::push_inst(
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_READ_LINE,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_READ_LINE,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: d4,
             arg1: 0,
-            imm: |fir|::LINE_RES_USE_UTF8,
+            imm: |psi|::LINE_RES_USE_UTF8,
             src_tok: 0
         },
         0
     );
-    let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_utf8: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
+    let neg_utf8: bool = b4 > 0 && |psi|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
 
     pos_ok && neg_inv && neg_len && neg_utf8
 }
@@ -1386,7 +1394,7 @@ machine g9_bounded_input(
 
 machine g10_entry_stacks_diag(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> u64
     terminates?
@@ -1407,40 +1415,40 @@ machine g10_entry_stacks_diag(
     let r3: u64 = |arena|::push_entry_stack_realization(prog, 3, (e4 & 63) as u16, 2, |arena|::NEST_MASKED, 1, 256, 0);
 
     // Positive: r1 within 1024 WCSU limit
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b1: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ENTRY_STACK, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: 1024, imm: 0, src_tok: 0 }, 0);
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b1: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ENTRY_STACK, type_id: |psi|::TY_UNIT, dst: 0, arg0: r1, arg1: 1024, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = r1 == 1 && b1 > 0 && |fir|::close_block(ir, i_r1, 0) && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = r1 == 1 && b1 > 0 && |psi|::close_block(ir, i_r1, 0) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: Nestable(0) -> CHK_ENTRY_STACK_INVALID
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b2: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ENTRY_STACK, type_id: |fir|::TY_UNIT, dst: 0, arg0: r2, arg1: 1024, imm: 0, src_tok: 0 }, 0);
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b2: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ENTRY_STACK, type_id: |psi|::TY_UNIT, dst: 0, arg0: r2, arg1: 1024, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_n0: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_INVALID;
+    let neg_n0: bool = b2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_INVALID;
 
     // Negative 2: missing Body epoch -> CHK_ENTRY_STACK_INVALID
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b3: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ENTRY_STACK, type_id: |fir|::TY_UNIT, dst: 0, arg0: r3, arg1: 1024, imm: 0, src_tok: 0 }, 0);
-    let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b3: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ENTRY_STACK, type_id: |psi|::TY_UNIT, dst: 0, arg0: r3, arg1: 1024, imm: 0, src_tok: 0 }, 0);
+    let i_r3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_body: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_INVALID;
+    let neg_body: bool = b3 > 0 && |psi|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_INVALID;
 
     // Negative 3: composed WCSU (768) exceeds tight ceiling (512) -> CHK_ENTRY_STACK_WCSU
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let b4: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ENTRY_STACK, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: 512, imm: 0, src_tok: 0 }, 0);
-    let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let b4: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ENTRY_STACK, type_id: |psi|::TY_UNIT, dst: 0, arg0: r1, arg1: 512, imm: 0, src_tok: 0 }, 0);
+    let i_r4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_wcsu: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_WCSU;
+    let neg_wcsu: bool = b4 > 0 && |psi|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_WCSU;
 
     transition {
         !pos_ok -> 101,
@@ -1455,7 +1463,7 @@ machine g10_entry_stacks_diag(
 
 machine g11_cas_prior_and_task_plan_diag(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -1468,16 +1476,16 @@ machine g11_cas_prior_and_task_plan_diag(
 
     // 1. Fail-closed OP_TASK_START when worker has no act_plan entry -> CHK_TASK_PLAN_MISMATCH
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let p_a: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
-    let p_t: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
-    let b0: u64 = |fir|::open_block(ir, 0);
-    _ = |fir|::push_inst(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let p_a: u64 = seed_u64_place(ir, |psi|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
+    let p_t: u64 = seed_u64_place(ir, |psi|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b0: u64 = |psi|::open_block(ir, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_TASK_START,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_TASK_START,
+            type_id: |psi|::TY_U64,
             dst: p_t,
             arg0: 99,
             arg1: p_a,
@@ -1486,24 +1494,24 @@ machine g11_cas_prior_and_task_plan_diag(
         },
         0
     );
-    let i_r0: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r0: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_plan: bool = b0 > 0 && |fir|::close_block(ir, i_r0, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
+    let neg_plan: bool = b0 > 0 && |psi|::close_block(ir, i_r0, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
 
     // 2. OP_ATOMIC_CAS returns `prior` (TY_U32) in checker, Psi execution (both match & mismatch), x86-64, and ARM64!
     |arena|::reset_program(prog);
     prog.ok = true;
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_U32;
-    let p_cell: u64 = |fir|::push_place(
+    ir.ret_type = |psi|::TY_U32;
+    let p_cell: u64 = |psi|::push_place(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_LOCAL,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
             mutable_flag: 1,
             copy_kind: |arena|::COPY_COPY,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U32,
+            type_id: |psi|::TY_U32,
             elem_type: 0,
             name_start: 0,
             name_len: 1,
@@ -1513,23 +1521,23 @@ machine g11_cas_prior_and_task_plan_diag(
         },
         0
     );
-    let b1: u64 = |fir|::open_block(ir, 0);
-    let v_init: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_init, arg0: 0, arg1: 0, imm: 41, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U32, dst: p_cell, arg0: v_init, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_exp: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_exp, arg0: 0, arg1: 0, imm: 10, src_tok: 0 }, 0);
-    let v_des: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 4, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_des, arg0: 0, arg1: 0, imm: 99, src_tok: 0 }, 0);
-    let ca: u64 = |fir|::push_call_arg(ir, v_exp, 0);
-    _ = |fir|::push_call_arg(ir, v_des, 0);
-    let v_prior: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U32, def_inst: 5, src_tok: 0 }, 0);
-    let cas_imm: u64 = (|fir|::ORD_RECEIVE << 4) | |fir|::ORD_RECEIVE_PUBLISH;
-    _ = |fir|::push_inst(
+    let b1: u64 = |psi|::open_block(ir, 0);
+    let v_init: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U32, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U32, dst: v_init, arg0: 0, arg1: 0, imm: 41, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U32, dst: p_cell, arg0: v_init, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_exp: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U32, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U32, dst: v_exp, arg0: 0, arg1: 0, imm: 10, src_tok: 0 }, 0);
+    let v_des: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U32, def_inst: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U32, dst: v_des, arg0: 0, arg1: 0, imm: 99, src_tok: 0 }, 0);
+    let ca: u64 = |psi|::push_call_arg(ir, v_exp, 0);
+    _ = |psi|::push_call_arg(ir, v_des, 0);
+    let v_prior: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U32, def_inst: 5, src_tok: 0 }, 0);
+    let cas_imm: u64 = (|psi|::ORD_RECEIVE << 4) | |psi|::ORD_RECEIVE_PUBLISH;
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_ATOMIC_CAS,
-            type_id: |fir|::TY_U32,
+        |psi|::Inst {
+            op: |psi|::OP_ATOMIC_CAS,
+            type_id: |psi|::TY_U32,
             dst: v_prior,
             arg0: p_cell,
             arg1: ca,
@@ -1538,24 +1546,24 @@ machine g11_cas_prior_and_task_plan_diag(
         },
         0
     );
-    let i_ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U32, dst: 0, arg0: v_prior, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U32, dst: 0, arg0: v_prior, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let chk_ok: bool = b1 > 0 && ca > 0 && |fir|::close_block(ir, i_ret, 0) && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    |psi|::reset_psi_module(@mutable pm2);
-    |psi|::reset_psi_buffer(@mutable buf);
+    let chk_ok: bool = b1 > 0 && ca > 0 && |psi|::close_block(ir, i_ret, 0) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm2);
+    |psi_wire|::reset_psi_buffer(@mutable buf);
     pm.entry_machine_id = 1;
-    let wire_ok: bool = chk_ok && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, 65536, @mutable pm2);
+    let wire_ok: bool = chk_ok && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi_wire|::decode_psi_module(@mutable buf, 65536, @mutable pm2);
     let res: |pw_cod|::PsiExecResult = match wire_ok {
-        true -> |psi|::run_psi_module(@pm2, 1000, @mutable st),
+        true -> |psi_wire|::run_psi_module(@pm2, 1000, @mutable st),
         _ -> |pw_cod|::PsiExecResult {
-                outcome: |psi|::PSI_OUTCOME_FAULTED,
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                 exit_code: 0,
                 steps_used: 0
             }
     };
-    let psi_prior_ok: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 41;
+    let psi_prior_ok: bool = res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res.exit_code == 41;
     let x64_ok: bool = chk_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !has_x64_seq3(out, 15, 148, 192);
     let a64_ok: bool = chk_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, |a64|::enc_clrex());
 
@@ -1574,7 +1582,7 @@ machine g11_cas_prior_and_task_plan_diag(
 
 machine g12_m4_r2_activation_ops_diag(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -1584,53 +1592,53 @@ machine g12_m4_r2_activation_ops_diag(
     |arena|::reset_program(prog);
     prog.ok = true;
     _ = |pops|::push_act_plan(prog, 1, |arena|::ACT_PLAN_FIXED, |arena|::ACTF_HAS_AUTHORITY, 16, 0, 16);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_U64;
-    let b0: u64 = |fir|::open_block(ir, 0);
-    let c0: u64 = |fir|::push_crossing(
+    ir.ret_type = |psi|::TY_U64;
+    let b0: u64 = |psi|::open_block(ir, 0);
+    let c0: u64 = |psi|::push_crossing(
         ir,
-        |fir|::SuspensionCrossing {
+        |psi|::SuspensionCrossing {
             inst_id: 1,
             plan: |arena|::ACT_PLAN_FIXED,
             flags: 0,
             live_loan_mask: 0,
             live_claim_mask: 0,
-            req_tag: |fir|::TY_U64 as u32,
-            reply_tag: |fir|::TY_U64 as u32
+            req_tag: |psi|::TY_U64 as u32,
+            reply_tag: |psi|::TY_U64 as u32
         }
     );
-    let v_p: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    let v_p: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_ACT_OP,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U64,
             dst: v_p,
             arg0: c0,
             arg1: 1,
-            imm: (|fir|::ACT_OP_PREPARE << 8) | (|arena|::ACT_PLAN_FIXED as u64),
+            imm: (|psi|::ACT_OP_PREPARE << 8) | (|arena|::ACT_PLAN_FIXED as u64),
             src_tok: 0
         },
         0
     );
-    let v_s: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    let v_s: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_ACT_OP,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U64,
             dst: v_s,
             arg0: c0,
             arg1: 1,
-            imm: (|fir|::ACT_OP_STEP_FIXED << 8) | (|arena|::ACT_PLAN_FIXED as u64),
+            imm: (|psi|::ACT_OP_STEP_FIXED << 8) | (|arena|::ACT_PLAN_FIXED as u64),
             src_tok: 0
         },
         0
     );
-    let i_r0: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_s, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r0: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_s, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let pos_ok: bool = b0 > 0 && c0 > 0 && |fir|::close_block(ir, i_r0, 0) && |chk|::check_machine(prog, ir, cs);
+    let pos_ok: bool = b0 > 0 && c0 > 0 && |psi|::close_block(ir, i_r0, 0) && |chk|::check_machine(prog, ir, cs);
     let pos_x64: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
     let pos_a64: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
 
@@ -1638,76 +1646,76 @@ machine g12_m4_r2_activation_ops_diag(
     |arena|::reset_program(prog);
     prog.ok = true;
     _ = |pops|::push_act_plan(prog, 1, |arena|::ACT_PLAN_SPLIT, |arena|::ACTF_HAS_AUTHORITY, 16, 16, 32);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_U64;
-    let b1: u64 = |fir|::open_block(ir, 0);
-    let c1: u64 = |fir|::push_crossing(
+    ir.ret_type = |psi|::TY_U64;
+    let b1: u64 = |psi|::open_block(ir, 0);
+    let c1: u64 = |psi|::push_crossing(
         ir,
-        |fir|::SuspensionCrossing {
+        |psi|::SuspensionCrossing {
             inst_id: 1,
             plan: |arena|::ACT_PLAN_SPLIT,
             flags: 0,
             live_loan_mask: 0,
             live_claim_mask: 0,
-            req_tag: |fir|::TY_U64 as u32,
-            reply_tag: |fir|::TY_U64 as u32
+            req_tag: |psi|::TY_U64 as u32,
+            reply_tag: |psi|::TY_U64 as u32
         }
     );
-    let v_bad: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    let v_bad: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_ACT_OP,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U64,
             dst: v_bad,
             arg0: c1,
             arg1: 1,
-            imm: (|fir|::ACT_OP_STEP_FIXED << 8) | (|arena|::ACT_PLAN_SPLIT as u64),
+            imm: (|psi|::ACT_OP_STEP_FIXED << 8) | (|arena|::ACT_PLAN_SPLIT as u64),
             src_tok: 0
         },
         0
     );
-    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_bad, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_bad, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_mismatch: bool = b1 > 0 && c1 > 0 && |fir|::close_block(ir, i_r1, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
+    let neg_mismatch: bool = b1 > 0 && c1 > 0 && |psi|::close_block(ir, i_r1, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
 
     // 3. Negative OP_ACT_OP: ACT_OP_UNASSIGNED (0) must fail closed in checker & native emit.
     |arena|::reset_program(prog);
     prog.ok = true;
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_U64;
-    let b2: u64 = |fir|::open_block(ir, 0);
-    let c2: u64 = |fir|::push_crossing(
+    ir.ret_type = |psi|::TY_U64;
+    let b2: u64 = |psi|::open_block(ir, 0);
+    let c2: u64 = |psi|::push_crossing(
         ir,
-        |fir|::SuspensionCrossing {
+        |psi|::SuspensionCrossing {
             inst_id: 1,
             plan: |arena|::ACT_PLAN_FIXED,
             flags: 0,
             live_loan_mask: 0,
             live_claim_mask: 0,
-            req_tag: |fir|::TY_U64 as u32,
-            reply_tag: |fir|::TY_U64 as u32
+            req_tag: |psi|::TY_U64 as u32,
+            reply_tag: |psi|::TY_U64 as u32
         }
     );
-    let v_un: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(
+    let v_un: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_ACT_OP,
-            type_id: |fir|::TY_U64,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U64,
             dst: v_un,
             arg0: c2,
             arg1: 1,
-            imm: |fir|::ACT_OP_UNASSIGNED << 8,
+            imm: |psi|::ACT_OP_UNASSIGNED << 8,
             src_tok: 0
         },
         0
     );
-    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_un, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i_r2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_un, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_un: bool = b2 > 0 && c2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && !|emit|::emit_x64(
+    let neg_un: bool = b2 > 0 && c2 > 0 && |psi|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && !|emit|::emit_x64(
         prog,
         ir,
         cs,
@@ -1730,7 +1738,7 @@ machine g12_m4_r2_activation_ops_diag(
 machine m17_g1_suspension(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1742,7 +1750,7 @@ machine m17_g1_suspension(
 
 machine m17_g2_task_runtime(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1754,7 +1762,7 @@ machine m17_g2_task_runtime(
 
 machine m17_g3_owned_activations(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1766,7 +1774,7 @@ machine m17_g3_owned_activations(
 
 machine m17_g4_activation_claims(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1779,7 +1787,7 @@ machine m17_g4_activation_claims(
 
 machine m17_g5_typed_runs(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1791,7 +1799,7 @@ machine m17_g5_typed_runs(
 
 machine m17_g6_device_access(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1804,7 +1812,7 @@ machine m17_g6_device_access(
 
 machine m17_g7_content_custody(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1816,7 +1824,7 @@ machine m17_g7_content_custody(
 
 machine m17_g8_bounded_growth(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1828,7 +1836,7 @@ machine m17_g8_bounded_growth(
 
 machine m17_g9_bounded_input(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1840,7 +1848,7 @@ machine m17_g9_bounded_input(
 
 machine m17_g10_entry_stacks(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1852,7 +1860,7 @@ machine m17_g10_entry_stacks(
 
 machine m17_g11_cas_prior_and_task_plan(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1865,7 +1873,7 @@ machine m17_g11_cas_prior_and_task_plan(
 
 machine m17_g12_m4_r2_activation_ops(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )

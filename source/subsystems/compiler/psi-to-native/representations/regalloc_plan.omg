@@ -6,7 +6,7 @@ peephole analysis (`psi-to-native/regalloc.omg`) for both x86-64 (Win64 /
 SysV64) and AArch64 (AAPCS64 / Windows ARM64).
 
 `RegAllocPlan` (~4.9 KiB) lives strictly as a stack local inside
-`emit_x64_append` / `emit_arm64_append` — adding zero bytes to `FlatIR`,
+`emit_x64_append` / `emit_arm64_append` — adding zero bytes to `TerminalMachine`,
 `CheckState`, `CfgStates`, `ProgramArena`, or `OutputBuffer`.
 
 Single-pass O(N) live-interval construction (`val_def[512]`, `val_last_use[512]`),
@@ -29,7 +29,7 @@ Part of MARK III Tier 4 Milestone M21 (`wiki/drafts/designs/mark3/26_m21_regallo
 */
 
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_peephole.omg as peep;
 use representations/regalloc_cold_call.omg as cold;
@@ -407,7 +407,7 @@ public machine is_callee_saved(
     |peep|::is_callee_saved(arch, r)
 }
 public machine const_signed_bits(
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
@@ -449,7 +449,7 @@ public machine pow2_log2_u64(
     |peep|::pow2_log2_u64(v)
 }
 public machine leaf_return_trampoline_inst(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @RegAllocPlan,
     target_blk: u64
 ) -> u64
@@ -534,14 +534,14 @@ machine op_defines_val(
 }
 machine op_is_reg_aware(
     arch: u8,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> bool
     terminates?
 {
     |peep|::op_is_reg_aware(arch, ins)
 }
 public machine val_const_bits(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @RegAllocPlan,
     vid: u64
 ) -> u64
@@ -552,7 +552,7 @@ public machine val_const_bits(
         _ -> 0
     }
     machine read_cb(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @RegAllocPlan,
         vid: u64
     ) -> u64
@@ -796,7 +796,7 @@ machine pin_val_stack(
 // Check if `v` is a scalar non-erased Val eligible for register allocation.
 machine is_reg_eligible_val(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @RegAllocPlan,
     vid: u64
 ) -> bool
@@ -804,7 +804,7 @@ machine is_reg_eligible_val(
     terminates?
 {
     let f: u8 = plan.val_flags[vid];
-    let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
+    let bty: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
     plan.val_def[vid] > 0 && (f & (VF_FUSED_CMP | VF_FOLDED_ALL | VF_PIN_STACK)) == 0 && (is_scalar_gpr_type(bty) || is_fp_or_vec_type(plan.arch, bty))
 }
 
@@ -921,7 +921,7 @@ public machine clobbered_fp_across(
 // True if `ins` is a self-tail-call at `idx` in block `bi` (followed by OP_RETURN).
 public machine is_self_tail_at(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     idx: u64,
     end_idx: u64,
     arch: u8,
@@ -936,7 +936,7 @@ public machine is_self_tail_at(
 // Canonical aggregate-result sret predicate shared by `02_allocate/03` and `03_emit/05`.
 public machine plan_needs_sret(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8
 ) -> bool
     terminates?
@@ -945,7 +945,7 @@ public machine plan_needs_sret(
 }
 public machine plan_regalloc(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
     plan: @mutable RegAllocPlan
@@ -959,7 +959,7 @@ public machine plan_regalloc(
 
 public machine plan_regalloc_with_ipra(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
     ipra: @IpraClobberTable,
@@ -972,7 +972,7 @@ public machine plan_regalloc_with_ipra(
 
 public machine plan_regalloc_with_ipra_opts(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
     ipra: @IpraClobberTable,
@@ -986,7 +986,7 @@ public machine plan_regalloc_with_ipra_opts(
 
 machine classify_packed_zero(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     val: u64,
     found: bool,
     plan: @mutable RegAllocPlan
@@ -998,8 +998,8 @@ machine classify_packed_zero(
             let def: u64 = plan.val_def[val] as u64;
             let uses: u16 = plan.val_use_count[val];
             let ty: u16 = ir.vals[val].type_id;
-            let zero: bool = match def > 0 && def < 1024 && uses > 0 && uses < 16 && |fir|::is_simd_type(ty) {
-                true -> |fir|::simd_byte_size(prog, ty) == 16u64 && is_packed_zero_def(ir, plan, ir.insts[def]),
+            let zero: bool = match def > 0 && def < 1024 && uses > 0 && uses < 16 && |psi|::is_simd_type(ty) {
+                true -> |psi|::simd_byte_size(prog, ty) == 16u64 && is_packed_zero_def(ir, plan, ir.insts[def]),
                 _ -> false
             };
             match zero {
@@ -1018,21 +1018,21 @@ machine classify_packed_zero(
 }
 
 machine is_packed_zero_def(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @RegAllocPlan,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> bool
     terminates?
 {
     let pk: u64 = ins.imm & 255;
     transition {
-        ins.op == |fir|::OP_SIMD_PACKED && ins.arg0 > 0 && ins.arg0 == ins.arg1 -> (pk == |fir|::SIMD_PK_VPXOR || pk == |fir|::SIMD_PK_VPXOR_U32X4),
-        ins.op == |fir|::OP_SIMD_SPLAT && ins.arg0 > 0 && ins.arg0 < 1024 -> {
+        ins.op == |psi|::OP_SIMD_PACKED && ins.arg0 > 0 && ins.arg0 == ins.arg1 -> (pk == |psi|::SIMD_PK_VPXOR || pk == |psi|::SIMD_PK_VPXOR_U32X4),
+        ins.op == |psi|::OP_SIMD_SPLAT && ins.arg0 > 0 && ins.arg0 < 1024 -> {
             let def: u64 = plan.val_def[ins.arg0] as u64;
             match def > 0 && def < 1024 {
                 true -> {
-                    let scalar: |fir|::Inst = ir.insts[def];
-                    (scalar.op == |fir|::OP_CONST_INT || scalar.op == |fir|::OP_CONST_FLOAT) && scalar.imm == 0u64
+                    let scalar: |psi|::Inst = ir.insts[def];
+                    (scalar.op == |psi|::OP_CONST_INT || scalar.op == |psi|::OP_CONST_FLOAT) && scalar.imm == 0u64
                 },
                 _ -> false
             }
@@ -1045,7 +1045,7 @@ machine is_packed_zero_def(
 // that can consume a rematerialized vector. Address and ABI users need
 // their normal homes.
 machine check_packed_zero_uses(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     index: u64,
     plan: @mutable RegAllocPlan
 )
@@ -1053,7 +1053,7 @@ machine check_packed_zero_uses(
 {
     transition index <= ir.inst_count && index < 1024 {
         true -> {
-            match (ir.inst_flags[index] & |fir|::INST_ERASED) == 0 {
+            match (ir.inst_flags[index] & |psi|::INST_ERASED) == 0 {
                 true -> check_packed_zero_operands(ir, ir.insts[index], plan),
                 _ -> {
                 }
@@ -1068,18 +1068,18 @@ machine check_packed_zero_uses(
 }
 
 machine check_packed_zero_operands(
-    ir: @|fir|::FlatIR,
-    ins: |fir|::Inst,
+    ir: @|psi|::TerminalMachine,
+    ins: |psi|::Inst,
     plan: @mutable RegAllocPlan
 )
     terminates?
 {
     transition {
-        ins.op == |fir|::OP_SIMD_PACKED -> {
+        ins.op == |psi|::OP_SIMD_PACKED -> {
         },
-        ins.op == |fir|::OP_STORE && |fir|::is_simd_type(ins.type_id) -> {
+        ins.op == |psi|::OP_STORE && |psi|::is_simd_type(ins.type_id) -> {
         },
-        ins.op == |fir|::OP_SIMD_STORE -> clear_packed_zero(ins.arg0, plan),
+        ins.op == |psi|::OP_SIMD_STORE -> clear_packed_zero(ins.arg0, plan),
         _ -> {
             let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
             clear_packed_operands(ops, 0, plan);
@@ -1108,7 +1108,7 @@ machine clear_packed_operands(
 }
 
 machine clear_packed_arguments(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     index: u64,
     count: u64,
     plan: @mutable RegAllocPlan
@@ -1149,7 +1149,7 @@ public machine rematerializes_packed_zero(
 
 machine plan_regalloc_core(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
     use_ipra: bool,
@@ -1223,7 +1223,7 @@ machine plan_regalloc_core(
     };
 
     machine init_plan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         preserve_arg_regs: bool,
@@ -1422,7 +1422,7 @@ machine plan_regalloc_core(
     // --- Pass 1: Classify Places ---
     machine classify_places(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         plan: @mutable RegAllocPlan
@@ -1437,7 +1437,7 @@ machine plan_regalloc_core(
     }
     machine walk_p(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         pid: u64,
         reg_k: u64,
@@ -1454,7 +1454,7 @@ machine plan_regalloc_core(
     }
     machine step_p(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         pid: u64,
         reg_k: u64,
@@ -1464,14 +1464,14 @@ machine plan_regalloc_core(
         requires pid < 128, reg_k < 256, vec_k < 256
         terminates?
     {
-        let p: |fir|::Place = ir.places[pid];
-        let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
-        let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE || p.type_id == |fir|::TY_U32_WRAP || p.type_id == |fir|::TY_U64_WRAP {
-            true -> |fir|::strip_domains(prog, p.type_id),
+        let p: |psi|::Place = ir.places[pid];
+        let erased: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || |psi|::is_erased_type(prog, p.type_id);
+        let bty: u16 = match p.type_id > |psi|::TY_QUAL_BASE || p.type_id == |psi|::TY_U32_WRAP || p.type_id == |psi|::TY_U64_WRAP {
+            true -> |psi|::strip_domains(prog, p.type_id),
             _ -> p.type_id
         };
-        let is_param: bool = p.kind == |fir|::PLACE_PARAM;
-        let is_vec: bool = |fir|::is_simd_type(bty);
+        let is_param: bool = p.kind == |psi|::PLACE_PARAM;
+        let is_vec: bool = |psi|::is_simd_type(bty);
         let is_flt: bool = is_fp_or_vec_type(arch, bty);
         let is_gpr: bool = is_scalar_gpr_type(bty);
         let max_r: u64 = abi_max_reg_args(arch);
@@ -1481,7 +1481,7 @@ machine plan_regalloc_core(
         };
         let next_k: u64 = match is_param && !erased && !is_vec {
             true ->
-                match bty == |fir|::TY_SLICE && arch == ARCH_X64_SYSV {
+                match bty == |psi|::TY_SLICE && arch == ARCH_X64_SYSV {
                     true -> (reg_k + 2),
                     _ -> (reg_k + 1)
                 },
@@ -1605,7 +1605,7 @@ machine plan_regalloc_core(
     // --- Pass 2: Scan Blocks & Instructions ---
     machine scan_blocks(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         use_ipra: bool,
@@ -1618,7 +1618,7 @@ machine plan_regalloc_core(
     }
     machine walk_b(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         use_ipra: bool,
@@ -1636,7 +1636,7 @@ machine plan_regalloc_core(
     }
     machine step_b(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         use_ipra: bool,
@@ -1647,7 +1647,7 @@ machine plan_regalloc_core(
         requires bi < 512
         terminates?
     {
-        let b: |fir|::Block = ir.blocks[bi];
+        let b: |psi|::Block = ir.blocks[bi];
         let s: u64 = match b.first_inst < 1024 {
             true -> b.first_inst,
             _ -> 0
@@ -1673,7 +1673,7 @@ machine plan_regalloc_core(
     }
     machine scan_insts(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         use_ipra: bool,
@@ -1693,7 +1693,7 @@ machine plan_regalloc_core(
     }
     machine step_i(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         use_ipra: bool,
@@ -1706,9 +1706,9 @@ machine plan_regalloc_core(
         requires idx < 1024
         terminates?
     {
-        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[idx];
-        let is_st: bool = !erased && ins.op == |fir|::OP_CALL && is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
+        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[idx];
+        let is_st: bool = !erased && ins.op == |psi|::OP_CALL && is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
         let _u: bool = match erased {
             true -> true,
             _ -> process_inst(prog, ir, arch, use_ipra, ipra, bi, idx, ins, is_st, plan)
@@ -1723,13 +1723,13 @@ machine plan_regalloc_core(
     }
     machine process_inst(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         use_ipra: bool,
         ipra: @IpraClobberTable,
         bi: u64,
         idx: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_st: bool,
         plan: @mutable RegAllocPlan
     ) -> bool
@@ -1753,7 +1753,7 @@ machine plan_regalloc_core(
     }
     machine rec_def(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         idx: u16,
         reg_ok: bool,
@@ -1763,8 +1763,8 @@ machine plan_regalloc_core(
         terminates?
     {
         let raw_ty: u16 = ir.vals[vid].type_id;
-        let bty: u16 = match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP {
-            true -> |fir|::strip_domains(prog, raw_ty),
+        let bty: u16 = match raw_ty > |psi|::TY_QUAL_BASE || raw_ty == |psi|::TY_U32_WRAP || raw_ty == |psi|::TY_U64_WRAP {
+            true -> |psi|::strip_domains(prog, raw_ty),
             _ -> raw_ty
         };
         plan.val_def[vid] = idx;
@@ -1785,12 +1785,12 @@ machine plan_regalloc_core(
     }
     machine rec_frame_and_clobbers(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         use_ipra: bool,
         ipra: @IpraClobberTable,
         idx: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_st: bool,
         reg_ok: bool,
         plan: @mutable RegAllocPlan
@@ -1799,8 +1799,8 @@ machine plan_regalloc_core(
         terminates?
     {
         let op: u8 = ins.op;
-        let is_real_call: bool = (op == |fir|::OP_CALL && !is_st) || op == |fir|::OP_CALL_INDIRECT || op == |fir|::OP_IO_CALL || op == |fir|::OP_FOREIGN_CALL
-            || op == |fir|::OP_PROCESS_EXIT;
+        let is_real_call: bool = (op == |psi|::OP_CALL && !is_st) || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_IO_CALL || op == |psi|::OP_FOREIGN_CALL
+            || op == |psi|::OP_PROCESS_EXIT;
         let _rc: bool = match is_real_call {
             true -> rec_call(prog, ir, arch, use_ipra, ipra, idx as u16, ins, plan),
             _ -> true
@@ -1810,7 +1810,7 @@ machine plan_regalloc_core(
             _ -> plan.has_self_tail
         };
         // Ops that touch RBP/SP directly or require frame setup:
-        let needs_fr: bool = !reg_ok || op == |fir|::OP_PROCESS_EXIT || op == |fir|::OP_ACT_CLAIM || op == |fir|::OP_ACT_RELEASE || (op >= 140 && op <= 157);
+        let needs_fr: bool = !reg_ok || op == |psi|::OP_PROCESS_EXIT || op == |psi|::OP_ACT_CLAIM || op == |psi|::OP_ACT_RELEASE || (op >= 140 && op <= 157);
         plan.has_special_frame = match needs_fr {
             true -> 1,
             _ -> plan.has_special_frame
@@ -1830,18 +1830,18 @@ machine plan_regalloc_core(
     }
     machine rec_call(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         use_ipra: bool,
         ipra: @IpraClobberTable,
         idx: u16,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         plan: @mutable RegAllocPlan
     ) -> bool
         terminates?
     {
         plan.has_call = 1;
-        let is_direct_internal: bool = ins.op == |fir|::OP_CALL && ins.arg0 > 0 && ins.arg0 <= 4294967295u64;
+        let is_direct_internal: bool = ins.op == |psi|::OP_CALL && ins.arg0 > 0 && ins.arg0 <= 4294967295u64;
         let target_decl: u32 = match is_direct_internal {
             true -> (ins.arg0 as u32),
             _ -> 0u32
@@ -1919,9 +1919,9 @@ machine plan_regalloc_core(
     // Record all Val and Place uses from exhaustive `ir_introspect::extract_operands`
     // (zero ad-hoc wildcard fallbacks).
     machine rec_uses(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         idx: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         reg_ok: bool,
         plan: @mutable RegAllocPlan
     ) -> bool
@@ -2010,7 +2010,7 @@ machine plan_regalloc_core(
         apply_vals(ops, k + 1, idx, pin_v, plan)
     }
     machine use_call_args(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         argc: u64,
         idx: u64,
@@ -2023,7 +2023,7 @@ machine plan_regalloc_core(
         true
     }
     machine walk_ca(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         argc: u64,
         k: u64,
@@ -2040,7 +2040,7 @@ machine plan_regalloc_core(
         }
     }
     machine step_ca(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         argc: u64,
         k: u64,
@@ -2074,7 +2074,7 @@ machine plan_regalloc_core(
     machine rec_backedge(
         bi: u64,
         idx: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_st: bool,
         plan: @mutable RegAllocPlan
     ) -> bool
@@ -2083,8 +2083,8 @@ machine plan_regalloc_core(
     {
         transition {
             is_st -> push_be(idx as u16, 1, plan),
-            ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < 256 -> push_be_blk(idx as u16, ins.arg0, plan),
-            ins.op == |fir|::OP_BRANCH -> rec_br_be(bi, idx as u16, ins.arg1, ins.imm, plan),
+            ins.op == |psi|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < 256 -> push_be_blk(idx as u16, ins.arg0, plan),
+            ins.op == |psi|::OP_BRANCH -> rec_br_be(bi, idx as u16, ins.arg1, ins.imm, plan),
             _ -> true
         }
     }
@@ -2149,7 +2149,7 @@ machine plan_regalloc_core(
     // --- Pass 6: Scalar `Place` Promotion ---
     machine promote_places(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         plan: @mutable RegAllocPlan
     )
@@ -2223,7 +2223,7 @@ machine plan_regalloc_core(
     }
     machine coalesce_params(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         k: u64,
         used_gpr: @mutable u32,
@@ -2239,7 +2239,7 @@ machine plan_regalloc_core(
     }
     machine step_cp(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         k: u64,
         used_gpr: @mutable u32,
@@ -2293,7 +2293,7 @@ machine plan_regalloc_core(
     }
     machine promote_rest(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         pid: u64,
         used_gpr: @mutable u32,
@@ -2310,7 +2310,7 @@ machine plan_regalloc_core(
     }
     machine step_pr(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         pid: u64,
         used_gpr: @mutable u32,
@@ -2320,8 +2320,8 @@ machine plan_regalloc_core(
         requires pid < 128
         terminates?
     {
-        let p: |fir|::Place = ir.places[pid];
-        let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
+        let p: |psi|::Place = ir.places[pid];
+        let erased: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || |psi|::is_erased_type(prog, p.type_id);
         let pf: u8 = plan.place_flags[pid];
         // Dead vector-param frame DCE (#10439): an unused 128-bit SIMD parameter
         // needs neither a register nor a stack frame slot.
@@ -2540,7 +2540,7 @@ machine plan_regalloc_core(
     // --- Pass 7: Linear-Scan Register Allocation for `Val`s ---
     machine linear_scan_vals(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         plan: @mutable RegAllocPlan
     )
@@ -2555,7 +2555,7 @@ machine plan_regalloc_core(
         walk_v(prog, ir, arch, 1, place_gpr_mask, place_fp_mask, @mutable active_gpr, @mutable active_gpr_cnt, @mutable active_fp, @mutable active_fp_cnt, plan);
     }
     machine build_place_mask(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @RegAllocPlan,
         want_fp: bool,
         pid: u64,
@@ -2569,7 +2569,7 @@ machine plan_regalloc_core(
         }
     }
     machine step_pm(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @RegAllocPlan,
         want_fp: bool,
         pid: u64,
@@ -2590,7 +2590,7 @@ machine plan_regalloc_core(
     }
     machine walk_v(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         pg_mask: u32,
@@ -2611,7 +2611,7 @@ machine plan_regalloc_core(
     }
     machine step_v(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         pg_mask: u32,
@@ -2649,7 +2649,7 @@ machine plan_regalloc_core(
         true
     }
     machine alloc_one_val(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         pg_mask: u32,
@@ -2680,7 +2680,7 @@ machine plan_regalloc_core(
         }
     }
     machine try_coalesce_read(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         def_i: u64,
         is_fp: bool,
@@ -2695,7 +2695,7 @@ machine plan_regalloc_core(
         }
     }
     machine chk_cr(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         def_i: u64,
         is_fp: bool,
@@ -2705,8 +2705,8 @@ machine plan_regalloc_core(
         requires def_i < 1024
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[def_i];
-        transition ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
+        let ins: |psi|::Inst = ir.insts[def_i];
+        transition ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
             true -> chk_cr_p(arch, ins.arg0, is_fp, call_clob, plan),
             _ -> REG_NONE
         }
@@ -2745,7 +2745,7 @@ machine plan_regalloc_core(
 
     // Expire active GPRs whose `val_last_use <= start` and return busy mask.
     machine alloc_gpr_val(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         start: u16,
@@ -2779,7 +2779,7 @@ machine plan_regalloc_core(
         }
     }
     machine try_cold_split_gpr(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         start: u16,
@@ -2851,7 +2851,7 @@ machine plan_regalloc_core(
         true
     }
     machine spill_furthest_gpr(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64,
         start: u16,
         end_i: u16,
@@ -2983,7 +2983,7 @@ machine plan_regalloc_core(
 
     // Expire active FP/NEON regs and allocate one FP/NEON Val
     machine alloc_fp_val(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         start: u16,
@@ -3005,7 +3005,7 @@ machine plan_regalloc_core(
         }
     }
     machine try_alloc_fp_ipra(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         start: u16,
@@ -3041,7 +3041,7 @@ machine plan_regalloc_core(
         }
     }
     machine try_alloc_fp_cs(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         start: u16,
@@ -3070,7 +3070,7 @@ machine plan_regalloc_core(
         }
     }
     machine try_cold_split_fp(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         start: u16,
@@ -3111,7 +3111,7 @@ machine plan_regalloc_core(
         }
     }
     machine spill_fp_in_loop(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         start: u16,
@@ -3168,7 +3168,7 @@ machine plan_regalloc_core(
     }
 
     machine choose_loop_victim(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         incoming: u64,
         start: u16,
         unusable: u32,
@@ -3238,7 +3238,7 @@ machine plan_regalloc_core(
     }
 
     machine find_loop_victim(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @RegAllocPlan,
         active: @[u16; 24],
         count: u64,
@@ -3315,7 +3315,7 @@ machine plan_regalloc_core(
 
     // --- Pass 8: Frameless Leaf Decision ---
     machine finalize_frameless(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         self_sret: bool,
         plan: @mutable RegAllocPlan
     )

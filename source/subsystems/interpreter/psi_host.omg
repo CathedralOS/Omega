@@ -15,8 +15,8 @@ This file implements M27's authority-gated Psi host services (`PsiHostEnv`,
     5-case `Classify`: Zero, Subnormal, Normal, Infinite, NaN).
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
-use psi_wire.omg as psi;
+use {compiler_psi}/psi.omg;
+use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_memory.omg as pmem;
 
@@ -1362,7 +1362,7 @@ public machine host_f64_fma(
     $out_bits = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> {
-            $out_bits = |psi|::ieee_f64_fma(a_bits, b_bits, c_bits);
+            $out_bits = |psi_wire|::ieee_f64_fma(a_bits, b_bits, c_bits);
             CHK_HOST_OK
         },
         _ -> CHK_HOST_DENIED
@@ -1381,11 +1381,11 @@ public machine host_f32_fma(
     $out_bits = 0;
     transition host_has_cap(env, HOST_CAP_NUMERIC) {
         true -> {
-            let a64: u64 = |psi|::ieee_f32_to_f64(a_bits as u64);
-            let b64: u64 = |psi|::ieee_f32_to_f64(b_bits as u64);
-            let c64: u64 = |psi|::ieee_f32_to_f64(c_bits as u64);
-            let r64: u64 = |psi|::ieee_f64_fma(a64, b64, c64);
-            let r32: u64 = |psi|::ieee_f64_to_f32(r64) & 4294967295u64;
+            let a64: u64 = |psi_wire|::ieee_f32_to_f64(a_bits as u64);
+            let b64: u64 = |psi_wire|::ieee_f32_to_f64(b_bits as u64);
+            let c64: u64 = |psi_wire|::ieee_f32_to_f64(c_bits as u64);
+            let r64: u64 = |psi_wire|::ieee_f64_fma(a64, b64, c64);
+            let r32: u64 = |psi_wire|::ieee_f64_to_f32(r64) & 4294967295u64;
             $out_bits = r32 as u32;
             CHK_HOST_OK
         },
@@ -1472,10 +1472,10 @@ machine dispatch_host_svc_call(
     $out_rval = 0;
     $out_exited = false;
     $out_exit_code = 0;
-    let a0: u64 = |psi|::psi_host_read_arg(m, st, f, oidx, 0);
-    let a1: u64 = |psi|::psi_host_read_arg(m, st, f, oidx, 1);
-    let a2: u64 = |psi|::psi_host_read_arg(m, st, f, oidx, 2);
-    let a3: u64 = |psi|::psi_host_read_arg(m, st, f, oidx, 3);
+    let a0: u64 = |psi_wire|::psi_host_read_arg(m, st, f, oidx, 0);
+    let a1: u64 = |psi_wire|::psi_host_read_arg(m, st, f, oidx, 1);
+    let a2: u64 = |psi_wire|::psi_host_read_arg(m, st, f, oidx, 2);
+    let a3: u64 = |psi_wire|::psi_host_read_arg(m, st, f, oidx, 3);
     transition cid {
         2001 -> svc_write_console(st, env, a0, a1, false, out_rval),
         2002 -> svc_write_console(st, env, a0, a1, true, out_rval),
@@ -1524,7 +1524,7 @@ machine dispatch_host_svc_call(
             f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && addr >= 64 && addr <= |pw_cod|::PSI_MAX_MEM && count <= |pw_cod|::PSI_MAX_MEM - addr -> {
                 let first: u64 = m.op_arg1[oidx];
                 transition {
-                    m.has_memset_admission && m.op_memset_extent[oidx] > 0 && count <= (m.op_memset_extent[oidx] as u64) && m.op_imm[oidx] == 3 && m.op_dst[oidx] > 0 && m.op_res_ty[oidx] == |fir|::TY_BORROW_MUT && first > 0 && first < |pw_cod|::PSI_MAX_CALL_ARGS -> {
+                    m.has_memset_admission && m.op_memset_extent[oidx] > 0 && count <= (m.op_memset_extent[oidx] as u64) && m.op_imm[oidx] == 3 && m.op_dst[oidx] > 0 && m.op_res_ty[oidx] == |psi|::TY_BORROW_MUT && first > 0 && first < |pw_cod|::PSI_MAX_CALL_ARGS -> {
                         let source: u64 = m.call_args[first];
                         let last: |pw_cod|::FrameWindow = st.frame_places[f];
                         transition {
@@ -1612,7 +1612,7 @@ machine dispatch_host_svc_call(
             let left: u64 = signed_bits(left_negative, numerator);
             let right: u64 = signed_bits(right_negative, denominator);
             transition {
-                right == 0 || m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || !|fir|::is_data_type(ty) || |pw_cod|::type_byte_size_m(m, ty) != 16 ->
+                right == 0 || m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || !|psi|::is_data_type(ty) || |pw_cod|::type_byte_size_m(m, ty) != 16 ->
                     CHK_HOST_DENIED,
                 next > |pw_cod|::PSI_MAX_MEM - 16 -> CHK_HOST_LIMIT,
                 _ -> {
@@ -1753,7 +1753,7 @@ machine dispatch_host_svc_call(
         let address: u64 = bswap32(ho);
         transition {
             f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS -> CHK_HOST_DENIED,
-            |fir|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
+            |psi|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
                 write_address_record(m, st, f, oidx, address, out_rval),
             _ -> {
                 $out_rval = address;
@@ -1858,14 +1858,14 @@ machine dispatch_host_svc_call(
             let io_op: u64 = raw_imm & 255;
             let is_byte: bool = (raw_imm & 65536) != 0;
             let v0: u64 = |pw_cod|::get_val(st, f, m.op_arg0[oidx]);
-            let is_err: bool = io_op == |fir|::IO_ERROR_WRITE || io_op == |fir|::IO_ERROR_WRITE_LINE;
-            let is_line: bool = io_op == |fir|::IO_CONSOLE_WRITE_LINE || io_op == |fir|::IO_ERROR_WRITE_LINE;
+            let is_err: bool = io_op == |psi|::IO_ERROR_WRITE || io_op == |psi|::IO_ERROR_WRITE_LINE;
+            let is_line: bool = io_op == |psi|::IO_CONSOLE_WRITE_LINE || io_op == |psi|::IO_ERROR_WRITE_LINE;
             transition {
-                is_byte && io_op == |fir|::IO_CONSOLE_WRITE -> {
+                is_byte && io_op == |psi|::IO_CONSOLE_WRITE -> {
                     let b: [u8; 1] = [(v0 & 255) as u8];
                     host_console_write_stdout(env, @b[..])
                 },
-                |fir|::is_stream_write(io_op) -> {
+                |psi|::is_stream_write(io_op) -> {
                     let dptr: u64 = |pw_cod|::mem_read_le(st, v0, 8);
                     let slen: u64 = |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(v0, 8), 8);
                     let rc0: u8 = svc_write_console(st, env, dptr, slen, is_err, out_rval);
@@ -1900,7 +1900,7 @@ machine dispatch_host_svc_call(
             true -> len,
             _ -> 256
         };
-        let got: u64 = |psi|::psi_read_exec_mem(st, addr, eff_len, @mutable tmp[..]);
+        let got: u64 = |psi_wire|::psi_read_exec_mem(st, addr, eff_len, @mutable tmp[..]);
         transition got <= 256 && got == eff_len {
             true -> do_wr(@tmp[0..got], env, is_err, out_rval),
             _ -> CHK_HOST_LIMIT
@@ -1946,7 +1946,7 @@ machine dispatch_host_svc_call(
         let rc: u8 = host_console_read_stdin(env, @mutable tmp[..], cap, @mutable got);
         transition rc == CHK_HOST_OK && got <= 256 {
             true -> {
-                let wrote: u64 = |psi|::psi_write_exec_mem(st, addr, @tmp[0..got], got);
+                let wrote: u64 = |psi_wire|::psi_write_exec_mem(st, addr, @tmp[0..got], got);
                 $out_rval = wrote;
                 match wrote == got {
                     true -> CHK_HOST_OK,
@@ -1988,7 +1988,7 @@ machine dispatch_host_svc_call(
             requires kl <= 128, dl <= 256
             terminates?
         {
-            let kgot: u64 = |psi|::psi_read_exec_mem(st, ka, kl, @mutable kbuf[..]);
+            let kgot: u64 = |psi_wire|::psi_read_exec_mem(st, ka, kl, @mutable kbuf[..]);
             mutable vlen: u64 = 0;
             transition kgot == kl {
                 true -> {
@@ -2017,7 +2017,7 @@ machine dispatch_host_svc_call(
             {
                 transition vlen <= dl && vlen <= 256 {
                     true -> {
-                        let w: u64 = |psi|::psi_write_exec_mem(st, da, @vbuf[0..vlen], vlen);
+                        let w: u64 = |psi_wire|::psi_write_exec_mem(st, da, @vbuf[0..vlen], vlen);
                         $out_rval = w;
                         match w == vlen {
                             true -> CHK_HOST_OK,
@@ -2061,14 +2061,14 @@ machine dispatch_host_svc_call(
             requires pl <= 256, dl <= 256
             terminates?
         {
-            let pgot: u64 = |psi|::psi_read_exec_mem(st, pa, pl, @mutable pbuf[..]);
+            let pgot: u64 = |psi_wire|::psi_read_exec_mem(st, pa, pl, @mutable pbuf[..]);
             mutable dlen: u64 = 0;
             transition pgot == pl {
                 true -> {
                     let rc: u8 = host_vfs_read(env, @pbuf[0..pl], @mutable dbuf[..], @mutable dlen);
                     match rc == CHK_HOST_OK && dlen <= dl && dlen <= 256 {
                         true -> {
-                            let w: u64 = |psi|::psi_write_exec_mem(st, da, @dbuf[0..dlen], dlen);
+                            let w: u64 = |psi_wire|::psi_write_exec_mem(st, da, @dbuf[0..dlen], dlen);
                             $out_rval = w;
                             match w == dlen {
                                 true -> CHK_HOST_OK,
@@ -2118,8 +2118,8 @@ machine dispatch_host_svc_call(
             requires pl <= 256, dl <= 256
             terminates?
         {
-            let pgot: u64 = |psi|::psi_read_exec_mem(st, pa, pl, @mutable pbuf[..]);
-            let dgot: u64 = |psi|::psi_read_exec_mem(st, da, dl, @mutable dbuf[..]);
+            let pgot: u64 = |psi_wire|::psi_read_exec_mem(st, pa, pl, @mutable pbuf[..]);
+            let dgot: u64 = |psi_wire|::psi_read_exec_mem(st, da, dl, @mutable dbuf[..]);
             transition pgot == pl && dgot == dl {
                 true -> {
                     let rc: u8 = host_vfs_write(env, @pbuf[0..pl], @dbuf[0..dl]);
@@ -2219,7 +2219,7 @@ public machine psi_run_module_with_host(
     transition ram_rc != CHK_HOST_OK {
         true ->
             PsiHostRunResult {
-                outcome: |psi|::PSI_OUTCOME_FAULTED,
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                 exit_code: 0,
                 steps_used: 0,
                 host_calls: 0,
@@ -2240,12 +2240,12 @@ public machine psi_run_module_with_host(
     ) -> PsiHostRunResult
         terminates?
     {
-        let init_ok: bool = |psi|::psi_exec_init_host(m, cfg.budget, cfg.has_entry_ram, ram_slot, cfg.entry_ram_pos, cfg.entry_ram_val, st);
+        let init_ok: bool = |psi_wire|::psi_exec_init_host(m, cfg.budget, cfg.has_entry_ram, ram_slot, cfg.entry_ram_pos, cfg.entry_ram_val, st);
         transition init_ok {
             true -> step_loop(m, ram_slot, 0, st, mem, env),
             _ ->
                 PsiHostRunResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0,
                     host_calls: 0,
@@ -2266,7 +2266,7 @@ public machine psi_run_module_with_host(
     ) -> PsiHostRunResult
         terminates?
     {
-        let s: |pw_cod|::PsiHostStep = |psi|::psi_exec_step_or_host(m, st);
+        let s: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
         transition s.status {
             0 -> step_loop(m, ram_slot, host_calls, st, mem, env),
             10 -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
@@ -2307,7 +2307,7 @@ public machine psi_run_module_with_host(
         transition {
             rc != CHK_HOST_OK ->
                 PsiHostRunResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: st.steps,
                     host_calls: next_hc,
@@ -2317,7 +2317,7 @@ public machine psi_run_module_with_host(
                 },
             exited ->
                 PsiHostRunResult {
-                    outcome: |psi|::PSI_OUTCOME_RETURNED,
+                    outcome: |psi_wire|::PSI_OUTCOME_RETURNED,
                     exit_code: exit_code,
                     steps_used: st.steps,
                     host_calls: next_hc,
@@ -2329,7 +2329,7 @@ public machine psi_run_module_with_host(
                 match f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
                     true -> {
                         st.result_width = |pw_cod|::atomic_width(m.op_res_ty[oidx]);
-                        |psi|::psi_host_write_ret(m, st, f, oidx, rval);
+                        |psi_wire|::psi_host_write_ret(m, st, f, oidx, rval);
                         match cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET {
                             true -> |pw_cod|::set_val_ptr(st, f, m.op_dst[oidx], 1),
                             _ -> {
@@ -2337,7 +2337,7 @@ public machine psi_run_module_with_host(
                         };
                         let size: u64 = match {
                             cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> 16,
-                            cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |fir|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
+                            cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |psi|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
                                 4,
                             _ -> 0
                         };
@@ -2628,7 +2628,7 @@ public machine psi_host_run_batch_inputs(
         |pmem|::reset_psi_mem_arena(mem);
         let _seed_rc: u8 = host_console_seed_stdin(env, stdin_line);
         let res: PsiHostRunResult = psi_run_module_with_host(m, cfg, st, mem, env);
-        let ok: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED;
+        let ok: bool = res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED;
         out_tsv.cases_run = match out_tsv.cases_run < 64 {
             true -> out_tsv.cases_run + 1,
             _ -> out_tsv.cases_run

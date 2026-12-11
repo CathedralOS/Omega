@@ -39,7 +39,8 @@ for the full stage contracts, invariants, and execution plan.
 
 | Directory | Current role | Target migration |
 | --- | --- | --- |
-| [foundation](foundation) | Shared arenas, handles, and flat IR representations (`compiler_foundation`). | Canonical dense handles (`FileId`, `DeclId`, `ExprId`, `StmtId`, `TypeSyntaxId`, `SymbolId`, `TypeId`, `SpecId`) and additive table definitions. |
+| [foundation](foundation) | Shared arenas, handles, and foundation primitives (`compiler_foundation`). | Canonical dense handles (`FileId`, `DeclId`, `ExprId`, `StmtId`, `TypeSyntaxId`, `SymbolId`, `TypeId`, `SpecId`) and additive table definitions. |
+| [psi](psi) | Portable Psi `TerminalMachine` IR (`psi.omg`), domain resolution (`types/domains.omg`), constant byte observation (`semantics/constant_bytes.omg`), and 1:1 Psi tables (`compiler_psi`). | Mirror `source-rust/subsystems/compiler/psi/` directly as the shared Psi/Omega firewall boundary. |
 | [source-to-psi](source-to-psi) | Driver, indexer, monomorphizer, lowerer, lowered-form checker, and `psi_opt` (`compiler_source_to_psi`). | Split into four uniform phase buckets (`00_ingest`, `01_analyze`, `02_lower`, `03_check`) containing nested `NN_x-to-y` / `NN_x-to-x` stage packages. |
 | [psi-to-native](psi-to-native) | Native driver, register allocator, x86-64/ARM64 emitters, container writers, and object verifier (`compiler_psi_to_native`). | Organize into four uniform phase buckets (`00_admit`, `01_select`, `02_allocate`, `03_emit`) containing nested `NN_x-to-y` / `NN_x-to-x` stage packages. |
 | [math-kernel](math-kernel) | Predicative sMLTT proof kernel (`whnf`, `typing`, `inductive`, `proof_evidence`). | Invoked by `03_check/06_lowered-psi-to-checked-psi` alongside structural ownership and interval/zone checking. |

@@ -26,32 +26,52 @@ under Windows' 1 MiB stack limit.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
-use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use app_test_fixtures.omg as fix;
 
 // --- Compact byte-pattern helpers for native emission verification ---
 
-machine has_x64_seq2(out: @|obuf|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
+machine has_x64_seq2(
+    out: @|obuf|::OutputBuffer,
+    b0: u8,
+    b1: u8
+) -> bool
+    terminates?
+{
     walk(out, b0, b1, 0)
-    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i < 65535 && i + 1 < out.len {
             true -> step(out, b0, b1, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
-    requires i < 65535 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        i: u64
+    ) -> bool
+        requires i < 65535
+        terminates?
+    {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 {
             true -> true,
             _ -> walk(out, b0, b1, i + 1)
@@ -59,16 +79,39 @@ machine has_x64_seq2(out: @|obuf|::OutputBuffer, b0: u8, b1: u8) -> bool termina
     }
 }
 
-machine has_x64_seq3(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
+machine has_x64_seq3(
+    out: @|obuf|::OutputBuffer,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> bool
+    terminates?
+{
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
-    requires i < 65534 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        i: u64
+    ) -> bool
+        requires i < 65534
+        terminates?
+    {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
             _ -> walk(out, b0, b1, b2, i + 1)
@@ -76,20 +119,34 @@ machine has_x64_seq3(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? {
+machine has_a64_word(
+    out: @|obuf|::OutputBuffer,
+    want: u32
+) -> bool
+    terminates?
+{
     walk(out, want, 0)
-    machine walk(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        want: u32,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool
-    requires i < 65532 terminates? {
-        let w: u32 = (out.bytes[i] as u32)
-            | ((out.bytes[i + 1] as u32) << 8)
-            | ((out.bytes[i + 2] as u32) << 16)
-            | ((out.bytes[i + 3] as u32) << 24);
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        want: u32,
+        i: u64
+    ) -> bool
+        requires i < 65532
+        terminates?
+    {
+        let w: u32 = (out.bytes[i] as u32) | ((out.bytes[i + 1] as u32) << 8) | ((out.bytes[i + 2] as u32) << 16) | ((out.bytes[i + 3] as u32) << 24);
         transition w == want {
             true -> true,
             _ -> walk(out, want, i + 1)
@@ -97,30 +154,46 @@ machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? 
     }
 }
 
-machine rd_u16_pe(img: @|pe64|::Pe64Image, pos: u64) -> u16
-requires pos < 66559 terminates? {
+machine rd_u16_pe(
+    img: @|pe64|::Pe64Image,
+    pos: u64
+) -> u16
+    requires pos < 66559
+    terminates?
+{
     (img.bytes[pos] as u16) | ((img.bytes[pos + 1] as u16) << 8)
 }
 
-machine rd_u32_pe(img: @|pe64|::Pe64Image, pos: u64) -> u32
-requires pos < 66557 terminates? {
-    (img.bytes[pos] as u32)
-        | ((img.bytes[pos + 1] as u32) << 8)
-        | ((img.bytes[pos + 2] as u32) << 16)
-        | ((img.bytes[pos + 3] as u32) << 24)
+machine rd_u32_pe(
+    img: @|pe64|::Pe64Image,
+    pos: u64
+) -> u32
+    requires pos < 66557
+    terminates?
+{
+    (img.bytes[pos] as u32) | ((img.bytes[pos + 1] as u32) << 8) | ((img.bytes[pos + 2] as u32) << 16) | ((img.bytes[pos + 3] as u32) << 24)
 }
 
-machine reset_unit_ir(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+machine reset_unit_ir(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
     |arena|::reset_program(prog);
     prog.ok = true;
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    |fir|::open_block(ir, 0)
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    |psi|::open_block(ir, 0)
 }
 
-machine close_unit_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
-    let rt: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let ok: bool = |fir|::close_block(ir, rt, 0);
+machine close_unit_ir(
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let rt: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let ok: bool = |psi|::close_block(ir, rt, 0);
     ir.ok = ok;
     ok
 }
@@ -130,24 +203,35 @@ machine close_unit_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
 machine g1_asm_cfg_clobbers(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive A: Lexer recognizes `asm` and `clobbers` keywords
     let kw_src: [u8; 16] = "asm clobbers { }";
-    let lex_ok: bool = |lex|::lex_slice(@kw_src[..], ts)
-        && ts.count == 4
-        && ts.tokens[1].kind == |lex|::TOK_ASM
-        && ts.tokens[2].kind == |lex|::TOK_CLOBBERS;
+    let lex_ok: bool = |lex|::lex_slice(@kw_src[..], ts) && ts.count == 4 && ts.tokens[1].kind == |lex|::TOK_ASM && ts.tokens[2].kind == |lex|::TOK_CLOBBERS;
 
     // Positive B: Checked asm block with exact clobbers union (0x3 = 0x1 | 0x2) + 0-byte adjacent transition
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 3, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_NOP, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_ADD_REG, arg1: 2, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 1, imm: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 3, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_INST, type_id: |psi|::TY_UNIT, dst: 0, arg0: |psi|::ASM_OP_NOP, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_ADD_REG,
+            arg1: 2,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_TRANSITION, type_id: |psi|::TY_UNIT, dst: 0, arg0: 2, arg1: 1, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
     let emit_with_tr: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
@@ -155,43 +239,73 @@ machine g1_asm_cfg_clobbers(
 
     // Verify 0-byte adjacent transition: identical IR without OP_ASM_TRANSITION has exact same emitted byte length!
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 3, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_NOP, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_ADD_REG, arg1: 2, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 3, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_INST, type_id: |psi|::TY_UNIT, dst: 0, arg0: |psi|::ASM_OP_NOP, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_ADD_REG,
+            arg1: 2,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let zero_byte_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
     let emit_no_tr: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len == len_with_tr;
 
     // Negative 1: Raw bytes / colon label / deriver-only iretq / inline ret rejected with CHK_ASM_UNKNOWN_OP
-    let neg_raw: bool = chk_bad_asm_op(prog, ir, cs, |fir|::ASM_OP_RAW_BYTES);
-    let neg_lbl: bool = chk_bad_asm_op(prog, ir, cs, |fir|::ASM_OP_COLON_LABEL);
-    let neg_iret: bool = chk_bad_asm_op(prog, ir, cs, |fir|::ASM_OP_IRETQ);
-    let neg_sysr: bool = chk_bad_asm_op(prog, ir, cs, |fir|::ASM_OP_SYSRET);
-    let neg_ret: bool = chk_bad_asm_op(prog, ir, cs, |fir|::ASM_OP_INLINE_RET);
+    let neg_raw: bool = chk_bad_asm_op(prog, ir, cs, |psi|::ASM_OP_RAW_BYTES);
+    let neg_lbl: bool = chk_bad_asm_op(prog, ir, cs, |psi|::ASM_OP_COLON_LABEL);
+    let neg_iret: bool = chk_bad_asm_op(prog, ir, cs, |psi|::ASM_OP_IRETQ);
+    let neg_sysr: bool = chk_bad_asm_op(prog, ir, cs, |psi|::ASM_OP_SYSRET);
+    let neg_ret: bool = chk_bad_asm_op(prog, ir, cs, |psi|::ASM_OP_INLINE_RET);
 
     // Negative 2: Clobber mismatch (declared 0x1, actual 0x3) -> CHK_ASM_CLOBBER_MISMATCH
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_ADD_REG, arg1: 3, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_ADD_REG,
+            arg1: 3,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let neg_clob: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_CLOBBER_MISMATCH;
 
     // Negative 3: Implicit fall-through -> CHK_ASM_REG_INIT
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_TRANSITION, type_id: |psi|::TY_UNIT, dst: 0, arg0: 2, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let neg_fall: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_REG_INIT;
 
-    lex_ok && pos_ok && emit_with_tr && zero_byte_ok && emit_no_tr
-        && neg_raw && neg_lbl && neg_iret && neg_sysr && neg_ret && neg_clob && neg_fall
+    lex_ok && pos_ok && emit_with_tr && zero_byte_ok && emit_no_tr && neg_raw && neg_lbl && neg_iret && neg_sysr && neg_ret && neg_clob && neg_fall
 
-    machine chk_bad_asm_op(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, bad_op: u64) -> bool terminates? {
+    machine chk_bad_asm_op(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        bad_op: u64
+    ) -> bool
+        terminates?
+    {
         _ = reset_unit_ir(prog, ir);
-        _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
-        _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: bad_op, arg1: 0, imm: 0, src_tok: 0 }, 0);
-        _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_INST, type_id: |psi|::TY_UNIT, dst: 0, arg0: bad_op, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
         close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_UNKNOWN_OP
     }
 }
@@ -200,53 +314,136 @@ machine g1_asm_cfg_clobbers(
 
 machine g2_asm_regs_mxcsr_barriers(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: parallel registers, tracked memory load, mfence barrier, MXCSR modify + restore
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 3, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LOAD_MEM, arg1: 4, imm: 16, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_MFENCE, arg1: 0, imm: 8, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_STMXCSR, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LDMXCSR, arg1: 0, imm: 2, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 4, arg1: 3, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_LOAD_MEM,
+            arg1: 4,
+            imm: 16,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_MFENCE,
+            arg1: 0,
+            imm: 8,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_STMXCSR,
+            arg1: 0,
+            imm: 1,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_LDMXCSR,
+            arg1: 0,
+            imm: 2,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && has_x64_seq3(out, 15, 174, 240); // mfence (0F AE F0)
+    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 240); // mfence (0F AE F0)
 
     // Positive ARM64: DMB SY (0xD5033FBF) & WFI (0xD503207F)
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_DMB_SY, arg1: 0, imm: 8, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_WFI, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_DMB_SY,
+            arg1: 0,
+            imm: 8,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_INST, type_id: |psi|::TY_UNIT, dst: 0, arg0: |psi|::ASM_OP_WFI, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let a64_chk: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let a64_ok: bool = |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && has_a64_word(out, 3573759935u32)
-        && has_a64_word(out, 3573751935u32);
+    let a64_ok: bool = |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, 3573759935u32) && has_a64_word(out, 3573751935u32);
 
     // Negative 1: Non-parallel `registers` init -> CHK_ASM_REG_INIT
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let neg_par: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_REG_INIT;
 
     // Negative 2: Memory load without tracked origin -> CHK_ASM_UNKNOWN_OP
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LOAD_MEM, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_LOAD_MEM,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let neg_mem: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_UNKNOWN_OP;
 
     // Negative 3: MXCSR modified and NOT restored before Omega resumes -> CHK_ASM_FP_CONTROL
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_STMXCSR, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_INST,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: |psi|::ASM_OP_STMXCSR,
+            arg1: 0,
+            imm: 1,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_FP_CONTROL;
 
     pos_ok && x64_ok && a64_chk && a64_ok && neg_par && neg_mem && neg_fp
@@ -256,32 +453,34 @@ machine g2_asm_regs_mxcsr_barriers(
 
 machine g3_hw_materialization(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: checked writer -> pure validator (reaches=0, crashes=0) -> authorized provider installer
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_WRITE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_VALIDATE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_INSTALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 7, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_HW_WRITE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_HW_VALIDATE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_HW_INSTALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 7, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: Writer attempts direct publication -> CHK_HW_MAT_SPLIT
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_WRITE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 3, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_HW_WRITE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 3, imm: 0, src_tok: 0 }, 0);
     let neg_pub: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_HW_MAT_SPLIT;
 
     // Negative 2: Impure `StaticInterruptTableValidation::validate` (reaches != none) -> CHK_HW_VALIDATOR_IMPURE
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_WRITE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_VALIDATE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_HW_WRITE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_HW_VALIDATE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_val: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_HW_VALIDATOR_IMPURE;
 
     // Negative 3: Non-provider `lidt` in inline asm -> CHK_HW_MAT_SPLIT
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LIDT, arg1: 0, imm: 32, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_INST, type_id: |psi|::TY_UNIT, dst: 0, arg0: |psi|::ASM_OP_LIDT, arg1: 0, imm: 32, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let neg_lidt: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_HW_MAT_SPLIT;
 
     pos_ok && neg_pub && neg_val && neg_lidt
@@ -291,30 +490,56 @@ machine g3_hw_materialization(
 
 machine g4_interrupt_obligations(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: save_and_mask -> acquire Pending ack -> complete ack -> restore mask, reaches <= MachineControl + PortIo
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_MASK, type_id: |fir|::TY_UNIT, dst: 1, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_ACK, type_id: |fir|::TY_UNIT, dst: 2, arg0: 0, arg1: |fir|::IRQ_ALLOWED_REACH_MASK, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_ACK, type_id: |fir|::TY_UNIT, dst: 2, arg0: 1, arg1: |fir|::IRQ_REACH_PORT_IO, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_MASK, type_id: |fir|::TY_UNIT, dst: 1, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IRQ_MASK, type_id: |psi|::TY_UNIT, dst: 1, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_IRQ_ACK,
+            type_id: |psi|::TY_UNIT,
+            dst: 2,
+            arg0: 0,
+            arg1: |psi|::IRQ_ALLOWED_REACH_MASK,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_IRQ_ACK,
+            type_id: |psi|::TY_UNIT,
+            dst: 2,
+            arg0: 1,
+            arg1: |psi|::IRQ_REACH_PORT_IO,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IRQ_MASK, type_id: |psi|::TY_UNIT, dst: 1, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: Forged `CompilerIntrinsic` on InterruptMaskControl -> CHK_IRQ_MASK_AUTHORITY
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_MASK, type_id: |fir|::TY_UNIT, dst: 1, arg0: 0, arg1: 3, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IRQ_MASK, type_id: |psi|::TY_UNIT, dst: 1, arg0: 0, arg1: 3, imm: 0, src_tok: 0 }, 0);
     let neg_forged: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_IRQ_MASK_AUTHORITY;
 
     // Negative 2: Leaked linear `InterruptAcknowledgement` on return -> CHK_IRQ_ACK_CUSTODY
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_ACK, type_id: |fir|::TY_UNIT, dst: 2, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IRQ_ACK, type_id: |psi|::TY_UNIT, dst: 2, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_leak: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_IRQ_ACK_CUSTODY;
 
     // Negative 3: Handler `reaches` exceeds `MachineControl + PortIo` (bit 2 = 4) -> CHK_IRQ_ACK_CUSTODY
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_ACK, type_id: |fir|::TY_UNIT, dst: 2, arg0: 0, arg1: 4, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_IRQ_ACK, type_id: |psi|::TY_UNIT, dst: 2, arg0: 0, arg1: 4, imm: 0, src_tok: 0 }, 0);
     let neg_reach: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_IRQ_ACK_CUSTODY;
 
     pos_ok && neg_forged && neg_leak && neg_reach
@@ -324,45 +549,69 @@ machine g4_interrupt_obligations(
 
 machine g5_uefi_pe64(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable efi_img: |pe64|::Pe64Image;
 
     // Positive: valid UEFI image check + real PE32+ EFI Application emission
     _ = reset_unit_ir(prog, ir);
     let good_imm: u64 = (10u64 << 32) | 128u64; // subsys=10, idata=0, stack=128 KiB
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: good_imm, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_UEFI_IMAGE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: good_imm, src_tok: 0 }, 0);
     let pos_chk: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
     let code_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
     out.ok = code_ok;
-    let efi_ok: bool = |pe64|::emit_uefi_pe64(out, 131072, @mutable efi_img)
-        && efi_img.ok
-        && efi_img.bytes[0] == 77 && efi_img.bytes[1] == 90
-        && rd_u16_pe(@efi_img, 220) == 10   // Subsystem == 10 (EFI Application)
-        && rd_u32_pe(@efi_img, 272) == 0    // Import Table RVA == 0 (zero .idata)
-        && rd_u32_pe(@efi_img, 276) == 0    // Import Table Size == 0
-        && rd_u32_pe(@efi_img, 360) == 0    // IAT RVA == 0
+    let efi_ok: bool = |pe64|::emit_uefi_pe64(out, 131072, @mutable efi_img) && efi_img.ok && efi_img.bytes[0] == 77 && efi_img.bytes[1] == 90
+        && rd_u16_pe(@efi_img, 220) == 10 // Subsystem == 10 (EFI Application)
+        && rd_u32_pe(@efi_img, 272) == 0 // Import Table RVA == 0 (zero .idata)
+        && rd_u32_pe(@efi_img, 276) == 0 // Import Table Size == 0
+        && rd_u32_pe(@efi_img, 360) == 0 // IAT RVA == 0
         && rd_u32_pe(@efi_img, 304) == 69632; // .reloc RVA == 0x11000
 
     // Negative 1: Stack < 128 KiB rejected by both Pass 3 and emit_uefi_pe64
     let neg_stk_emit: bool = !|pe64|::emit_uefi_pe64(out, 65536, @mutable efi_img);
     _ = reset_unit_ir(prog, ir);
     let bad_stk: u64 = (10u64 << 32) | 64u64;
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: bad_stk, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_UEFI_IMAGE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: bad_stk, src_tok: 0 }, 0);
     let neg_stk_chk: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UEFI_IMAGE_INVALID;
 
     // Negative 2: Overlapping `image` and `initial_storage` extents -> CHK_UEFI_IMAGE_INVALID
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 200000, arg1: 131072, imm: good_imm, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_UEFI_IMAGE,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: 200000,
+            arg1: 131072,
+            imm: good_imm,
+            src_tok: 0
+        },
+        0
+    );
     let neg_ovl: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UEFI_IMAGE_INVALID;
 
     // Negative 3: Non-zero `.idata` -> CHK_UEFI_IMAGE_INVALID
     _ = reset_unit_ir(prog, ir);
     let bad_idata: u64 = (10u64 << 32) | (40u64 << 16) | 128u64;
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: bad_idata, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_UEFI_IMAGE,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: 65536,
+            arg1: 131072,
+            imm: bad_idata,
+            src_tok: 0
+        },
+        0
+    );
     let neg_idata: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UEFI_IMAGE_INVALID;
 
     pos_chk && efi_ok && neg_stk_emit && neg_stk_chk && neg_ovl && neg_idata
@@ -373,10 +622,12 @@ machine g5_uefi_pe64(
 machine g6_foreign_bindings(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Negative 1: Retired `via` and `ExternalBinding` rejected in Pass 1 with CHK_FOREIGN_RETIRED_VIA
     let bad_via: [u8; 32] = "machine f() via c_lib { 0 }     ";
     let r_via: bool = !|index|::scan_file(@bad_via[..], ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA;
@@ -385,28 +636,56 @@ machine g6_foreign_bindings(
 
     // Positive: Build-owned DllImport (MXCSR envelope) + Syscall (no FP envelope, emits `syscall` 0F 05) + FunctionFieldBinding
     _ = reset_unit_ir(prog, ir);
-    let fid_dll: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
-    let fid_sys: u64 = |index|::register_foreign_bind_checked(prog, 2, |arena|::FBIND_SYSCALL, |arena|::FBF_SYSCALL_DIRECT | |arena|::FBF_LIFETIME_PART_OK, 2, 333, 0, 1, 0);
-    let fid_fld: u64 = |index|::register_foreign_bind_checked(prog, 3, |arena|::FBIND_FN_FIELD, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK | |arena|::FBF_FIELD_REFLECT_OK, 1, 444, 0, 1, 24);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid_dll, arg1: 5, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid_sys, arg1: 2, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid_fld, arg1: 5, imm: 0, src_tok: 0 }, 0);
+    let fid_dll: u64 = |index|::register_foreign_bind_checked(
+        prog,
+        1,
+        |arena|::FBIND_DLL_IMPORT,
+        |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK,
+        1,
+        111,
+        222,
+        1,
+        0
+    );
+    let fid_sys: u64 = |index|::register_foreign_bind_checked(
+        prog,
+        2,
+        |arena|::FBIND_SYSCALL,
+        |arena|::FBF_SYSCALL_DIRECT | |arena|::FBF_LIFETIME_PART_OK,
+        2,
+        333,
+        0,
+        1,
+        0
+    );
+    let fid_fld: u64 = |index|::register_foreign_bind_checked(
+        prog,
+        3,
+        |arena|::FBIND_FN_FIELD,
+        |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK | |arena|::FBF_FIELD_REFLECT_OK,
+        1,
+        444,
+        0,
+        1,
+        24
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: fid_dll, arg1: 5, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: fid_sys, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: fid_fld, arg1: 5, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = fid_dll > 0 && fid_sys > 0 && fid_fld > 0 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && has_x64_seq3(out, 15, 174, 92)  // stmxcsr
-        && has_x64_seq3(out, 15, 174, 84)  // ldmxcsr
-        && has_x64_seq2(out, 15, 5);       // syscall (0F 05)
+    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 92) // stmxcsr
+        && has_x64_seq3(out, 15, 174, 84) // ldmxcsr
+        && has_x64_seq2(out, 15, 5); // syscall (0F 05)
     |emit|::reset_output(out);
-    let a64_ok: bool = |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && has_a64_word(out, 3577431049u32) // mrs x9, fpcr
+    let a64_ok: bool = |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, 3577431049u32) // mrs x9, fpcr
         && has_a64_word(out, 3575333897u32) // msr fpcr, x9
         && has_a64_word(out, 3556769793u32); // svc #0
 
     // Negative 2: Returning DLL call without FP-control envelope -> CHK_ASM_FP_CONTROL
     _ = reset_unit_ir(prog, ir);
     let fid2: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid2, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: fid2, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_FP_CONTROL;
 
     // Negative 3: FunctionFieldBinding missing reflection flag -> CHK_FOREIGN_BIND_INVALID
@@ -420,28 +699,30 @@ machine g6_foreign_bindings(
 
 machine g7_foreign_storage(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: inert `Ptr<T>` marshal + `@write` init
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_PTR_BASE + 5, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_PTR_BASE + 5, dst: 0, arg0: 1, arg1: 3, imm: 0, src_tok: 0 }, 0);
-    let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs) && |fir|::is_ptr_type(|fir|::TY_PTR_BASE + 5);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PTR_MARSHAL, type_id: |psi|::TY_PTR_BASE + 5, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PTR_MARSHAL, type_id: |psi|::TY_PTR_BASE + 5, dst: 0, arg0: 1, arg1: 3, imm: 0, src_tok: 0 }, 0);
+    let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs) && |psi|::is_ptr_type(|psi|::TY_PTR_BASE + 5);
 
     // Negative 1: Deref on inert `Ptr<T>` -> CHK_FOREIGN_PTR_DEREF
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PTR_MARSHAL, type_id: |psi|::TY_U64, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_deref: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_FOREIGN_PTR_DEREF;
 
     // Negative 2: Index on inert `Ptr<T>` -> CHK_FOREIGN_PTR_DEREF
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PTR_MARSHAL, type_id: |psi|::TY_U64, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     let neg_idx: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_FOREIGN_PTR_DEREF;
 
     // Negative 3: `@write` read or escaped ownership -> CHK_FOREIGN_PTR_DEREF
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 4, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PTR_MARSHAL, type_id: |psi|::TY_U64, dst: 0, arg0: 1, arg1: 4, imm: 0, src_tok: 0 }, 0);
     let neg_wread: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_FOREIGN_PTR_DEREF;
 
     pos_ok && neg_deref && neg_idx && neg_wread
@@ -451,27 +732,37 @@ machine g7_foreign_storage(
 
 machine g8_opaque_representations(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: reference-only Unbound opaque allowed; Selected + Inert by-value allowed
     _ = reset_unit_ir(prog, ir);
     let o_unb: u64 = |index|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
-    let o_sel: u64 = |index|::register_opaque_repr_checked(prog, 11, |arena|::OPAQUE_SELECTED, |arena|::OPQ_INERT_PROVED | |arena|::OPQ_BY_VALUE_USED, 32, 8, 999);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_unb, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_sel, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    let o_sel: u64 = |index|::register_opaque_repr_checked(
+        prog,
+        11,
+        |arena|::OPAQUE_SELECTED,
+        |arena|::OPQ_INERT_PROVED | |arena|::OPQ_BY_VALUE_USED,
+        32,
+        8,
+        999
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_OPAQUE_USE, type_id: |psi|::TY_UNIT, dst: 0, arg0: o_unb, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_OPAQUE_USE, type_id: |psi|::TY_UNIT, dst: 0, arg0: o_sel, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = o_unb > 0 && o_sel > 0 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: By-value use of Unbound opaque -> CHK_OPAQUE_UNBOUND
     _ = reset_unit_ir(prog, ir);
     let o_u2: u64 = |index|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_u2, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_OPAQUE_USE, type_id: |psi|::TY_UNIT, dst: 0, arg0: o_u2, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_unb: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_OPAQUE_UNBOUND;
 
     // Negative 2: By-value use of Selected opaque WITHOUT transitive Inert proof -> CHK_OPAQUE_NOT_INERT
     _ = reset_unit_ir(prog, ir);
     let o_ni: u64 = |index|::register_opaque_repr_checked(prog, 12, |arena|::OPAQUE_SELECTED, |arena|::OPQ_BY_VALUE_USED, 32, 8, 888);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_ni, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_OPAQUE_USE, type_id: |psi|::TY_UNIT, dst: 0, arg0: o_ni, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_inert: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_OPAQUE_NOT_INERT;
 
     pos_ok && neg_unb && neg_inert
@@ -481,29 +772,29 @@ machine g8_opaque_representations(
 
 machine g9_private_callbacks(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: cited callback slot with acyclic invokes (slot 1 -> bit 2, slot 2 -> 0) + 1-to-1 thunk emission
     _ = reset_unit_ir(prog, ir);
     let c1: u64 = |index|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
     let c2: u64 = |index|::register_callback_slot_checked(prog, 23, 24, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 0, 4112, 778);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALLBACK_THUNK, type_id: |fir|::TY_UNIT, dst: 0, arg0: c1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALLBACK_THUNK, type_id: |psi|::TY_UNIT, dst: 0, arg0: c1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = c1 == 1 && c2 == 2 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let thunk_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && has_x64_seq3(out, 243, 15, 30); // endbr64 prefix (F3 0F 1E FA)
+    let thunk_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 243, 15, 30); // endbr64 prefix (F3 0F 1E FA)
 
     // Negative 1: Uncited callback slot -> CHK_CALLBACK_SLOT_INVALID
-    let neg_uncited: bool = |index|::register_callback_slot_checked(prog, 25, 26, 22, 0, 0, 0, 0) == 0
-        && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID;
+    let neg_uncited: bool = |index|::register_callback_slot_checked(prog, 25, 26, 22, 0, 0, 0, 0) == 0 && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID;
 
     // Negative 2: Cyclic direct synchronous `invokes` (1 -> 2 and 2 -> 1) -> CHK_CALLBACK_INVOKE_CYCLE
     _ = reset_unit_ir(prog, ir);
     let cyc1: u64 = |index|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
     let cyc2: u64 = |index|::register_callback_slot_checked(prog, 23, 24, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 2, 4112, 778);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALLBACK_THUNK, type_id: |fir|::TY_UNIT, dst: 0, arg0: cyc1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALLBACK_THUNK, type_id: |psi|::TY_UNIT, dst: 0, arg0: cyc1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     let neg_cyc: bool = cyc1 == 1 && cyc2 == 2 && close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CALLBACK_INVOKE_CYCLE;
 
     pos_ok && thunk_ok && neg_uncited && neg_cyc
@@ -514,7 +805,9 @@ machine g9_private_callbacks(
 machine g10_assumed_contracts_removed(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let bad_src: [u8; 56] = "machine b() { let x = Build::assume_binding_contract; } ";
     let neg_ok: bool = !|index|::scan_file(@bad_src[..], ts, prog) && prog.err_kind == |arena|::CHK_ASSUMED_CONTRACT_REMOVED;
 
@@ -528,30 +821,67 @@ machine g10_assumed_contracts_removed(
 
 machine g11_external_roots_ap(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: unique external root installed -> interruption_fence -> AP Admitted(1)->Invoked(2)->Started(3)
     _ = reset_unit_ir(prog, ir);
     let r1: u64 = |index|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 500, 16384);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_EXT_ROOT_INSTALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_EXT_ROOT_INSTALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_AP_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: |arena|::AP_ADMITTED as u64, imm: |arena|::AP_INVOKED as u64, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_AP_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: |arena|::AP_INVOKED as u64, imm: |arena|::AP_STARTED as u64, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_EXT_ROOT_INSTALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: r1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_EXT_ROOT_INSTALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: r1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_AP_TRANSITION,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: r1,
+            arg1: |arena|::AP_ADMITTED as u64,
+            imm: |arena|::AP_INVOKED as u64,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_AP_TRANSITION,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: r1,
+            arg1: |arena|::AP_INVOKED as u64,
+            imm: |arena|::AP_STARTED as u64,
+            src_tok: 0
+        },
+        0
+    );
     let pos_ok: bool = r1 == 1 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: Duplicate external root for `(owner_decl=30, install_op=1)` -> CHK_EXT_ROOT_DUPLICATE
-    let neg_dup: bool = |index|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 501, 16384) == 0
-        && prog.err_kind == |arena|::CHK_EXT_ROOT_DUPLICATE;
+    let neg_dup: bool = |index|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 501, 16384) == 0 && prog.err_kind == |arena|::CHK_EXT_ROOT_DUPLICATE;
 
     // Negative 2: `Atomic::interruption_fence` without an installed root -> CHK_EXT_ROOT_FENCE
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_EXT_ROOT_INSTALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_EXT_ROOT_INSTALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_fence: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_EXT_ROOT_FENCE;
 
     // Negative 3: Invalid AP lifecycle skip (`Admitted -> Started` skipping `Invoked`) -> CHK_AP_LIFECYCLE
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_AP_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: |arena|::AP_ADMITTED as u64, imm: |arena|::AP_STARTED as u64, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_AP_TRANSITION,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: 1,
+            arg1: |arena|::AP_ADMITTED as u64,
+            imm: |arena|::AP_STARTED as u64,
+            src_tok: 0
+        },
+        0
+    );
     let neg_ap: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_AP_LIFECYCLE;
 
     pos_ok && neg_dup && neg_fence && neg_ap
@@ -561,9 +891,11 @@ machine g11_external_roots_ap(
 
 machine g12_state_plan_and_psi_halt(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable pb: |pw_cod|::PsiBuffer;
     mutable pst: |pw_cod|::PsiExecState;
@@ -571,61 +903,83 @@ machine g12_state_plan_and_psi_halt(
     // Positive A: StatePlan ceilings satisfied (`actual_fp=64 <= permitted=128`, `clob=0x3 & unsaved=0xC == 0`, `exit_ok=1`)
     _ = reset_unit_ir(prog, ir);
     let sp_ok_imm: u64 = (3u64 << 32) | (12u64 << 16) | 1u64;
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STATE_PLAN_CHK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 64, arg1: 128, imm: sp_ok_imm, src_tok: 0 }, 0);
-    let pos_sp: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs)
-        && |emit|::verify_state_plan(64, 128, 3, 12, true);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STATE_PLAN_CHK, type_id: |psi|::TY_UNIT, dst: 0, arg0: 64, arg1: 128, imm: sp_ok_imm, src_tok: 0 }, 0);
+    let pos_sp: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs) && |emit|::verify_state_plan(64, 128, 3, 12, true);
 
     // Negative 1: Footprint exceeds ceiling -> CHK_STATE_PLAN_FOOTPRINT
     _ = reset_unit_ir(prog, ir);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STATE_PLAN_CHK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 256, arg1: 128, imm: sp_ok_imm, src_tok: 0 }, 0);
-    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_STATE_PLAN_FOOTPRINT
-        && !|emit|::verify_state_plan(256, 128, 3, 12, true);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STATE_PLAN_CHK, type_id: |psi|::TY_UNIT, dst: 0, arg0: 256, arg1: 128, imm: sp_ok_imm, src_tok: 0 }, 0);
+    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_STATE_PLAN_FOOTPRINT && !|emit|::verify_state_plan(
+        256,
+        128,
+        3,
+        12,
+        true
+    );
 
     // Negative 2: Clobber overlaps unsaved interrupted state -> CHK_STATE_PLAN_CLOBBER
     _ = reset_unit_ir(prog, ir);
     let sp_bad_clob: u64 = (5u64 << 32) | (12u64 << 16) | 1u64; // 0x5 & 0xC = 0x4 != 0
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STATE_PLAN_CHK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 64, arg1: 128, imm: sp_bad_clob, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_STATE_PLAN_CHK,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: 64,
+            arg1: 128,
+            imm: sp_bad_clob,
+            src_tok: 0
+        },
+        0
+    );
     let neg_clob: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_STATE_PLAN_CLOBBER;
 
     // Positive B: `encoding.md` M18 wire tags recognized + modeled `hlt` returns `PSI_OUTCOME_HALTED = 5`
-    let tags_ok: bool = |psi|::is_valid_psi_op_tag(35)
-        && |psi|::is_valid_psi_op_tag(36)
-        && |psi|::is_valid_psi_op_tag(119)
-        && |psi|::is_valid_psi_op_tag(121)
-        && |psi|::is_valid_psi_op_tag(126)
-        && |psi|::is_valid_psi_op_tag(133)
-        && |psi|::is_valid_psi_op_tag(134)
-        && |psi|::is_valid_psi_op_tag(135)
-        && |psi|::is_valid_psi_op_tag(136)
-        && |psi|::is_valid_psi_op_tag(137)
-        && |psi|::is_valid_psi_op_tag(145)
-        && |psi|::is_valid_psi_op_tag(146);
+    let tags_ok: bool = |psi_wire|::is_valid_psi_op_tag(35) && |psi_wire|::is_valid_psi_op_tag(36) && |psi_wire|::is_valid_psi_op_tag(119) && |psi_wire|::is_valid_psi_op_tag(121)
+        && |psi_wire|::is_valid_psi_op_tag(126) && |psi_wire|::is_valid_psi_op_tag(133) && |psi_wire|::is_valid_psi_op_tag(134) && |psi_wire|::is_valid_psi_op_tag(135)
+        && |psi_wire|::is_valid_psi_op_tag(136) && |psi_wire|::is_valid_psi_op_tag(137) && |psi_wire|::is_valid_psi_op_tag(145) && |psi_wire|::is_valid_psi_op_tag(146);
 
     _ = reset_unit_ir(prog, ir);
     ir.decl_id = 1;
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_HALT, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_HALT, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
     let hlt_ir_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    |psi|::reset_psi_buffer(@mutable pb);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    |psi_wire|::reset_psi_buffer(@mutable pb);
     pm.entry_machine_id = 1;
-    let enc_ok: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |psi|::encode_psi_module(prog, @pm, @mutable pb)
-        && |psi|::decode_psi_module(@mutable pb, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let env_hlt: |pw_cod|::PsiTargetEnv = |pw_cod|::PsiTargetEnv { target_id: 0, supports_native_dll: 0, supports_syscall: 0, supports_hw_io: 0, halt_allowed: 1 };
-    let hlt_res: |pw_cod|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
-    let hlt_ok: bool = hlt_ir_ok && enc_ok && hlt_res.outcome == |psi|::PSI_OUTCOME_HALTED && hlt_res.exit_code == 7;
+    let enc_ok: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |psi_wire|::encode_psi_module(prog, @pm, @mutable pb)
+        && |psi_wire|::decode_psi_module(@mutable pb, |psi_wire|::PSI_MAX_BYTES, @mutable pm);
+    let env_hlt: |pw_cod|::PsiTargetEnv = |pw_cod|::PsiTargetEnv {
+        target_id: 0,
+        supports_native_dll: 0,
+        supports_syscall: 0,
+        supports_hw_io: 0,
+        halt_allowed: 1
+    };
+    let hlt_res: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
+    let hlt_ok: bool = hlt_ir_ok && enc_ok && hlt_res.outcome == |psi_wire|::PSI_OUTCOME_HALTED && hlt_res.exit_code == 7;
 
     // Negative 3: Unsupported native DLL call in portable PsiTargetEnv faults (`PSI_OUTCOME_FAULTED = 3`)
     _ = reset_unit_ir(prog, ir);
     ir.decl_id = 1;
-    let fid: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid, arg1: 5, imm: 0, src_tok: 0 }, 0);
+    let fid: u64 = |index|::register_foreign_bind_checked(
+        prog,
+        1,
+        |arena|::FBIND_DLL_IMPORT,
+        |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK,
+        1,
+        111,
+        222,
+        1,
+        0
+    );
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: fid, arg1: 5, imm: 0, src_tok: 0 }, 0);
     let f_ir_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
     pm.entry_machine_id = 1;
-    let f_app_ok: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
-    let f_res: |pw_cod|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
-    let neg_env: bool = f_ir_ok && f_app_ok && f_res.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let f_app_ok: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let f_res: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
+    let neg_env: bool = f_ir_ok && f_app_ok && f_res.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     pos_sp && neg_fp && neg_clob && tags_ok && hlt_ok && neg_env
 }
@@ -633,7 +987,7 @@ machine g12_state_plan_and_psi_halt(
 machine m18_g1_asm_cfg_clobbers(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -646,7 +1000,7 @@ machine m18_g1_asm_cfg_clobbers(
 
 machine m18_g2_asm_regs_mxcsr_barriers(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -659,7 +1013,7 @@ machine m18_g2_asm_regs_mxcsr_barriers(
 
 machine m18_g3_hw_materialization(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -671,7 +1025,7 @@ machine m18_g3_hw_materialization(
 
 machine m18_g4_interrupt_obligations(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -683,7 +1037,7 @@ machine m18_g4_interrupt_obligations(
 
 machine m18_g5_uefi_pe64(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -697,7 +1051,7 @@ machine m18_g5_uefi_pe64(
 machine m18_g6_foreign_bindings(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -710,7 +1064,7 @@ machine m18_g6_foreign_bindings(
 
 machine m18_g7_foreign_storage(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -722,7 +1076,7 @@ machine m18_g7_foreign_storage(
 
 machine m18_g8_opaque_representations(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -734,7 +1088,7 @@ machine m18_g8_opaque_representations(
 
 machine m18_g9_private_callbacks(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -758,7 +1112,7 @@ machine m18_g10_assumed_contracts_removed(
 
 machine m18_g11_external_roots_ap(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -770,7 +1124,7 @@ machine m18_g11_external_roots_ap(
 
 machine m18_g12_state_plan_and_psi_halt(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run

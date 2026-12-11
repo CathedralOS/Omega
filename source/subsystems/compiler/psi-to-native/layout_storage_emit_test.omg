@@ -4,7 +4,7 @@
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/regalloc_plan.omg as ra;
 use representations/output_buffer.omg as obuf;
@@ -16,7 +16,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 public trait LayoutStorageEmitTests {
     machine run(
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     )
@@ -26,7 +26,7 @@ public trait LayoutStorageEmitTests {
 
 public data LayoutStorageEmitTestFn = machine(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) crashes? Trap terminates?;
@@ -36,7 +36,7 @@ public machine with_layout_emit_arenas<const Test: LayoutStorageEmitTestFn>()
     terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     Test(@mutable prog, @mutable ir, @mutable cs, @mutable out);
@@ -71,13 +71,13 @@ machine register_layout_type(
 {
     prog.types[tid].byte_size = byte_size;
     prog.types[tid].align = align;
-    ((|fir|::TY_LAYOUT_BASE as u64) + tid) as u16
+    ((|psi|::TY_LAYOUT_BASE as u64) + tid) as u16
 }
 
 // Positive + negative twin for `is_record_or_layout`, `type_byte_size`, and `plan_needs_sret`.
 machine g1_layout_storage_sret_and_size(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -86,7 +86,7 @@ machine g1_layout_storage_sret_and_size(
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     cs.ok = true;
     out.ok = true;
 
@@ -95,8 +95,8 @@ machine g1_layout_storage_sret_and_size(
     let ls_24: u16 = register_layout_type(prog, 3, 24, 8);
     let ls_zero: u16 = register_layout_type(prog, 4, 0, 1);
 
-    let pos_pred: bool = |xops|::is_record_or_layout(ls_8) && |xops|::is_record_or_layout(ls_24) && !|xops|::is_record_or_layout(|fir|::TY_U64)
-        && !|xops|::is_record_or_layout(|fir|::TY_BOOL);
+    let pos_pred: bool = |xops|::is_record_or_layout(ls_8) && |xops|::is_record_or_layout(ls_24) && !|xops|::is_record_or_layout(|psi|::TY_U64)
+        && !|xops|::is_record_or_layout(|psi|::TY_BOOL);
 
     let pos_sz: bool = |xops|::type_byte_size(prog, ls_8) == 8 && |xops|::type_byte_size(prog, ls_16) == 16 && |xops|::type_byte_size(prog, ls_24) == 24
         && |xops|::type_byte_size(prog, ls_zero) == 0;
@@ -124,7 +124,7 @@ machine g1_layout_storage_sret_and_size(
 // LayoutStorage copy + return via sret.
 machine g2_layout_storage_x64_and_arm64_emit(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -133,8 +133,8 @@ machine g2_layout_storage_x64_and_arm64_emit(
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     let ls_24: u16 = register_layout_type(prog, 3, 24, 8);
 
     prog.decls[10].kind = |arena|::DECL_MACHINE;
@@ -146,15 +146,15 @@ machine g2_layout_storage_x64_and_arm64_emit(
     cs.err_pos = 0;
 
     // Param 1: 24B LayoutStorage; Local 2: 24B LayoutStorage.
-    let p_in: u64 = |fir|::push_place_sized(
+    let p_in: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
             type_id: ls_24,
-            elem_type: |fir|::TY_NONE,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -165,15 +165,15 @@ machine g2_layout_storage_x64_and_arm64_emit(
         8,
         0
     );
-    let p_loc: u64 = |fir|::push_place_sized(
+    let p_loc: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_LOCAL,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
             mutable_flag: 1,
             copy_kind: 1,
             lifetime_origin: 0,
             type_id: ls_24,
-            elem_type: |fir|::TY_NONE,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -186,13 +186,13 @@ machine g2_layout_storage_x64_and_arm64_emit(
     );
 
     // v1 = READ p_in (24B); STORE p_loc, v1; v2 = READ p_loc (24B); RETURN v2
-    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ls_24, def_inst: 1, src_tok: 0 }, 0);
-    let i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ls_24, dst: v1, arg0: p_in, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ls_24, dst: p_loc, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ls_24, def_inst: 3, src_tok: 0 }, 0);
-    let i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ls_24, dst: v2, arg0: p_loc, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ls_24, dst: 0, arg0: v2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let bid: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i4, term_inst: i4 }, 0);
+    let v1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: ls_24, def_inst: 1, src_tok: 0 }, 0);
+    let i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: ls_24, dst: v1, arg0: p_in, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: ls_24, dst: p_loc, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: ls_24, def_inst: 3, src_tok: 0 }, 0);
+    let i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: ls_24, dst: v2, arg0: p_loc, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: ls_24, dst: 0, arg0: v2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let bid: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i4, term_inst: i4 }, 0);
 
     let ok_win: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0;
     let ok_sysv: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
@@ -209,7 +209,7 @@ machine g2_layout_storage_x64_and_arm64_emit(
 // G3: Scalar OP_IO_CALL (`Console::write_byte`, IO_CONSOLE_WRITE with i32 arg0) emits cleanly on SysV64 and Win64.
 machine g3_console_write_byte_x64_emit(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -218,33 +218,33 @@ machine g3_console_write_byte_x64_emit(
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     prog.decls[11].kind = |arena|::DECL_MACHINE;
     ir.decl_id = 11;
-    ir.ret_type = |fir|::TY_UNIT;
+    ir.ret_type = |psi|::TY_UNIT;
     ir.ok = true;
     cs.ok = true;
     cs.err_kind = |cst|::CHK_OK;
     cs.err_pos = 0;
 
-    let vb: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_I32, def_inst: 1, src_tok: 0 }, 0);
-    let i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_I32, dst: vb, arg0: 0, arg1: 0, imm: 52, src_tok: 0 }, 0);
-    let i2: u64 = |fir|::push_inst(
+    let vb: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_I32, def_inst: 1, src_tok: 0 }, 0);
+    let i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_I32, dst: vb, arg0: 0, arg1: 0, imm: 52, src_tok: 0 }, 0);
+    let i2: u64 = |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_IO_CALL,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_IO_CALL,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: vb,
             arg1: 0,
-            imm: |fir|::IO_CONSOLE_WRITE,
+            imm: |psi|::IO_CONSOLE_WRITE,
             src_tok: 0
         },
         0
     );
-    let i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let bid: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i3, term_inst: i3 }, 0);
+    let i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let bid: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i3, term_inst: i3 }, 0);
 
     let ok_sysv: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
     let ok_win: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0 && out.has_dll_import != 0;
@@ -253,7 +253,7 @@ machine g3_console_write_byte_x64_emit(
 
 machine versioned_elf_tail_call(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -280,7 +280,7 @@ machine versioned_elf_tail_call(
 
 machine linux_entry_scoped_calls(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -311,7 +311,7 @@ machine linux_entry_scoped_calls(
 
 machine frame_backed_claim_preserves_x64_stack(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -321,18 +321,18 @@ machine frame_backed_claim_preserves_x64_stack(
 {
     |obuf|::reset_output(out);
     mutable plan: |ra|::RegAllocPlan;
-    let claim: |fir|::Inst = |fir|::Inst {
-        op: |fir|::OP_ACT_CLAIM,
-        type_id: |fir|::TY_U64,
+    let claim: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_ACT_CLAIM,
+        type_id: |psi|::TY_U64,
         dst: 1,
         arg0: 1,
         arg1: 0,
         imm: 8,
         src_tok: 0
     };
-    let release: |fir|::Inst = |fir|::Inst {
-        op: |fir|::OP_ACT_RELEASE,
-        type_id: |fir|::TY_UNIT,
+    let release: |psi|::Inst = |psi|::Inst {
+        op: |psi|::OP_ACT_RELEASE,
+        type_id: |psi|::TY_UNIT,
         dst: 0,
         arg0: 1,
         arg1: 0,
@@ -346,7 +346,7 @@ machine frame_backed_claim_preserves_x64_stack(
 
 machine x64_case_payload_keeps_tag(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -355,7 +355,7 @@ machine x64_case_payload_keeps_tag(
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     prog.decls[1].kind = |arena|::DECL_DATA;
     prog.decls[1].flags = |arena|::FLAG_IS_SUM;
     prog.decls[1].first_member = 1;
@@ -366,11 +366,11 @@ machine x64_case_payload_keeps_tag(
     prog.variants[1].first_field = 1;
     prog.variants[1].field_count = 1;
     prog.members[1].byte_offset = 8;
-    let sum: u16 = |fir|::TY_DATA_BASE + 1;
-    let place: u64 = |fir|::push_place_sized(
+    let sum: u16 = |psi|::TY_DATA_BASE + 1;
+    let place: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_LOCAL,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
             mutable_flag: 1,
             copy_kind: |arena|::COPY_COPY,
             lifetime_origin: 0,
@@ -386,12 +386,12 @@ machine x64_case_payload_keeps_tag(
         8,
         0
     );
-    let val: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: val, arg0: 0, arg1: 0, imm: 37, src_tok: 0 }, 0);
-    let arg: u64 = |fir|::push_call_arg_with_off(ir, val, 0, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_CASE, type_id: |fir|::TY_U8, dst: place, arg0: arg, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    let val: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: val, arg0: 0, arg1: 0, imm: 37, src_tok: 0 }, 0);
+    let arg: u64 = |psi|::push_call_arg_with_off(ir, val, 0, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MAKE_CASE, type_id: |psi|::TY_U8, dst: place, arg0: arg, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    let ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
     ir.ok = true;
     cs.ok = true;
     let implicit: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out);

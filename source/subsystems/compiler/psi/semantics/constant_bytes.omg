@@ -1,0 +1,383 @@
+use {omega}/language/core/collections/byte_observation.omg;
+use psi.omg;
+
+// A window is expressed in the coordinates of one owned byte array. Slot zero
+// means that the instructions do not identify a window.
+data ByteWindow [copy] {
+    backing_place: u64;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+machine constant_instruction(
+    body: @|psi|::TerminalMachine,
+    value_id: u64,
+    before_index: u64
+) -> u64
+    terminates?
+{
+    let defining_index: u64 = |psi|::defining_inst(body, value_id, before_index);
+    transition defining_index > 0 && defining_index < |psi|::MAX_INSTS && body.insts[defining_index].op == |psi|::OP_CONST_INT {
+        true -> defining_index,
+        _ -> 0
+    }
+}
+
+// Compose nested subslices while walking toward the original backing. An
+// unbounded request initially denotes the entire observed view.
+data RequestedRange [copy] {
+    bounded: bool;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+machine array_window(
+    body: @|psi|::TerminalMachine,
+    place_id: u64
+) -> ByteWindow
+    terminates?
+{
+    transition place_id > 0 && place_id <= body.place_count && place_id < |psi|::MAX_PLACES && body.places[place_id].kind == |psi|::PLACE_LOCAL
+            && body.places[place_id].type_id == |psi|::TY_ARRAY && body.places[place_id].elem_type == |psi|::TY_U8 {
+        true -> ByteWindow {
+                backing_place: place_id,
+                start_offset: 0,
+                end_offset: body.places[place_id].field_count
+            },
+        _ -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 }
+    }
+}
+
+machine view_window(
+    body: @|psi|::TerminalMachine,
+    value_id: u64,
+    block_first_inst: u64,
+    before_index: u64,
+    range: RequestedRange
+) -> ByteWindow
+    terminates?
+{
+    let producer_index: u64 = |psi|::view_producer(body, value_id, block_first_inst, before_index);
+    transition producer_index > 0 && producer_index < |psi|::MAX_INSTS {
+        true -> inspect_producer(body, block_first_inst, producer_index, body.insts[producer_index], range),
+        _ -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 }
+    }
+    machine inspect_producer(
+        body: @|psi|::TerminalMachine,
+        block_first_inst: u64,
+        instruction_index: u64,
+        instruction: |psi|::Inst,
+        range: RequestedRange
+    ) -> ByteWindow
+        terminates?
+    {
+        transition instruction.op == |psi|::OP_MAKE_SLICE {
+            true -> resolve_whole_array(array_window(body, instruction.arg0), instruction.imm, range),
+            _ -> resolve_subslice_bounds(body, block_first_inst, instruction_index, instruction, range)
+        }
+    }
+    machine resolve_whole_array(
+        array_win: ByteWindow,
+        declared_length: u64,
+        range: RequestedRange
+    ) -> ByteWindow
+        terminates?
+    {
+        transition {
+            array_win.backing_place == 0 || declared_length != array_win.end_offset -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 },
+            !range.bounded -> array_win,
+            range.start_offset <= range.end_offset && range.end_offset <= declared_length ->
+                ByteWindow {
+                    backing_place: array_win.backing_place,
+                    start_offset: range.start_offset,
+                    end_offset: range.end_offset
+                },
+            _ -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 }
+        }
+    }
+    machine resolve_subslice_bounds(
+        body: @|psi|::TerminalMachine,
+        block_first_inst: u64,
+        instruction_index: u64,
+        instruction: |psi|::Inst,
+        range: RequestedRange
+    ) -> ByteWindow
+        terminates?
+    {
+        let low_const_index: u64 = constant_instruction(body, (instruction.imm >> 16) & 65535, instruction_index);
+        let high_const_index: u64 = constant_instruction(body, instruction.imm & 65535, instruction_index);
+        transition low_const_index > 0 && low_const_index < |psi|::MAX_INSTS && high_const_index > 0 && high_const_index < |psi|::MAX_INSTS {
+            true ->
+                compose_range(
+                    body,
+                    instruction.arg0,
+                    block_first_inst,
+                    instruction_index,
+                    body.insts[low_const_index].imm,
+                    body.insts[high_const_index].imm,
+                    range
+                ),
+            _ -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 }
+        }
+    }
+    machine compose_range(
+        body: @|psi|::TerminalMachine,
+        place_id: u64,
+        block_first_inst: u64,
+        instruction_index: u64,
+        low_offset: u64,
+        high_offset: u64,
+        range: RequestedRange
+    ) -> ByteWindow
+        terminates?
+    {
+        transition {
+            low_offset > high_offset -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 },
+            !range.bounded ->
+                resolve_parent(
+                    body,
+                    place_id,
+                    block_first_inst,
+                    instruction_index,
+                    RequestedRange {
+                        bounded: true,
+                        start_offset: low_offset,
+                        end_offset: high_offset
+                    }
+                ),
+            range.start_offset <= range.end_offset && low_offset <= high_offset && range.end_offset <= high_offset - low_offset && low_offset <= 18446744073709551615 - range.start_offset && low_offset <= 18446744073709551615 - range.end_offset ->
+                resolve_parent(
+                    body,
+                    place_id,
+                    block_first_inst,
+                    instruction_index,
+                    RequestedRange {
+                        bounded: true,
+                        start_offset: low_offset + range.start_offset,
+                        end_offset: low_offset + range.end_offset
+                    }
+                ),
+            _ -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 }
+        }
+    }
+    machine resolve_parent(
+        body: @|psi|::TerminalMachine,
+        place_id: u64,
+        block_first_inst: u64,
+        instruction_index: u64,
+        range: RequestedRange
+    ) -> ByteWindow
+        terminates?
+    {
+        let array_win: ByteWindow = array_window(body, place_id);
+        transition array_win.backing_place > 0 {
+            true -> resolve_whole_array(array_win, array_win.end_offset, range),
+            _ -> view_window(body, |psi|::local_view_binding(body, place_id, block_first_inst, instruction_index), block_first_inst, instruction_index, range)
+        }
+    }
+}
+
+// Only bytes written in this block can contribute evidence. Known writes
+// extend a contiguous prefix and replace its overwritten bytes. An unmodeled
+// effect drops the prefix, so a call or indirect write cannot leave stale data.
+machine read_window(
+    body: @|psi|::TerminalMachine,
+    window: ByteWindow,
+    block_first_inst: u64,
+    at_instruction: u64,
+    output_bytes: @mutable [u8]
+) -> bool
+    terminates?
+{
+    transition window.backing_place > 0 && block_first_inst > 0 && block_first_inst <= at_instruction && at_instruction < |psi|::MAX_INSTS && window.start_offset <= window.end_offset
+            && window.end_offset - window.start_offset <= output_bytes.length {
+        true -> scan_instructions(body, window, block_first_inst, at_instruction, window.start_offset, output_bytes),
+        _ -> false
+    }
+    machine scan_instructions(
+        body: @|psi|::TerminalMachine,
+        window: ByteWindow,
+        instruction_index: u64,
+        at_instruction: u64,
+        known_prefix_end: u64,
+        output_bytes: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
+        transition {
+            instruction_index == at_instruction -> (known_prefix_end == window.end_offset),
+            instruction_index < at_instruction && instruction_index < |psi|::MAX_INSTS ->
+                apply_instruction(body, window, instruction_index, at_instruction, known_prefix_end, output_bytes),
+            _ -> false
+        }
+    }
+    machine apply_instruction(
+        body: @|psi|::TerminalMachine,
+        window: ByteWindow,
+        instruction_index: u64,
+        at_instruction: u64,
+        known_prefix_end: u64,
+        output_bytes: @mutable [u8]
+    ) -> bool
+        requires instruction_index < |psi|::MAX_INSTS
+        terminates?
+    {
+        let instruction: |psi|::Inst = body.insts[instruction_index];
+        let is_field_write: bool = instruction.op == |psi|::OP_FIELD_WRITE && instruction.dst == window.backing_place && (body.inst_flags[instruction_index] & |psi|::INST_ERASED) == 0;
+        let is_index_write: bool = instruction.op == |psi|::OP_INDEX_WRITE && instruction.dst == window.backing_place && instruction.type_id == |psi|::TY_U8
+            && instruction.imm == 0 && (body.inst_flags[instruction_index] & |psi|::INST_ERASED) == 0;
+        let is_unchanged: bool = |psi|::byte_contents_unchanged(body, window.backing_place, instruction_index);
+        let next_prefix_end: u64 = match is_field_write {
+            true -> apply_field_write(body, window, instruction_index, instruction, known_prefix_end, output_bytes),
+            _ ->
+                match is_index_write {
+                    true -> apply_index_write(body, window, instruction_index, instruction, known_prefix_end, output_bytes),
+                    _ ->
+                        match is_unchanged {
+                            true -> known_prefix_end,
+                            _ -> window.start_offset
+                        }
+                }
+        };
+        scan_instructions(body, window, instruction_index + 1, at_instruction, next_prefix_end, output_bytes)
+    }
+    machine apply_field_write(
+        body: @|psi|::TerminalMachine,
+        window: ByteWindow,
+        instruction_index: u64,
+        instruction: |psi|::Inst,
+        known_prefix_end: u64,
+        output_bytes: @mutable [u8]
+    ) -> u64
+        terminates?
+    {
+        let write_width: u64 = match instruction.type_id == |psi|::TY_U8 {
+            true -> 1,
+            _ ->
+                match instruction.type_id == |psi|::TY_U64 {
+                    true -> 8,
+                    _ -> 0
+                }
+        };
+        let value_const_index: u64 = constant_instruction(body, instruction.arg0, instruction_index);
+        transition write_width > 0 && value_const_index > 0 && value_const_index < |psi|::MAX_INSTS {
+            true -> deposit_bytes(window, instruction.imm, write_width, body.insts[value_const_index].imm, known_prefix_end, output_bytes),
+            _ -> window.start_offset
+        }
+    }
+    machine apply_index_write(
+        body: @|psi|::TerminalMachine,
+        window: ByteWindow,
+        instruction_index: u64,
+        instruction: |psi|::Inst,
+        known_prefix_end: u64,
+        output_bytes: @mutable [u8]
+    ) -> u64
+        terminates?
+    {
+        let element_index_const: u64 = constant_instruction(body, instruction.arg0, instruction_index);
+        let value_const: u64 = constant_instruction(body, instruction.arg1, instruction_index);
+        transition element_index_const > 0 && element_index_const < |psi|::MAX_INSTS && value_const > 0 && value_const < |psi|::MAX_INSTS {
+            true -> deposit_bytes(window, body.insts[element_index_const].imm, 1, body.insts[value_const].imm, known_prefix_end, output_bytes),
+            _ -> window.start_offset
+        }
+    }
+    machine deposit_bytes(
+        window: ByteWindow,
+        byte_offset: u64,
+        remaining_width: u64,
+        word_value: u64,
+        known_prefix_end: u64,
+        output_bytes: @mutable [u8]
+    ) -> u64
+        terminates?
+    {
+        transition {
+            remaining_width == 0 || byte_offset >= window.end_offset || byte_offset > known_prefix_end -> known_prefix_end,
+            byte_offset < window.start_offset && byte_offset < 18446744073709551615 ->
+                deposit_bytes(window, byte_offset + 1, remaining_width - 1, word_value >> 8, known_prefix_end, output_bytes),
+            byte_offset >= window.start_offset && byte_offset - window.start_offset < output_bytes.length && byte_offset < 18446744073709551615 -> {
+                output_bytes[byte_offset - window.start_offset] = (word_value & 255) as u8;
+                let next_prefix_end: u64 = match byte_offset == known_prefix_end {
+                    true -> byte_offset + 1,
+                    _ -> known_prefix_end
+                };
+                deposit_bytes(window, byte_offset + 1, remaining_width - 1, word_value >> 8, next_prefix_end, output_bytes)
+            },
+            _ -> window.start_offset
+        }
+    }
+}
+
+public machine read_array(
+    body: @|psi|::TerminalMachine,
+    place_id: u64,
+    at_instruction: u64,
+    output_bytes: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let window: ByteWindow = array_window(body, place_id);
+    window.end_offset == output_bytes.length && read_window(body, window, |psi|::block_start(body, at_instruction, 1), at_instruction, output_bytes)
+}
+
+// Evaluate the compiler's byte primitives on the reconstructed octets. Two
+// means that no Boolean is known on this arrival.
+public machine observation(
+    body: @|psi|::TerminalMachine,
+    value_id: u64,
+    at_instruction: u64,
+    predicate_code: u64
+) -> u64
+    terminates?
+{
+    let block_first_inst: u64 = |psi|::block_start(body, at_instruction, 1);
+    let window: ByteWindow = view_window(body, value_id, block_first_inst, at_instruction, RequestedRange { bounded: false, start_offset: 0, end_offset: 0 });
+    transition window.backing_place > 0 && window.start_offset <= window.end_offset {
+        true -> evaluate_window(body, window, block_first_inst, at_instruction, window.end_offset - window.start_offset, predicate_code),
+        _ -> 2
+    }
+    machine evaluate_window(
+        body: @|psi|::TerminalMachine,
+        window: ByteWindow,
+        block_first_inst: u64,
+        at_instruction: u64,
+        window_length: u64,
+        predicate_code: u64
+    ) -> u64
+        terminates?
+    {
+        mutable buffer: [u8; 2048];
+        transition {
+            predicate_code == 8 ->
+                match window_length > 0 {
+                    true -> 1,
+                    _ -> 0
+                },
+            window_length <= 2048 && read_window(body, window, block_first_inst, at_instruction, @mutable buffer[..]) ->
+                apply_predicate(@buffer[0..window_length], predicate_code),
+            _ -> 2
+        }
+    }
+    machine apply_predicate(
+        byte_view: @[u8],
+        predicate_code: u64
+    ) -> u64
+        terminates?
+    {
+        let predicate_holds: bool = match predicate_code {
+            1 -> |byte_observation|::no_nul(byte_view),
+            2 -> |byte_observation|::valid_utf8(byte_view),
+            4 -> |byte_observation|::ascii_only(byte_view),
+            _ -> false
+        };
+        transition predicate_code == 1 || predicate_code == 2 || predicate_code == 4 {
+            true ->
+                match predicate_holds {
+                    true -> 1,
+                    _ -> 0
+                },
+            _ -> 2
+        }
+    }
+}

@@ -1,7 +1,7 @@
 // Psi wire machine execution loop and call-frame dispatch.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
 
@@ -469,11 +469,11 @@ public machine eval_simple_op(
             182 -> do_task_start(st, f, dst, a0),
             183 -> do_task_control(st, f, dst, a0, imm),
             184 ->
-                match |fir|::is_valid_int_bit_op(rty, imm) {
-                    true -> do_set(st, f, dst, |fir|::eval_int_bit_op(rty, imm, v0)),
+                match |psi|::is_valid_int_bit_op(rty, imm) {
+                    true -> do_set(st, f, dst, |psi|::eval_int_bit_op(rty, imm, v0)),
                     _ -> false
                 },
-            185 -> |fir|::is_stream_write(imm & 255),
+            185 -> |psi|::is_stream_write(imm & 255),
             186 -> do_simd_packed(st, f, dst, a0, a1, imm),
             119 -> {
                 (imm & 255) <= 4
@@ -1131,7 +1131,7 @@ public machine eval_simple_op(
                 |pw_cod|::set_val_ptr(st, f, dst, ptr_f);
                 true
             },
-            imm == 0 && ptr_f != 0 && (|fir|::is_borrow_type(rty) || rty == |fir|::TY_ADDRESS) -> do_set_ptr(st, f, dst, v0, ptr_f),
+            imm == 0 && ptr_f != 0 && (|psi|::is_borrow_type(rty) || rty == |psi|::TY_ADDRESS) -> do_set_ptr(st, f, dst, v0, ptr_f),
             is_id -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0)),
             _ -> {
                 let sbit: u64 = |pw_cod|::shl_w(1u64, |pw_cod|::sub_w(src_w, 1));
@@ -1159,7 +1159,7 @@ public machine eval_simple_op(
         terminates?
     {
         let is_idx_stride: bool = (foff_imm & 9223372036854775808u64) != 0;
-        let is_slice: bool = rty == |fir|::TY_SLICE;
+        let is_slice: bool = rty == |psi|::TY_SLICE;
         let is_agg: bool = |pw_cod|::get_val_agg(st, f, a0) != 0 || |pw_cod|::is_agg_ir_type_id(rty);
         let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
         let imm_sz: u64 = match !is_idx_stride && (foff_imm & 4611686018427387904u64) == 0 {
@@ -1180,7 +1180,7 @@ public machine eval_simple_op(
                                     _ -> vsz
                                 }
                         },
-                    _ -> |fir|::scalar_byte_size(rty)
+                    _ -> |psi|::scalar_byte_size(rty)
                 }
         };
         let raw_off: u64 = foff_imm & 4294967295u64;
@@ -1252,7 +1252,7 @@ public machine eval_simple_op(
         };
         let addr: u64 = |pw_cod|::add_addr(|pw_cod|::place_addr(st, f, src_p), foff);
         transition {
-            rty == |fir|::TY_SLICE -> do_set_ptr(st, f, dst, addr, 2),
+            rty == |psi|::TY_SLICE -> do_set_ptr(st, f, dst, addr, 2),
             |pw_cod|::is_agg_ir_type_id(rty) -> {
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
                 let agg_sz: u64 = match tsz > 0 {
@@ -1266,7 +1266,7 @@ public machine eval_simple_op(
                 snapshot_agg_val(st, f, dst, addr, agg_sz)
             },
             _ -> {
-                let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |fir|::scalar_byte_size(rty)));
+                let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |psi|::scalar_byte_size(rty)));
                 do_set(st, f, dst, rv)
             }
         }
@@ -1290,7 +1290,7 @@ public machine eval_simple_op(
         };
         let addr: u64 = |pw_cod|::add_addr(ptr, foff);
         transition {
-            rty == |fir|::TY_SLICE -> do_set_ptr(st, f, dst, addr, 2),
+            rty == |psi|::TY_SLICE -> do_set_ptr(st, f, dst, addr, 2),
             |pw_cod|::is_agg_ir_type_id(rty) -> {
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
                 let agg_sz: u64 = match tsz > 0 {
@@ -1304,7 +1304,7 @@ public machine eval_simple_op(
                 snapshot_agg_val(st, f, dst, addr, agg_sz)
             },
             _ -> {
-                let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |fir|::scalar_byte_size(rty)));
+                let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |psi|::scalar_byte_size(rty)));
                 do_set(st, f, dst, rv)
             }
         }
@@ -1330,7 +1330,7 @@ public machine eval_simple_op(
         };
         let ptr: u64 = |pw_evl|::get_place(st, f, borrow_p);
         let addr: u64 = |pw_cod|::add_addr(ptr, foff);
-        let is_slice: bool = rty == |fir|::TY_SLICE && extent == 0;
+        let is_slice: bool = rty == |psi|::TY_SLICE && extent == 0;
         let val_agg: bool = |pw_cod|::get_val_agg(st, f, a0) != 0;
         let is_agg: bool = val_agg || |pw_cod|::is_agg_ir_type_id(rty);
         let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
@@ -1351,7 +1351,7 @@ public machine eval_simple_op(
                                             _ -> vsz
                                         }
                                 },
-                            _ -> |fir|::scalar_byte_size(rty)
+                            _ -> |psi|::scalar_byte_size(rty)
                         }
                 }
         };
@@ -1424,7 +1424,7 @@ public machine eval_simple_op(
         let f_off: u64 = raw & 16777215u64;
         let stride: u64 = (raw >> 24) & 65535u64;
         let arr_len: u64 = (raw >> 40) & 4194303u64;
-        let sz: u64 = |fir|::scalar_byte_size(rty);
+        let sz: u64 = |psi|::scalar_byte_size(rty);
         let dsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
         let elem_sz: u64 = match stride > 0 {
             true -> stride,
@@ -1443,13 +1443,13 @@ public machine eval_simple_op(
             _ -> |pw_cod|::PSI_MAX_MEM
         };
         let eaddr: u64 = |pw_cod|::add_addr(|pw_cod|::add_addr(base, f_off), off);
-        let extent: u64 = match rty == |fir|::TY_SLICE {
+        let extent: u64 = match rty == |psi|::TY_SLICE {
             true -> dsz,
             _ -> elem_sz
         };
         transition in_bnd && extent > 0 && extent <= elem_sz && eaddr <= |pw_cod|::PSI_MAX_MEM && extent <= |pw_cod|::PSI_MAX_MEM - eaddr {
             true ->
-                match rty == |fir|::TY_SLICE {
+                match rty == |psi|::TY_SLICE {
                     true -> do_set_ptr(st, f, dst, eaddr, 2),
                     _ ->
                         match |pw_cod|::is_agg_ir_type_id(rty) {
@@ -1488,8 +1488,8 @@ public machine eval_simple_op(
         let f_off: u64 = raw & 16777215u64;
         let stride: u64 = (raw >> 24) & 65535u64;
         let arr_len: u64 = (raw >> 40) & 4194303u64;
-        let is_agg: bool = |pw_cod|::get_val_agg(st, f, a1) != 0 || |pw_cod|::is_agg_ir_type_id(rty) || rty == |fir|::TY_SLICE;
-        let sz: u64 = |fir|::scalar_byte_size(rty);
+        let is_agg: bool = |pw_cod|::get_val_agg(st, f, a1) != 0 || |pw_cod|::is_agg_ir_type_id(rty) || rty == |psi|::TY_SLICE;
+        let sz: u64 = |psi|::scalar_byte_size(rty);
         let dsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
         let elem_sz: u64 = match stride > 0 {
             true -> stride,
@@ -1499,7 +1499,7 @@ public machine eval_simple_op(
             true -> elem_sz,
             _ -> |pw_cod|::get_val_agg_size(st, f, a1)
         };
-        let extent: u64 = match rty == |fir|::TY_SLICE {
+        let extent: u64 = match rty == |psi|::TY_SLICE {
             true -> dsz,
             _ -> step
         };
@@ -1972,7 +1972,7 @@ public machine eval_simple_op(
         terminates?
     {
         let flags: u64 = imm >> 8;
-        let is_sl_to_arr: bool = (flags & |fir|::RECAST_FLAG_SLICE_TO_ARR) != 0;
+        let is_sl_to_arr: bool = (flags & |psi|::RECAST_FLAG_SLICE_TO_ARR) != 0;
         let res: u64 = match is_sl_to_arr {
             true -> |pw_cod|::mem_read_le(st, v0, 8),
             _ -> v0
@@ -2105,7 +2105,7 @@ public machine eval_simple_op(
                     true -> bswap_val(raw, w),
                     _ -> raw
                 };
-                let is_sig: bool = |fir|::is_signed_type(rty);
+                let is_sig: bool = |psi|::is_signed_type(rty);
                 let sxt: u64 = match is_sig && w < 8 {
                     true -> {
                         let bits: u64 = w * 8;
@@ -2355,7 +2355,7 @@ public machine eval_simple_op(
             true -> |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(hdr_addr, 8), 8),
             _ -> 0
         };
-        let sz: u64 = |fir|::scalar_byte_size(rty);
+        let sz: u64 = |psi|::scalar_byte_size(rty);
         let off: u64 = match idx <= |pw_cod|::PSI_MAX_MEM && sz <= 8 {
             true -> idx * sz,
             _ -> |pw_cod|::PSI_MAX_MEM
@@ -2387,7 +2387,7 @@ public machine eval_simple_op(
             true -> |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(hdr_addr, 8), 8),
             _ -> 0
         };
-        let sz: u64 = |fir|::scalar_byte_size(rty);
+        let sz: u64 = |psi|::scalar_byte_size(rty);
         let off: u64 = match idx <= |pw_cod|::PSI_MAX_MEM && sz <= 8 {
             true -> idx * sz,
             _ -> |pw_cod|::PSI_MAX_MEM
@@ -2438,7 +2438,7 @@ public machine eval_simple_op(
         };
         let addr: u64 = |pw_cod|::add_addr(base, foff);
         transition {
-            rty == |fir|::TY_SLICE -> {
+            rty == |psi|::TY_SLICE -> {
                 let sv: u64 = |pw_cod|::mem_read_le(st, addr, 8);
                 do_set(st, f, dst, sv)
             },
@@ -2454,7 +2454,7 @@ public machine eval_simple_op(
                 true
             },
             _ -> {
-                let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |fir|::scalar_byte_size(rty)));
+                let rv: u64 = |pw_cod|::mask_carrier(rty, |pw_cod|::mem_read_le(st, addr, |psi|::scalar_byte_size(rty)));
                 do_set(st, f, dst, rv)
             }
         }
@@ -2470,7 +2470,7 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let w: u64 = |fir|::int_bit_width(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         let min_s: u64 = match w == 64 {
             true -> 9223372036854775808u64,
             _ ->
@@ -2497,7 +2497,7 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let is_f32: bool = rty == |fir|::TY_F32;
+        let is_f32: bool = rty == |psi|::TY_F32;
         let fa: u64 = match is_f32 {
             true -> |pw_cod|::ieee_f32_to_f64(a),
             _ -> a
@@ -2554,7 +2554,7 @@ public machine eval_simple_op(
     {
         let sub: u64 = (imm >> 8) & 15;
         let pol: u64 = imm & 15;
-        let is_f32: bool = rty == |fir|::TY_F32;
+        let is_f32: bool = rty == |psi|::TY_F32;
         transition sub == 4 {
             true -> {
                 let sbit: u64 = match is_f32 {
@@ -2605,7 +2605,7 @@ public machine eval_simple_op(
                 _ -> |pw_cod|::f64_is_inf(res)
             };
             let both_fin: bool = |pw_cod|::f64_is_finite(fa) && |pw_cod|::f64_is_finite(fb) && !(sub == 3 && |pw_cod|::f64_is_zero(fb));
-            let clamped: u64 = match pol == |fir|::ARITH_SAT && is_inf_res && both_fin {
+            let clamped: u64 = match pol == |psi|::ARITH_SAT && is_inf_res && both_fin {
                 true ->
                     match is_f32 {
                         true -> (res & 2147483648u64) | |pw_cod|::F32_MAX,
@@ -2613,7 +2613,7 @@ public machine eval_simple_op(
                     },
                 _ -> res
             };
-            transition pol == |fir|::ARITH_TRAP && !is_fin_res {
+            transition pol == |psi|::ARITH_TRAP && !is_fin_res {
                 true -> false, // Trap fault!
                 _ -> do_set(st, f, dst, clamped)
             }
@@ -2634,7 +2634,7 @@ public machine eval_simple_op(
         let is_class: bool = ((imm >> 8) & 1) != 0;
         let low: u64 = imm & 255;
         transition is_class {
-            true -> do_class(st, f, dst, src_ty == |fir|::TY_F64, a, low),
+            true -> do_class(st, f, dst, src_ty == |psi|::TY_F64, a, low),
             _ -> do_cvt(st, f, dst, src_ty, rty, a, low >> 4, low & 15)
         }
         machine do_class(
@@ -2697,7 +2697,7 @@ public machine eval_simple_op(
                         match src_ty == dst_ty {
                             true -> a,
                             _ ->
-                                match dst_ty == |fir|::TY_F64 {
+                                match dst_ty == |psi|::TY_F64 {
                                     true -> |pw_cod|::ieee_f32_to_f64(a),
                                     _ -> |pw_cod|::ieee_f64_to_f32(a)
                                 }
@@ -2708,9 +2708,9 @@ public machine eval_simple_op(
                         st,
                         f,
                         dst,
-                        match dst_ty == |fir|::TY_F64 {
-                            true -> |pw_evl|::ieee_int_to_f64(a, |fir|::is_signed_type(src_ty)),
-                            _ -> |pw_cod|::ieee_f64_to_f32(|pw_evl|::ieee_int_to_f64(a, |fir|::is_signed_type(src_ty)))
+                        match dst_ty == |psi|::TY_F64 {
+                            true -> |pw_evl|::ieee_int_to_f64(a, |psi|::is_signed_type(src_ty)),
+                            _ -> |pw_cod|::ieee_f64_to_f32(|pw_evl|::ieee_int_to_f64(a, |psi|::is_signed_type(src_ty)))
                         }
                     ),
                 2 -> do_f2i(st, f, dst, src_ty, dst_ty, a, pol),
@@ -2719,7 +2719,7 @@ public machine eval_simple_op(
                         st,
                         f,
                         dst,
-                        match src_ty == |fir|::TY_F32 {
+                        match src_ty == |psi|::TY_F32 {
                             true -> (a & 4294967295u64),
                             _ -> a
                         }
@@ -2729,7 +2729,7 @@ public machine eval_simple_op(
                         st,
                         f,
                         dst,
-                        match dst_ty == |fir|::TY_F32 {
+                        match dst_ty == |psi|::TY_F32 {
                             true -> (a & 4294967295u64),
                             _ -> a
                         }
@@ -2749,7 +2749,7 @@ public machine eval_simple_op(
             requires f < |pw_cod|::PSI_MAX_FRAMES
             terminates?
         {
-            let fa: u64 = match src_ty == |fir|::TY_F32 {
+            let fa: u64 = match src_ty == |psi|::TY_F32 {
                 true -> |pw_cod|::ieee_f32_to_f64(a),
                 _ -> a
             };
@@ -2770,9 +2770,9 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let ety: u16 = |fir|::simd_elem_ty_of(rty);
-        let n: u64 = |fir|::simd_lane_count_of(rty);
-        let sb: u64 = |fir|::scalar_byte_size(ety);
+        let ety: u16 = |psi|::simd_elem_ty_of(rty);
+        let n: u64 = |psi|::simd_lane_count_of(rty);
+        let sb: u64 = |psi|::scalar_byte_size(ety);
         let eb: u64 = match sb <= 16 {
             true -> sb * 8,
             _ -> 64
@@ -2868,8 +2868,8 @@ public machine eval_simple_op(
         let l_hi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let r_hi: u64 = |pw_cod|::get_vec_hi(st, f, a1);
         transition {
-            sub == |fir|::SIMD_BIN_BIT_AND -> set_128(st, f, dst, l_lo & r_lo, l_hi & r_hi),
-            sub == |fir|::SIMD_BIN_BIT_ANDNOT -> set_128(st, f, dst, (~l_lo) & r_lo, (~l_hi) & r_hi),
+            sub == |psi|::SIMD_BIN_BIT_AND -> set_128(st, f, dst, l_lo & r_lo, l_hi & r_hi),
+            sub == |psi|::SIMD_BIN_BIT_ANDNOT -> set_128(st, f, dst, (~l_lo) & r_lo, (~l_hi) & r_hi),
             _ -> lane_loop(st, f, dst, rty, l_lo, l_hi, r_lo, r_hi, sub)
         }
         machine set_128(
@@ -2900,9 +2900,9 @@ public machine eval_simple_op(
             requires f < |pw_cod|::PSI_MAX_FRAMES
             terminates?
         {
-            let ety: u16 = |fir|::simd_elem_ty_of(rty);
-            let n: u64 = |fir|::simd_lane_count_of(rty);
-            let sb: u64 = |fir|::scalar_byte_size(ety);
+            let ety: u16 = |psi|::simd_elem_ty_of(rty);
+            let n: u64 = |psi|::simd_lane_count_of(rty);
+            let sb: u64 = |psi|::scalar_byte_size(ety);
             let eb: u64 = match sb <= 16 {
                 true -> sb * 8,
                 _ -> 64
@@ -2988,12 +2988,12 @@ public machine eval_simple_op(
                         _ -> 0u64
                     },
                 6 ->
-                    match ety == |fir|::TY_F32 {
+                    match ety == |psi|::TY_F32 {
                         true -> |pw_cod|::ieee_f64_to_f32(|pw_evl|::ieee_f64_add(|pw_cod|::ieee_f32_to_f64(lv), |pw_cod|::ieee_f32_to_f64(rv))),
                         _ -> |pw_evl|::ieee_f64_add(lv, rv)
                     },
                 7 ->
-                    match ety == |fir|::TY_F32 {
+                    match ety == |psi|::TY_F32 {
                         true ->
                             |pw_cod|::ieee_f64_to_f32(|pw_evl|::ieee_f64_add(
                                 |pw_cod|::ieee_f32_to_f64(lv),
@@ -3002,12 +3002,12 @@ public machine eval_simple_op(
                         _ -> |pw_evl|::ieee_f64_add(lv, rv ^ 9223372036854775808u64)
                     },
                 8 ->
-                    match ety == |fir|::TY_F32 {
+                    match ety == |psi|::TY_F32 {
                         true -> |pw_cod|::ieee_f64_to_f32(|pw_evl|::ieee_f64_mul(|pw_cod|::ieee_f32_to_f64(lv), |pw_cod|::ieee_f32_to_f64(rv))),
                         _ -> |pw_evl|::ieee_f64_mul(lv, rv)
                     },
                 9 ->
-                    match ety == |fir|::TY_F32 {
+                    match ety == |psi|::TY_F32 {
                         true -> |pw_cod|::ieee_f64_to_f32(|pw_evl|::ieee_f64_div(|pw_cod|::ieee_f32_to_f64(lv), |pw_cod|::ieee_f32_to_f64(rv))),
                         _ -> |pw_evl|::ieee_f64_div(lv, rv)
                     },
@@ -3030,8 +3030,8 @@ public machine eval_simple_op(
         let shi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let sub: u64 = imm >> 8;
         let param: u64 = imm & 255;
-        let n: u64 = match |fir|::is_simd_type(rty) {
-            true -> |fir|::simd_lane_count_of(rty),
+        let n: u64 = match |psi|::is_simd_type(rty) {
+            true -> |psi|::simd_lane_count_of(rty),
             _ -> 8
         };
         let res: |pw_cod|::U128 = walk_u(slo, shi, 0, 0, n, sub, param, 0);
@@ -3125,9 +3125,9 @@ public machine eval_simple_op(
     {
         let l_hi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let r_hi: u64 = |pw_cod|::get_vec_hi(st, f, a1);
-        let ety: u16 = |fir|::simd_elem_ty_of(rty);
-        let n: u64 = |fir|::simd_lane_count_of(rty);
-        let sb: u64 = |fir|::scalar_byte_size(ety);
+        let ety: u16 = |psi|::simd_elem_ty_of(rty);
+        let n: u64 = |psi|::simd_lane_count_of(rty);
+        let sb: u64 = |psi|::scalar_byte_size(ety);
         let eb: u64 = match sb <= 16 {
             true -> sb * 8,
             _ -> 64
@@ -3418,12 +3418,12 @@ public machine eval_simple_op(
     {
         let vhi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let vty: u16 = ((imm >> 16) & 65535) as u16;
-        let use_vty: u16 = match |fir|::is_simd_type(vty) {
+        let use_vty: u16 = match |psi|::is_simd_type(vty) {
             true -> vty,
             _ -> rty
         };
-        let ety: u16 = |fir|::simd_elem_ty_of(use_vty);
-        let sb: u64 = |fir|::scalar_byte_size(ety);
+        let ety: u16 = |psi|::simd_elem_ty_of(use_vty);
+        let sb: u64 = |psi|::scalar_byte_size(ety);
         let eb: u64 = match sb <= 16 {
             true -> sb * 8,
             _ -> 64
@@ -3500,8 +3500,8 @@ public machine eval_simple_op(
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
         let sum: u64 = |pw_cod|::mask_carrier(rty, (aw + bw) as - |numeric_policy|::Wrapping);
-        let is_sig: bool = |fir|::is_signed_type(rty);
-        let w: u64 = |fir|::int_bit_width(rty);
+        let is_sig: bool = |psi|::is_signed_type(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         let sb: u64 = match w {
             8 -> 128u64,
             16 -> 32768u64,
@@ -3517,8 +3517,8 @@ public machine eval_simple_op(
             _ -> u_ok
         };
         transition {
-            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, sum),
-            mode == |fir|::ARITH_SAT ->
+            mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, sum),
+            mode == |psi|::ARITH_SAT ->
                 do_set(
                     st,
                     f,
@@ -3555,8 +3555,8 @@ public machine eval_simple_op(
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
         let diff: u64 = |pw_cod|::mask_carrier(rty, (aw - bw) as - |numeric_policy|::Wrapping);
-        let is_sig: bool = |fir|::is_signed_type(rty);
-        let w: u64 = |fir|::int_bit_width(rty);
+        let is_sig: bool = |psi|::is_signed_type(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         let sb: u64 = match w {
             8 -> 128u64,
             16 -> 32768u64,
@@ -3570,8 +3570,8 @@ public machine eval_simple_op(
             _ -> (b <= a)
         };
         transition {
-            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, diff),
-            mode == |fir|::ARITH_SAT ->
+            mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, diff),
+            mode == |psi|::ARITH_SAT ->
                 do_set(
                     st,
                     f,
@@ -3608,8 +3608,8 @@ public machine eval_simple_op(
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
         let prod: u64 = |pw_cod|::mask_carrier(rty, (aw * bw) as - |numeric_policy|::Wrapping);
-        let is_sig: bool = |fir|::is_signed_type(rty);
-        let w: u64 = |fir|::int_bit_width(rty);
+        let is_sig: bool = |psi|::is_signed_type(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         transition is_sig && w > 0 && w <= 64 {
             true -> {
                 let lmask: u64 = match w == 64 {
@@ -3652,8 +3652,8 @@ public machine eval_simple_op(
                     _ -> sbit_m1
                 };
                 transition {
-                    mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, prod),
-                    mode == |fir|::ARITH_SAT ->
+                    mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, prod),
+                    mode == |psi|::ARITH_SAT ->
                         do_set(
                             st,
                             f,
@@ -3671,8 +3671,8 @@ public machine eval_simple_op(
                 let max_v: u64 = |pw_cod|::mask_carrier(rty, 18446744073709551615);
                 let no_ovf: bool = a == 0 || b <= (max_v / a);
                 transition {
-                    mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, prod),
-                    mode == |fir|::ARITH_SAT ->
+                    mode == |psi|::ARITH_WRAP -> do_set(st, f, dst, prod),
+                    mode == |psi|::ARITH_SAT ->
                         do_set(
                             st,
                             f,
@@ -3699,8 +3699,8 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let is_sig: bool = |fir|::is_signed_type(rty);
-        let w: u64 = |fir|::int_bit_width(rty);
+        let is_sig: bool = |psi|::is_signed_type(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         transition is_sig && w > 0 && w <= 64 {
             true -> {
                 let lmask: u64 = match w == 64 {
@@ -3759,8 +3759,8 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let is_sig: bool = |fir|::is_signed_type(rty);
-        let w: u64 = |fir|::int_bit_width(rty);
+        let is_sig: bool = |psi|::is_signed_type(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         transition is_sig && w > 0 && w <= 64 {
             true -> {
                 let lmask: u64 = match w == 64 {
@@ -3819,8 +3819,8 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let is_sig: bool = |fir|::is_signed_type(rty);
-        let w: u64 = |fir|::int_bit_width(rty);
+        let is_sig: bool = |psi|::is_signed_type(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         let lim: u64 = match w > 0 && w <= 64 {
             true -> w,
             _ -> 64
@@ -3862,7 +3862,7 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let w: u64 = |fir|::int_bit_width(rty);
+        let w: u64 = |psi|::int_bit_width(rty);
         let lim: u64 = match w > 0 && w <= 64 {
             true -> w,
             _ -> 64

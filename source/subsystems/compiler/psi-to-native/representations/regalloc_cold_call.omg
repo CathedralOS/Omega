@@ -7,7 +7,7 @@ accumulates loop-depth weighted use scores for every Val.
 */
 
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_peephole.omg as peep;
 
@@ -29,7 +29,7 @@ public machine loop_depth_weight(
 }
 
 public machine blk_succ0(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     bc: u64,
     bi: u64
 ) -> u64
@@ -42,21 +42,21 @@ public machine blk_succ0(
         _ -> 0
     }
     machine rd_s0(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         bc: u64
     ) -> u64
         terminates?
     {
         transition {
-            ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bc -> ins.arg0,
-            ins.op == |fir|::OP_BRANCH && ins.arg1 > 0 && ins.arg1 <= bc -> ins.arg1,
+            ins.op == |psi|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bc -> ins.arg0,
+            ins.op == |psi|::OP_BRANCH && ins.arg1 > 0 && ins.arg1 <= bc -> ins.arg1,
             _ -> 0
         }
     }
 }
 
 public machine blk_succ1(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     bc: u64,
     bi: u64
 ) -> u64
@@ -69,12 +69,12 @@ public machine blk_succ1(
         _ -> 0
     }
     machine rd_s1(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         bc: u64
     ) -> u64
         terminates?
     {
-        transition ins.op == |fir|::OP_BRANCH && ins.imm > 0 && ins.imm <= bc {
+        transition ins.op == |psi|::OP_BRANCH && ins.imm > 0 && ins.imm <= bc {
             true -> ins.imm,
             _ -> 0
         }
@@ -169,7 +169,7 @@ machine idom_dominates(
 
 machine block_has_self_tail(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
     bi: u64
@@ -177,7 +177,7 @@ machine block_has_self_tail(
     requires bi < 512
     terminates?
 {
-    let b: |fir|::Block = ir.blocks[bi];
+    let b: |psi|::Block = ir.blocks[bi];
     let s: u64 = match b.first_inst < 1024 {
         true -> b.first_inst,
         _ -> 0
@@ -193,7 +193,7 @@ machine block_has_self_tail(
     walk_bst(prog, ir, arch, self_sret, s, end_i)
     machine walk_bst(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         idx: u64,
@@ -208,7 +208,7 @@ machine block_has_self_tail(
     }
     machine step_bst(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         idx: u64,
@@ -217,8 +217,8 @@ machine block_has_self_tail(
         requires idx < 1024
         terminates?
     {
-        let er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let hit: bool = !er && ir.insts[idx].op == |fir|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
+        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let hit: bool = !er && ir.insts[idx].op == |psi|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
         transition hit {
             true -> true,
             _ -> walk_bst(prog, ir, arch, self_sret, idx + 1, end_i)
@@ -228,7 +228,7 @@ machine block_has_self_tail(
 
 machine block_has_real_call(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
     bi: u64
@@ -236,7 +236,7 @@ machine block_has_real_call(
     requires bi < 512
     terminates?
 {
-    let b: |fir|::Block = ir.blocks[bi];
+    let b: |psi|::Block = ir.blocks[bi];
     let s: u64 = match b.first_inst < 1024 {
         true -> b.first_inst,
         _ -> 0
@@ -252,7 +252,7 @@ machine block_has_real_call(
     walk_brc(prog, ir, arch, self_sret, s, end_i)
     machine walk_brc(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         idx: u64,
@@ -267,7 +267,7 @@ machine block_has_real_call(
     }
     machine step_brc(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         idx: u64,
@@ -276,11 +276,11 @@ machine block_has_real_call(
         requires idx < 1024
         terminates?
     {
-        let er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let op: u8 = ir.insts[idx].op;
-        let is_st: bool = !er && op == |fir|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
-        let is_rc: bool = !er && ((op == |fir|::OP_CALL && !is_st) || op == |fir|::OP_CALL_INDIRECT || op == |fir|::OP_IO_CALL || op == |fir|::OP_FOREIGN_CALL
-            || op == |fir|::OP_PROCESS_EXIT);
+        let is_st: bool = !er && op == |psi|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
+        let is_rc: bool = !er && ((op == |psi|::OP_CALL && !is_st) || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_IO_CALL || op == |psi|::OP_FOREIGN_CALL
+            || op == |psi|::OP_PROCESS_EXIT);
         transition is_rc {
             true -> true,
             _ -> walk_brc(prog, ir, arch, self_sret, idx + 1, end_i)
@@ -352,7 +352,7 @@ data LoopComponents {
 }
 
 machine record_scc_loops(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     count: u64,
     depths: @mutable [u8; 512],
     exits: @mutable LoopExits
@@ -366,7 +366,7 @@ machine record_scc_loops(
 }
 
 machine walk_components(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     count: u64,
     block_id: u64,
     state: @mutable LoopComponents
@@ -421,7 +421,7 @@ machine enter_component(
 }
 
 machine walk_component_frames(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     count: u64,
     state: @mutable LoopComponents
 )
@@ -437,7 +437,7 @@ machine walk_component_frames(
 }
 
 machine step_component_frame(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     count: u64,
     frame: u64,
     state: @mutable LoopComponents
@@ -566,7 +566,7 @@ machine pop_component(
 }
 
 machine mark_component_loops(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     count: u64,
     block_id: u64,
     state: @LoopComponents,
@@ -613,7 +613,7 @@ machine mark_component_loops(
 
 public machine compute_loop_depths_and_weights(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     self_sret: bool,
     backedge_count: u8,
@@ -637,7 +637,7 @@ public machine compute_loop_depths_and_weights(
 
     machine run_ld(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         has_self_tail: u8,
@@ -698,7 +698,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine solve_idom(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         pass: u64,
         idom: @mutable [u16; 512]
@@ -713,7 +713,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine step_idom_pass(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         pass: u64,
         idom: @mutable [u16; 512]
@@ -729,7 +729,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine relax_idom_blocks(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         u: u64,
         ch: bool,
@@ -744,7 +744,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine step_rib(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         u: u64,
         ch: bool,
@@ -797,7 +797,7 @@ public machine compute_loop_depths_and_weights(
     // One natural loop per header. Seed the predecessor walk with every
     // dominated latch so edges leaving sibling loops are counted separately.
     machine mark_natural_headers(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         count: u64,
         block_id: u64,
         idom: @[u16; 512],
@@ -835,7 +835,7 @@ public machine compute_loop_depths_and_weights(
 
     machine walk_nl(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         has_self_tail: u8,
@@ -868,7 +868,7 @@ public machine compute_loop_depths_and_weights(
 
     machine add_nat_loop(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         has_self_tail: u8,
@@ -915,7 +915,7 @@ public machine compute_loop_depths_and_weights(
 
     machine seed_latches(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         has_self_tail: u8,
@@ -985,7 +985,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine expand_nat_loop(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         in_loop: @mutable [u8; 512],
         work: @mutable [u16; 512],
@@ -1001,7 +1001,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine pop_nl(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         in_loop: @mutable [u8; 512],
         work: @mutable [u16; 512],
@@ -1019,7 +1019,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine push_preds(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         p: u64,
         cur: u64,
@@ -1037,7 +1037,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine step_pp(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         p: u64,
         cur: u64,
@@ -1073,7 +1073,7 @@ public machine compute_loop_depths_and_weights(
         true
     }
     machine record_loop(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bc: u64,
         block_id: u64,
         in_loop: @[u8; 512],
@@ -1147,7 +1147,7 @@ public machine compute_loop_depths_and_weights(
     }
     machine walk_dcc(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         bc: u64,
@@ -1169,7 +1169,7 @@ public machine compute_loop_depths_and_weights(
     }
     machine step_dcc(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         self_sret: bool,
         bc: u64,
@@ -1202,7 +1202,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine walk_vlw_b(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bi: u64,
         block_loop_depth: @[u8; 512],
         val_loop_weight: @mutable [u32; 1024]
@@ -1216,7 +1216,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine step_vlw_b(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bi: u64,
         block_loop_depth: @[u8; 512],
         val_loop_weight: @mutable [u32; 1024]
@@ -1224,7 +1224,7 @@ public machine compute_loop_depths_and_weights(
         requires bi < 512
         terminates?
     {
-        let b: |fir|::Block = ir.blocks[bi];
+        let b: |psi|::Block = ir.blocks[bi];
         let s: u64 = match b.first_inst < 1024 {
             true -> b.first_inst,
             _ -> 0
@@ -1244,7 +1244,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine walk_vlw_i(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         idx: u64,
         end_i: u64,
         w: u32,
@@ -1259,7 +1259,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine step_vlw_i(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         idx: u64,
         end_i: u64,
         w: u32,
@@ -1268,7 +1268,7 @@ public machine compute_loop_depths_and_weights(
         requires idx < 1024
         terminates?
     {
-        let er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let _ok: bool = match !er {
             true -> add_inst_weight(ir, ir.insts[idx], w, val_loop_weight),
             _ -> true
@@ -1306,8 +1306,8 @@ public machine compute_loop_depths_and_weights(
         true
     }
     machine add_inst_weight(
-        ir: @|fir|::FlatIR,
-        ins: |fir|::Inst,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
         w: u32,
         val_loop_weight: @mutable [u32; 1024]
     ) -> bool
@@ -1353,7 +1353,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine add_ca_w(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         argc: u64,
         k: u64,
@@ -1368,7 +1368,7 @@ public machine compute_loop_depths_and_weights(
         }
     }
     machine step_acw(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         argc: u64,
         k: u64,

@@ -5,7 +5,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
 use representations/mono.omg;
@@ -101,7 +101,7 @@ public machine ingest_source_with_stats(
 }
 
 // Orchestrate `01_analyze/03` (typecheck) -> `01_analyze/04` (prepare spec) ->
-// `02_lower/05` (lower to FlatIR and drop frontend scratch tables) with stats.
+// `02_lower/05` (lower to TerminalMachine and drop frontend scratch tables) with stats.
 public machine analyze_and_lower_body_with_stats(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -111,7 +111,7 @@ public machine analyze_and_lower_body_with_stats(
     spec: |pir|::SpecId,
     mt: @|mcor|::MonoTable,
     prep: @mutable |pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     stats: @mutable |pir|::PipelineStats
 ) -> |an|::LoweredBodySummary
     terminates?
@@ -136,7 +136,7 @@ public machine analyze_and_lower_body_with_stats(
         spec: |pir|::SpecId,
         mt: @|mcor|::MonoTable,
         prep: @mutable |pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         stats: @mutable |pir|::PipelineStats
     ) -> |an|::LoweredBodySummary
         terminates?
@@ -166,7 +166,7 @@ public machine check_source(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -180,7 +180,7 @@ public machine check_source_with_stats(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
@@ -198,7 +198,7 @@ public machine check_loaded_program(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -213,7 +213,7 @@ public machine check_loaded_program_prov(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -225,7 +225,7 @@ public machine check_loaded_program_with_stats(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
@@ -242,7 +242,7 @@ public machine check_loaded_program_with_stats_prov(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
@@ -268,7 +268,7 @@ machine check_program_with_stats(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
@@ -292,7 +292,7 @@ machine check_program_with_stats(
         prov: @|ptab|::ProviderTable,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         disable_opt: bool,
         stats: @mutable |pir|::PipelineStats
@@ -312,7 +312,7 @@ machine check_program_with_stats(
         prov: @|ptab|::ProviderTable,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         disable_opt: bool,
         stats: @mutable |pir|::PipelineStats
@@ -337,7 +337,7 @@ machine check_program(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -359,7 +359,7 @@ machine check_program(
         prov: @|ptab|::ProviderTable,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         terminates?
@@ -377,7 +377,7 @@ machine check_program(
         prov: @|ptab|::ProviderTable,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires did < |arena|::MAX_DECLS
@@ -398,7 +398,7 @@ public machine check_source_collecting(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     log: @mutable |cst|::CheckRefusalLog
 ) -> bool
@@ -412,7 +412,7 @@ public machine check_loaded_program_collecting(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     log: @mutable |cst|::CheckRefusalLog
 ) -> bool
@@ -427,7 +427,7 @@ machine check_program_collecting(
     project: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     log: @mutable |cst|::CheckRefusalLog
 ) -> bool
@@ -463,7 +463,7 @@ machine check_program_collecting(
         prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         log: @mutable |cst|::CheckRefusalLog
     ) -> bool
@@ -481,7 +481,7 @@ machine check_program_collecting(
         prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         log: @mutable |cst|::CheckRefusalLog
     ) -> bool
@@ -536,7 +536,7 @@ machine check_program_collecting(
 
 public machine recheck_opt_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> u8
     terminates?
@@ -549,7 +549,7 @@ public machine recheck_opt_ir(
 public machine recheck_opt_ir_prov(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> u8
     terminates?
@@ -567,7 +567,7 @@ public machine recheck_opt_ir_prov(
 //   -> 03_check/08 (checked-body publication seal)
 public machine check_opt_and_publish_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     req_mask: u32,
     disable_mask: u64
@@ -582,7 +582,7 @@ public machine check_opt_and_publish_ir(
 public machine check_opt_and_publish_ir_prov(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     req_mask: u32,
     disable_mask: u64
@@ -609,7 +609,7 @@ public machine check_opt_and_publish_ir_prov(
     machine check_unopt(
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         req_mask: u32,
         disable_mask: u64
@@ -625,7 +625,7 @@ public machine check_opt_and_publish_ir_prov(
     machine run_opt(
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         req_mask: u32,
         disable_mask: u64
@@ -642,7 +642,7 @@ public machine check_opt_and_publish_ir_prov(
     machine recheck_and_publish(
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         st: |popt|::PsiOptStats
     ) -> |popt|::PsiOptStats
@@ -682,7 +682,7 @@ public machine check_opt_and_publish_ir_prov(
 
 public machine psi_opt_run_with_mask(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_mask: u64
 ) -> |popt|::PsiOptStats
@@ -693,7 +693,7 @@ public machine psi_opt_run_with_mask(
 
 public machine run_psi_opt_pipeline(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     req_mask: u32,
     disable_opt: bool
@@ -713,7 +713,7 @@ public machine check_body(
     mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires did < |arena|::MAX_DECLS
@@ -731,7 +731,7 @@ public machine check_body_prov(
     mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires did < |arena|::MAX_DECLS
@@ -746,7 +746,7 @@ public machine check_body_with_stats(
     mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
@@ -766,7 +766,7 @@ public machine check_body_with_stats_prov(
     mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
@@ -782,7 +782,7 @@ public machine check_body_with_stats_prov(
     machine run_check_and_opt(
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         disable_opt: bool,
         stats: @mutable |pir|::PipelineStats
@@ -806,7 +806,7 @@ public machine optimize_body(
     mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool
 ) -> bool
@@ -825,7 +825,7 @@ public machine optimize_body_prov(
     mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt: bool
 ) -> bool
@@ -846,7 +846,7 @@ machine lower_decl_with_mono_prov(
     prov: @|ptab|::ProviderTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     requires did < |arena|::MAX_DECLS
     terminates?
@@ -979,7 +979,7 @@ machine private_progress(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -997,7 +997,7 @@ machine private_progress(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         b: @mutable |progress|::Bodies,
         mt: @mutable |mcor|::MonoTable,
@@ -1020,7 +1020,7 @@ machine private_progress(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         b: @mutable |progress|::Bodies,
         mt: @mutable |mcor|::MonoTable,
@@ -1062,7 +1062,7 @@ public machine prepare_private_progress(
     project: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -1081,7 +1081,7 @@ public machine prepare_private_progress_prov(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?

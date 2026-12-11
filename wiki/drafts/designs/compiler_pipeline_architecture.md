@@ -284,7 +284,7 @@ retrofitting them after porting:
    retention):** Today `source/` allocates **zero** whole-program body AST —
    `index.omg` keeps only declarations, signatures, and body byte spans in
    `ProgramArena`, while `driver.omg` processes one machine body at a time
-   through a reused `TokenStream` and `FlatIR`. Because Omega requires explicit
+   through a reused `TokenStream` and `TerminalMachine`. Because Omega requires explicit
    machine signatures, preserve that L2-resident (~100 KB) working set: keep
    `ProgramArena` whole-program for headers/symbols/signatures, and run body
    `parse -> resolve -> type -> prepare -> lower` inside a reset-and-reused
@@ -358,7 +358,7 @@ architecture rather than evolving as separate designs:
 
 Audit of the existing Omega-written compiler shows most of the flat data-layout
 foundation is already built (`lexer.omg` 1.9k, `program.omg` 4.4k,
-`arena_slab.omg` 0.9k, `flat_ir.omg` 2.2k, `psi_opt.omg` 1.6k, `regalloc.omg`
+`arena_slab.omg` 0.9k, `psi/psi.omg` 2.9k, `psi_opt.omg` 1.6k, `regalloc.omg`
 1.9k, plus container emitters and verifiers). The migration work concentrates on
 splitting **four monolith files** and closing **four concrete code gaps**:
 

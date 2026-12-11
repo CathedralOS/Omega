@@ -27,13 +27,13 @@ frames never nest simultaneously.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
@@ -45,59 +45,148 @@ use app_test_fixtures.omg as fix;
 
 // --- Bounds-checked byte helpers ---
 
-machine rd_u8(b: @[u8], off: u64) -> u8 terminates? {
-    transition off < b.length { true -> r(b, off), _ -> 0 }
-    machine r(b: @[u8], off: u64) -> u8 requires off < b.length terminates? { b[off] }
+machine rd_u8(
+    b: @[u8],
+    off: u64
+) -> u8
+    terminates?
+{
+    transition off < b.length {
+        true -> r(b, off),
+        _ -> 0
+    }
+    machine r(
+        b: @[u8],
+        off: u64
+    ) -> u8
+        requires off < b.length
+        terminates?
+    {
+        b[off]
+    }
 }
 
-machine wr_u8(b: @mutable [u8], off: u64, v: u8)
-requires off < b.length terminates? {
+machine wr_u8(
+    b: @mutable [u8],
+    off: u64,
+    v: u8
+)
+    requires off < b.length
+    terminates?
+{
     b[off] = v;
 }
 
-machine rd_u32_le(b: @[u8], off: u64) -> u32 terminates? {
-    transition off <= 1000000000 && off + 4 <= b.length { true -> r(b, off), _ -> 0 }
-    machine r(b: @[u8], off: u64) -> u32 requires off <= 1000000000, off + 4 <= b.length terminates? {
+machine rd_u32_le(
+    b: @[u8],
+    off: u64
+) -> u32
+    terminates?
+{
+    transition off <= 1000000000 && off + 4 <= b.length {
+        true -> r(b, off),
+        _ -> 0
+    }
+    machine r(
+        b: @[u8],
+        off: u64
+    ) -> u32
+        requires off <= 1000000000, off + 4 <= b.length
+        terminates?
+    {
         (b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24)
     }
 }
 
-machine rd_u64_le(b: @[u8], off: u64) -> u64 terminates? {
-    transition off <= 1000000000 && off + 8 <= b.length { true -> r(b, off), _ -> 0 }
-    machine r(b: @[u8], off: u64) -> u64 requires off <= 1000000000, off + 8 <= b.length terminates? {
+machine rd_u64_le(
+    b: @[u8],
+    off: u64
+) -> u64
+    terminates?
+{
+    transition off <= 1000000000 && off + 8 <= b.length {
+        true -> r(b, off),
+        _ -> 0
+    }
+    machine r(
+        b: @[u8],
+        off: u64
+    ) -> u64
+        requires off <= 1000000000, off + 8 <= b.length
+        terminates?
+    {
         (rd_u32_le(b, off) as u64) | ((rd_u32_le(b, off + 4) as u64) << 32)
     }
 }
 
-machine slice_contains(hay: @[u8], hay_len: u64, needle: @[u8]) -> bool terminates? {
-    let lim: u64 = match hay_len <= hay.length { true -> hay_len, _ -> hay.length };
+machine slice_contains(
+    hay: @[u8],
+    hay_len: u64,
+    needle: @[u8]
+) -> bool
+    terminates?
+{
+    let lim: u64 = match hay_len <= hay.length {
+        true -> hay_len,
+        _ -> hay.length
+    };
     transition lim <= 1000000 && lim <= hay.length && needle.length > 0 && needle.length <= lim {
         true -> walk(hay, lim, needle, 0),
         _ -> false
     }
-    machine walk(hay: @[u8], lim: u64, needle: @[u8], i: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, needle.length <= lim terminates? {
+    machine walk(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        i: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, needle.length <= lim
+        terminates?
+    {
         transition i <= lim && needle.length <= lim - i {
             true -> check_at(hay, lim, needle, i),
             _ -> false
         }
     }
-    machine check_at(hay: @[u8], lim: u64, needle: @[u8], i: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, needle.length <= lim, i <= lim, needle.length <= lim - i terminates? {
+    machine check_at(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        i: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, needle.length <= lim, i <= lim, needle.length <= lim - i
+        terminates?
+    {
         transition cmp(hay, lim, needle, i, 0) {
             true -> true,
             _ -> walk(hay, lim, needle, i + 1)
         }
     }
-    machine cmp(hay: @[u8], lim: u64, needle: @[u8], base: u64, j: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base terminates? {
+    machine cmp(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        base: u64,
+        j: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base
+        terminates?
+    {
         transition j < needle.length {
             true -> step_c(hay, lim, needle, base, j),
             _ -> true
         }
     }
-    machine step_c(hay: @[u8], lim: u64, needle: @[u8], base: u64, j: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base, j < needle.length terminates? {
+    machine step_c(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        base: u64,
+        j: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base, j < needle.length
+        terminates?
+    {
         let idx: u64 = base + j;
         transition hay[idx] == needle[j] {
             true -> cmp(hay, lim, needle, base, j + 1),
@@ -106,82 +195,129 @@ machine slice_contains(hay: @[u8], hay_len: u64, needle: @[u8]) -> bool terminat
     }
 }
 
-machine str_eq_at(b: @[u8], off: u64, want: @[u8]) -> bool terminates? {
+machine str_eq_at(
+    b: @[u8],
+    off: u64,
+    want: @[u8]
+) -> bool
+    terminates?
+{
     transition off <= 1000000000 && want.length <= 1000000 && off + want.length <= b.length {
         true -> walk(b, off, want, 0),
         _ -> false
     }
-    machine walk(b: @[u8], off: u64, want: @[u8], i: u64) -> bool
-    requires off <= 1000000000, want.length <= 1000000 terminates? {
-        transition i < want.length { true -> step(b, off, want, i), _ -> true }
+    machine walk(
+        b: @[u8],
+        off: u64,
+        want: @[u8],
+        i: u64
+    ) -> bool
+        requires off <= 1000000000, want.length <= 1000000
+        terminates?
+    {
+        transition i < want.length {
+            true -> step(b, off, want, i),
+            _ -> true
+        }
     }
-    machine step(b: @[u8], off: u64, want: @[u8], i: u64) -> bool
-    requires off <= 1000000000, want.length <= 1000000, i < want.length terminates? {
-        transition rd_u8(b, off + i) == want[i] { true -> walk(b, off, want, i + 1), _ -> false }
+    machine step(
+        b: @[u8],
+        off: u64,
+        want: @[u8],
+        i: u64
+    ) -> bool
+        requires off <= 1000000000, want.length <= 1000000, i < want.length
+        terminates?
+    {
+        transition rd_u8(b, off + i) == want[i] {
+            true -> walk(b, off, want, i + 1),
+            _ -> false
+        }
     }
 }
 
 // --- G1 Helpers (isolated arenas) ---
 
-machine compile_x64_src_to_out(src: @[u8], out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+machine compile_x64_src_to_out(
+    src: @[u8],
+    out: @mutable |obuf|::OutputBuffer
+) -> u64
+    terminates?
+{
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     |cli|::cli_build_emit_code(src, |cli|::TGT_MACOS_X86_64, @mutable ts, @mutable prog, @mutable ir, @mutable cs, out)
 }
 
-machine emit_exit_ir_for_target(target: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine emit_exit_ir_for_target(
+    target: u8,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     let stub_src: [u8; 17] = "machine main() {}";
     let ok_scan: bool = |index|::scan_file(@stub_src[..], @mutable ts, @mutable prog);
-    |fir|::reset_flat_ir(@mutable ir);
+    |psi|::reset_terminal_machine(@mutable ir);
     |emit|::reset_output(out);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::open_block(@mutable ir, 0);
-    let next_i: u64 = match ir.inst_count < 1024 { true -> ir.inst_count + 1, _ -> 1 };
-    let c_val: u64 = |fir|::push_val(@mutable ir, |fir|::Val {
-        kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_I32, def_inst: next_i, src_tok: 0
-    }, 0);
-    _ = |fir|::push_inst(@mutable ir, |fir|::Inst {
-        op: |fir|::OP_CONST_INT, type_id: |fir|::TY_I32, dst: c_val, arg0: 0, arg1: 0, imm: 7, src_tok: 0
-    }, 0);
-    _ = |fir|::push_inst(@mutable ir, |fir|::Inst {
-        op: |fir|::OP_PROCESS_EXIT, type_id: |fir|::TY_UNIT, dst: 0, arg0: c_val, arg1: 0, imm: 0, src_tok: 0
-    }, 0);
-    let r_id: u64 = |fir|::push_inst(@mutable ir, |fir|::Inst {
-        op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0
-    }, 0);
-    _ = |fir|::close_block(@mutable ir, r_id, 0);
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::open_block(@mutable ir, 0);
+    let next_i: u64 = match ir.inst_count < 1024 {
+        true -> ir.inst_count + 1,
+        _ -> 1
+    };
+    let c_val: u64 = |psi|::push_val(@mutable ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_I32, def_inst: next_i, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_I32, dst: c_val, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(@mutable ir, |psi|::Inst { op: |psi|::OP_PROCESS_EXIT, type_id: |psi|::TY_UNIT, dst: 0, arg0: c_val, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let r_id: u64 = |psi|::push_inst(
+        @mutable ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: 0,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::close_block(@mutable ir, r_id, 0);
     ir.ok = true;
-    ok_scan && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
-        && |native|::emit_body(target, @prog, @ir, @cs, out)
+    ok_scan && |chk|::check_machine(@mutable prog, @ir, @mutable cs) && |native|::emit_body(target, @prog, @ir, @cs, out)
 }
 
-machine check_g1_static_image(out: @mutable |obuf|::OutputBuffer, main_id: u64) -> bool terminates? {
+machine check_g1_static_image(
+    out: @mutable |obuf|::OutputBuffer,
+    main_id: u64
+) -> bool
+    terminates?
+{
     mutable img: |mc|::MachO64Image;
     let built: bool = |mx64|::emit_macho64_x86_64(out, main_id, @mutable img);
     let pos: |ov|::ObjVerifyResult = |ov|::verify_object_for_target(|cli|::TGT_MACOS_X86_64, @img.bytes[..], img.len);
     let ident_x64: [u8; 9] = "omega-x64";
-    let hdr_ok: bool = built && img.ok && img.len == |mc|::MACHO_SIG_OFFSET + |mc|::MACHO_SIG_SIZE
-        && rd_u32_le(@img.bytes[..], 0) == |mc|::MACHO_MAGIC_64
-        && rd_u32_le(@img.bytes[..], 4) == |mc|::CPU_TYPE_X86_64
-        && rd_u32_le(@img.bytes[..], 8) == |mc|::CPU_SUBTYPE_X86_64_ALL
-        && rd_u32_le(@img.bytes[..], 12) == |mc|::MH_EXECUTE
-        && rd_u32_le(@img.bytes[..], 228) == 4
-        && img.bytes[16384] == 85 && img.bytes[16385] == 72 && img.bytes[16386] == 137
-        && img.bytes[16387] == 229 && img.bytes[16388] == 232
-        && img.bytes[16393] == 93 && img.bytes[16394] == 195
-        && str_eq_at(@img.bytes[..], 65644, @ident_x64[..])
-        && pos.ok && pos.machine_arch == 7 && pos.entry_addr == 16384;
+    let hdr_ok: bool = built && img.ok && img.len == |mc|::MACHO_SIG_OFFSET + |mc|::MACHO_SIG_SIZE && rd_u32_le(@img.bytes[..], 0) == |mc|::MACHO_MAGIC_64
+        && rd_u32_le(@img.bytes[..], 4) == |mc|::CPU_TYPE_X86_64 && rd_u32_le(@img.bytes[..], 8) == |mc|::CPU_SUBTYPE_X86_64_ALL && rd_u32_le(
+        @img.bytes[..],
+        12
+    ) == |mc|::MH_EXECUTE && rd_u32_le(@img.bytes[..], 228) == 4 && img.bytes[16384] == 85 && img.bytes[16385] == 72 && img.bytes[16386] == 137
+        && img.bytes[16387] == 229 && img.bytes[16388] == 232 && img.bytes[16393] == 93 && img.bytes[16394] == 195 && str_eq_at(
+        @img.bytes[..],
+        65644,
+        @ident_x64[..]
+    ) && pos.ok && pos.machine_arch == 7 && pos.entry_addr == 16384;
 
-    let sig_ok: bool = |mc|::verify_macho64_image_page_sig(@img, 0)
-        && |mc|::verify_macho64_image_page_sig(@img, 1)
-        && |mc|::verify_macho64_image_page_sig(@img, 4);
+    let sig_ok: bool = |mc|::verify_macho64_image_page_sig(@img, 0) && |mc|::verify_macho64_image_page_sig(@img, 1) && |mc|::verify_macho64_image_page_sig(
+        @img,
+        4
+    );
 
     // Negative twin 1: 1-bit tamper in __TEXT,__text page 4 -> SHA-256 fails closed
     let s_16400: u8 = img.bytes[16400];
@@ -205,7 +341,7 @@ machine check_g1_static_image(out: @mutable |obuf|::OutputBuffer, main_id: u64) 
     out.fixups[0] = |obuf|::Fixup {
         kind: |emit|::FIXUP_DLL_IMPORT,
         patch_pos: 0,
-        target_id: |emit|::WIN32_IMP_EXIT_PROCESS,
+        target_id: |emit|::WIN32_IMP_EXIT_PROCESS
     };
     out.fixup_count = 1;
     out.has_dll_import = 1;
@@ -215,28 +351,33 @@ machine check_g1_static_image(out: @mutable |obuf|::OutputBuffer, main_id: u64) 
     out.dll_imp_mask = 0;
     let neg_reloc_unflagged: bool = !|mx64|::emit_macho64_x86_64(out, main_id, @mutable img) && !img.ok;
 
-    hdr_ok && sig_ok && neg_tamper
-        && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION
-        && !neg_rel.ok && neg_rel.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
+    hdr_ok && sig_ok && neg_tamper && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION && !neg_rel.ok && neg_rel.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
         && neg_reloc_flagged && neg_reloc_unflagged
 }
 
 // --- G1: Static Mach-O x86-64 + Darwin BSD Syscall + Tamper/W^X/Reloc Twins ---
 
-machine test_g1_macho64_x64_static() -> bool terminates? {
+machine test_g1_macho64_x64_static(
+) -> bool
+    terminates?
+{
     mutable out: |obuf|::OutputBuffer;
     let ok_darwin_exit: bool = emit_exit_ir_for_target(|cli|::TGT_MACOS_X86_64, @mutable out);
     // `mov eax, 0x2000001; syscall` = [B8, 01, 00, 00, 02, 0F, 05]
     let darwin_seq: [u8; 7] = [184, 1, 0, 0, 2, 15, 5];
-    let linux_seq: [u8; 7]  = [184, 231, 0, 0, 0, 15, 5];
-    let has_darwin_sys: bool = ok_darwin_exit
-        && slice_contains(@out.bytes[..], out.len, @darwin_seq[..])
-        && !slice_contains(@out.bytes[..], out.len, @linux_seq[..]);
+    let linux_seq: [u8; 7] = [184, 231, 0, 0, 0, 15, 5];
+    let has_darwin_sys: bool = ok_darwin_exit && slice_contains(@out.bytes[..], out.len, @darwin_seq[..]) && !slice_contains(
+        @out.bytes[..],
+        out.len,
+        @linux_seq[..]
+    );
 
     let ok_linux_exit: bool = emit_exit_ir_for_target(|cli|::TGT_LINUX_X86_64, @mutable out);
-    let has_linux_sys: bool = ok_linux_exit
-        && slice_contains(@out.bytes[..], out.len, @linux_seq[..])
-        && !slice_contains(@out.bytes[..], out.len, @darwin_seq[..]);
+    let has_linux_sys: bool = ok_linux_exit && slice_contains(@out.bytes[..], out.len, @linux_seq[..]) && !slice_contains(
+        @out.bytes[..],
+        out.len,
+        @darwin_seq[..]
+    );
 
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = compile_x64_src_to_out(@src[..], @mutable out);
@@ -247,13 +388,16 @@ machine test_g1_macho64_x64_static() -> bool terminates? {
 
 // --- G2: Dynamic Mach-O x86-64 MH_EXECUTE (`FF 25` stubs, unaligned `E8` patches, chained fixups) ---
 
-machine test_g2_macho64_x64_linked_exec() -> bool terminates? {
+machine test_g2_macho64_x64_linked_exec(
+) -> bool
+    terminates?
+{
     mutable buf: [u8; 81920];
     mutable spec: |mc|::MachOLinkSpec;
     |mc|::macho_link_spec_init(false, @mutable spec);
     let d0: [u8; 26] = "/usr/lib/libSystem.B.dylib";
-    let s0: [u8; 5]  = "_puts";
-    let s1: [u8; 5]  = "_exit";
+    let s0: [u8; 5] = "_puts";
+    let s1: [u8; 5] = "_exit";
     let ord0: u8 = |mc|::macho_link_add_dylib(@mutable spec, @d0[..]);
     let i0: u8 = |mc|::macho_link_add_import(@mutable spec, ord0, @s0[..]);
     let i1: u8 = |mc|::macho_link_add_import(@mutable spec, ord0, @s1[..]);
@@ -262,12 +406,30 @@ machine test_g2_macho64_x64_linked_exec() -> bool terminates? {
     let ok_p1: bool = |mc|::macho_link_add_call_patch(@mutable spec, 8, i1);
 
     let code: [u8; 24] = [
-        144, 144, 144,
-        232, 0, 0, 0, 0,
-        232, 0, 0, 0, 0,
-        184, 0, 0, 0, 0,
+        144,
+        144,
+        144,
+        232,
+        0,
+        0,
+        0,
+        0,
+        232,
+        0,
+        0,
+        0,
+        0,
+        184,
+        0,
+        0,
+        0,
+        0,
         195,
-        144, 144, 144, 144, 144
+        144,
+        144,
+        144,
+        144,
+        144
     ];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920, 0);
     let lay: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(@spec, @code[..], 24, 3, @mutable view, @mutable buf[..]);
@@ -275,32 +437,36 @@ machine test_g2_macho64_x64_linked_exec() -> bool terminates? {
     let ident_x64: [u8; 9] = "omega-x64";
 
     // _main stub calls 16400 + 3 = 16403 from next RIP 16393 => rel32 = 10:
-    let stub_main_ok: bool = rd_u8(@buf[..], 16384) == 85 && rd_u8(@buf[..], 16388) == 232
-        && rd_u32_le(@buf[..], 16389) == 10 && rd_u8(@buf[..], 16393) == 93 && rd_u8(@buf[..], 16394) == 195;
+    let stub_main_ok: bool = rd_u8(@buf[..], 16384) == 85 && rd_u8(@buf[..], 16388) == 232 && rd_u32_le(@buf[..], 16389) == 10 && rd_u8(@buf[..], 16393) == 93
+        && rd_u8(@buf[..], 16394) == 195;
 
     // 6-byte FF 25 <disp32> stubs at 28672 and 28678 targeting __got at 32768 and 32776:
-    let stubs_ok: bool = rd_u8(@buf[..], 28672) == 255 && rd_u8(@buf[..], 28673) == 37
-        && rd_u32_le(@buf[..], 28674) == 4090
-        && rd_u8(@buf[..], 28678) == 255 && rd_u8(@buf[..], 28679) == 37
-        && rd_u32_le(@buf[..], 28680) == 4092;
+    let stubs_ok: bool = rd_u8(@buf[..], 28672) == 255 && rd_u8(@buf[..], 28673) == 37 && rd_u32_le(@buf[..], 28674) == 4090 && rd_u8(@buf[..], 28678) == 255
+        && rd_u8(@buf[..], 28679) == 37 && rd_u32_le(@buf[..], 28680) == 4092;
 
     // E8 call patches at 16403 (-> 28672, next RIP 16408 => 12264) & 16408 (-> 28678, next RIP 16413 => 12265):
-    let calls_ok: bool = rd_u8(@buf[..], 16403) == 232 && rd_u32_le(@buf[..], 16404) == 12264
-        && rd_u8(@buf[..], 16408) == 232 && rd_u32_le(@buf[..], 16409) == 12265;
+    let calls_ok: bool = rd_u8(@buf[..], 16403) == 232 && rd_u32_le(@buf[..], 16404) == 12264 && rd_u8(@buf[..], 16408) == 232 && rd_u32_le(@buf[..], 16409) == 12265;
 
-    let got_off: u64 = match lay.got_off <= 65536 { true -> lay.got_off, _ -> 0 };
-    let sig_off: u64 = match lay.sig_off <= 65536 { true -> lay.sig_off, _ -> 0 };
+    let got_off: u64 = match lay.got_off <= 65536 {
+        true -> lay.got_off,
+        _ -> 0
+    };
+    let sig_off: u64 = match lay.sig_off <= 65536 {
+        true -> lay.sig_off,
+        _ -> 0
+    };
     let g0: u64 = rd_u64_le(@buf[..], got_off);
     let g1: u64 = rd_u64_le(@buf[..], got_off + 8);
-    let got_ok: bool = lay.got_off <= 65536 && ((g0 >> 63) == 1) && (((g0 >> 51) & 4095) == 2) && ((g0 & 16777215) == 0)
-        && ((g1 >> 63) == 1) && (((g1 >> 51) & 4095) == 0) && ((g1 & 16777215) == 1);
+    let got_ok: bool = lay.got_off <= 65536 && ((g0 >> 63) == 1) && (((g0 >> 51) & 4095) == 2) && ((g0 & 16777215) == 0) && ((g1 >> 63) == 1)
+        && (((g1 >> 51) & 4095) == 0) && ((g1 & 16777215) == 1);
 
-    let sig_ok: bool = lay.sig_off <= 65536 && str_eq_at(@buf[..], sig_off + 108, @ident_x64[..])
-        && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 0)
-        && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 1)
-        && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 4)
-        && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 7)
-        && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 8)
+    let sig_ok: bool = lay.sig_off <= 65536 && str_eq_at(@buf[..], sig_off + 108, @ident_x64[..]) && |mc|::verify_macho64_slice_page_sig(
+        @buf[..],
+        view.len,
+        lay.sig_off,
+        0
+    ) && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 1) && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 4)
+        && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 7) && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 8)
         && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 12);
 
     // Negative twin 1: tamper in __TEXT,__text page 4 fails SHA-256 verification
@@ -320,27 +486,28 @@ machine test_g2_macho64_x64_linked_exec() -> bool terminates? {
     mutable bad_v2: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920, 0);
     let neg_imp: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(@spec, @code[..], 24, 3, @mutable bad_v2, @mutable buf[..]);
 
-    ord0 == 1 && i0 == 0 && i1 == 1 && ok_p0 && ok_p1
-        && lay.ok && pos.ok && pos.machine_arch == 7 && pos.entry_addr == 16384
-        && stub_main_ok && stubs_ok && calls_ok && got_ok && sig_ok
-        && neg_tamper && !neg_main.ok && !bad_v.ok && neg_bad_imp_add && ok_oob_add && !neg_imp.ok && !bad_v2.ok
+    ord0 == 1 && i0 == 0 && i1 == 1 && ok_p0 && ok_p1 && lay.ok && pos.ok && pos.machine_arch == 7 && pos.entry_addr == 16384 && stub_main_ok
+        && stubs_ok && calls_ok && got_ok && sig_ok && neg_tamper && !neg_main.ok && !bad_v.ok && neg_bad_imp_add && ok_oob_add && !neg_imp.ok
+        && !bad_v2.ok
 }
 
 // --- G3: Dynamic Mach-O x86-64 MH_DYLIB + Export-Trie Round-Trip ---
 
-machine test_g3_macho64_x64_dylib() -> bool terminates? {
+machine test_g3_macho64_x64_dylib(
+) -> bool
+    terminates?
+{
     mutable buf: [u8; 81920];
     mutable spec: |mc|::MachOLinkSpec;
     |mc|::macho_link_spec_init(true, @mutable spec);
     let idn: [u8; 25] = "@rpath/libomega_x64.dylib";
-    let d0: [u8; 26]  = "/usr/lib/libSystem.B.dylib";
-    let e0: [u8; 10]  = "_omega_add";
-    let e1: [u8; 10]  = "_omega_sub";
+    let d0: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let e0: [u8; 10] = "_omega_add";
+    let e1: [u8; 10] = "_omega_sub";
     let abs: [u8; 10] = "_not_there";
     let ok_id: bool = |mc|::macho_link_set_install_name(@mutable spec, @idn[..]);
     let ord0: u8 = |mc|::macho_link_add_dylib(@mutable spec, @d0[..]);
-    let ok_e: bool = |mc|::macho_link_add_export(@mutable spec, @e0[..], 0)
-        && |mc|::macho_link_add_export(@mutable spec, @e1[..], 6);
+    let ok_e: bool = |mc|::macho_link_add_export(@mutable spec, @e0[..], 0) && |mc|::macho_link_add_export(@mutable spec, @e1[..], 6);
 
     let code: [u8; 16] = [184, 1, 0, 0, 0, 195, 184, 2, 0, 0, 0, 195, 144, 144, 144, 144];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920, 0);
@@ -352,8 +519,12 @@ machine test_g3_macho64_x64_dylib() -> bool terminates? {
     let r_abs: u64 = |mc|::lookup_macho_export_trie(@buf[..], lay.exports_off, lay.exports_size, @abs[..]);
     let ftype: u32 = rd_u32_le(@buf[..], 12);
     let arch: u32 = rd_u32_le(@buf[..], 4);
-    let sig_ok: bool = |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 4)
-        && |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 12);
+    let sig_ok: bool = |mc|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 4) && |mc|::verify_macho64_slice_page_sig(
+        @buf[..],
+        view.len,
+        lay.sig_off,
+        12
+    );
 
     // Negative twin: MH_DYLIB without install_name refused
     mutable bad_spec: |mc|::MachOLinkSpec;
@@ -361,10 +532,8 @@ machine test_g3_macho64_x64_dylib() -> bool terminates? {
     mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 81920, 0);
     let bad_lay: |mc|::MachOLinkedLayout = |mx64|::emit_macho64_x64_linked(@bad_spec, @code[..], 16, 0, @mutable bad_v, @mutable buf[..]);
 
-    ok_id && ord0 == 1 && ok_e && lay.ok && ftype == |mc|::MH_DYLIB && arch == |mc|::CPU_TYPE_X86_64
-        && pos.ok && pos.entry_addr == 0 && lay.user_code_off <= 65536
-        && r0 == lay.user_code_off + 1 && r1 == lay.user_code_off + 7 && r_abs == 0
-        && sig_ok && !bad_lay.ok && !bad_v.ok
+    ok_id && ord0 == 1 && ok_e && lay.ok && ftype == |mc|::MH_DYLIB && arch == |mc|::CPU_TYPE_X86_64 && pos.ok && pos.entry_addr == 0 && lay.user_code_off <= 65536
+        && r0 == lay.user_code_off + 1 && r1 == lay.user_code_off + 7 && r_abs == 0 && sig_ok && !bad_lay.ok && !bad_v.ok
 }
 
 // --- G4: DWARF Debug Mach-O x86-64 (`__TEXT,__eh_frame` + `__DWARF,__debug_line`) ---
@@ -374,22 +543,27 @@ machine compile_g4_debug_x64(
     out: @mutable |obuf|::OutputBuffer,
     ut: @mutable |ud|::UnwindTable,
     lm: @mutable |ud|::LineMapTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     |ud|::reset_unwind_table(ut);
     |ud|::reset_line_map(lm);
     |emit|::reset_output(out);
-    |index|::scan_file(src, @mutable ts, @mutable prog)
-        && |lower|::lower_machine(src, @mutable prog, 1, @mutable ts, @mutable ir)
-        && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
-        && |emit|::emit_x64_append_debug(src, @prog, @ir, @cs, |emit|::ABI_MACOS_X64, 0, out, ut, lm)
-        && |emit|::patch_call_fixups(out)
+    |index|::scan_file(src, @mutable ts, @mutable prog) && |lower|::lower_machine(src, @mutable prog, 1, @mutable ts, @mutable ir) && |chk|::check_machine(
+        @mutable prog,
+        @ir,
+        @mutable cs
+    ) && |emit|::emit_x64_append_debug(src, @prog, @ir, @cs, |emit|::ABI_MACOS_X64, 0, out, ut, lm) && |emit|::patch_call_fixups(out)
 }
 
-machine test_g4_macho64_x64_debug() -> bool terminates? {
+machine test_g4_macho64_x64_debug(
+) -> bool
+    terminates?
+{
     mutable out: |obuf|::OutputBuffer;
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
@@ -402,18 +576,19 @@ machine test_g4_macho64_x64_debug() -> bool terminates? {
 
     let s_eh: [u8; 10] = "__eh_frame";
     let s_dl: [u8; 12] = "__debug_line";
-    let s_zr: [u8; 2]  = "zR";
-    let s_id: [u8; 9]  = "omega-x64";
+    let s_zr: [u8; 2] = "zR";
+    let s_id: [u8; 9] = "omega-x64";
     let ncmds: u32 = rd_u32_le(@img.bytes[..], 16);
-    let arch: u32  = rd_u32_le(@img.bytes[..], 4);
-    let has_sec: bool = slice_contains(@img.bytes[..], img.len, @s_eh[..])
-        && slice_contains(@img.bytes[..], img.len, @s_dl[..])
-        && slice_contains(@img.bytes[..], img.len, @s_zr[..])
-        && slice_contains(@img.bytes[..], img.len, @s_id[..]);
-    let sig_ok: bool = |mc|::verify_macho64_image_page_sig(@img, 0)
-        && |mc|::verify_macho64_image_page_sig(@img, 4)
-        && |mc|::verify_macho64_image_page_sig(@img, 12)
-        && |mc|::verify_macho64_image_page_sig(@img, 14);
+    let arch: u32 = rd_u32_le(@img.bytes[..], 4);
+    let has_sec: bool = slice_contains(@img.bytes[..], img.len, @s_eh[..]) && slice_contains(@img.bytes[..], img.len, @s_dl[..]) && slice_contains(
+        @img.bytes[..],
+        img.len,
+        @s_zr[..]
+    ) && slice_contains(@img.bytes[..], img.len, @s_id[..]);
+    let sig_ok: bool = |mc|::verify_macho64_image_page_sig(@img, 0) && |mc|::verify_macho64_image_page_sig(@img, 4) && |mc|::verify_macho64_image_page_sig(
+        @img,
+        12
+    ) && |mc|::verify_macho64_image_page_sig(@img, 14);
 
     // Negative twin 1: tamper 1 byte in __eh_frame page 12 -> SHA-256 fails closed
     let s_49152: u8 = img.bytes[49152];
@@ -425,28 +600,29 @@ machine test_g4_macho64_x64_debug() -> bool terminates? {
     mutable neg_img: |mc|::MachO64Image;
     let neg_bad_id: bool = !|mx64|::emit_macho64_x64_debug(@out, 0, @ut, @lm, @fname[..], @mutable neg_img) && !neg_img.ok;
 
-    ok_dbg && pos.ok && ncmds == 9 && arch == |mc|::CPU_TYPE_X86_64
-        && has_sec && sig_ok && neg_tamper && neg_bad_id
+    ok_dbg && pos.ok && ncmds == 9 && arch == |mc|::CPU_TYPE_X86_64 && has_sec && sig_ok && neg_tamper && neg_bad_id
 }
 
 // --- G5: Streaming Mach-O x86-64 Layout, Header, Entry Stub & CodeSig ---
 
-machine test_g5_macho64_x64_stream() -> bool terminates? {
+machine test_g5_macho64_x64_stream(
+) -> bool
+    terminates?
+{
     mutable b: [u8; 4096];
     mutable v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
     // 10 MiB + 3 bytes (odd unaligned length, valid for x86-64, invalid for ARM64):
     let lay: |mc|::MachO64StreamLayout = |mx64|::compute_macho64_x64_stream_layout(10485763);
     let h_sz: u64 = |mx64|::write_macho64_x64_stream_header(lay, @mutable v, @mutable b[..]);
-    let hdr_ok: bool = h_sz == 4096 && v.ok
-        && rd_u32_le(@b[..], 0) == |mc|::MACHO_MAGIC_64
-        && rd_u32_le(@b[..], 4) == |mc|::CPU_TYPE_X86_64
-        && rd_u32_le(@b[..], 8) == |mc|::CPU_SUBTYPE_X86_64_ALL
-        && rd_u32_le(@b[..], 228) == 4;
+    let hdr_ok: bool = h_sz == 4096 && v.ok && rd_u32_le(@b[..], 0) == |mc|::MACHO_MAGIC_64 && rd_u32_le(@b[..], 4) == |mc|::CPU_TYPE_X86_64 && rd_u32_le(
+        @b[..],
+        8
+    ) == |mc|::CPU_SUBTYPE_X86_64_ALL && rd_u32_le(@b[..], 228) == 4;
 
     // Entry stub with unaligned main_off = 3 -> rel32 = 10:
     let st_sz: u64 = |mx64|::write_macho64_x64_stream_entry_stub(lay, 3, @mutable v, @mutable b[..]);
-    let stub_ok: bool = st_sz == 16 && b[0] == 85 && b[1] == 72 && b[2] == 137 && b[3] == 229
-        && b[4] == 232 && rd_u32_le(@b[..], 5) == 10 && b[9] == 93 && b[10] == 195;
+    let stub_ok: bool = st_sz == 16 && b[0] == 85 && b[1] == 72 && b[2] == 137 && b[3] == 229 && b[4] == 232 && rd_u32_le(@b[..], 5) == 10 && b[9] == 93
+        && b[10] == 195;
 
     // CodeSig header with "omega-x64" ident at offset 108:
     let cs_sz: u64 = |mx64|::write_macho64_x64_stream_codesig_header(lay, @mutable v, @mutable b[..]);
@@ -458,22 +634,27 @@ machine test_g5_macho64_x64_stream() -> bool terminates? {
     let neg_main: u64 = |mx64|::write_macho64_x64_stream_entry_stub(lay, 10485763, @mutable v, @mutable b[..]);
     let arm_lay: |mc|::MachO64StreamLayout = |mc|::compute_macho64_stream_layout(64, false);
     let neg_isa_hdr: u64 = |mx64|::write_macho64_x64_stream_header(arm_lay, @mutable v, @mutable b[..]);
-    let neg_isa_cs: u64  = |mx64|::write_macho64_x64_stream_codesig_header(arm_lay, @mutable v, @mutable b[..]);
+    let neg_isa_cs: u64 = |mx64|::write_macho64_x64_stream_codesig_header(arm_lay, @mutable v, @mutable b[..]);
 
-    lay.ok && lay.is_x86_64 && lay.text_seg_size == 10518528
-        && lay.n_code_pages == 2568 && lay.sig_off == 10518528 && lay.sig_size == 82296
-        && hdr_ok && stub_ok && cs_ok
-        && !neg_zero.ok && neg_main == 0 && neg_isa_hdr == 0 && neg_isa_cs == 0
+    lay.ok && lay.is_x86_64 && lay.text_seg_size == 10518528 && lay.n_code_pages == 2568 && lay.sig_off == 10518528 && lay.sig_size == 82296 && hdr_ok
+        && stub_ok && cs_ok && !neg_zero.ok && neg_main == 0 && neg_isa_hdr == 0 && neg_isa_cs == 0
 }
 
 // --- G6: `obj_verify.omg` x86-64 Stub & `CS_CodeDirectory` Negative Twins ---
 
-machine test_g6_macho64_x64_obj_verify() -> bool terminates? {
+machine test_g6_macho64_x64_obj_verify(
+) -> bool
+    terminates?
+{
     mutable out: |obuf|::OutputBuffer;
     mutable img: |mc|::MachO64Image;
     |emit|::reset_output(@mutable out);
     // Minimal x64 machine `mov eax, 42; ret`
-    out.bytes[0] = 184; out.bytes[1] = 42; out.bytes[2] = 0; out.bytes[3] = 0; out.bytes[4] = 0;
+    out.bytes[0] = 184;
+    out.bytes[1] = 42;
+    out.bytes[2] = 0;
+    out.bytes[3] = 0;
+    out.bytes[4] = 0;
     out.bytes[5] = 195;
     out.len = 6;
     out.decl_emitted[1] = 1;
@@ -506,11 +687,8 @@ machine test_g6_macho64_x64_obj_verify() -> bool terminates? {
     let neg_cd: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
     img.bytes[65556] = s_cd;
 
-    built && pos.ok && pos.machine_arch == 7
-        && !neg_e8.ok && neg_e8.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
-        && !neg_slots.ok && neg_slots.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
-        && !neg_pg.ok && neg_pg.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
-        && !neg_cd.ok && neg_cd.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
+    built && pos.ok && pos.machine_arch == 7 && !neg_e8.ok && neg_e8.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC && !neg_slots.ok && neg_slots.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
+        && !neg_pg.ok && neg_pg.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC && !neg_cd.ok && neg_cd.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
 }
 
 machine macho64_x64_g1_static()

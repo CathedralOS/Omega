@@ -25,14 +25,14 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
-use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
@@ -46,11 +46,13 @@ machine compile_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     pm: @mutable |pw_cod|::PsiModule
-) -> u8 terminates? {
-    |psi|::reset_psi_module(pm);
+) -> u8
+    terminates?
+{
+    |psi_wire|::reset_psi_module(pm);
     |mono|::reset_mono(mono);
     transition |index|::resolve_layouts(src, prog) {
         true -> walk(src, ts, prog, mono, ir, cs, pm, 1),
@@ -61,11 +63,13 @@ machine compile_all_diag(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         pm: @mutable |pw_cod|::PsiModule,
         did: u64
-    ) -> u8 terminates? {
+    ) -> u8
+        terminates?
+    {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, ts, prog, mono, ir, cs, pm, did),
             _ -> 0
@@ -76,12 +80,14 @@ machine compile_all_diag(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         pm: @mutable |pw_cod|::PsiModule,
         did: u64
     ) -> u8
-    requires did < |arena|::MAX_DECLS terminates? {
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let is_m: bool = prog.decls[did].kind == |arena|::DECL_MACHINE;
         transition is_m {
             true -> compile_one(src, ts, prog, mono, ir, cs, pm, did),
@@ -93,20 +99,34 @@ machine compile_all_diag(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         pm: @mutable |pw_cod|::PsiModule,
         did: u64
     ) -> u8
-    requires did < |arena|::MAX_DECLS terminates? {
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let sub: |mcor|::TypeSubst = |mono|::empty_subst();
         let ok_l: bool = |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir);
         let ok_c: bool = ok_l && |chk|::check_machine(prog, ir, cs);
-        let ok_p: bool = ok_c && |psi|::append_checked_ir_to_psi(prog, ir, cs, pm);
+        let ok_p: bool = ok_c && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, pm);
         transition {
-            !ok_l -> match did < 20 { true -> (100 + (did as u8)), _ -> 120 },
-            !ok_c -> match did < 20 { true -> (140 + (did as u8)), _ -> 160 },
-            !ok_p -> match did < 20 { true -> (180 + (did as u8)), _ -> 200 },
+            !ok_l ->
+                match did < 20 {
+                    true -> (100 + (did as u8)),
+                    _ -> 120
+                },
+            !ok_c ->
+                match did < 20 {
+                    true -> (140 + (did as u8)),
+                    _ -> 160
+                },
+            !ok_p ->
+                match did < 20 {
+                    true -> (180 + (did as u8)),
+                    _ -> 200
+                },
             _ -> walk(src, ts, prog, mono, ir, cs, pm, did + 1)
         }
     }
@@ -117,27 +137,50 @@ machine compile_all_machines_to_psi(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     pm: @mutable |pw_cod|::PsiModule
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     compile_all_diag(src, ts, prog, mono, ir, cs, pm) == 0
 }
 
-machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+machine span_eq_lit(
+    src: @[u8],
+    s: u64,
+    l: u64,
+    lit: @[u8]
+) -> bool
+    terminates?
+{
     transition l == lit.length && s <= src.length && l <= src.length - s {
         true -> walk(src, s, lit, 0),
         _ -> false
     }
-    machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s terminates? {
+    machine walk(
+        src: @[u8],
+        s: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires s <= src.length, lit.length <= src.length - s
+        terminates?
+    {
         transition i < lit.length {
             true -> step(src, s, lit, i),
             _ -> true
         }
     }
-    machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s, i < lit.length terminates? {
+    machine step(
+        src: @[u8],
+        s: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires s <= src.length, lit.length <= src.length - s, i < lit.length
+        terminates?
+    {
         transition src[s + i] == lit[i] {
             true -> walk(src, s, lit, i + 1),
             _ -> false
@@ -145,21 +188,41 @@ machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? 
     }
 }
 
-machine find_machine_lit(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, lit: @[u8]) -> u64 terminates? {
+machine find_machine_lit(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    fid: u64,
+    lit: @[u8]
+) -> u64
+    terminates?
+{
     walk(src, prog, fid, lit, 1)
-    machine walk(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64 terminates? {
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fid: u64,
+        lit: @[u8],
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
             true -> step(src, prog, fid, lit, i),
             _ -> 0
         }
     }
-    machine step(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64
-    requires i < |arena|::MAX_DECLS terminates? {
+    machine step(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fid: u64,
+        lit: @[u8],
+        i: u64
+    ) -> u64
+        requires i < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[i];
-        transition d.kind == |arena|::DECL_MACHINE
-            && d.file_id == fid
-            && span_eq_lit(src, d.name_start, d.name_len, lit)
-        {
+        transition d.kind == |arena|::DECL_MACHINE && d.file_id == fid && span_eq_lit(src, d.name_start, d.name_len, lit) {
             true -> i,
             _ -> walk(src, prog, fid, lit, i + 1)
         }
@@ -172,9 +235,11 @@ machine g1_direct_file_imports(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -182,12 +247,31 @@ machine g1_direct_file_imports(
     // Positive 1: exact `samples/spec/packages/direct_file_imports` (`result()` -> 7, `main()` -> exit 0).
     let pos: [u8; 1233] = "language/core/numeric/numeric_conversion.omgm/value-cell.omgm/b.omgmain.omgpublic machine widen_u8_to_u32(value: u8) -> u32 { value as u32 }public data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric/numeric_conversion.omg as numeric; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine result() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let stored: Read = select_read(cell, cell::Stored); let alternate: Read = select_read(cell, cell::Supplied); transition alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 { true -> stored(item.value), false -> 0 } } machine main() crashes? Trap { transition result() == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
     |arena|::reset_program(prog);
-    let idx_ok: bool = |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_OMEGA, 0, 0, 44, 75, 65, ts, prog)
-        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 44, 16, 140, 82, ts, prog)
-        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 60, 7, 222, 65, ts, prog)
-        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 67, 8, 287, 946, ts, prog)
-        && prog.file_count == 4;
-    let cdiag: u8 = match idx_ok { true -> compile_all_diag(@pos[..], ts, prog, mono, ir, cs, @mutable pm), _ -> 11 };
+    let idx_ok: bool = |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_OMEGA, 0, 0, 44, 75, 65, ts, prog) && |index|::scan_file_in_pkg(
+        @pos[..],
+        |arena|::PKG_ROOT,
+        0,
+        44,
+        16,
+        140,
+        82,
+        ts,
+        prog
+    ) && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 60, 7, 222, 65, ts, prog) && |index|::scan_file_in_pkg(
+        @pos[..],
+        |arena|::PKG_ROOT,
+        0,
+        67,
+        8,
+        287,
+        946,
+        ts,
+        prog
+    ) && prog.file_count == 4;
+    let cdiag: u8 = match idx_ok {
+        true -> compile_all_diag(@pos[..], ts, prog, mono, ir, cs, @mutable pm),
+        _ -> 11
+    };
     let cmp_ok: bool = idx_ok && cdiag == 0;
     let n_res: [u8; 6] = "result";
     let n_main: [u8; 4] = "main";
@@ -196,19 +280,23 @@ machine g1_direct_file_imports(
 
     // Execute `result()` through encoded/decoded Psi -> private machine `|cell|::read` returns 7.
     pm.entry_machine_id = res_did;
-    let rt1_ok: bool = cmp_ok && res_did > 0 && main_did > 0
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let r_stored: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
-    let ok_7: bool = rt1_ok && r_stored.outcome == |psi|::PSI_OUTCOME_RETURNED && r_stored.exit_code == 7;
+    let rt1_ok: bool = cmp_ok && res_did > 0 && main_did > 0 && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+        @mutable buf,
+        |psi_wire|::PSI_MAX_BYTES,
+        @mutable pm
+    );
+    let r_stored: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_7: bool = rt1_ok && r_stored.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_stored.exit_code == 7;
 
     // Execute `main()` through encoded/decoded Psi -> returns cleanly (exit 0).
     pm.entry_machine_id = main_did;
-    let rt2_ok: bool = ok_7
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let r_main: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
-    let ok_main: bool = rt2_ok && r_main.outcome == |psi|::PSI_OUTCOME_RETURNED && r_main.exit_code == 0;
+    let rt2_ok: bool = ok_7 && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+        @mutable buf,
+        |psi_wire|::PSI_MAX_BYTES,
+        @mutable pm
+    );
+    let r_main: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_main: bool = rt2_ok && r_main.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_main.exit_code == 0;
     let b_res: u8 = g1_part_b(ts, prog, mono, ir, cs, @mutable pm, @mutable buf, @mutable st);
     transition {
         cdiag != 0 -> cdiag,
@@ -220,41 +308,40 @@ machine g1_direct_file_imports(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         pm: @mutable |pw_cod|::PsiModule,
         buf: @mutable |pw_cod|::PsiBuffer,
         st: @mutable |pw_cod|::PsiExecState
-    ) -> u8 terminates? {
+    ) -> u8
+        terminates?
+    {
         // Positive 2: direct execution of supplied callable (`select_read(cell, cell::Supplied)`) -> returns 9.
         let sup: [u8; 762] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine probe_supplied() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let alternate: Read = select_read(cell, cell::Supplied); alternate(item.value) }";
         |arena|::reset_program(prog);
-        let sup_ok: bool = |index|::scan_file_append(@sup[..], 0, 16, 31, 82, ts, prog)
-            && |index|::scan_file_append(@sup[..], 16, 7, 113, 65, ts, prog)
-            && |index|::scan_file_append(@sup[..], 23, 8, 178, 584, ts, prog)
-            && compile_all_machines_to_psi(@sup[..], ts, prog, mono, ir, cs, pm);
+        let sup_ok: bool = |index|::scan_file_append(@sup[..], 0, 16, 31, 82, ts, prog) && |index|::scan_file_append(@sup[..], 16, 7, 113, 65, ts, prog)
+            && |index|::scan_file_append(@sup[..], 23, 8, 178, 584, ts, prog) && compile_all_machines_to_psi(@sup[..], ts, prog, mono, ir, cs, pm);
         let n_psup: [u8; 14] = "probe_supplied";
         let psup_did: u64 = find_machine_lit(@sup[..], prog, 3, @n_psup[..]);
         pm.entry_machine_id = psup_did;
-        let rt3_ok: bool = sup_ok && psup_did > 0
-            && |psi|::encode_psi_module(prog, pm, buf)
-            && |psi|::decode_psi_module(buf, |psi|::PSI_MAX_BYTES, pm);
-        let r_sup: |pw_cod|::PsiExecResult = |psi|::run_psi_module(pm, 5000, st);
-        let ok_9: bool = rt3_ok && r_sup.outcome == |psi|::PSI_OUTCOME_RETURNED && r_sup.exit_code == 9;
+        let rt3_ok: bool = sup_ok && psup_did > 0 && |psi_wire|::encode_psi_module(prog, pm, buf) && |psi_wire|::decode_psi_module(
+            buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            pm
+        );
+        let r_sup: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(pm, 5000, st);
+        let ok_9: bool = rt3_ok && r_sup.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_sup.exit_code == 9;
 
         // Negative 1: file-local imports — `m/b.omg` imports `m/value-cell.omg as cell`, `main.omg` does not -> MUST FAIL.
         let neg_l: [u8; 253] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/b.omg; machine main() -> i32 { |cell|::read(|cell|::A { value: 7 }) }";
         |arena|::reset_program(prog);
-        let ok_neg_l: bool = |index|::scan_file_append(@neg_l[..], 0, 16, 31, 82, ts, prog)
-            && |index|::scan_file_append(@neg_l[..], 16, 7, 113, 65, ts, prog)
-            && |index|::scan_file_append(@neg_l[..], 23, 8, 178, 75, ts, prog)
-            && !compile_all_machines_to_psi(@neg_l[..], ts, prog, mono, ir, cs, pm);
+        let ok_neg_l: bool = |index|::scan_file_append(@neg_l[..], 0, 16, 31, 82, ts, prog) && |index|::scan_file_append(@neg_l[..], 16, 7, 113, 65, ts, prog)
+            && |index|::scan_file_append(@neg_l[..], 23, 8, 178, 75, ts, prog) && !compile_all_machines_to_psi(@neg_l[..], ts, prog, mono, ir, cs, pm);
 
         // Negative 2: unqualified call to imported machine `read(...)` without `|cell|::` -> MUST FAIL.
         let neg_u: [u8; 190] = "m/value-cell.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; machine main() -> i32 { read(|cell|::A { value: 7 }) }";
         |arena|::reset_program(prog);
-        let ok_neg_u: bool = |index|::scan_file_append(@neg_u[..], 0, 16, 24, 82, ts, prog)
-            && |index|::scan_file_append(@neg_u[..], 16, 8, 106, 84, ts, prog)
+        let ok_neg_u: bool = |index|::scan_file_append(@neg_u[..], 0, 16, 24, 82, ts, prog) && |index|::scan_file_append(@neg_u[..], 16, 8, 106, 84, ts, prog)
             && !compile_all_machines_to_psi(@neg_u[..], ts, prog, mono, ir, cs, pm);
 
         transition {
@@ -272,9 +359,11 @@ machine g2_visibility_and_direct_deps(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -284,37 +373,84 @@ machine g2_visibility_and_direct_deps(
     // Positive: PKG_ROOT -> direct dep `mid` (1) -> direct dep `leaf` (2).
     // `main.omg` calls same-pkg private `helper.omg`, local `mid/api.omg`, and rooted `{mid}/api.omg` -> 5 + 10 + 20 = 35.
     |arena|::reset_program(prog);
-    let pos_ok: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
-        && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 7, 10, 51, 50, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 17, 11, 101, 56, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 282, 140, ts, prog)
-        && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let pos_ok: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0) && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3) && |index|::scan_file_in_pkg(
+        @src[..],
+        |arena|::PKG_ROOT,
+        0,
+        7,
+        10,
+        51,
+        50,
+        ts,
+        prog
+    ) && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 17, 11, 101, 56, ts, prog) && |index|::scan_file_in_pkg(
+        @src[..],
+        1,
+        0,
+        28,
+        7,
+        157,
+        87,
+        ts,
+        prog
+    ) && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog) && |index|::scan_file_in_pkg(
+        @src[..],
+        |arena|::PKG_ROOT,
+        0,
+        43,
+        8,
+        282,
+        140,
+        ts,
+        prog
+    ) && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
     let n_main: [u8; 4] = "main";
     let main_did: u64 = find_machine_lit(@src[..], prog, 5, @n_main[..]);
     pm.entry_machine_id = main_did;
-    let rt_ok: bool = pos_ok && main_did > 0
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let r_pos: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
-    let ok_p: bool = rt_ok && r_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 35;
+    let rt_ok: bool = pos_ok && main_did > 0 && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+        @mutable buf,
+        |psi_wire|::PSI_MAX_BYTES,
+        @mutable pm
+    );
+    let r_pos: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_p: bool = rt_ok && r_pos.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 35;
 
     // Negative 1: cross-package private call `|dep_api|::secret()` -> MUST FAIL.
     |arena|::reset_program(prog);
-    let ok_neg_priv: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
-        && |index|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 422, 75, ts, prog)
-        && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let ok_neg_priv: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0) && |index|::scan_file_in_pkg(
+        @src[..],
+        1,
+        0,
+        28,
+        7,
+        157,
+        87,
+        ts,
+        prog
+    ) && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 422, 75, ts, prog) && !compile_all_machines_to_psi(
+        @src[..],
+        ts,
+        prog,
+        mono,
+        ir,
+        cs,
+        @mutable pm
+    );
 
     // Negative 2: transitive dependency `{leaf}/leaf.omg` (only dep of `mid`, not `PKG_ROOT`) -> MUST FAIL.
     |arena|::reset_program(prog);
-    let ok_neg_trans: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
-        && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3)
-        && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 497, 65, ts, prog)
-        && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let ok_neg_trans: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0) && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3)
+        && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog) && |index|::scan_file_in_pkg(
+        @src[..],
+        |arena|::PKG_ROOT,
+        0,
+        43,
+        8,
+        497,
+        65,
+        ts,
+        prog
+    ) && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
 
     ok_p && ok_neg_priv && ok_neg_trans
 }
@@ -325,9 +461,11 @@ machine g3_public_addresses_across_moves(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -339,49 +477,47 @@ machine g3_public_addresses_across_moves(
 
     // Baseline: private `helper` in `impl/v1.omg`, public `answer` in `a/api.omg`.
     |arena|::reset_program(prog);
-    let ok_a_idx: bool = |index|::scan_file_append(@src[..], 0, 11, 48, 30, ts, prog)
-        && |index|::scan_file_append(@src[..], 22, 9, 78, 66, ts, prog)
+    let ok_a_idx: bool = |index|::scan_file_append(@src[..], 0, 11, 48, 30, ts, prog) && |index|::scan_file_append(@src[..], 22, 9, 78, 66, ts, prog)
         && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
     let help_a: u64 = find_machine_lit(@src[..], prog, 1, @n_help[..]);
     let ans_a: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
     let main_a: u64 = find_machine_lit(@src[..], prog, 3, @n_main[..]);
     let addr_help_a: u64 = |arena|::public_decl_address(@src[..], prog, help_a);
     let addr_ans_a: u64 = |arena|::public_decl_address(@src[..], prog, ans_a);
-    let ok_a_cmp: bool = ok_a_idx && addr_help_a == 0 && addr_ans_a != 0
-        && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let ok_a_cmp: bool = ok_a_idx && addr_help_a == 0 && addr_ans_a != 0 && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
     pm.entry_machine_id = main_a;
-    let rt_a: bool = ok_a_cmp
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let ra: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
-    let ok_a: bool = rt_a && ra.outcome == |psi|::PSI_OUTCOME_RETURNED && ra.exit_code == 42;
+    let rt_a: bool = ok_a_cmp && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+        @mutable buf,
+        |psi_wire|::PSI_MAX_BYTES,
+        @mutable pm
+    );
+    let ra: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_a: bool = rt_a && ra.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && ra.exit_code == 42;
 
     // Move private helper `impl/v1.omg` -> `impl/v2.omg`; `a/api.omg` stays -> same public address, unchanged caller runs!
     |arena|::reset_program(prog);
-    let ok_b_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
-        && |index|::scan_file_append(@src[..], 22, 9, 144, 66, ts, prog)
+    let ok_b_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog) && |index|::scan_file_append(@src[..], 22, 9, 144, 66, ts, prog)
         && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
     let ans_b: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
     let main_b: u64 = find_machine_lit(@src[..], prog, 3, @n_main[..]);
     let addr_ans_b: u64 = |arena|::public_decl_address(@src[..], prog, ans_b);
-    let ok_b_cmp: bool = ok_b_idx && addr_ans_b == addr_ans_a
-        && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let ok_b_cmp: bool = ok_b_idx && addr_ans_b == addr_ans_a && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
     pm.entry_machine_id = main_b;
-    let rt_b: bool = ok_b_cmp
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let rb: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
-    let ok_b: bool = rt_b && rb.outcome == |psi|::PSI_OUTCOME_RETURNED && rb.exit_code == 42;
+    let rt_b: bool = ok_b_cmp && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+        @mutable buf,
+        |psi_wire|::PSI_MAX_BYTES,
+        @mutable pm
+    );
+    let rb: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_b: bool = rt_b && rb.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && rb.exit_code == 42;
 
     // Move public declaration `a/api.omg` -> `b/api.omg` -> public address changes, old caller fails!
     |arena|::reset_program(prog);
-    let ok_c_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
-        && |index|::scan_file_append(@src[..], 31, 9, 144, 66, ts, prog)
+    let ok_c_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog) && |index|::scan_file_append(@src[..], 31, 9, 144, 66, ts, prog)
         && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
     let ans_c: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
     let addr_ans_c: u64 = |arena|::public_decl_address(@src[..], prog, ans_c);
-    let ok_c: bool = ok_c_idx && addr_ans_c != 0 && addr_ans_c != addr_ans_a
-        && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let ok_c: bool = ok_c_idx && addr_ans_c != 0 && addr_ans_c != addr_ans_a && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
 
     ok_a && ok_b && ok_c
 }
@@ -392,9 +528,11 @@ machine g4_generated_file_imports(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -403,58 +541,93 @@ machine g4_generated_file_imports(
 
     // Positive: handwritten `base.omg` + generated `gen/val-calc.omg` + generated `parser.omg` + handwritten `main.omg` -> 17 + 15 = 32.
     |arena|::reset_program(prog);
-    let idx_ok: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
-        && |index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 8, 16, 136, 91, ts, prog)
-        && |index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 24, 10, 227, 104, ts, prog)
-        && |index|::scan_file_append(@src[..], 34, 8, 331, 106, ts, prog)
-        && prog.file_count == 4
-        && prog.mods.file_is_gen[1] == 0
-        && prog.mods.file_is_gen[2] == 1
-        && prog.mods.file_is_gen[3] == 1
-        && prog.mods.file_is_gen[4] == 0;
+    let idx_ok: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog) && |index|::scan_generated_file_append(
+        @src[..],
+        |arena|::PKG_ROOT,
+        8,
+        16,
+        136,
+        91,
+        ts,
+        prog
+    ) && |index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 24, 10, 227, 104, ts, prog) && |index|::scan_file_append(
+        @src[..],
+        34,
+        8,
+        331,
+        106,
+        ts,
+        prog
+    ) && prog.file_count == 4 && prog.mods.file_is_gen[1] == 0 && prog.mods.file_is_gen[2] == 1 && prog.mods.file_is_gen[3] == 1 && prog.mods.file_is_gen[4] == 0;
     let cmp_ok: bool = idx_ok && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
     let n_main: [u8; 4] = "main";
     let main_did: u64 = find_machine_lit(@src[..], prog, 4, @n_main[..]);
     pm.entry_machine_id = main_did;
-    let rt_ok: bool = cmp_ok && main_did > 0
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let res: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
-    let ok_pos: bool = rt_ok && res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 32;
+    let rt_ok: bool = cmp_ok && main_did > 0 && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+        @mutable buf,
+        |psi_wire|::PSI_MAX_BYTES,
+        @mutable pm
+    );
+    let res: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_pos: bool = rt_ok && res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res.exit_code == 32;
 
     // Negative 1: generated file colliding with existing `base.omg` -> CHK_IMPORT_FILE_COLLISION.
     |arena|::reset_program(prog);
-    let ok_coll: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
-        && !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 0, 8, 75, 61, ts, prog)
-        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_FILE_COLLISION;
+    let ok_coll: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog) && !|index|::scan_generated_file_append(
+        @src[..],
+        |arena|::PKG_ROOT,
+        0,
+        8,
+        75,
+        61,
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_FILE_COLLISION;
 
     // Negative 2: invalid generated filenames (`../escape.omg`, `gen\bad.omg`, `gen/noext`) -> CHK_IMPORT_INVALID_PATH.
     |arena|::reset_program(prog);
-    let ok_b1: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 42, 13, 75, 61, ts, prog)
-        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
+    let ok_b1: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 42, 13, 75, 61, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
     |arena|::reset_program(prog);
-    let ok_b2: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 55, 11, 75, 61, ts, prog)
-        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
+    let ok_b2: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 55, 11, 75, 61, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
     |arena|::reset_program(prog);
-    let ok_b3: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 66, 9, 75, 61, ts, prog)
-        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
+    let ok_b3: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 66, 9, 75, 61, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
 
     ok_pos && ok_coll && ok_b1 && ok_b2 && ok_b3
 }
 
 // --- Group 5: Loader stdlib on-demand, `machine use(...)`, `build.omg` bind/product/deps/providers ---
 
-machine write_pool_src(pool: @mutable |pl_pool|::ProjectPool, s: @[u8]) -> bool terminates? {
+machine write_pool_src(
+    pool: @mutable |pl_pool|::ProjectPool,
+    s: @[u8]
+) -> bool
+    terminates?
+{
     walk(pool, s, 0)
-    machine walk(pool: @mutable |pl_pool|::ProjectPool, s: @[u8], i: u64) -> bool terminates? {
+    machine walk(
+        pool: @mutable |pl_pool|::ProjectPool,
+        s: @[u8],
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i < s.length && i < 65536 {
-            true -> { pool.buf[i] = s[i]; walk(pool, s, i + 1) },
-            _ -> { i == s.length }
+            true -> {
+                pool.buf[i] = s[i];
+                walk(pool, s, i + 1)
+            },
+            _ -> {
+                i == s.length
+            }
         }
     }
 }
 
-machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+machine g5_uses_and_omega_rel(
+    ts: @mutable |lex|::TokenStream
+) -> bool
+    terminates?
+{
     mutable pool: |pl_pool|::ProjectPool;
     mutable uses: |pl_pool|::ParsedUseList;
     |loader|::project_pool_init(@mutable pool);
@@ -481,16 +654,36 @@ machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminate
     let sys_f: @[u8] = "system/io.omg";
     let ok_sp: bool = write_pool_src(@mutable pool, sys_f);
     let sub_u: @[u8] = "helper.omg";
-    pool.buf[100] = 104; pool.buf[101] = 101; pool.buf[102] = 108; pool.buf[103] = 112; pool.buf[104] = 101;
-    pool.buf[105] = 114; pool.buf[106] = 46; pool.buf[107] = 111; pool.buf[108] = 109; pool.buf[109] = 103;
+    pool.buf[100] = 104;
+    pool.buf[101] = 101;
+    pool.buf[102] = 108;
+    pool.buf[103] = 112;
+    pool.buf[104] = 101;
+    pool.buf[105] = 114;
+    pool.buf[106] = 46;
+    pool.buf[107] = 111;
+    pool.buf[108] = 109;
+    pool.buf[109] = 103;
     mutable norm: [u8; 512];
     let nlen: u64 = |loader|::resolve_child_rel_path(@pool, 0, |arena|::PKG_OMEGA, |arena|::PKG_OMEGA, true, 100, sub_u.length, @mutable norm);
     let want_sys: @[u8] = "system/helper.omg";
     let ok_sys_rel: bool = ok_sp && nlen == want_sys.length && slice_eq(@norm[0..nlen], want_sys, 0);
 
     // 4. Non-PKG_OMEGA subdirectory file ("m/b.omg") resolves relative imports ("m/a.omg") from package root
-    pool.buf[200] = 109; pool.buf[201] = 47; pool.buf[202] = 98; pool.buf[203] = 46; pool.buf[204] = 111; pool.buf[205] = 109; pool.buf[206] = 103;
-    pool.buf[210] = 109; pool.buf[211] = 47; pool.buf[212] = 97; pool.buf[213] = 46; pool.buf[214] = 111; pool.buf[215] = 109; pool.buf[216] = 103;
+    pool.buf[200] = 109;
+    pool.buf[201] = 47;
+    pool.buf[202] = 98;
+    pool.buf[203] = 46;
+    pool.buf[204] = 111;
+    pool.buf[205] = 109;
+    pool.buf[206] = 103;
+    pool.buf[210] = 109;
+    pool.buf[211] = 47;
+    pool.buf[212] = 97;
+    pool.buf[213] = 46;
+    pool.buf[214] = 111;
+    pool.buf[215] = 109;
+    pool.buf[216] = 103;
     pool.file_path_start[1] = 200;
     pool.file_path_len[1] = 7;
     let rlen: u64 = |loader|::resolve_child_rel_path(@pool, 1, |arena|::PKG_ROOT, |arena|::PKG_ROOT, true, 210, 7, @mutable norm);
@@ -507,15 +700,31 @@ machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminate
 
     ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk
 
-    machine slice_eq(a: @[u8], b: @[u8], k: u64) -> bool terminates? {
+    machine slice_eq(
+        a: @[u8],
+        b: @[u8],
+        k: u64
+    ) -> bool
+        terminates?
+    {
         transition k < a.length && k < b.length {
-            true -> match a[k] == b[k] { true -> slice_eq(a, b, k + 1), _ -> false },
-            _ -> { a.length == b.length }
+            true ->
+                match a[k] == b[k] {
+                    true -> slice_eq(a, b, k + 1),
+                    _ -> false
+                },
+            _ -> {
+                a.length == b.length
+            }
         }
     }
 }
 
-machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+machine g5_build_parsing(
+    ts: @mutable |lex|::TokenStream
+) -> bool
+    terminates?
+{
     mutable pool: |pl_pool|::ProjectPool;
     mutable buses: |pl_pool|::BuildUseMap;
     mutable info: |pl_pool|::BuildParseInfo;
@@ -527,12 +736,8 @@ machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let w1: bool = write_pool_src(@mutable pool, b1) && |lex|::lex_slice(@pool.buf[0..b1.length], ts);
     |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
     let want_tgts: u8 = |cli|::target_bit(|cli|::TGT_WINDOWS_ARM64) | |cli|::target_bit(|cli|::TGT_MACOS_X86_64);
-    let ok_b1: bool = w1 && ts.ok
-        && buses.count == 1 && buses.pkg_l[0] == 3
-        && !info.has_bad_build_pkg_use
-        && info.is_package && info.has_pkg_name && info.pkg_name_l == 6
-        && info.has_bind && info.bound_targets == want_tgts
-        && info.sp_count == 1 && info.sp_tgt[0] == |cli|::TGT_LINUX_X86_64;
+    let ok_b1: bool = w1 && ts.ok && buses.count == 1 && buses.pkg_l[0] == 3 && !info.has_bad_build_pkg_use && info.is_package && info.has_pkg_name
+        && info.pkg_name_l == 6 && info.has_bind && info.bound_targets == want_tgts && info.sp_count == 1 && info.sp_tgt[0] == |cli|::TGT_LINUX_X86_64;
 
     // 2. SharedLibrary + Workspace non-app products
     let b2: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::SharedLibrary { name: \"lib\" }; }";
@@ -560,7 +765,11 @@ machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     ok_b1 && ok_sh && ok_pp && ok_gp && ok_gr && ok_gn
 }
 
-machine g5_build_parsing_b(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+machine g5_build_parsing_b(
+    ts: @mutable |lex|::TokenStream
+) -> bool
+    terminates?
+{
     mutable pool: |pl_pool|::ProjectPool;
     mutable buses: |pl_pool|::BuildUseMap;
     mutable info: |pl_pool|::BuildParseInfo;
@@ -570,15 +779,9 @@ machine g5_build_parsing_b(ts: @mutable |lex|::TokenStream) -> bool terminates? 
     // 4. Bare `input("other")` does NOT overwrite alias (`P4-isolated`); `|dependency|::input(d, ...)` / `d.input(...)` DOES; scoped `let` with `[u8; N]` ignores prior helper machine (`P8b`)
     let p4: @[u8] = "machine input(s: @[u8]) -> u64 { 0 } machine helper() -> @[u8] { let dep: [u8; 7] = \"../bad!\"; dep } machine build(builder: @mutable BuildPlan) { let dep: [u8; 8] = \"../good!\"; mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: dep }); _ = input(\"bad_in\"); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
     let wp4: bool = write_pool_src(@mutable pool, p4) && |lex|::lex_slice(@pool.buf[0..p4.length], ts);
-    let ok_p4_p8: bool = wp4 && ts.ok
-        && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps)
-        && deps.ok && deps.count == 1
-        && deps.entries[0].loc_len == 8
-        && deps.entries[0].loc_start <= 262140
-        && pool.buf[deps.entries[0].loc_start + 3] == 103 // 'g' of "../good!", NOT 'b' of "../bad!"
-        && deps.entries[0].alias_len == 3
-        && deps.entries[0].alias_start < 262144
-        && pool.buf[deps.entries[0].alias_start] == 100; // 'd' of "dep", NOT 'b' of "bad_in"
+    let ok_p4_p8: bool = wp4 && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 1 && deps.entries[0].loc_len == 8
+        && deps.entries[0].loc_start <= 262140 && pool.buf[deps.entries[0].loc_start + 3] == 103 // 'g' of "../good!", NOT 'b' of "../bad!"
+        && deps.entries[0].alias_len == 3 && deps.entries[0].alias_start < 262144 && pool.buf[deps.entries[0].alias_start] == 100; // 'd' of "dep", NOT 'b' of "bad_in"
 
     let d_inp: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../dep_lib\" }); |dependency|::input(@mutable d, \"custom_in\"); _ = |dependency|::add(builder, d); }";
     let wdi: bool = write_pool_src(@mutable pool, d_inp) && |lex|::lex_slice(@pool.buf[0..d_inp.length], ts);
@@ -600,21 +803,17 @@ machine g5_build_parsing_b(ts: @mutable |lex|::TokenStream) -> bool terminates? 
     let s_mx: u64 = info.tgt_fn_s[t_mx];
     let s_wx: u64 = info.tgt_fn_s[t_wx];
     let s_wa: u64 = info.tgt_fn_s[t_wa];
-    let ok_all6: bool = wa6 && ts.ok && info.has_bind
-        && info.tgt_bound[t_lx] && info.tgt_fn_l[t_lx] == 2 && s_lx < 262140 && pool.buf[s_lx + 1] == 49
-        && info.tgt_bound[t_la] && info.tgt_fn_l[t_la] == 2 && s_la < 262140 && pool.buf[s_la + 1] == 50
-        && info.tgt_bound[t_ma] && info.tgt_fn_l[t_ma] == 2 && s_ma < 262140 && pool.buf[s_ma + 1] == 51
-        && info.tgt_bound[t_mx] && info.tgt_fn_l[t_mx] == 2 && s_mx < 262140 && pool.buf[s_mx + 1] == 52
-        && info.tgt_bound[t_wx] && info.tgt_fn_l[t_wx] == 2 && s_wx < 262140 && pool.buf[s_wx + 1] == 53
-        && info.tgt_bound[t_wa] && info.tgt_fn_l[t_wa] == 2 && s_wa < 262140 && pool.buf[s_wa + 1] == 54;
+    let ok_all6: bool = wa6 && ts.ok && info.has_bind && info.tgt_bound[t_lx] && info.tgt_fn_l[t_lx] == 2 && s_lx < 262140 && pool.buf[s_lx + 1] == 49
+        && info.tgt_bound[t_la] && info.tgt_fn_l[t_la] == 2 && s_la < 262140 && pool.buf[s_la + 1] == 50 && info.tgt_bound[t_ma] && info.tgt_fn_l[t_ma] == 2
+        && s_ma < 262140 && pool.buf[s_ma + 1] == 51 && info.tgt_bound[t_mx] && info.tgt_fn_l[t_mx] == 2 && s_mx < 262140 && pool.buf[s_mx + 1] == 52
+        && info.tgt_bound[t_wx] && info.tgt_fn_l[t_wx] == 2 && s_wx < 262140 && pool.buf[s_wx + 1] == 53 && info.tgt_bound[t_wa] && info.tgt_fn_l[t_wa] == 2
+        && s_wa < 262140 && pool.buf[s_wa + 1] == 54;
 
     // 6. Bug 5: Unrelated `h.input("wrong_alias")` does NOT hijack `Build::dependency(...)` alias
     let e2_src: @[u8] = "machine build(builder: @mutable BuildPlan) { let d1: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_one\" })); let d2: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_two\" })); let h: Helper = Helper {}; h.input(\"wrong_alias\"); d1.input(\"alpha\"); d2.input(\"bravo\"); }";
     let we2: bool = write_pool_src(@mutable pool, e2_src) && |lex|::lex_slice(@pool.buf[0..e2_src.length], ts);
-    let ok_e2: bool = we2 && ts.ok
-        && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps)
-        && deps.ok && deps.count == 2
-        && deps.entries[0].alias_len == 5 && deps.entries[0].alias_start < 262144 && pool.buf[deps.entries[0].alias_start] == 97  // 'a' of "alpha"
+    let ok_e2: bool = we2 && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 2 && deps.entries[0].alias_len == 5
+        && deps.entries[0].alias_start < 262144 && pool.buf[deps.entries[0].alias_start] == 97 // 'a' of "alpha"
         && deps.entries[1].alias_len == 5 && deps.entries[1].alias_start < 262144 && pool.buf[deps.entries[1].alias_start] == 98; // 'b' of "bravo"
 
     ok_p4_p8 && ok_di && ok_all6 && ok_e2
@@ -624,52 +823,54 @@ machine g5_mono_array_field(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
     let src: @[u8] = "data Box<T> [copy] { pad: T; arr: [u64; 4]; tail: T; } machine main() -> u64 { let xs: [u64; 4] = [1, 2, 77, 4]; let b: Box<u64> = Box { pad: 10, arr: xs, tail: 20 }; let a: [u64; 4] = b.arr; transition b.pad == 10 && a[0] == 1 && a[2] == 77 && a[3] == 4 && b.tail == 20 { true -> 42, _ -> 0 } }";
-    let ok_prep: bool = |index|::scan_file(src, ts, prog)
-        && compile_all_diag(src, ts, prog, mono, ir, cs, @mutable pm) == 0;
+    let ok_prep: bool = |index|::scan_file(src, ts, prog) && compile_all_diag(src, ts, prog, mono, ir, cs, @mutable pm) == 0;
     pm.entry_machine_id = 2;
-    let res: |pw_cod|::PsiExecResult = match ok_prep
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm) {
-        true -> |psi|::run_psi_module(@pm, 5000, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    let res: |pw_cod|::PsiExecResult = match ok_prep && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+            @mutable buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            @mutable pm
+        ) {
+        true -> |psi_wire|::run_psi_module(@pm, 5000, @mutable st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42
+    res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res.exit_code == 42
 }
 
 machine g5_qualified_domain_carrier(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let src: [u8; 294] = "deprat.omguse_rat.omgpublic data Rat { n: u64; } data Secret { n: u64; }use {dep}/rat.omg; public domain |rat|::Rat::NonZero requires self.n > 0;use {dep}/rat.omg; public domain |missing|::Rat::NonZero requires self.n > 0;use {dep}/rat.omg; public domain |rat|::Secret::Pos requires self.n > 0;";
 
     // Positive: qualified imported public carrier `|rat|::Rat::NonZero` resolves to Rat's data type.
     |arena|::reset_program(prog);
-    let ok_pos: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
-        && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 72, 73, ts, prog)
-        && prog.domain_count == 4
-        && prog.domains[4].carrier_ty == (|fir|::TY_DATA_BASE + 1);
+    let ok_pos: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0) && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 72, 73, ts, prog) && prog.domain_count == 4 && prog.domains[4].carrier_ty == (|psi|::TY_DATA_BASE + 1);
 
     // Negative 1: unknown alias `|missing|::Rat::NonZero` fails closed with CHK_DOMAIN_MISMATCH.
     |arena|::reset_program(prog);
-    let ok_bad_alias: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
-        && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
-        && !|index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 145, 77, ts, prog)
-        && !prog.ok && prog.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
+    let ok_bad_alias: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0) && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
+        && !|index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 145, 77, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
 
     // Negative 2: cross-package private carrier `|rat|::Secret::Pos` fails closed with CHK_DOMAIN_MISMATCH.
     |arena|::reset_program(prog);
-    let ok_bad_priv: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
-        && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
-        && !|index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 222, 72, ts, prog)
-        && !prog.ok && prog.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
+    let ok_bad_priv: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0) && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
+        && !|index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 222, 72, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
 
     ok_pos && ok_bad_alias && ok_bad_priv
 }
@@ -677,7 +878,9 @@ machine g5_qualified_domain_carrier(
 machine g5_result_domain_overloads(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // Positive: distinct result-domain sets on the same machine name and parameter list index cleanly.
     let pos: @[u8] = "domain i8::A; domain i8::B; machine conv(x: i8) -> i8 { x } machine conv(x: i8) -> i8 in A { x as +A } machine conv(x: i8) -> i8 in B { x as +B }";
     let ok_pos: bool = |index|::scan_file(pos, ts, prog) && prog.ok && prog.decl_count == 5;
@@ -697,40 +900,44 @@ machine g5_qualified_array_elements(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
 
     // Positive: struct field `[i32 in |numeric_policy|::Wrapping; 2]`, borrowed param, and forwarding preserve Wrapping.
     let pos: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box { nums: [i32 in |numeric_policy|::Wrapping; 2]; } machine pick(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 in |numeric_policy|::Wrapping { xs[0] + xs[1] } machine fwd(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 in |numeric_policy|::Wrapping { pick(xs) } machine main() -> i32 { mutable b: Box; b.nums[0] = 20i32 as + |numeric_policy|::Wrapping; b.nums[1] = 22i32 as + |numeric_policy|::Wrapping; fwd(@b.nums) as - |numeric_policy|::Wrapping }";
-    let ok_prep: bool = |index|::scan_file(pos, ts, prog)
-        && compile_all_diag(pos, ts, prog, mono, ir, cs, @mutable pm) == 0;
+    let ok_prep: bool = |index|::scan_file(pos, ts, prog) && compile_all_diag(pos, ts, prog, mono, ir, cs, @mutable pm) == 0;
     pm.entry_machine_id = 4;
-    let res: |pw_cod|::PsiExecResult = match ok_prep
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm) {
-        true -> |psi|::run_psi_module(@pm, 5000, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    let res: |pw_cod|::PsiExecResult = match ok_prep && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+            @mutable buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            @mutable pm
+        ) {
+        true -> |psi_wire|::run_psi_module(@pm, 5000, @mutable st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_pos: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42;
+    let ok_pos: bool = res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res.exit_code == 42;
 
     // Negative 1: writing unqualified `20i32` into `[i32 in |numeric_policy|::Wrapping; 2]` struct field rejects.
     let neg_wr: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box { nums: [i32 in |numeric_policy|::Wrapping; 2]; } machine main() -> i32 { mutable b: Box; b.nums[0] = 20i32; 0 }";
-    let ok_neg1: bool = |index|::scan_file(neg_wr, ts, prog)
-        && compile_all_diag(neg_wr, ts, prog, mono, ir, cs, @mutable pm) != 0;
+    let ok_neg1: bool = |index|::scan_file(neg_wr, ts, prog) && compile_all_diag(neg_wr, ts, prog, mono, ir, cs, @mutable pm) != 0;
 
     // Negative 2: returning `xs[0]` (`i32 in |numeric_policy|::Wrapping`) from `@[i32 in |numeric_policy|::Wrapping; 2]` as plain `i32` rejects.
     let neg_rd: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine bad(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 { xs[0] } machine main() -> i32 { 0 }";
-    let ok_neg2: bool = |index|::scan_file(neg_rd, ts, prog)
-        && compile_all_diag(neg_rd, ts, prog, mono, ir, cs, @mutable pm) != 0;
+    let ok_neg2: bool = |index|::scan_file(neg_rd, ts, prog) && compile_all_diag(neg_rd, ts, prog, mono, ir, cs, @mutable pm) != 0;
 
     // Negative 3: passing unqualified `@[i32; 2]` to a callee expecting `@[i32 in |numeric_policy|::Wrapping; 2]` rejects.
     let neg_arg: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine pick(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 in |numeric_policy|::Wrapping { xs[0] } machine main() -> i32 { let a: [i32; 2] = [1i32, 2i32]; pick(@a) as - |numeric_policy|::Wrapping }";
-    let ok_neg3: bool = |index|::scan_file(neg_arg, ts, prog)
-        && compile_all_diag(neg_arg, ts, prog, mono, ir, cs, @mutable pm) != 0;
+    let ok_neg3: bool = |index|::scan_file(neg_arg, ts, prog) && compile_all_diag(neg_arg, ts, prog, mono, ir, cs, @mutable pm) != 0;
 
     ok_pos && ok_neg1 && ok_neg2 && ok_neg3
 }
@@ -739,21 +946,22 @@ machine g5_loader_stdlib_and_build_omg(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
-    g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_build_parsing_b(ts)
-        && g5_mono_array_field(ts, prog, mono, ir, cs)
-        && g5_qualified_domain_carrier(ts, prog)
-        && g5_result_domain_overloads(ts, prog)
-        && g5_qualified_array_elements(ts, prog, mono, ir, cs)
+) -> bool
+    terminates?
+{
+    g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_build_parsing_b(ts) && g5_mono_array_field(ts, prog, mono, ir, cs) && g5_qualified_domain_carrier(
+        ts,
+        prog
+    ) && g5_result_domain_overloads(ts, prog) && g5_qualified_array_elements(ts, prog, mono, ir, cs)
 }
 
 machine modres_g1_direct_file_imports(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgMonoIrCsTests::run
@@ -767,7 +975,7 @@ machine modres_g2_visibility_and_direct_deps(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgMonoIrCsTests::run
@@ -781,7 +989,7 @@ machine modres_g3_public_addresses_across_moves(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgMonoIrCsTests::run
@@ -795,7 +1003,7 @@ machine modres_g4_generated_file_imports(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgMonoIrCsTests::run
@@ -839,7 +1047,7 @@ machine modres_g5_mono_array_field(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgMonoIrCsTests::run
@@ -875,7 +1083,7 @@ machine modres_g5_qualified_array_elements(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgMonoIrCsTests::run

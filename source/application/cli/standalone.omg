@@ -3,7 +3,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
@@ -11,7 +11,7 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
@@ -1586,8 +1586,8 @@ public machine bnd_op_std_reach(
 machine rec_call_std_reach(
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
-    ins: |fir|::Inst,
+    ir: @|psi|::TerminalMachine,
+    ins: |psi|::Inst,
     idx: u64,
     did: u64
 ) -> u64
@@ -1607,7 +1607,7 @@ machine rec_call_std_reach(
     machine chk_decl(
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         did: u64,
         eff_cid: u64
     ) -> u64
@@ -1627,7 +1627,7 @@ machine rec_call_std_reach(
     machine chk_bnd_std(
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         did: u64,
         eff_cid: u64,
         pd: u64
@@ -1656,8 +1656,8 @@ machine rec_call_std_reach(
 machine rec_call_direct_reach(
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
-    ins: |fir|::Inst,
+    ir: @|psi|::TerminalMachine,
+    ins: |psi|::Inst,
     idx: u64,
     did: u64,
     ef: @mutable |sa_cor|::ExclFacts
@@ -1724,14 +1724,14 @@ machine rec_call_direct_reach(
     }
 }
 
-// Record exact pre-optimization direct service reaches and resolved call edges from checked `FlatIR`.
+// Record exact pre-optimization direct service reaches and resolved call edges from checked `TerminalMachine`.
 // Records both `prog`-local dynamic `boundary_bit` reaches (`direct_reach`) and canonical collision-free
 // stdlib authority/service reaches (`direct_std_reach`). Resolves boundary trait calls with caller-file
 // and alias-import scope so same-named traits across multiple files never mis-attribute exclusions.
 public machine record_excl_facts_from_ir(
     prog_src: @[u8],
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     did: u64,
     ef: @mutable |sa_cor|::ExclFacts
@@ -1746,7 +1746,7 @@ public machine record_excl_facts_from_ir(
     machine walk_insts(
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         did: u64,
         idx: u64,
@@ -1766,7 +1766,7 @@ public machine record_excl_facts_from_ir(
     machine step_inst(
         psrc: @[u8],
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         did: u64,
         idx: u64,
@@ -1778,13 +1778,13 @@ public machine record_excl_facts_from_ir(
         requires did < |arena|::MAX_DECLS, idx < 1024
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[idx];
+        let ins: |psi|::Inst = ir.insts[idx];
         let op: u8 = ins.op;
-        let call_std: u64 = match op == |fir|::OP_CALL {
+        let call_std: u64 = match op == |psi|::OP_CALL {
             true -> rec_call_std_reach(psrc, prog, ir, ins, idx, did),
             _ -> 0
         };
-        let nat_acc: u64 = match ins.imm == |fir|::ACCESS_SHARED {
+        let nat_acc: u64 = match ins.imm == |psi|::ACCESS_SHARED {
             true -> |arena|::REACH_BIT_RAW_MEM_READ,
             _ -> |arena|::REACH_BIT_RAW_MEM_READ | |arena|::REACH_BIT_RAW_MEM_WRITE
         };
@@ -1793,17 +1793,17 @@ public machine record_excl_facts_from_ir(
             _ -> 0
         };
         let next_acc: u64 = match {
-            op == |fir|::OP_PROCESS_EXIT -> acc | |arena|::REACH_BIT_PROCESS_EXIT,
-            op == |fir|::OP_NATIVE_BORROW_AT -> acc | |arena|::REACH_BIT_UNSAFE | nat_acc,
-            op == |fir|::OP_NATIVE_UPGRADE_MUT -> acc | |arena|::REACH_BIT_UNSAFE | |arena|::REACH_BIT_BORROW_UPGRADE,
-            op == |fir|::OP_FOREIGN_CALL -> acc | |arena|::REACH_BIT_UNSAFE | |arena|::REACH_BIT_FOREIGN_EXEC | for_acc,
-            op == |fir|::OP_READ_LINE -> acc | |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardInput"),
-            op == |fir|::OP_IO_CALL -> acc | |sa_bld|::rec_io_call_reach(psrc, prog, ins),
-            op == |fir|::OP_CONST_INT -> acc | |sa_bld|::rec_const_sys_call_reach(psrc, prog, ins),
-            op == |fir|::OP_CALL -> acc | rec_call_direct_reach(psrc, prog, ir, ins, idx, did, ef),
+            op == |psi|::OP_PROCESS_EXIT -> acc | |arena|::REACH_BIT_PROCESS_EXIT,
+            op == |psi|::OP_NATIVE_BORROW_AT -> acc | |arena|::REACH_BIT_UNSAFE | nat_acc,
+            op == |psi|::OP_NATIVE_UPGRADE_MUT -> acc | |arena|::REACH_BIT_UNSAFE | |arena|::REACH_BIT_BORROW_UPGRADE,
+            op == |psi|::OP_FOREIGN_CALL -> acc | |arena|::REACH_BIT_UNSAFE | |arena|::REACH_BIT_FOREIGN_EXEC | for_acc,
+            op == |psi|::OP_READ_LINE -> acc | |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardInput"),
+            op == |psi|::OP_IO_CALL -> acc | |sa_bld|::rec_io_call_reach(psrc, prog, ins),
+            op == |psi|::OP_CONST_INT -> acc | |sa_bld|::rec_const_sys_call_reach(psrc, prog, ins),
+            op == |psi|::OP_CALL -> acc | rec_call_direct_reach(psrc, prog, ir, ins, idx, did, ef),
             _ -> acc
         };
-        let nat_std: u64 = match ins.imm == |fir|::ACCESS_SHARED {
+        let nat_std: u64 = match ins.imm == |psi|::ACCESS_SHARED {
             true -> (1u64 << (|sa_cor|::STD_BIT_RAW_MEM_READ as u64)),
             _ -> (1u64 << (|sa_cor|::STD_BIT_RAW_MEM_READ as u64)) | (1u64 << (|sa_cor|::STD_BIT_RAW_MEM_WRITE as u64))
         };
@@ -1812,17 +1812,17 @@ public machine record_excl_facts_from_ir(
             _ -> 0
         };
         let next_std: u64 = match {
-            op == |fir|::OP_PROCESS_EXIT -> acc_std | (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64)),
-            op == |fir|::OP_NATIVE_BORROW_AT -> acc_std | nat_std,
-            op == |fir|::OP_NATIVE_UPGRADE_MUT -> acc_std | (1u64 << (|sa_cor|::STD_BIT_BORROW_UPGRADE as u64)),
-            op == |fir|::OP_FOREIGN_CALL -> acc_std | (1u64 << (|sa_cor|::STD_BIT_FOREIGN_EXEC as u64)) | for_std,
-            op == |fir|::OP_READ_LINE -> acc_std | (1u64 << (|sa_cor|::STD_BIT_STDIN as u64)),
-            op == |fir|::OP_IO_CALL -> acc_std | |sa_bld|::rec_io_call_std_reach(psrc, ins),
-            op == |fir|::OP_CONST_INT -> acc_std | |sa_bld|::rec_const_sys_std_reach(psrc, ins),
-            op == |fir|::OP_CALL -> acc_std | call_std,
+            op == |psi|::OP_PROCESS_EXIT -> acc_std | (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64)),
+            op == |psi|::OP_NATIVE_BORROW_AT -> acc_std | nat_std,
+            op == |psi|::OP_NATIVE_UPGRADE_MUT -> acc_std | (1u64 << (|sa_cor|::STD_BIT_BORROW_UPGRADE as u64)),
+            op == |psi|::OP_FOREIGN_CALL -> acc_std | (1u64 << (|sa_cor|::STD_BIT_FOREIGN_EXEC as u64)) | for_std,
+            op == |psi|::OP_READ_LINE -> acc_std | (1u64 << (|sa_cor|::STD_BIT_STDIN as u64)),
+            op == |psi|::OP_IO_CALL -> acc_std | |sa_bld|::rec_io_call_std_reach(psrc, ins),
+            op == |psi|::OP_CONST_INT -> acc_std | |sa_bld|::rec_const_sys_std_reach(psrc, ins),
+            op == |psi|::OP_CALL -> acc_std | call_std,
             _ -> acc_std
         };
-        let next_ind: bool = has_ind || op == |fir|::OP_CALL_INDIRECT;
+        let next_ind: bool = has_ind || op == |psi|::OP_CALL_INDIRECT;
         walk_insts(psrc, prog, ir, cs, did, idx + 1, next_acc, next_std, next_ind, ef)
     }
     machine commit_ir(
@@ -2435,7 +2435,7 @@ machine check_mk_ph(
             _ -> 0
         };
         match tid > 0 && ph_did < |arena|::MAX_DECLS {
-            true -> ((|fir|::TY_DATA_BASE as u64) + ph_did) as u16,
+            true -> ((|psi|::TY_DATA_BASE as u64) + ph_did) as u16,
             _ -> 0
         }
     }
@@ -2449,7 +2449,7 @@ machine check_one_prog(
     ef: @mutable |sa_cor|::ExclFacts,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     requires did < |arena|::MAX_DECLS
@@ -2579,7 +2579,7 @@ machine check_tpl_build_sub(
         let idx: u64 = sub.arg_count as u64;
         let is_cp: bool = (gp.prop_bound & |arena|::BOUND_COPY) != 0;
         let eff_ty: u16 = match is_cp {
-            true -> |fir|::TY_U64,
+            true -> |psi|::TY_U64,
             _ -> ph_tid
         };
         let ok_ty: bool = gp.kind == |arena|::GPARAM_TYPE && idx < 16 && (gp.prop_bound == 0 || is_cp) && eff_ty != 0;
@@ -2606,7 +2606,7 @@ machine check_uninst_user_tpls(
     did: u64,
     lim: u64,
     ph_tid: u16,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -2625,7 +2625,7 @@ machine check_uninst_user_tpls(
         did: u64,
         lim: u64,
         ph_tid: u16,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires did < |arena|::MAX_DECLS
@@ -2666,7 +2666,7 @@ public machine cli_check_loaded_prog_prov_excl(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -2683,7 +2683,7 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -2747,7 +2747,7 @@ public machine cli_check_loaded_prog_prov_excl_entry(
         ef: @mutable |sa_cor|::ExclFacts,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         terminates?
@@ -2765,7 +2765,7 @@ public machine cli_check_loaded_prog_prov_excl_entry(
         ef: @mutable |sa_cor|::ExclFacts,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires did < |arena|::MAX_DECLS
@@ -2784,7 +2784,7 @@ public machine cli_check_loaded_prog_prov(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -2802,7 +2802,7 @@ machine optimize_body_with_mask_prov_excl(
     ef: @mutable |sa_cor|::ExclFacts,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     disable_opt_mask: u64
 ) -> bool
@@ -2832,7 +2832,7 @@ machine optimize_body_with_mask_prov_excl(
         prov: @|ptab|::ProviderTable,
         ef: @mutable |sa_cor|::ExclFacts,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         disable_opt_mask: u64
     ) -> bool
@@ -2855,7 +2855,7 @@ machine optimize_body_with_mask_prov_excl(
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         eff_mask: u32,
         disable_opt_mask: u64,
@@ -2934,7 +2934,7 @@ machine optimize_body_with_mask_prov_excl(
 
 machine cli_mark_needed_callees(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     emitted: @[bool; 4096],
     needed: @mutable [bool; 4096]
 )
@@ -2943,14 +2943,14 @@ machine cli_mark_needed_callees(
     walk(prog, ir, emitted, needed, 1)
     machine walk(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         emitted: @[bool; 4096],
         needed: @mutable [bool; 4096],
         idx: u64
     )
         terminates?
     {
-        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
             true -> step(prog, ir, emitted, needed, idx),
             _ -> {
             }
@@ -2958,16 +2958,16 @@ machine cli_mark_needed_callees(
     }
     machine step(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         emitted: @[bool; 4096],
         needed: @mutable [bool; 4096],
         idx: u64
     )
-        requires idx < |fir|::MAX_INSTS
+        requires idx < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[idx];
-        let td: u64 = match ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_SELECT_MACHINE {
+        let ins: |psi|::Inst = ir.insts[idx];
+        let td: u64 = match ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_SELECT_MACHINE {
             true -> ins.arg0,
             _ -> 0
         };
@@ -3029,7 +3029,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3037,7 +3037,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     terminates?
 {
     |sa_cor|::reset_excl_facts(ef);
-    |psi|::reset_psi_module(psi_mod);
+    |psi_wire|::reset_psi_module(psi_mod);
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     mutable check_prov: |ptab|::ProviderTable;
@@ -3112,7 +3112,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         needed: @mutable [bool; 4096],
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3139,7 +3139,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         emitted: @mutable [bool; 4096],
         needed: @mutable [bool; 4096],
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -3196,7 +3196,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         emitted: @[bool; 4096],
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3223,7 +3223,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         emitted: @[bool; 4096],
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3234,7 +3234,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         let do_emit: bool = emitted[did] && !ef.unbound_reach[did];
         let ok: bool = match do_emit {
             true ->
-                optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask) && |psi|::append_checked_ir_to_psi(
+                optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask) && |psi_wire|::append_checked_ir_to_psi(
                     prog,
                     ir,
                     cs,
@@ -3263,7 +3263,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         needed: @mutable [bool; 4096],
         main_id: u64,
         nd: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -3349,7 +3349,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         needed: @mutable [bool; 4096],
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3393,7 +3393,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         emitted: @[bool; 4096],
         needed: @mutable [bool; 4096],
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires did < |arena|::MAX_DECLS
@@ -3416,7 +3416,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         terminates?
     {
         psi_mod.entry_machine_id = main_id;
-        main_id > 0 && |psi|::encode_psi_module(prog, psi_mod, psi_buf) && psi_buf.ok
+        main_id > 0 && |psi_wire|::encode_psi_module(prog, psi_mod, psi_buf) && psi_buf.ok
     }
 }
 
@@ -3429,7 +3429,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3449,7 +3449,7 @@ public machine cli_emit_loaded_prog_psi_mask(
     disable_opt_mask: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3469,7 +3469,7 @@ public machine cli_emit_loaded_prog_psi(
     disable_opt: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer
@@ -3495,7 +3495,7 @@ public machine cli_build_loaded_prog_unlinked(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -3503,7 +3503,7 @@ public machine cli_build_loaded_prog_unlinked(
 {
     |sa_cor|::reset_excl_facts(ef);
     |emit|::reset_output(out);
-    |fir|::set_flat_ir_addr_bytes(ir, |sa_cor|::target_addr_bytes(target));
+    |psi|::set_machine_address_bytes(ir, |sa_cor|::target_addr_bytes(target));
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     mutable check_prov: |ptab|::ProviderTable;
@@ -3562,7 +3562,7 @@ public machine cli_build_loaded_prog_unlinked(
             0
         }
     };
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::set_machine_address_bytes(ir, 8);
     prog.private_progress_checked = false;
     result
     machine walk(
@@ -3582,7 +3582,7 @@ public machine cli_build_loaded_prog_unlinked(
         needed: @mutable [bool; 4096],
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64
@@ -3609,7 +3609,7 @@ public machine cli_build_loaded_prog_unlinked(
         emitted: @mutable [bool; 4096],
         needed: @mutable [bool; 4096],
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
         steps: u64
@@ -3641,7 +3641,7 @@ public machine cli_build_loaded_prog_unlinked(
         needed: @mutable [bool; 4096],
         main_id: u64,
         nd: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
         steps: u64
@@ -3725,7 +3725,7 @@ public machine cli_build_loaded_prog_unlinked(
         needed: @mutable [bool; 4096],
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64
@@ -3766,7 +3766,7 @@ public machine cli_build_loaded_prog_unlinked(
         emitted: @[bool; 4096],
         needed: @mutable [bool; 4096],
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
@@ -3806,7 +3806,7 @@ public machine cli_build_loaded_prog_emit_wasm_view_ledger(
     prov: @|ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     mt: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out_v: @mutable |slab|::OutputView,
     out_b: @mutable [u8],
@@ -3821,7 +3821,7 @@ public machine cli_build_loaded_prog_emit_wasm_view_ledger(
 ) -> u64
     terminates?
 {
-    |fir|::set_flat_ir_addr_bytes(ir, |sa_cor|::target_addr_bytes(target));
+    |psi|::set_machine_address_bytes(ir, |sa_cor|::target_addr_bytes(target));
     mutable wprog: |tp|::WasmProgramTable;
     |native|::wasm_begin_program(@mutable wprog, target, artifact_kind);
     mutable ws: |wasm_lower|::WasmLowerWorkspace;
@@ -3861,7 +3861,7 @@ public machine cli_build_loaded_prog_emit_wasm_view_ledger(
         wit_v,
         wit_b
     );
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::set_machine_address_bytes(ir, 8);
     out_id
 
     machine walk_wl(
@@ -3878,7 +3878,7 @@ public machine cli_build_loaded_prog_emit_wasm_view_ledger(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         wprog: @mutable |tp|::WasmProgramTable,
         ws: @mutable |wasm_lower|::WasmLowerWorkspace,
@@ -3905,7 +3905,7 @@ public machine cli_build_loaded_prog_emit_wasm_view_ledger(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         wprog: @mutable |tp|::WasmProgramTable,
         ws: @mutable |wasm_lower|::WasmLowerWorkspace,
@@ -3959,7 +3959,7 @@ public machine cli_build_loaded_prog_emit_wasm_view(
     prov: @|ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     mt: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out_v: @mutable |slab|::OutputView,
     out_b: @mutable [u8],
@@ -4014,7 +4014,7 @@ machine cli_build_loaded_wasm_outbuf(
     prov: @|ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     mt: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -4073,7 +4073,7 @@ public machine cli_build_loaded_prog_emit_mask_prov(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -4111,7 +4111,7 @@ public machine cli_build_loaded_prog_emit_mask(
     disable_opt_mask: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -4131,7 +4131,7 @@ public machine cli_build_loaded_prog_emit_opt(
     disable_opt: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -4152,7 +4152,7 @@ public machine cli_build_loaded_prog_emit(
     target: u8,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -4168,7 +4168,7 @@ public machine cli_stream_opt_and_check_prov(
     did: u64,
     do_opt: bool,
     disable_opt: bool,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ef: @mutable |sa_cor|::ExclFacts
 ) -> bool
@@ -4187,7 +4187,7 @@ public machine cli_stream_opt_and_check_prov(
         did: u64,
         do_opt: bool,
         disable_opt: bool,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         ef: @mutable |sa_cor|::ExclFacts
     ) -> bool
@@ -4207,7 +4207,7 @@ public machine cli_stream_opt_and_check_prov(
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         pre_reaches: u64,
         pre_crashes: u8
@@ -4309,7 +4309,7 @@ public machine cli_build_emit_code(
     target: u8,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
@@ -4338,7 +4338,7 @@ public machine cli_check_loaded_prog(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -4350,7 +4350,7 @@ public machine cli_check_source(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -4363,7 +4363,7 @@ public machine cli_check_source_diag(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     diag_out: @mutable |diag|::DiagBuffer
 ) -> bool
@@ -4378,7 +4378,7 @@ public machine cli_eval_build_source(
     ticket: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -4418,7 +4418,7 @@ public machine cli_inspect_loaded_machine_psi(
     did: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule
 ) -> bool
@@ -4443,7 +4443,7 @@ public machine cli_run_loaded_prog_psi(
     budget: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -4459,7 +4459,7 @@ public machine cli_run_source_psi(
     budget: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -4488,7 +4488,7 @@ public machine cli_stream_begin_batch(
 public machine cli_stream_emit_body(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
@@ -4525,7 +4525,7 @@ public machine cli_stream_lower_one_prov(
     prov: @|ptab|::ProviderTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     requires did < |arena|::MAX_DECLS
     terminates?

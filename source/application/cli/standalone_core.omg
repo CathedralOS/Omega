@@ -3,7 +3,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
@@ -11,7 +11,7 @@ use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-ps
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/driver/driver.omg;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
@@ -2588,7 +2588,7 @@ public machine cli_check_loaded_prog(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -2605,7 +2605,7 @@ public machine cli_run_loaded_prog_psi(
     budget: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -2613,13 +2613,13 @@ public machine cli_run_loaded_prog_psi(
 ) -> |pw_cod|::PsiExecResult
     terminates?
 {
-    |psi|::reset_psi_module(psi_mod);
+    |psi_wire|::reset_psi_module(psi_mod);
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: |pw_cod|::PsiExecResult = match |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
         true -> walk(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget),
         _ -> |pw_cod|::PsiExecResult {
-                outcome: |psi|::PSI_OUTCOME_FAULTED,
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                 exit_code: 0,
                 steps_used: 0
             }
@@ -2636,7 +2636,7 @@ public machine cli_run_loaded_prog_psi(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -2651,7 +2651,7 @@ public machine cli_run_loaded_prog_psi(
                 match |chk|::verify_program_termination(prog, cs) {
                     true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
                     false -> |pw_cod|::PsiExecResult {
-                            outcome: |psi|::PSI_OUTCOME_FAULTED,
+                            outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                             exit_code: 0,
                             steps_used: 0
                         }
@@ -2668,7 +2668,7 @@ public machine cli_run_loaded_prog_psi(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -2685,13 +2685,13 @@ public machine cli_run_loaded_prog_psi(
             _ -> main_id
         };
         let ok: bool = match is_m {
-            true -> |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
+            true -> |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
             _ -> true
         };
         transition ok {
             true -> walk(src, efid, ens, enl, ts, prog, mt, did + 1, next_main, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0
                 }
@@ -2708,11 +2708,15 @@ public machine cli_run_loaded_prog_psi(
         terminates?
     {
         psi_mod.entry_machine_id = main_id;
-        let ok: bool = main_id > 0 && |psi|::encode_psi_module(prog, psi_mod, psi_buf) && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
+        let ok: bool = main_id > 0 && |psi_wire|::encode_psi_module(prog, psi_mod, psi_buf) && |psi_wire|::decode_psi_module(
+            psi_buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            psi_mod
+        );
         transition ok {
-            true -> |psi|::run_psi_module(psi_mod, budget, exec_st),
+            true -> |psi_wire|::run_psi_module(psi_mod, budget, exec_st),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0
                 }
@@ -2726,13 +2730,13 @@ public machine cli_inspect_loaded_machine_psi(
     did: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule
 ) -> bool
     terminates?
 {
-    |psi|::reset_psi_module(psi_mod);
+    |psi_wire|::reset_psi_module(psi_mod);
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
@@ -2745,14 +2749,14 @@ public machine cli_inspect_loaded_machine_psi(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let ok: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod);
+        let ok: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod);
         match ok {
             true -> {
                 psi_mod.entry_machine_id = did;
@@ -2768,7 +2772,7 @@ public machine cli_check_source(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -2782,7 +2786,7 @@ public machine cli_run_source_psi(
     budget: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -2790,13 +2794,13 @@ public machine cli_run_source_psi(
 ) -> |pw_cod|::PsiExecResult
     terminates?
 {
-    |psi|::reset_psi_module(psi_mod);
+    |psi_wire|::reset_psi_module(psi_mod);
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: |pw_cod|::PsiExecResult = match |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget),
         _ -> |pw_cod|::PsiExecResult {
-                outcome: |psi|::PSI_OUTCOME_FAULTED,
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                 exit_code: 0,
                 steps_used: 0
             }
@@ -2810,7 +2814,7 @@ public machine cli_run_source_psi(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -2825,7 +2829,7 @@ public machine cli_run_source_psi(
                 match |chk|::verify_program_termination(prog, cs) {
                     true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
                     false -> |pw_cod|::PsiExecResult {
-                            outcome: |psi|::PSI_OUTCOME_FAULTED,
+                            outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                             exit_code: 0,
                             steps_used: 0
                         }
@@ -2839,7 +2843,7 @@ public machine cli_run_source_psi(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -2856,13 +2860,13 @@ public machine cli_run_source_psi(
             _ -> main_id
         };
         let ok: bool = match is_m {
-            true -> |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
+            true -> |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
             _ -> true
         };
         transition ok {
             true -> walk(src, ts, prog, mt, did + 1, next_main, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0
                 }
@@ -2879,11 +2883,15 @@ public machine cli_run_source_psi(
         terminates?
     {
         psi_mod.entry_machine_id = main_id;
-        let ok: bool = main_id > 0 && |psi|::encode_psi_module(prog, psi_mod, psi_buf) && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
+        let ok: bool = main_id > 0 && |psi_wire|::encode_psi_module(prog, psi_mod, psi_buf) && |psi_wire|::decode_psi_module(
+            psi_buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            psi_mod
+        );
         transition ok {
-            true -> |psi|::run_psi_module(psi_mod, budget, exec_st),
+            true -> |psi_wire|::run_psi_module(psi_mod, budget, exec_st),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0
                 }
@@ -2897,14 +2905,14 @@ public machine cli_build_emit_code(
     target: u8,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64
     terminates?
 {
     |emit|::reset_output(out);
-    |fir|::set_flat_ir_addr_bytes(ir, target_addr_bytes(target));
+    |psi|::set_machine_address_bytes(ir, target_addr_bytes(target));
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: u64 = match {
@@ -2914,7 +2922,7 @@ public machine cli_build_emit_code(
             walk(src, target, ts, prog, @mutable mt, 1, 0, ir, cs, out),
         _ -> 0
     };
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::set_machine_address_bytes(ir, 8);
     prog.private_progress_checked = false;
     result
     machine walk(
@@ -2925,7 +2933,7 @@ public machine cli_build_emit_code(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64
@@ -2948,7 +2956,7 @@ public machine cli_build_emit_code(
         mt: @mutable |mcor|::MonoTable,
         did: u64,
         main_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64
@@ -2977,7 +2985,7 @@ public machine cli_build_emit_code(
         prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
         did: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
@@ -3813,7 +3821,7 @@ public machine cli_check_source_diag(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     diag_out: @mutable |diag|::DiagBuffer
 ) -> bool
@@ -3830,7 +3838,7 @@ public machine cli_check_source_diag(
         src: @[u8],
         ts: @|lex|::TokenStream,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         diag_out: @mutable |diag|::DiagBuffer
     ) -> bool
@@ -4173,15 +4181,15 @@ public machine build_host_id_for_name(
     let s8: [u8; 16] = "build_test_group";
     let s9: [u8; 16] = "build_opt_enable";
     transition {
-        span_eq(src, s, l, @s1[..]) -> |psi|::HOST_BUILD_PRODUCT,
-        span_eq(src, s, l, @s2[..]) -> |psi|::HOST_BUILD_DEPENDENCY,
-        span_eq(src, s, l, @s3[..]) -> |psi|::HOST_BUILD_DEP_ADD,
-        span_eq(src, s, l, @s4[..]) -> |psi|::HOST_BUILD_BIND,
-        span_eq(src, s, l, @s5[..]) -> |psi|::HOST_BUILD_BIND_NATIVE,
-        span_eq(src, s, l, @s6[..]) -> |psi|::HOST_BUILD_SELECT_PROVIDER,
-        span_eq(src, s, l, @s7[..]) -> |psi|::HOST_BUILD_SERVICE,
-        span_eq(src, s, l, @s8[..]) -> |psi|::HOST_BUILD_TEST_GROUP,
-        span_eq(src, s, l, @s9[..]) -> |psi|::HOST_BUILD_OPT_ENABLE,
+        span_eq(src, s, l, @s1[..]) -> |psi_wire|::HOST_BUILD_PRODUCT,
+        span_eq(src, s, l, @s2[..]) -> |psi_wire|::HOST_BUILD_DEPENDENCY,
+        span_eq(src, s, l, @s3[..]) -> |psi_wire|::HOST_BUILD_DEP_ADD,
+        span_eq(src, s, l, @s4[..]) -> |psi_wire|::HOST_BUILD_BIND,
+        span_eq(src, s, l, @s5[..]) -> |psi_wire|::HOST_BUILD_BIND_NATIVE,
+        span_eq(src, s, l, @s6[..]) -> |psi_wire|::HOST_BUILD_SELECT_PROVIDER,
+        span_eq(src, s, l, @s7[..]) -> |psi_wire|::HOST_BUILD_SERVICE,
+        span_eq(src, s, l, @s8[..]) -> |psi_wire|::HOST_BUILD_TEST_GROUP,
+        span_eq(src, s, l, @s9[..]) -> |psi_wire|::HOST_BUILD_OPT_ENABLE,
         _ -> 0
     }
 }
@@ -4321,7 +4329,7 @@ public machine cli_stream_lower_one_prov(
     prov: @|ptab|::ProviderTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     requires did < |arena|::MAX_DECLS
     terminates?
@@ -4333,7 +4341,7 @@ public machine cli_stream_lower_one_prov(
 public machine cli_stream_emit_body(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool

@@ -9,12 +9,12 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
-use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/driver/driver.omg;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as wasm_lower;
@@ -36,20 +36,29 @@ public machine wasm_finish_and_validate_view_ledger(
     core_b: @mutable [u8],
     wit_v: @mutable |slab|::OutputView,
     wit_b: @mutable [u8]
-) -> u64 terminates? {
+) -> u64
+    terminates?
+{
     mutable stats: |pir|::PipelineStats;
     let vres: |wasm_val|::WasmValidateResult = match main_id > 0 && |chk|::verify_program_termination(prog, cs) {
-        true -> |native|::wasm_finish_to_view_ledger(
-            wprog, body_b, data_b,
-            out_v, out_b, ledger, grow_b, scratch_b, core_b,
-            wit_v, wit_b, @mutable stats
-        ),
-        _ -> |wasm_val|::WasmValidateResult {
-            ok: false, err_code: |wasm_val|::VERR_BAD_CODE, err_pos: 0,
-            type_count: 0, import_count: 0, defined_func_count: 0, export_count: 0, mem_count: 0, core_module_count: 0
-        }
+        true -> |native|::wasm_finish_to_view_ledger(wprog, body_b, data_b, out_v, out_b, ledger, grow_b, scratch_b, core_b, wit_v, wit_b, @mutable stats),
+        _ ->
+            |wasm_val|::WasmValidateResult {
+                ok: false,
+                err_code: |wasm_val|::VERR_BAD_CODE,
+                err_pos: 0,
+                type_count: 0,
+                import_count: 0,
+                defined_func_count: 0,
+                export_count: 0,
+                mem_count: 0,
+                core_module_count: 0
+            }
     };
-    match vres.ok { true -> main_id, _ -> 0 }
+    match vres.ok {
+        true -> main_id,
+        _ -> 0
+    }
 }
 
 public machine copy_growth_view_to_outbuf(
@@ -57,12 +66,20 @@ public machine copy_growth_view_to_outbuf(
     ob_init: @[u8],
     ob_grow: @[u8],
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     match ov.growth_count > 0 {
         true -> copy_view_to_outbuf(ov, ob_grow, out),
         _ -> copy_view_to_outbuf(ov, ob_init, out)
     }
-    machine copy_view_to_outbuf(ov: @|slab|::OutputView, ob: @[u8], out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    machine copy_view_to_outbuf(
+        ov: @|slab|::OutputView,
+        ob: @[u8],
+        out: @mutable |obuf|::OutputBuffer
+    ) -> bool
+        terminates?
+    {
         transition ov.ok && ov.len <= 65536 && ov.len <= ob.length {
             true -> {
                 let ok: bool = step_cp(ob, out, ov.len, 0);
@@ -70,15 +87,32 @@ public machine copy_growth_view_to_outbuf(
                 out.ok = ok;
                 ok
             },
-            _ -> { out.ok = false; false }
+            _ -> {
+                out.ok = false;
+                false
+            }
         }
-        machine step_cp(ob: @[u8], out: @mutable |obuf|::OutputBuffer, lim: u64, i: u64) -> bool terminates? {
+        machine step_cp(
+            ob: @[u8],
+            out: @mutable |obuf|::OutputBuffer,
+            lim: u64,
+            i: u64
+        ) -> bool
+            terminates?
+        {
             transition i < lim && i < 65536 && i < ob.length {
                 true -> do_cp(ob, out, lim, i),
                 _ -> true
             }
-            machine do_cp(ob: @[u8], out: @mutable |obuf|::OutputBuffer, lim: u64, i: u64) -> bool
-            requires i < 65536, i < ob.length terminates? {
+            machine do_cp(
+                ob: @[u8],
+                out: @mutable |obuf|::OutputBuffer,
+                lim: u64,
+                i: u64
+            ) -> bool
+                requires i < 65536, i < ob.length
+                terminates?
+            {
                 out.bytes[i] = ob[i];
                 step_cp(ob, out, lim, i + 1)
             }
@@ -92,10 +126,12 @@ public machine cli_build_wasm_emit_code_outbuf(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mt: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> u64 terminates? {
+) -> u64
+    terminates?
+{
     mutable ob_init: [u8; 32768];
     mutable ob_grow: [u8; 131072];
     mutable wb: [u8; 8192];
@@ -111,9 +147,20 @@ public machine cli_build_wasm_emit_code_outbuf(
     mutable ws: |wasm_lower|::WasmLowerWorkspace;
     let main_id: u64 = walk_wc(src, target, ts, prog, mt, 1, 0, ir, cs, @mutable wprog, @mutable ws, @mutable body_b[..]);
     let out_id: u64 = wasm_finish_and_validate_view_ledger(
-        main_id, prog, cs, @mutable wprog, @mutable body_b[..], @mutable data_b[..],
-        @mutable ov, @mutable ob_init[..], @mutable ledger, @mutable ob_grow[..],
-        @mutable scratch_b[..], @mutable core_b[..], @mutable wv, @mutable wb[..]
+        main_id,
+        prog,
+        cs,
+        @mutable wprog,
+        @mutable body_b[..],
+        @mutable data_b[..],
+        @mutable ov,
+        @mutable ob_init[..],
+        @mutable ledger,
+        @mutable ob_grow[..],
+        @mutable scratch_b[..],
+        @mutable core_b[..],
+        @mutable wv,
+        @mutable wb[..]
     );
     let ok_cp: bool = copy_growth_view_to_outbuf(@ov, @ob_init[..], @ob_grow[..], out);
     match out_id > 0 && ok_cp {
@@ -122,29 +169,63 @@ public machine cli_build_wasm_emit_code_outbuf(
     }
 
     machine walk_wc(
-        src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
-        mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64,
-        ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace, body_b: @mutable [u8]
-    ) -> u64 terminates? {
+        src: @[u8],
+        target: u8,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mt: @mutable |mcor|::MonoTable,
+        did: u64,
+        main_id: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8]
+    ) -> u64
+        terminates?
+    {
         transition did <= prog.decl_count && did < 512 {
             true -> step_wc(src, target, ts, prog, mt, did, main_id, ir, cs, wprog, ws, body_b),
             _ -> main_id
         }
     }
     machine step_wc(
-        src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
-        mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64,
-        ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace, body_b: @mutable [u8]
-    ) -> u64 requires did < 512 terminates? {
+        src: @[u8],
+        target: u8,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mt: @mutable |mcor|::MonoTable,
+        did: u64,
+        main_id: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8]
+    ) -> u64
+        requires did < 512
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
         let is_entry: bool = is_m && |driver|::is_main_decl_name(src, d.name_start, d.name_len);
-        let next_main: u64 = match is_entry { true -> did, _ -> main_id };
+        let next_main: u64 = match is_entry {
+            true -> did,
+            _ -> main_id
+        };
         let ok: bool = match is_m {
-            true -> |driver|::check_body(src, prog, mt, did, ts, ir, cs)
-                && |native|::wasm_admit_and_lower_body_src(src, target, prog, ir, cs, is_entry, wprog, ws, body_b),
+            true ->
+                |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |native|::wasm_admit_and_lower_body_src(
+                    src,
+                    target,
+                    prog,
+                    ir,
+                    cs,
+                    is_entry,
+                    wprog,
+                    ws,
+                    body_b
+                ),
             _ -> true
         };
         transition ok {

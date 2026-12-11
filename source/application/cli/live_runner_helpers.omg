@@ -5,11 +5,11 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/lockfile.omg as plock;
@@ -347,7 +347,7 @@ public machine slice_eq(
 public machine reset_err_state(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     terminates?
@@ -371,7 +371,7 @@ public machine report_compiler_fail(
     fallback_stage: @[u8],
     ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
 )
     reaches |process_authority|::StandardOutput
@@ -425,7 +425,7 @@ public machine report_compiler_fail(
     machine write_stage(
         ts: @|lex|::TokenStream,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         fallback_stage: @[u8]
     )
@@ -578,7 +578,7 @@ public machine report_err_compiler_fail(
     fallback_stage: @[u8],
     ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
 )
     reaches |process_authority|::StandardError
@@ -627,7 +627,7 @@ public machine report_err_compiler_fail(
     |stderr_svc|::ErrorConsole::write(", pos=");
     write_err_u64(pos);
     |stderr_svc|::ErrorConsole::write("): ");
-    let chk_op: u64 = match cs.err_kind != 0 && cs.err_inst > 0 && cs.err_inst < |fir|::MAX_INSTS {
+    let chk_op: u64 = match cs.err_kind != 0 && cs.err_inst > 0 && cs.err_inst < |psi|::MAX_INSTS {
         true -> ir.insts[cs.err_inst].op as u64,
         _ -> 0
     };

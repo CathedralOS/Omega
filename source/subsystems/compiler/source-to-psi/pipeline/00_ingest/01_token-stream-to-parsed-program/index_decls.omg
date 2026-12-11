@@ -3,7 +3,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_layouts.omg as ilay;
@@ -2863,8 +2863,8 @@ machine step_contract_token(
     {
         let kind: u16 = |icor|::tok_kind(ts, i);
         let float_carrier: u16 = match {
-            |icor|::span_eq_lit(src, p.type_start, p.type_len, "f32") -> |fir|::TY_F32,
-            |icor|::span_eq_lit(src, p.type_start, p.type_len, "f64") -> |fir|::TY_F64,
+            |icor|::span_eq_lit(src, p.type_start, p.type_len, "f32") -> |psi|::TY_F32,
+            |icor|::span_eq_lit(src, p.type_start, p.type_len, "f64") -> |psi|::TY_F64,
             _ -> 0
         };
         transition float_carrier != 0 {
@@ -2889,7 +2889,7 @@ machine step_contract_token(
         let kind: u16 = |icor|::tok_kind(ts, i);
         let s: u64 = |icor|::tok_start(ts, i);
         let l: u64 = ts.tokens[i].len;
-        let is_f64: bool = carrier == |fir|::TY_F64;
+        let is_f64: bool = carrier == |psi|::TY_F64;
         let self_cmp: bool = kind == |lex|::TOK_IDENT && |icor|::spans_eq(src, p.name_start, p.name_len, s, l);
         let n: |lex|::ParsedFloat = match kind == |lex|::TOK_FLOAT {
             true -> |lex|::parse_float_span(src, s, l, is_f64),
@@ -2928,13 +2928,13 @@ machine step_contract_token(
         terminates?
     {
         let carrier: u16 = match {
-            (kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE) && |icor|::span_eq_lit(src, p.type_start, p.type_len, "bool") -> |fir|::TY_BOOL,
-            kind == |lex|::TOK_INT && |icor|::span_eq_lit(src, p.type_start, p.type_len, "u64") -> |fir|::TY_U64,
-            kind == |lex|::TOK_INT && |icor|::span_eq_lit(src, p.type_start, p.type_len, "i64") -> |fir|::TY_I64,
+            (kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE) && |icor|::span_eq_lit(src, p.type_start, p.type_len, "bool") -> |psi|::TY_BOOL,
+            kind == |lex|::TOK_INT && |icor|::span_eq_lit(src, p.type_start, p.type_len, "u64") -> |psi|::TY_U64,
+            kind == |lex|::TOK_INT && |icor|::span_eq_lit(src, p.type_start, p.type_len, "i64") -> |psi|::TY_I64,
             _ -> 0
         };
         let n: |lex|::ParsedInt = match carrier {
-            |fir|::TY_BOOL ->
+            |psi|::TY_BOOL ->
                 |lex|::ParsedInt {
                     val: match kind == |lex|::TOK_TRUE {
                         true -> 1,
@@ -2946,8 +2946,8 @@ machine step_contract_token(
             0 -> |lex|::ParsedInt { val: 0, suf_kind: 0, ok: false },
             _ -> |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len)
         };
-        transition n.ok && (n.suf_kind == |lex|::INT_SUF_NONE || (carrier == |fir|::TY_U64 && n.suf_kind == |lex|::INT_SUF_U64) || (carrier == |fir|::TY_I64
-                && n.suf_kind == |lex|::INT_SUF_I64)) && (carrier != |fir|::TY_I64 || n.val <= 9223372036854775807u64) {
+        transition n.ok && (n.suf_kind == |lex|::INT_SUF_NONE || (carrier == |psi|::TY_U64 && n.suf_kind == |lex|::INT_SUF_U64) || (carrier == |psi|::TY_I64
+                && n.suf_kind == |lex|::INT_SUF_I64)) && (carrier != |psi|::TY_I64 || n.val <= 9223372036854775807u64) {
             true -> |ptab|::CrashGuardSpan {
                     start: guard.start,
                     len: guard.len,
@@ -6013,8 +6013,8 @@ machine resolve_domain_carrier_ty(
             _ -> 0
         };
         transition {
-            did > 0 && did < |arena|::MAX_DECLS -> (|fir|::TY_DATA_BASE + (did as u16)),
-            adid > 0 && adid < |arena|::MAX_DECLS -> (|fir|::TY_DATA_BASE + (adid as u16)),
+            did > 0 && did < |arena|::MAX_DECLS -> (|psi|::TY_DATA_BASE + (did as u16)),
+            adid > 0 && adid < |arena|::MAX_DECLS -> (|psi|::TY_DATA_BASE + (adid as u16)),
             _ -> 0
         }
     }
@@ -6037,7 +6037,7 @@ machine resolve_domain_carrier_ty(
         };
         let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, ns, nl);
         transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> (|fir|::TY_DATA_BASE + (did as u16)),
+            true -> (|psi|::TY_DATA_BASE + (did as u16)),
             _ -> |ityp|::resolve_base_tid(src, prog, cs, cl, 0)
         }
     }

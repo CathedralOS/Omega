@@ -2,66 +2,109 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 
-machine slice_elem_from_member(prog: @|pops|::ProgramArena, mslot: u64) -> u16 terminates? {
+machine slice_elem_from_member(
+    prog: @|pops|::ProgramArena,
+    mslot: u64
+) -> u16
+    terminates?
+{
     transition mslot > 0 && mslot < |arena|::MAX_MEMBERS {
         true -> read_te(prog, prog.members[mslot].type_id as u64),
-        _ -> |fir|::TY_NONE
+        _ -> |psi|::TY_NONE
     }
-    machine read_te(prog: @|pops|::ProgramArena, tid: u64) -> u16 terminates? {
+    machine read_te(
+        prog: @|pops|::ProgramArena,
+        tid: u64
+    ) -> u16
+        terminates?
+    {
         transition tid > 0 && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_SLICE {
             true -> read_et(prog, prog.types[tid].elem_ty as u64),
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         }
     }
-    machine read_et(prog: @|pops|::ProgramArena, et: u64) -> u16 terminates? {
+    machine read_et(
+        prog: @|pops|::ProgramArena,
+        et: u64
+    ) -> u16
+        terminates?
+    {
         transition et > 0 && et < |arena|::MAX_TYPES {
-            true -> |lcor|::resolve_type_entry_to_fir(prog, et),
-            _ -> |fir|::TY_NONE
+            true -> |lcor|::resolve_type_entry_to_psi(prog, et),
+            _ -> |psi|::TY_NONE
         }
     }
 }
 
 // Spill a read slice-field value into an anonymous local place and emit `.length` or `[idx]`.
 public machine spill_slice_val_and_access(
-    src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, next_tok: u64,
-    sv: u64, mslot: u64, is_len: bool, expected_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
-) -> |lcor|::ExprResult terminates? {
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    next_tok: u64,
+    sv: u64,
+    mslot: u64,
+    is_len: bool,
+    expected_ty: u16,
+    pos: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
     let ety0: u16 = slice_elem_from_member(prog, mslot);
-    let ety: u16 = match ety0 != |fir|::TY_NONE { true -> ety0, _ -> |fir|::TY_U8 };
+    let ety: u16 = match ety0 != |psi|::TY_NONE {
+        true -> ety0,
+        _ -> |psi|::TY_U8
+    };
     let tmp_p: u64 = match sv > 0 {
-        true -> |fir|::push_place_sized_anon(ir, |fir|::Place {
-            kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
-            lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: ety,
-            name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 2
-        }, 16, 8, pos),
+        true ->
+            |psi|::push_place_sized_anon(
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: 0,
+                    copy_kind: |arena|::COPY_COPY,
+                    lifetime_origin: 0,
+                    type_id: |psi|::TY_SLICE,
+                    elem_type: ety,
+                    name_start: 0,
+                    name_len: 0,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: 2
+                },
+                16,
+                8,
+                pos
+            ),
         _ -> 0
     };
     let st: u64 = match tmp_p > 0 {
-        true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_SLICE, dst: tmp_p, arg0: sv, arg1: 0, imm: 0, src_tok: pos }, pos),
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_SLICE, dst: tmp_p, arg0: sv, arg1: 0, imm: 0, src_tok: pos }, pos),
         _ -> 0
     };
     transition {
         st == 0 -> |lcor|::err_expr_d(ir, 203, pos),
-        is_len && next_tok < 4093 && (expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_U64) -> {
-            let lv: u64 = |lcor|::emit_val_inst(|fir|::OP_SLICE_LEN, |fir|::TY_U64, tmp_p, 0, 0, pos, ir);
+        is_len && next_tok < 4093 && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_U64) -> {
+            let lv: u64 = |lcor|::emit_val_inst(|psi|::OP_SLICE_LEN, |psi|::TY_U64, tmp_p, 0, 0, pos, ir);
             match lv > 0 {
-                true -> |lcor|::ExprResult { val_id: lv, type_id: |fir|::TY_U64, next_tok: next_tok + 2 },
+                true -> |lcor|::ExprResult { val_id: lv, type_id: |psi|::TY_U64, next_tok: next_tok + 2 },
                 _ -> |lcor|::err_expr_d(ir, 203, pos)
             }
         },
         !is_len && next_tok < 4092 -> {
             let idx_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, next_tok + 1, base, ir);
-            let ok_rb: bool = idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST
-                && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET
-                && (expected_ty == |fir|::TY_NONE || |fir|::strip_domains(prog, ety) == |fir|::strip_domains(prog, expected_ty));
+            let ok_rb: bool = idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET
+                && (expected_ty == |psi|::TY_NONE || |psi|::strip_domains(prog, ety) == |psi|::strip_domains(prog, expected_ty));
             let rv: u64 = match ok_rb {
-                true -> |lcor|::emit_val_inst(|fir|::OP_SLICE_READ, ety, tmp_p, idx_r.val_id, 0, pos, ir),
+                true -> |lcor|::emit_val_inst(|psi|::OP_SLICE_READ, ety, tmp_p, idx_r.val_id, 0, pos, ir),
                 _ -> 0
             };
             match rv > 0 {
@@ -76,111 +119,217 @@ public machine spill_slice_val_and_access(
 // Spill a parenthesized borrowed-array or slice value (such as `(a.b.words as -Terminated)[3]`)
 // into an anonymous local place, assume any stripped domain predicate on that place, and emit the read.
 public machine lower_paren_borrow_index(
-    src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream,
-    vid: u64, bty: u16, idx_r: |lcor|::ExprResult, pos: u64, ir: @mutable |fir|::FlatIR
-) -> |lcor|::PrattState terminates? {
-    let ve_raw: u16 = match vid > 0 && vid < |fir|::MAX_VALS { true -> ir.val_elem_types[vid], _ -> |fir|::TY_NONE };
-    let ve: u16 = |fir|::strip_domains(prog, ve_raw);
-    let ve_u: u64 = ve as u64;
-    let is_sl: bool = bty == |fir|::TY_SLICE;
-    let is_br_arr: bool = |fir|::is_borrow_type(bty) && ve_u > 31 && ve_u < |arena|::MAX_TYPES && prog.types[ve_u].kind == |arena|::TYK_ARRAY;
-    let arr_et_u: u64 = match is_br_arr && ve_u < |arena|::MAX_TYPES { true -> prog.types[ve_u].elem_ty as u64, _ -> 0 };
-    let arr_et: u16 = match arr_et_u > 0 && arr_et_u < |arena|::MAX_TYPES { true -> |lcor|::resolve_type_entry_to_fir(prog, arr_et_u), _ -> |fir|::TY_NONE };
-    let arr_len: u64 = match is_br_arr && ve_u < |arena|::MAX_TYPES { true -> prog.types[ve_u].array_len, _ -> 0 };
-    let ety: u16 = match {
-        is_sl && ve != |fir|::TY_NONE -> ve,
-        is_sl -> |fir|::TY_U8,
-        is_br_arr -> arr_et,
-        _ -> |fir|::TY_NONE
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    vid: u64,
+    bty: u16,
+    idx_r: |lcor|::ExprResult,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    terminates?
+{
+    let ve_raw: u16 = match vid > 0 && vid < |psi|::MAX_VALS {
+        true -> ir.val_elem_types[vid],
+        _ -> |psi|::TY_NONE
     };
-    let pfc: u64 = match { is_sl -> 2, is_br_arr -> arr_len, _ -> 1 };
-    let ok_hdr: bool = (is_sl || (is_br_arr && arr_len > 0)) && ety != |fir|::TY_NONE
-        && idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST
+    let ve: u16 = |psi|::strip_domains(prog, ve_raw);
+    let ve_u: u64 = ve as u64;
+    let is_sl: bool = bty == |psi|::TY_SLICE;
+    let is_br_arr: bool = |psi|::is_borrow_type(bty) && ve_u > 31 && ve_u < |arena|::MAX_TYPES && prog.types[ve_u].kind == |arena|::TYK_ARRAY;
+    let arr_et_u: u64 = match is_br_arr && ve_u < |arena|::MAX_TYPES {
+        true -> prog.types[ve_u].elem_ty as u64,
+        _ -> 0
+    };
+    let arr_et: u16 = match arr_et_u > 0 && arr_et_u < |arena|::MAX_TYPES {
+        true -> |lcor|::resolve_type_entry_to_psi(prog, arr_et_u),
+        _ -> |psi|::TY_NONE
+    };
+    let arr_len: u64 = match is_br_arr && ve_u < |arena|::MAX_TYPES {
+        true -> prog.types[ve_u].array_len,
+        _ -> 0
+    };
+    let ety: u16 = match {
+        is_sl && ve != |psi|::TY_NONE -> ve,
+        is_sl -> |psi|::TY_U8,
+        is_br_arr -> arr_et,
+        _ -> |psi|::TY_NONE
+    };
+    let pfc: u64 = match {
+        is_sl -> 2,
+        is_br_arr -> arr_len,
+        _ -> 1
+    };
+    let ok_hdr: bool = (is_sl || (is_br_arr && arr_len > 0)) && ety != |psi|::TY_NONE && idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST
         && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET;
     let tmp_p: u64 = match ok_hdr {
-        true -> match is_sl {
-            true -> |fir|::push_place_sized_anon(ir, |fir|::Place {
-                kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
-                lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: ety,
-                name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 2
-            }, 16, 8, pos),
-            _ -> |fir|::push_place(ir, |fir|::Place {
-                kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
-                lifetime_origin: 0, type_id: bty, elem_type: ety,
-                name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: pfc
-            }, pos)
-        },
+        true ->
+            match is_sl {
+                true ->
+                    |psi|::push_place_sized_anon(
+                        ir,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
+                            mutable_flag: 0,
+                            copy_kind: |arena|::COPY_COPY,
+                            lifetime_origin: 0,
+                            type_id: |psi|::TY_SLICE,
+                            elem_type: ety,
+                            name_start: 0,
+                            name_len: 0,
+                            byte_offset: 0,
+                            check_slot: 0,
+                            field_count: 2
+                        },
+                        16,
+                        8,
+                        pos
+                    ),
+                _ ->
+                    |psi|::push_place(
+                        ir,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
+                            mutable_flag: 0,
+                            copy_kind: |arena|::COPY_COPY,
+                            lifetime_origin: 0,
+                            type_id: bty,
+                            elem_type: ety,
+                            name_start: 0,
+                            name_len: 0,
+                            byte_offset: 0,
+                            check_slot: 0,
+                            field_count: pfc
+                        },
+                        pos
+                    )
+            },
         _ -> 0
     };
-    match is_br_arr && tmp_p > 0 && tmp_p < |fir|::MAX_PLACES {
-        true -> { ir.borrowed_array_params[tmp_p] = true; },
-        _ -> {}
+    match is_br_arr && tmp_p > 0 && tmp_p < |psi|::MAX_PLACES {
+        true -> {
+            ir.borrowed_array_params[tmp_p] = true;
+        },
+        _ -> {
+        }
     };
     let st: u64 = match tmp_p > 0 {
-        true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: bty, dst: tmp_p, arg0: vid, arg1: 0, imm: 0, src_tok: pos }, pos),
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: tmp_p, arg0: vid, arg1: 0, imm: 0, src_tok: pos }, pos),
         _ -> 0
     };
-    let di: u64 = match vid > 0 && vid < |fir|::MAX_VALS { true -> ir.vals[vid].def_inst, _ -> 0 };
-    let strip_mask: u64 = match st > 0 && di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_STRIP_DOMAIN {
+    let di: u64 = match vid > 0 && vid < |psi|::MAX_VALS {
+        true -> ir.vals[vid].def_inst,
+        _ -> 0
+    };
+    let strip_mask: u64 = match st > 0 && di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_STRIP_DOMAIN {
         true -> ir.insts[di].imm,
         _ -> 0
     };
     match st > 0 && (strip_mask & (~7u64)) != 0 {
         true -> {
             let old_em: u8 = ir.erased_mode;
-            ir.erased_mode = |fir|::INST_ERASED;
-            let self_v: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, bty, tmp_p, 0, 0, pos, ir);
+            ir.erased_mode = |psi|::INST_ERASED;
+            let self_v: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, bty, tmp_p, 0, 0, pos, ir);
             match self_v > 0 {
-                true -> { _ = |lcon|::emit_mask_domain_preds(src, prog, strip_mask, |fir|::OP_ASSUME, self_v, pos, ir); },
-                _ -> {}
+                true -> {
+                    _ = |lcon|::emit_mask_domain_preds(src, prog, strip_mask, |psi|::OP_ASSUME, self_v, pos, ir);
+                },
+                _ -> {
+                }
             };
             ir.erased_mode = old_em;
         },
-        _ -> {}
+        _ -> {
+        }
     };
-    let op: u8 = match is_sl { true -> |fir|::OP_SLICE_READ, _ -> |fir|::OP_INDEX_READ };
+    let op: u8 = match is_sl {
+        true -> |psi|::OP_SLICE_READ,
+        _ -> |psi|::OP_INDEX_READ
+    };
     let out_v: u64 = match st > 0 {
         true -> |lcor|::emit_val_inst(op, ety, tmp_p, idx_r.val_id, 0, pos, ir),
         _ -> 0
     };
     transition out_v > 0 {
-        true -> |lcor|::PrattState { mode: 1, tok: idx_r.next_tok + 1, val_id: out_v, type_id: ety },
+        true -> |lcor|::PrattState {
+                mode: 1,
+                tok: idx_r.next_tok + 1,
+                val_id: out_v,
+                type_id: ety
+            },
         _ -> {
-            _ = |fir|::fail_ir_diag(ir, 213, pos);
-            |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
+            _ = |psi|::fail_machine_diagnostic(ir, 213, pos);
+            |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
         }
     }
 }
 
 // Continue reading `.field` through a borrow field inside an indexed array-field record (e.g. `bundle.entries[0].first.value`).
 public machine lower_dar_borrow_chain(
-    src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream,
-    pid: u64, idx_v: u64, off: u64, stride: u64, arr_len: u64, sub: |lcor|::FieldPathResult,
-    expected_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    pid: u64,
+    idx_v: u64,
+    off: u64,
+    stride: u64,
+    arr_len: u64,
+    sub: |lcor|::FieldPathResult,
+    expected_ty: u16,
+    pos: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
-requires stride <= 65535, arr_len <= 16777215 terminates? {
-    let br: |lcor|::ExprResult = |llfp|::emit_array_field_read(sub.next_tok, pos, pid, idx_v, off, stride, arr_len, sub.type_id, |fir|::TY_NONE, ir);
-    let f_elem: u16 = match br.val_id > 0 { true -> |llfp|::resolve_member_borrow_elem(src, prog, sub.member_slot), _ -> |fir|::TY_NONE };
-    let next_rec: u16 = |fir|::strip_domains(prog, f_elem);
-    let fp2: |lcor|::FieldPathResult = match br.val_id > 0 && (|fir|::is_data_type(next_rec) || |fir|::is_layout_storage_type(next_rec)) {
-        true -> |lidx|::resolve_field_path(src, prog, ts, sub.next_tok, next_rec, base),
-        _ -> |lcor|::FieldPathResult { ok: false, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, next_tok: 0, owner_did: 0, member_slot: 0 }
+    requires stride <= 65535, arr_len <= 16777215
+    terminates?
+{
+    let br: |lcor|::ExprResult = |llfp|::emit_array_field_read(sub.next_tok, pos, pid, idx_v, off, stride, arr_len, sub.type_id, |psi|::TY_NONE, ir);
+    let f_elem: u16 = match br.val_id > 0 {
+        true -> |llfp|::resolve_member_borrow_elem(src, prog, sub.member_slot),
+        _ -> |psi|::TY_NONE
     };
-    let ok_ty: bool = fp2.ok && (expected_ty == |fir|::TY_NONE || |fir|::strip_domains(prog, fp2.type_id) == |fir|::strip_domains(prog, expected_ty));
+    let next_rec: u16 = |psi|::strip_domains(prog, f_elem);
+    let fp2: |lcor|::FieldPathResult = match br.val_id > 0 && (|psi|::is_data_type(next_rec) || |psi|::is_layout_storage_type(next_rec)) {
+        true -> |lidx|::resolve_field_path(src, prog, ts, sub.next_tok, next_rec, base),
+        _ -> |lcor|::FieldPathResult {
+                ok: false,
+                leaf_slot: 0,
+                byte_off: 0,
+                type_id: |psi|::TY_NONE,
+                next_tok: 0,
+                owner_did: 0,
+                member_slot: 0
+            }
+    };
+    let ok_ty: bool = fp2.ok && (expected_ty == |psi|::TY_NONE || |psi|::strip_domains(prog, fp2.type_id) == |psi|::strip_domains(prog, expected_ty));
     let tmp_p: u64 = match ok_ty {
-        true -> |fir|::push_place(ir, |fir|::Place {
-            kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
-            lifetime_origin: 0, type_id: sub.type_id, elem_type: f_elem,
-            name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1
-        }, pos),
+        true ->
+            |psi|::push_place(
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: 0,
+                    copy_kind: |arena|::COPY_COPY,
+                    lifetime_origin: 0,
+                    type_id: sub.type_id,
+                    elem_type: f_elem,
+                    name_start: 0,
+                    name_len: 0,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: 1
+                },
+                pos
+            ),
         _ -> 0
     };
     let st: u64 = match tmp_p > 0 {
-        true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: sub.type_id, dst: tmp_p, arg0: br.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: sub.type_id, dst: tmp_p, arg0: br.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
         _ -> 0
     };
     let out_v: u64 = match st > 0 {
-        true -> |lcor|::emit_val_inst(|fir|::OP_DEREF_FIELD_READ, fp2.type_id, tmp_p, fp2.leaf_slot, fp2.byte_off, pos, ir),
+        true -> |lcor|::emit_val_inst(|psi|::OP_DEREF_FIELD_READ, fp2.type_id, tmp_p, fp2.leaf_slot, fp2.byte_off, pos, ir),
         _ -> 0
     };
     transition out_v > 0 {
@@ -192,42 +341,80 @@ requires stride <= 65535, arr_len <= 16777215 terminates? {
 // Spill a read borrowed-array field (such as `receipt.counter[0]` where `counter: @'view mutable [u64; 1]`)
 // into an anonymous local place and emit `OP_INDEX_READ`.
 public machine spill_borrow_arr_field_index(
-    src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, lb_tok: u64,
-    bv: u64, bty: u16, mslot: u64, expected_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
-) -> |lcor|::ExprResult terminates? {
-    let tid: u64 = match mslot > 0 && mslot < |arena|::MAX_MEMBERS { true -> prog.members[mslot].type_id as u64, _ -> 0 };
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    lb_tok: u64,
+    bv: u64,
+    bty: u16,
+    mslot: u64,
+    expected_ty: u16,
+    pos: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let tid: u64 = match mslot > 0 && mslot < |arena|::MAX_MEMBERS {
+        true -> prog.members[mslot].type_id as u64,
+        _ -> 0
+    };
     let et_idx: u64 = match tid > 31 && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_BORROW {
         true -> prog.types[tid].elem_ty as u64,
         _ -> 0
     };
     let is_arr: bool = et_idx > 31 && et_idx < |arena|::MAX_TYPES && prog.types[et_idx].kind == |arena|::TYK_ARRAY;
-    let elem_u: u64 = match is_arr && et_idx < |arena|::MAX_TYPES { true -> prog.types[et_idx].elem_ty as u64, _ -> 0 };
-    let ety: u16 = match elem_u > 0 && elem_u < |arena|::MAX_TYPES { true -> |lcor|::resolve_type_entry_to_fir(prog, elem_u), _ -> |fir|::TY_NONE };
-    let arr_len: u64 = match is_arr && et_idx < |arena|::MAX_TYPES { true -> prog.types[et_idx].array_len, _ -> 0 };
-    let tmp_p: u64 = match bv > 0 && is_arr && arr_len > 0 && ety != |fir|::TY_NONE {
-        true -> |fir|::push_place(ir, |fir|::Place {
-            kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
-            lifetime_origin: 0, type_id: bty, elem_type: ety,
-            name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: arr_len
-        }, pos),
+    let elem_u: u64 = match is_arr && et_idx < |arena|::MAX_TYPES {
+        true -> prog.types[et_idx].elem_ty as u64,
         _ -> 0
     };
-    match tmp_p > 0 && tmp_p < |fir|::MAX_PLACES {
-        true -> { ir.borrowed_array_params[tmp_p] = true; },
-        _ -> {}
+    let ety: u16 = match elem_u > 0 && elem_u < |arena|::MAX_TYPES {
+        true -> |lcor|::resolve_type_entry_to_psi(prog, elem_u),
+        _ -> |psi|::TY_NONE
+    };
+    let arr_len: u64 = match is_arr && et_idx < |arena|::MAX_TYPES {
+        true -> prog.types[et_idx].array_len,
+        _ -> 0
+    };
+    let tmp_p: u64 = match bv > 0 && is_arr && arr_len > 0 && ety != |psi|::TY_NONE {
+        true ->
+            |psi|::push_place(
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: 0,
+                    copy_kind: |arena|::COPY_COPY,
+                    lifetime_origin: 0,
+                    type_id: bty,
+                    elem_type: ety,
+                    name_start: 0,
+                    name_len: 0,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: arr_len
+                },
+                pos
+            ),
+        _ -> 0
+    };
+    match tmp_p > 0 && tmp_p < |psi|::MAX_PLACES {
+        true -> {
+            ir.borrowed_array_params[tmp_p] = true;
+        },
+        _ -> {
+        }
     };
     let st: u64 = match tmp_p > 0 {
-        true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: bty, dst: tmp_p, arg0: bv, arg1: 0, imm: 0, src_tok: pos }, pos),
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: tmp_p, arg0: bv, arg1: 0, imm: 0, src_tok: pos }, pos),
         _ -> 0
     };
     transition st > 0 && lb_tok < 4092 {
         true -> {
             let idx_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, lb_tok + 1, base, ir);
-            let ok_rb: bool = idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST
-                && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET
-                && (expected_ty == |fir|::TY_NONE || |fir|::strip_domains(prog, ety) == |fir|::strip_domains(prog, expected_ty));
+            let ok_rb: bool = idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET
+                && (expected_ty == |psi|::TY_NONE || |psi|::strip_domains(prog, ety) == |psi|::strip_domains(prog, expected_ty));
             let rv: u64 = match ok_rb {
-                true -> |lcor|::emit_val_inst(|fir|::OP_INDEX_READ, ety, tmp_p, idx_r.val_id, 0, pos, ir),
+                true -> |lcor|::emit_val_inst(|psi|::OP_INDEX_READ, ety, tmp_p, idx_r.val_id, 0, pos, ir),
                 _ -> 0
             };
             match rv > 0 {

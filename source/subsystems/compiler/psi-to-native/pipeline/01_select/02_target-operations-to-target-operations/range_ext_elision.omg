@@ -20,17 +20,26 @@ Mirrors `source-rust/` `#10731` (`cleanup_passes::eliminate_redundant_extensions
   redundant instruction into `OP_NOP`.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/00_admit/00_published-psi-to-target-program/value_ranges_extract.omg as vre;
 
 const UNKNOWN_BITS: u8 = 255u8;
 
-machine u64_bit_width(v: u64) -> u8 terminates? {
+machine u64_bit_width(
+    v: u64
+) -> u8
+    terminates?
+{
     count(v, 0u8)
 
-    machine count(rem: u64, bits: u8) -> u8
-    requires bits <= 64u8 terminates? {
+    machine count(
+        rem: u64,
+        bits: u8
+    ) -> u8
+        requires bits <= 64u8
+        terminates?
+    {
         transition rem != 0u64 && bits < 64u8 {
             true -> count(rem >> 1u64, bits + 1u8),
             _ -> bits
@@ -40,7 +49,11 @@ machine u64_bit_width(v: u64) -> u8 terminates? {
 
 // If `m` is a low-bit mask `(1 << w) - 1` with `w in 1..=63`, returns `w`;
 // if `m == u64::MAX`, returns `64`; otherwise returns `255`.
-machine low_bit_mask_width(m: u64) -> u8 terminates? {
+machine low_bit_mask_width(
+    m: u64
+) -> u8
+    terminates?
+{
     let max_u64: u64 = 18446744073709551615u64;
     transition {
         m == 0u64 -> 0u8,
@@ -50,34 +63,75 @@ machine low_bit_mask_width(m: u64) -> u8 terminates? {
     }
 }
 
-machine min_u8(a: u8, b: u8) -> u8 terminates? {
-    match a < b { true -> a, _ -> b }
-}
-
-machine max_u8(a: u8, b: u8) -> u8 terminates? {
-    match a > b { true -> a, _ -> b }
-}
-
-machine cb_to_sb(cb: u8) -> u8 terminates? {
-    match cb == UNKNOWN_BITS {
-        true -> UNKNOWN_BITS,
-        _ -> match cb < 64u8 { true -> cb + 1u8, _ -> 64u8 }
+machine min_u8(
+    a: u8,
+    b: u8
+) -> u8
+    terminates?
+{
+    match a < b {
+        true -> a,
+        _ -> b
     }
 }
 
-machine resolve_alias(alias: @[u16; 1024], vid: u64) -> u64 terminates? {
+machine max_u8(
+    a: u8,
+    b: u8
+) -> u8
+    terminates?
+{
+    match a > b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine cb_to_sb(
+    cb: u8
+) -> u8
+    terminates?
+{
+    match cb == UNKNOWN_BITS {
+        true -> UNKNOWN_BITS,
+        _ ->
+            match cb < 64u8 {
+                true -> cb + 1u8,
+                _ -> 64u8
+            }
+    }
+}
+
+machine resolve_alias(
+    alias: @[u16; 1024],
+    vid: u64
+) -> u64
+    terminates?
+{
     step_al(alias, vid, 0u8)
 
-    machine step_al(alias: @[u16; 1024], cur: u64, depth: u8) -> u64
-    requires depth <= 16u8 terminates? {
+    machine step_al(
+        alias: @[u16; 1024],
+        cur: u64,
+        depth: u8
+    ) -> u64
+        requires depth <= 16u8
+        terminates?
+    {
         transition cur > 0 && cur < 1024 && depth < 16u8 {
             true -> next_al(alias, cur, depth),
             _ -> cur
         }
     }
 
-    machine next_al(alias: @[u16; 1024], cur: u64, depth: u8) -> u64
-    requires cur < 1024, depth < 16u8 terminates? {
+    machine next_al(
+        alias: @[u16; 1024],
+        cur: u64,
+        depth: u8
+    ) -> u64
+        requires cur < 1024, depth < 16u8
+        terminates?
+    {
         let a: u64 = alias[cur] as u64;
         transition a > 0 && a != cur {
             true -> step_al(alias, a, depth + 1u8),
@@ -89,19 +143,23 @@ machine resolve_alias(alias: @[u16; 1024], vid: u64) -> u64 terminates? {
 // Run Wave 1 redundant zero-extension / sign-extension / low-bit mask elision.
 // Returns the number of instructions elided (always 0 when `disable_opt == true`).
 public machine eliminate_redundant_extensions(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
-) -> u32 terminates? {
-    transition disable_opt || !ir.ok || ir.inst_count == 0 || ir.inst_count >= |fir|::MAX_INSTS || ir.val_count >= |fir|::MAX_VALS {
+) -> u32
+    terminates?
+{
+    transition disable_opt || !ir.ok || ir.inst_count == 0 || ir.inst_count >= |psi|::MAX_INSTS || ir.val_count >= |psi|::MAX_VALS {
         true -> 0u32,
         _ -> run_elide(ir, ranges)
     }
 
     machine run_elide(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         mutable cb: [u8; 1024];
         mutable sb: [u8; 1024];
         mutable raw_narrow: [u8; 1024];
@@ -110,7 +168,8 @@ public machine eliminate_redundant_extensions(
         let elided: u32 = pass_insts(ir, ranges, @mutable cb, @mutable sb, @mutable raw_narrow, @mutable alias, 1, 0u32);
         match elided > 0u32 {
             true -> rewrite_all_uses(ir, @alias, 1),
-            _ -> {}
+            _ -> {
+            }
         };
         elided
     }
@@ -121,10 +180,13 @@ public machine eliminate_redundant_extensions(
         raw_narrow: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64
-    ) terminates? {
+    )
+        terminates?
+    {
         transition i < 1024 {
             true -> do_init(cb, sb, raw_narrow, alias, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -135,16 +197,20 @@ public machine eliminate_redundant_extensions(
         alias: @mutable [u16; 1024],
         i: u64
     )
-    requires i < 1024 terminates? {
+        requires i < 1024
+        terminates?
+    {
         cb[i] = UNKNOWN_BITS;
         sb[i] = UNKNOWN_BITS;
         raw_narrow[i] = 0u8;
         alias[i] = 0u16;
-        transition { _ -> init_tables(cb, sb, raw_narrow, alias, i + 1) }
+        transition {
+            _ -> init_tables(cb, sb, raw_narrow, alias, i + 1)
+        }
     }
 
     machine pass_insts(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
@@ -152,15 +218,17 @@ public machine eliminate_redundant_extensions(
         alias: @mutable [u16; 1024],
         i: u64,
         elided: u32
-    ) -> u32 terminates? {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+    ) -> u32
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> step_inst(ir, ranges, cb, sb, raw_narrow, alias, i, elided),
             _ -> elided
         }
     }
 
     machine step_inst(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
@@ -169,39 +237,51 @@ public machine eliminate_redundant_extensions(
         i: u64,
         elided: u32
     ) -> u32
-    requires i < |fir|::MAX_INSTS terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
+        requires i < |psi|::MAX_INSTS
+        terminates?
+    {
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[i];
         let next_e: u32 = match erased || ins.dst == 0 || ins.dst >= 1024 {
             true -> elided,
             _ -> handle_inst(ir, ranges, cb, sb, raw_narrow, alias, i, ins, elided)
         };
-        transition { _ -> pass_insts(ir, ranges, cb, sb, raw_narrow, alias, i + 1, next_e) }
+        transition {
+            _ -> pass_insts(ir, ranges, cb, sb, raw_narrow, alias, i + 1, next_e)
+        }
     }
 
     machine handle_inst(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
         raw_narrow: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         elided: u32
     ) -> u32
-    requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024 terminates? {
+        requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+        terminates?
+    {
         let d: u64 = ins.dst;
         transition ins.op {
             1 -> {
                 // OP_CONST_INT
-                let is_sig: bool = |fir|::is_signed_type(ins.type_id);
+                let is_sig: bool = |psi|::is_signed_type(ins.type_id);
                 let c128: |vr|::I128 = |vre|::i128_from_const_bits(ins.imm, is_sig);
                 let r: |vr|::ValueRange = |vr|::ValueRange { min: c128, max: c128 };
                 let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r);
                 let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(r);
-                cb[d] = match u_w.some { true -> u_w.bits, _ -> UNKNOWN_BITS };
-                sb[d] = match s_w.some { true -> s_w.bits, _ -> UNKNOWN_BITS };
+                cb[d] = match u_w.some {
+                    true -> u_w.bits,
+                    _ -> UNKNOWN_BITS
+                };
+                sb[d] = match s_w.some {
+                    true -> s_w.bits,
+                    _ -> UNKNOWN_BITS
+                };
                 elided
             },
             2 -> {
@@ -209,38 +289,78 @@ public machine eliminate_redundant_extensions(
                 // entry params; mark narrow-ABI entry params as unnormalized!
                 let pid: u64 = |vre|::val_immutable_param_place(ir, d);
                 match pid > 0 {
-                    true -> match |vre|::is_narrow_abi_entry_param(ir, pid) {
-                        true -> {
-                            raw_narrow[d] = 1u8;
+                    true ->
+                        match |vre|::is_narrow_abi_entry_param(ir, pid) {
+                            true -> {
+                                raw_narrow[d] = 1u8;
+                            },
+                            _ -> {
+                                let opt_r: |vr|::OptValueRange = |vr|::machine_ranges_parameter(ranges, pid);
+                                match opt_r.some {
+                                    true -> {
+                                        let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(opt_r.value);
+                                        let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(opt_r.value);
+                                        cb[d] = match u_w.some {
+                                            true -> u_w.bits,
+                                            _ -> UNKNOWN_BITS
+                                        };
+                                        sb[d] = match s_w.some {
+                                            true -> s_w.bits,
+                                            _ -> UNKNOWN_BITS
+                                        };
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            }
                         },
-                        _ -> {
-                            let opt_r: |vr|::OptValueRange = |vr|::machine_ranges_parameter(ranges, pid);
-                            match opt_r.some {
-                                true -> {
-                                    let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(opt_r.value);
-                                    let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(opt_r.value);
-                                    cb[d] = match u_w.some { true -> u_w.bits, _ -> UNKNOWN_BITS };
-                                    sb[d] = match s_w.some { true -> s_w.bits, _ -> UNKNOWN_BITS };
-                                },
-                                _ -> {}
-                            };
-                        }
-                    },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 elided
             },
-            7 -> { cb[d] = 1u8; sb[d] = 2u8; elided },
-            8 -> { cb[d] = 1u8; sb[d] = 2u8; elided },
-            9 -> { cb[d] = 1u8; sb[d] = 2u8; elided },
-            10 -> { cb[d] = 1u8; sb[d] = 2u8; elided },
-            28 -> { cb[d] = 1u8; sb[d] = 2u8; elided },
-            29 -> { cb[d] = 1u8; sb[d] = 2u8; elided },
-            30 -> { cb[d] = 1u8; sb[d] = 2u8; elided },
+            7 -> {
+                cb[d] = 1u8;
+                sb[d] = 2u8;
+                elided
+            },
+            8 -> {
+                cb[d] = 1u8;
+                sb[d] = 2u8;
+                elided
+            },
+            9 -> {
+                cb[d] = 1u8;
+                sb[d] = 2u8;
+                elided
+            },
+            10 -> {
+                cb[d] = 1u8;
+                sb[d] = 2u8;
+                elided
+            },
+            28 -> {
+                cb[d] = 1u8;
+                sb[d] = 2u8;
+                elided
+            },
+            29 -> {
+                cb[d] = 1u8;
+                sb[d] = 2u8;
+                elided
+            },
+            30 -> {
+                cb[d] = 1u8;
+                sb[d] = 2u8;
+                elided
+            },
             179 -> {
                 // OP_INT_BIT_OP (clz/ctz/popcnt): 0..=64 fits in 7 unsigned bits (6 for 32-bit).
-                let w: u64 = |fir|::int_bit_width(ins.type_id);
-                let b: u8 = match w <= 32 { true -> 6u8, _ -> 7u8 };
+                let w: u64 = |psi|::int_bit_width(ins.type_id);
+                let b: u8 = match w <= 32 {
+                    true -> 6u8,
+                    _ -> 7u8
+                };
                 cb[d] = b;
                 sb[d] = b + 1u8;
                 elided
@@ -264,7 +384,8 @@ public machine eliminate_redundant_extensions(
                             _ -> UNKNOWN_BITS
                         };
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
                 elided
             },
@@ -273,62 +394,94 @@ public machine eliminate_redundant_extensions(
             41 -> handle_bit_or_xor(cb, sb, alias, ins, elided),
             27 -> handle_shr(ir, cb, sb, alias, ins, elided),
             26 -> handle_shl(ir, cb, sb, alias, ins, elided),
-            4  -> handle_add(cb, sb, alias, ins, elided),
+            4 -> handle_add(cb, sb, alias, ins, elided),
             33 -> handle_add(cb, sb, alias, ins, elided),
             24 -> handle_cast(ir, ranges, cb, sb, raw_narrow, alias, i, ins, elided),
-            _  -> elided
+            _ -> elided
         }
     }
 
-    machine const_bits_if_const(ir: @|fir|::FlatIR, vid: u64) -> u64 terminates? {
-        transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+    machine const_bits_if_const(
+        ir: @|psi|::TerminalMachine,
+        vid: u64
+    ) -> u64
+        terminates?
+    {
+        transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
             true -> chk_v(ir, vid),
             _ -> 0
         }
-        machine chk_v(ir: @|fir|::FlatIR, vid: u64) -> u64
-        requires vid < |fir|::MAX_VALS terminates? {
+        machine chk_v(
+            ir: @|psi|::TerminalMachine,
+            vid: u64
+        ) -> u64
+            requires vid < |psi|::MAX_VALS
+            terminates?
+        {
             let di: u64 = ir.vals[vid].def_inst;
-            transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
                 true -> chk_d(ir, di),
                 _ -> 0
             }
         }
-        machine chk_d(ir: @|fir|::FlatIR, di: u64) -> u64
-        requires di < |fir|::MAX_INSTS terminates? {
+        machine chk_d(
+            ir: @|psi|::TerminalMachine,
+            di: u64
+        ) -> u64
+            requires di < |psi|::MAX_INSTS
+            terminates?
+        {
             ir.insts[di].imm
         }
     }
 
-    machine val_is_const(ir: @|fir|::FlatIR, vid: u64) -> bool terminates? {
-        transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+    machine val_is_const(
+        ir: @|psi|::TerminalMachine,
+        vid: u64
+    ) -> bool
+        terminates?
+    {
+        transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
             true -> chk_vc(ir, vid),
             _ -> false
         }
-        machine chk_vc(ir: @|fir|::FlatIR, vid: u64) -> bool
-        requires vid < |fir|::MAX_VALS terminates? {
+        machine chk_vc(
+            ir: @|psi|::TerminalMachine,
+            vid: u64
+        ) -> bool
+            requires vid < |psi|::MAX_VALS
+            terminates?
+        {
             let di: u64 = ir.vals[vid].def_inst;
-            transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
                 true -> chk_dc(ir, di),
                 _ -> false
             }
         }
-        machine chk_dc(ir: @|fir|::FlatIR, di: u64) -> bool
-        requires di < |fir|::MAX_INSTS terminates? {
-            ir.insts[di].op == |fir|::OP_CONST_INT
+        machine chk_dc(
+            ir: @|psi|::TerminalMachine,
+            di: u64
+        ) -> bool
+            requires di < |psi|::MAX_INSTS
+            terminates?
+        {
+            ir.insts[di].op == |psi|::OP_CONST_INT
         }
     }
 
     machine handle_bit_and(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
         raw_narrow: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         elided: u32
     ) -> u32
-    requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024 terminates? {
+        requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+        terminates?
+    {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         let b: u64 = resolve_alias(alias, ins.arg1);
@@ -336,25 +489,40 @@ public machine eliminate_redundant_extensions(
             true -> {
                 let a_is_c: bool = val_is_const(ir, a);
                 let b_is_c: bool = val_is_const(ir, b);
-                let b_mw: u8 = match b_is_c { true -> low_bit_mask_width(const_bits_if_const(ir, b)), _ -> UNKNOWN_BITS };
-                let a_mw: u8 = match a_is_c { true -> low_bit_mask_width(const_bits_if_const(ir, a)), _ -> UNKNOWN_BITS };
+                let b_mw: u8 = match b_is_c {
+                    true -> low_bit_mask_width(const_bits_if_const(ir, b)),
+                    _ -> UNKNOWN_BITS
+                };
+                let a_mw: u8 = match a_is_c {
+                    true -> low_bit_mask_width(const_bits_if_const(ir, a)),
+                    _ -> UNKNOWN_BITS
+                };
                 let elide_b: bool = b_mw != UNKNOWN_BITS && cb[a] != UNKNOWN_BITS && cb[a] <= b_mw && raw_narrow[a] == 0u8;
                 let elide_a: bool = !elide_b && a_mw != UNKNOWN_BITS && cb[b] != UNKNOWN_BITS && cb[b] <= a_mw && raw_narrow[b] == 0u8;
                 match elide_b || elide_a {
                     true -> {
-                        let keep: u64 = match elide_b { true -> a, _ -> b };
+                        let keep: u64 = match elide_b {
+                            true -> a,
+                            _ -> b
+                        };
                         match keep < 1024 {
                             true -> {
                                 alias[d] = keep as u16;
                                 cb[d] = cb[keep];
                                 sb[d] = sb[keep];
-                                ir.insts[i] = |fir|::Inst {
-                                    op: |fir|::OP_NOP,
-                                    type_id: |fir|::TY_NONE,
-                                    dst: 0, arg0: 0, arg1: 0, imm: 0,
+                                ir.insts[i] = |psi|::Inst {
+                                    op: |psi|::OP_NOP,
+                                    type_id: |psi|::TY_NONE,
+                                    dst: 0,
+                                    arg0: 0,
+                                    arg1: 0,
+                                    imm: 0,
                                     src_tok: ins.src_tok
                                 };
-                                match elided < 4294967295u32 { true -> elided + 1u32, _ -> elided }
+                                match elided < 4294967295u32 {
+                                    true -> elided + 1u32,
+                                    _ -> elided
+                                }
                             },
                             _ -> elided
                         }
@@ -382,10 +550,12 @@ public machine eliminate_redundant_extensions(
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
         alias: @[u16; 1024],
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         elided: u32
     ) -> u32
-    requires ins.dst > 0, ins.dst < 1024 terminates? {
+        requires ins.dst > 0, ins.dst < 1024
+        terminates?
+    {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         let b: u64 = resolve_alias(alias, ins.arg1);
@@ -399,58 +569,73 @@ public machine eliminate_redundant_extensions(
                         cb[d] = m;
                         sb[d] = cb_to_sb(m);
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         elided
     }
 
     machine handle_shr(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
         alias: @[u16; 1024],
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         elided: u32
     ) -> u32
-    requires ins.dst > 0, ins.dst < 1024 terminates? {
+        requires ins.dst > 0, ins.dst < 1024
+        terminates?
+    {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         let b: u64 = resolve_alias(alias, ins.arg1);
-        match !|fir|::is_signed_type(ins.type_id) && a > 0 && a < 1024 && val_is_const(ir, b) {
+        match !|psi|::is_signed_type(ins.type_id) && a > 0 && a < 1024 && val_is_const(ir, b) {
             true -> {
                 let sh: u64 = const_bits_if_const(ir, b);
                 match sh <= 63 {
                     true -> {
-                        let tw: u64 = |fir|::int_bit_width(ins.type_id);
+                        let tw: u64 = |psi|::int_bit_width(ins.type_id);
                         let base_w: u8 = match cb[a] != UNKNOWN_BITS {
                             true -> cb[a],
-                            _ -> match tw > 0 && tw <= 64 { true -> tw as u8, _ -> 64u8 }
+                            _ ->
+                                match tw > 0 && tw <= 64 {
+                                    true -> tw as u8,
+                                    _ -> 64u8
+                                }
                         };
                         let sh8: u8 = sh as u8;
-                        let out_cb: u8 = match base_w > sh8 { true -> base_w - sh8, _ -> 0u8 };
+                        let out_cb: u8 = match base_w > sh8 {
+                            true -> base_w - sh8,
+                            _ -> 0u8
+                        };
                         cb[d] = out_cb;
                         sb[d] = cb_to_sb(out_cb);
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         elided
     }
 
     machine handle_shl(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
         alias: @[u16; 1024],
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         elided: u32
     ) -> u32
-    requires ins.dst > 0, ins.dst < 1024 terminates? {
+        requires ins.dst > 0, ins.dst < 1024
+        terminates?
+    {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         let b: u64 = resolve_alias(alias, ins.arg1);
@@ -463,12 +648,17 @@ public machine eliminate_redundant_extensions(
                         let sum_w: u64 = (acb as u64) + sh;
                         let out_cb: u8 = sum_w as u8;
                         cb[d] = out_cb;
-                        sb[d] = match sum_w < 64 { true -> ((sum_w + 1) as u8), _ -> UNKNOWN_BITS };
+                        sb[d] = match sum_w < 64 {
+                            true -> ((sum_w + 1) as u8),
+                            _ -> UNKNOWN_BITS
+                        };
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         elided
     }
@@ -477,10 +667,12 @@ public machine eliminate_redundant_extensions(
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
         alias: @[u16; 1024],
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         elided: u32
     ) -> u32
-    requires ins.dst > 0, ins.dst < 1024 terminates? {
+        requires ins.dst > 0, ins.dst < 1024
+        terminates?
+    {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         let b: u64 = resolve_alias(alias, ins.arg1);
@@ -495,39 +687,47 @@ public machine eliminate_redundant_extensions(
                             true -> {
                                 let out_cb: u8 = mx + 1u8;
                                 cb[d] = out_cb;
-                                sb[d] = match out_cb < 64u8 { true -> out_cb + 1u8, _ -> UNKNOWN_BITS };
+                                sb[d] = match out_cb < 64u8 {
+                                    true -> out_cb + 1u8,
+                                    _ -> UNKNOWN_BITS
+                                };
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         elided
     }
 
     machine handle_cast(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         cb: @mutable [u8; 1024],
         sb: @mutable [u8; 1024],
         raw_narrow: @mutable [u8; 1024],
         alias: @mutable [u16; 1024],
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         elided: u32
     ) -> u32
-    requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024 terminates? {
+        requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+        terminates?
+    {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
         transition a > 0 && a < 1024 {
             true -> {
-                let dst_w: u64 = |fir|::int_bit_width(ins.type_id);
-                let dst_sig: bool = |fir|::is_signed_type(ins.type_id);
+                let dst_w: u64 = |psi|::int_bit_width(ins.type_id);
+                let dst_sig: bool = |psi|::is_signed_type(ins.type_id);
                 let src_ty: u16 = ir.vals[a].type_id;
-                let src_w: u64 = |fir|::int_bit_width(src_ty);
+                let src_w: u64 = |psi|::int_bit_width(src_ty);
                 // Narrow-ABI entry soundness: NEVER elide a cast directly on a
                 // raw narrow-ABI entry param; instead seed post-normalization bounds!
                 match raw_narrow[a] != 0u8 {
@@ -540,50 +740,75 @@ public machine eliminate_redundant_extensions(
                                     true -> {
                                         let u_w: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(opt_r.value);
                                         let s_w: |vr|::OptWidth = |vr|::value_range_signed_bit_width(opt_r.value);
-                                        cb[d] = match u_w.some { true -> u_w.bits, _ -> UNKNOWN_BITS };
-                                        sb[d] = match s_w.some { true -> s_w.bits, _ -> UNKNOWN_BITS };
+                                        cb[d] = match u_w.some {
+                                            true -> u_w.bits,
+                                            _ -> UNKNOWN_BITS
+                                        };
+                                        sb[d] = match s_w.some {
+                                            true -> s_w.bits,
+                                            _ -> UNKNOWN_BITS
+                                        };
                                     },
-                                    _ -> {}
+                                    _ -> {
+                                    }
                                 };
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                         elided
                     },
                     _ -> {
                         let fits_u: bool = !dst_sig && dst_w > 0 && dst_w <= 64 && cb[a] != UNKNOWN_BITS && (cb[a] as u64) <= dst_w;
                         let fits_s: bool = dst_sig && dst_w > 0 && dst_w <= 64 && sb[a] != UNKNOWN_BITS && (sb[a] as u64) <= dst_w;
-                        let same_carrier: bool = src_ty == ins.type_id || (src_w == dst_w && src_w > 0 && !|fir|::is_signed_type(src_ty) == !dst_sig);
+                        let same_carrier: bool = src_ty == ins.type_id || (src_w == dst_w && src_w > 0 && !|psi|::is_signed_type(src_ty) == !dst_sig);
                         match (fits_u || fits_s) && (same_carrier || (dst_w >= src_w && src_w > 0)) {
                             true -> {
                                 alias[d] = a as u16;
                                 cb[d] = cb[a];
                                 sb[d] = sb[a];
-                                ir.insts[i] = |fir|::Inst {
-                                    op: |fir|::OP_NOP,
-                                    type_id: |fir|::TY_NONE,
-                                    dst: 0, arg0: 0, arg1: 0, imm: 0,
+                                ir.insts[i] = |psi|::Inst {
+                                    op: |psi|::OP_NOP,
+                                    type_id: |psi|::TY_NONE,
+                                    dst: 0,
+                                    arg0: 0,
+                                    arg1: 0,
+                                    imm: 0,
                                     src_tok: ins.src_tok
                                 };
-                                match elided < 4294967295u32 { true -> elided + 1u32, _ -> elided }
+                                match elided < 4294967295u32 {
+                                    true -> elided + 1u32,
+                                    _ -> elided
+                                }
                             },
                             _ -> {
                                 // Propagate cast result bit widths conservatively.
                                 match !dst_sig && dst_w > 0 && dst_w <= 64 {
                                     true -> {
                                         let tw8: u8 = dst_w as u8;
-                                        let rcb: u8 = match cb[a] != UNKNOWN_BITS { true -> min_u8(cb[a], tw8), _ -> tw8 };
+                                        let rcb: u8 = match cb[a] != UNKNOWN_BITS {
+                                            true -> min_u8(cb[a], tw8),
+                                            _ -> tw8
+                                        };
                                         cb[d] = rcb;
                                         sb[d] = cb_to_sb(rcb);
                                     },
-                                    _ -> match dst_sig && dst_w > 0 && dst_w <= 64 {
-                                        true -> {
-                                            let tw8: u8 = dst_w as u8;
-                                            sb[d] = match sb[a] != UNKNOWN_BITS { true -> min_u8(sb[a], tw8), _ -> tw8 };
-                                            cb[d] = match cb[a] != UNKNOWN_BITS && (cb[a] as u64) < dst_w { true -> cb[a], _ -> UNKNOWN_BITS };
-                                        },
-                                        _ -> {}
-                                    }
+                                    _ ->
+                                        match dst_sig && dst_w > 0 && dst_w <= 64 {
+                                            true -> {
+                                                let tw8: u8 = dst_w as u8;
+                                                sb[d] = match sb[a] != UNKNOWN_BITS {
+                                                    true -> min_u8(sb[a], tw8),
+                                                    _ -> tw8
+                                                };
+                                                cb[d] = match cb[a] != UNKNOWN_BITS && (cb[a] as u64) < dst_w {
+                                                    true -> cb[a],
+                                                    _ -> UNKNOWN_BITS
+                                                };
+                                            },
+                                            _ -> {
+                                            }
+                                        }
                                 };
                                 elided
                             }
@@ -596,52 +821,75 @@ public machine eliminate_redundant_extensions(
     }
 
     // Rewrite every aliased value operand across all non-erased instructions.
-    machine rewrite_all_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], i: u64) terminates? {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+    machine rewrite_all_uses(
+        ir: @mutable |psi|::TerminalMachine,
+        alias: @[u16; 1024],
+        i: u64
+    )
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> step_rw(ir, alias, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine step_rw(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], i: u64)
-    requires i < |fir|::MAX_INSTS terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        match !erased && ins.op != |fir|::OP_NOP {
+    machine step_rw(
+        ir: @mutable |psi|::TerminalMachine,
+        alias: @[u16; 1024],
+        i: u64
+    )
+        requires i < |psi|::MAX_INSTS
+        terminates?
+    {
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[i];
+        match !erased && ins.op != |psi|::OP_NOP {
             true -> rewrite_one_inst(ir, alias, i, ins),
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> rewrite_all_uses(ir, alias, i + 1) }
+        transition {
+            _ -> rewrite_all_uses(ir, alias, i + 1)
+        }
     }
 
-    machine rewrite_one_inst(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], i: u64, ins: |fir|::Inst)
-    requires i < |fir|::MAX_INSTS terminates? {
-        let a0_is_val: bool = ins.op == |fir|::OP_STORE || ins.op == |fir|::OP_RETURN
-            || ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_SUB_TRAP
-            || ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_SUB_WRAP
-            || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_DIV_TRAP || ins.op == |fir|::OP_MOD_TRAP
-            || ins.op == |fir|::OP_BIT_AND || ins.op == |fir|::OP_BIT_OR || ins.op == |fir|::OP_BIT_XOR
-            || ins.op == |fir|::OP_SHL || ins.op == |fir|::OP_SHR
-            || ins.op == |fir|::OP_CMP_LT || ins.op == |fir|::OP_CMP_LE || ins.op == |fir|::OP_CMP_EQ || ins.op == |fir|::OP_CMP_NEQ
-            || ins.op == |fir|::OP_CAST || ins.op == |fir|::OP_SELECT || ins.op == |fir|::OP_BRANCH
-            || ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR || ins.op == |fir|::OP_LOG_NOT
-            || ins.op == |fir|::OP_NEG_TRAP || ins.op == |fir|::OP_BIT_NOT || ins.op == |fir|::OP_INT_BIT_OP
-            || ins.op == |fir|::OP_PROCESS_EXIT;
-        let a1_is_val: bool = ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_SUB_TRAP
-            || ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_SUB_WRAP
-            || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_DIV_TRAP || ins.op == |fir|::OP_MOD_TRAP
-            || ins.op == |fir|::OP_BIT_AND || ins.op == |fir|::OP_BIT_OR || ins.op == |fir|::OP_BIT_XOR
-            || ins.op == |fir|::OP_SHL || ins.op == |fir|::OP_SHR
-            || ins.op == |fir|::OP_CMP_LT || ins.op == |fir|::OP_CMP_LE || ins.op == |fir|::OP_CMP_EQ || ins.op == |fir|::OP_CMP_NEQ
-            || ins.op == |fir|::OP_SELECT
-            || ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR;
-        let imm_is_val: bool = ins.op == |fir|::OP_SELECT;
-        let na0: u64 = match a0_is_val { true -> resolve_alias(alias, ins.arg0), _ -> ins.arg0 };
-        let na1: u64 = match a1_is_val { true -> resolve_alias(alias, ins.arg1), _ -> ins.arg1 };
-        let nimm: u64 = match imm_is_val { true -> resolve_alias(alias, ins.imm), _ -> ins.imm };
+    machine rewrite_one_inst(
+        ir: @mutable |psi|::TerminalMachine,
+        alias: @[u16; 1024],
+        i: u64,
+        ins: |psi|::Inst
+    )
+        requires i < |psi|::MAX_INSTS
+        terminates?
+    {
+        let a0_is_val: bool = ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_RETURN || ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP
+            || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP
+            || ins.op == |psi|::OP_BIT_AND || ins.op == |psi|::OP_BIT_OR || ins.op == |psi|::OP_BIT_XOR || ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR
+            || ins.op == |psi|::OP_CMP_LT || ins.op == |psi|::OP_CMP_LE || ins.op == |psi|::OP_CMP_EQ || ins.op == |psi|::OP_CMP_NEQ || ins.op == |psi|::OP_CAST
+            || ins.op == |psi|::OP_SELECT || ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR || ins.op == |psi|::OP_LOG_NOT
+            || ins.op == |psi|::OP_NEG_TRAP || ins.op == |psi|::OP_BIT_NOT || ins.op == |psi|::OP_INT_BIT_OP || ins.op == |psi|::OP_PROCESS_EXIT;
+        let a1_is_val: bool = ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP
+            || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP || ins.op == |psi|::OP_BIT_AND || ins.op == |psi|::OP_BIT_OR
+            || ins.op == |psi|::OP_BIT_XOR || ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR || ins.op == |psi|::OP_CMP_LT || ins.op == |psi|::OP_CMP_LE
+            || ins.op == |psi|::OP_CMP_EQ || ins.op == |psi|::OP_CMP_NEQ || ins.op == |psi|::OP_SELECT || ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR;
+        let imm_is_val: bool = ins.op == |psi|::OP_SELECT;
+        let na0: u64 = match a0_is_val {
+            true -> resolve_alias(alias, ins.arg0),
+            _ -> ins.arg0
+        };
+        let na1: u64 = match a1_is_val {
+            true -> resolve_alias(alias, ins.arg1),
+            _ -> ins.arg1
+        };
+        let nimm: u64 = match imm_is_val {
+            true -> resolve_alias(alias, ins.imm),
+            _ -> ins.imm
+        };
         match na0 != ins.arg0 || na1 != ins.arg1 || nimm != ins.imm {
             true -> {
-                ir.insts[i] = |fir|::Inst {
+                ir.insts[i] = |psi|::Inst {
                     op: ins.op,
                     type_id: ins.type_id,
                     dst: ins.dst,
@@ -651,29 +899,53 @@ public machine eliminate_redundant_extensions(
                     src_tok: ins.src_tok
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
-        match ins.op == |fir|::OP_CALL {
+        match ins.op == |psi|::OP_CALL {
             true -> rewrite_call_args(ir, alias, ins.arg1, ins.imm, 0),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine rewrite_call_args(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], first: u64, cnt: u64, k: u64) terminates? {
-        transition k < cnt && first < |fir|::MAX_CALL_ARGS && k < |fir|::MAX_CALL_ARGS && first + k < |fir|::MAX_CALL_ARGS {
+    machine rewrite_call_args(
+        ir: @mutable |psi|::TerminalMachine,
+        alias: @[u16; 1024],
+        first: u64,
+        cnt: u64,
+        k: u64
+    )
+        terminates?
+    {
+        transition k < cnt && first < |psi|::MAX_CALL_ARGS && k < |psi|::MAX_CALL_ARGS && first + k < |psi|::MAX_CALL_ARGS {
             true -> step_rca(ir, alias, first, cnt, k),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine step_rca(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], first: u64, cnt: u64, k: u64)
-    requires first < |fir|::MAX_CALL_ARGS, k < |fir|::MAX_CALL_ARGS, first + k < |fir|::MAX_CALL_ARGS terminates? {
+    machine step_rca(
+        ir: @mutable |psi|::TerminalMachine,
+        alias: @[u16; 1024],
+        first: u64,
+        cnt: u64,
+        k: u64
+    )
+        requires first < |psi|::MAX_CALL_ARGS, k < |psi|::MAX_CALL_ARGS, first + k < |psi|::MAX_CALL_ARGS
+        terminates?
+    {
         let old_v: u64 = ir.call_args[first + k];
         let new_v: u64 = resolve_alias(alias, old_v);
         match new_v != old_v {
-            true -> { ir.call_args[first + k] = new_v; },
-            _ -> {}
+            true -> {
+                ir.call_args[first + k] = new_v;
+            },
+            _ -> {
+            }
         };
-        transition { _ -> rewrite_call_args(ir, alias, first, cnt, k + 1) }
+        transition {
+            _ -> rewrite_call_args(ir, alias, first, cnt, k + 1)
+        }
     }
 }

@@ -3,7 +3,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
@@ -98,7 +98,7 @@ machine check_with_prov(
     sat_name: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -118,31 +118,31 @@ machine check_with_prov(
 machine check_asm_back_jump(
     in_asm: bool,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
     ir.has_m18_ops = match in_asm {
         true -> 1,
         _ -> 0
     };
     match in_asm {
         true -> {
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 2, src_tok: 0 }, 0);
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
-            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 3, inst_count: 1, term_inst: 3 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 2, src_tok: 0 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+            _ = |psi|::push_block(ir, |psi|::Block { first_inst: 3, inst_count: 1, term_inst: 3 }, 0);
         },
         _ -> {
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
-            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 2, inst_count: 1, term_inst: 2 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
+            _ = |psi|::push_block(ir, |psi|::Block { first_inst: 2, inst_count: 1, term_inst: 2 }, 0);
         }
     };
     ir.ok = true;
@@ -152,22 +152,22 @@ machine check_asm_back_jump(
 machine check_transported_borrow_nll(
     mutate_before_use: bool,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::push_place(
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::push_place(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 1,
             copy_kind: |arena|::COPY_COPY,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U8,
+            type_id: |psi|::TY_U8,
             elem_type: 0,
             name_start: 0,
             name_len: 1,
@@ -177,15 +177,15 @@ machine check_transported_borrow_nll(
         },
         0
     );
-    _ = |fir|::push_place(
+    _ = |psi|::push_place(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_LOCAL,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
             mutable_flag: 0,
             copy_kind: |arena|::COPY_COPY,
             lifetime_origin: 0,
-            type_id: |fir|::TY_BORROW,
-            elem_type: |fir|::TY_U8,
+            type_id: |psi|::TY_BORROW,
+            elem_type: |psi|::TY_U8,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -194,14 +194,14 @@ machine check_transported_borrow_nll(
         },
         0
     );
-    _ = |fir|::push_place(
+    _ = |psi|::push_place(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_LOCAL,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
             mutable_flag: 0,
             copy_kind: |arena|::COPY_COPY,
             lifetime_origin: 0,
-            type_id: |fir|::TY_DATA_BASE + 1,
+            type_id: |psi|::TY_DATA_BASE + 1,
             elem_type: 0,
             name_start: 0,
             name_len: 1,
@@ -211,28 +211,28 @@ machine check_transported_borrow_nll(
         },
         0
     );
-    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BORROW, def_inst: 1, src_tok: 1 }, 1);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BORROW, type_id: |fir|::TY_BORROW, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 1 }, 1);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BORROW, dst: 2, arg0: 1, arg1: 0, imm: 0, src_tok: 2 }, 2);
-    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_BORROW, def_inst: 3, src_tok: 3 }, 3);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_BORROW, dst: 2, arg0: 2, arg1: 0, imm: 0, src_tok: 3 }, 3);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_WRITE, type_id: |fir|::TY_BORROW, dst: 3, arg0: 2, arg1: 0, imm: 0, src_tok: 4 }, 4);
-    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 5, src_tok: 5 }, 5);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 3, arg0: 0, arg1: 0, imm: 9, src_tok: 5 }, 5);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BORROW, def_inst: 1, src_tok: 1 }, 1);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_BORROW, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 1 }, 1);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BORROW, dst: 2, arg0: 1, arg1: 0, imm: 0, src_tok: 2 }, 2);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_BORROW, def_inst: 3, src_tok: 3 }, 3);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_BORROW, dst: 2, arg0: 2, arg1: 0, imm: 0, src_tok: 3 }, 3);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_BORROW, dst: 3, arg0: 2, arg1: 0, imm: 0, src_tok: 4 }, 4);
+    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U8, def_inst: 5, src_tok: 5 }, 5);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U8, dst: 3, arg0: 0, arg1: 0, imm: 9, src_tok: 5 }, 5);
     match mutate_before_use {
         true -> {
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 1, arg0: 3, arg1: 0, imm: 0, src_tok: 6 }, 6);
-            _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_DATA_BASE + 1, def_inst: 7, src_tok: 7 }, 7);
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_DATA_BASE + 1, dst: 4, arg0: 3, arg1: 0, imm: 0, src_tok: 7 }, 7);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U8, dst: 1, arg0: 3, arg1: 0, imm: 0, src_tok: 6 }, 6);
+            _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_DATA_BASE + 1, def_inst: 7, src_tok: 7 }, 7);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_DATA_BASE + 1, dst: 4, arg0: 3, arg1: 0, imm: 0, src_tok: 7 }, 7);
         },
         _ -> {
-            _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_DATA_BASE + 1, def_inst: 6, src_tok: 6 }, 6);
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_DATA_BASE + 1, dst: 4, arg0: 3, arg1: 0, imm: 0, src_tok: 6 }, 6);
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 1, arg0: 3, arg1: 0, imm: 0, src_tok: 7 }, 7);
+            _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_DATA_BASE + 1, def_inst: 6, src_tok: 6 }, 6);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_DATA_BASE + 1, dst: 4, arg0: 3, arg1: 0, imm: 0, src_tok: 6 }, 6);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U8, dst: 1, arg0: 3, arg1: 0, imm: 0, src_tok: 7 }, 7);
         }
     };
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 8 }, 8);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 8, term_inst: 8 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 8 }, 8);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 8, term_inst: 8 }, 0);
     ir.ok = true;
     |chk|::check_machine(prog, ir, cs) && cs.ok
 }
@@ -281,7 +281,7 @@ public machine check_soundness_case(
     idx: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> u8
     terminates?
@@ -826,7 +826,7 @@ public machine check_soundness_case(
 public machine run_all_soundness_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> u64
     terminates?
@@ -876,7 +876,7 @@ public trait SoundnessTests {
     machine run(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         crashes? Trap
@@ -886,7 +886,7 @@ public trait SoundnessTests {
 public data SoundnessTestFn = machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) crashes? Trap terminates?;
 
@@ -896,7 +896,7 @@ public machine with_soundness_arenas<const Test: SoundnessTestFn>()
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     Test(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
 }
@@ -922,7 +922,7 @@ machine require_zero(
 machine soundness_all_cases(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -935,7 +935,7 @@ machine soundness_all_cases(
 machine soundness_indexed_crash_guards(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -969,12 +969,12 @@ machine uncovered_crash_rejected(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
 {
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     |chk|::reset_check_state(cs);
     !|drv|::check_source(src, ts, prog, ir, cs) && ir.ok && cs.err_kind == |cst|::CHK_EFFECT_CRASHES
 }
@@ -982,7 +982,7 @@ machine uncovered_crash_rejected(
 public machine crash_guard_twin_status(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> u64
     terminates?
@@ -1099,7 +1099,7 @@ public machine crash_guard_twin_status(
 public machine soundness_crash_guard_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1112,7 +1112,7 @@ public machine soundness_crash_guard_twins(
 public machine soundness_float_bit_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1144,7 +1144,7 @@ public machine soundness_float_bit_twins(
 machine project_selects_transitive_library_callers(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1173,7 +1173,7 @@ machine project_selects_transitive_library_callers(
 public machine soundness_subslice_field_loan_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1205,7 +1205,7 @@ public machine soundness_subslice_field_loan_twins(
 public machine soundness_slice_domain_length_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1237,7 +1237,7 @@ public machine soundness_slice_domain_length_twins(
 public machine soundness_stripped_issuance_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1276,7 +1276,7 @@ public machine soundness_stripped_issuance_twins(
 public machine soundness_projected_slice_windows(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1308,7 +1308,7 @@ public machine soundness_projected_slice_windows(
 public machine soundness_write_only_descriptor_store(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1340,7 +1340,7 @@ public machine soundness_write_only_descriptor_store(
 public machine soundness_case_payload_backing_loan(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies SoundnessTests::run
@@ -1360,7 +1360,7 @@ public machine soundness_case_payload_backing_loan(
         prog,
         ir,
         cs
-    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT && cs.err_inst < |fir|::MAX_INSTS && ir.insts[cs.err_inst].op == |fir|::OP_FIELD_WRITE;
+    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT && cs.err_inst < |psi|::MAX_INSTS && ir.insts[cs.err_inst].op == |psi|::OP_FIELD_WRITE;
     require_zero(
         match accepted && rejected {
             true -> 0u64,

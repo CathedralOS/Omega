@@ -4,7 +4,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/target_program.omg as tp;
@@ -25,7 +25,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg
 public machine emit_body_with_plan(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
@@ -46,7 +46,7 @@ public machine emit_body_with_plan(
 public machine emit_body_with_plan_stats(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer,
@@ -71,7 +71,7 @@ public machine emit_body_with_plan_stats(
 public machine emit_body_with_ready_plan(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
@@ -92,7 +92,7 @@ public machine emit_body_with_ready_plan(
 public machine emit_body_with_ready_plan_stats(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer,
@@ -120,7 +120,7 @@ public machine emit_body_with_ready_plan_stats(
 public machine emit_body_pipeline_with_stats(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     disable_opt: bool,
     plan: @mutable |ra|::RegAllocPlan,
@@ -143,7 +143,7 @@ public machine emit_body_pipeline_with_stats(
         hdr: |tp|::TargetProgramHeader,
         target: u8,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|chk|::CheckState,
         disable_opt: bool,
         plan: @mutable |ra|::RegAllocPlan,
@@ -164,7 +164,7 @@ public machine emit_body_pipeline_with_stats(
         hdr: |tp|::TargetProgramHeader,
         target: u8,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|chk|::CheckState,
         disable_opt: bool,
         plan: @mutable |ra|::RegAllocPlan,
@@ -185,7 +185,7 @@ public machine emit_body_pipeline_with_stats(
 public machine emit_body(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
@@ -198,7 +198,7 @@ public machine emit_body(
 public machine emit_body_with_stats(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
@@ -291,7 +291,7 @@ public machine wasm_begin_program(
 public machine wasm_admit_and_lower_body(
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     is_main: bool,
     wprog: @mutable |tp|::WasmProgramTable,
@@ -319,7 +319,7 @@ public machine wasm_admit_and_lower_body_src(
     src: @[u8],
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     is_main: bool,
     wprog: @mutable |tp|::WasmProgramTable,

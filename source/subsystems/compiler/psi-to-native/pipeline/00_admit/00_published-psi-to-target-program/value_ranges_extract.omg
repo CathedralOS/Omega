@@ -16,7 +16,7 @@ Soundness invariants (mirroring `source-rust/` Wave 1 `#10731`):
   extension casts directly on raw narrow-ABI entry reads.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
 use representations/operation-evidence/value_ranges.omg as vr;
@@ -26,33 +26,41 @@ public data ScalarRangeSpec [copy] {
     bits: u8;
 }
 
-public machine scalar_type_spec(ty: u16) -> ScalarRangeSpec terminates? {
+public machine scalar_type_spec(
+    ty: u16
+) -> ScalarRangeSpec
+    terminates?
+{
     transition ty {
-        2  -> ScalarRangeSpec { kind: |vr|::SCALAR_BOOL, bits: 1u8 },
-        3  -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 8u8 },
-        9  -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 16u8 },
-        4  -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 32u8 },
+        2 -> ScalarRangeSpec { kind: |vr|::SCALAR_BOOL, bits: 1u8 },
+        3 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 8u8 },
+        9 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 16u8 },
+        4 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 32u8 },
         11 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 32u8 },
-        5  -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 64u8 },
+        5 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 64u8 },
         12 -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: 64u8 },
         13 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 8u8 },
         14 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 16u8 },
         15 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 32u8 },
         16 -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: 64u8 },
-        _  -> width_spec(ty)
+        _ -> width_spec(ty)
     }
 
-    machine width_spec(ty: u16) -> ScalarRangeSpec terminates? {
+    machine width_spec(
+        ty: u16
+    ) -> ScalarRangeSpec
+        terminates?
+    {
         transition {
-            |fir|::is_uint_width(ty) -> {
-                let w: u64 = |fir|::int_bit_width(ty);
+            |psi|::is_uint_width(ty) -> {
+                let w: u64 = |psi|::int_bit_width(ty);
                 match w >= 1 && w <= 64 {
                     true -> ScalarRangeSpec { kind: |vr|::SCALAR_UINT, bits: w as u8 },
                     _ -> ScalarRangeSpec { kind: |vr|::SCALAR_OTHER, bits: 0u8 }
                 }
             },
-            |fir|::is_sint_width(ty) -> {
-                let w: u64 = |fir|::int_bit_width(ty);
+            |psi|::is_sint_width(ty) -> {
+                let w: u64 = |psi|::int_bit_width(ty);
                 match w >= 1 && w <= 64 {
                     true -> ScalarRangeSpec { kind: |vr|::SCALAR_SINT, bits: w as u8 },
                     _ -> ScalarRangeSpec { kind: |vr|::SCALAR_OTHER, bits: 0u8 }
@@ -63,13 +71,22 @@ public machine scalar_type_spec(ty: u16) -> ScalarRangeSpec terminates? {
     }
 }
 
-public machine value_range_for_flat_type(ty: u16) -> |vr|::OptValueRange terminates? {
+public machine value_range_for_flat_type(
+    ty: u16
+) -> |vr|::OptValueRange
+    terminates?
+{
     let spec: ScalarRangeSpec = scalar_type_spec(ty);
     |vr|::value_range_from_scalar_type(spec.kind, spec.bits)
 }
 
 // Exact two's-complement conversion of `OP_CONST_INT.imm` to `I128`.
-public machine i128_from_const_bits(bits: u64, is_signed: bool) -> |vr|::I128 terminates? {
+public machine i128_from_const_bits(
+    bits: u64,
+    is_signed: bool
+) -> |vr|::I128
+    terminates?
+{
     transition is_signed && (bits >= 9223372036854775808u64) {
         true -> |vr|::I128 { hi: -1i64, lo: bits },
         _ -> |vr|::I128 { hi: 0i64, lo: bits }
@@ -77,51 +94,81 @@ public machine i128_from_const_bits(bits: u64, is_signed: bool) -> |vr|::I128 te
 }
 
 // True iff `pid` is a narrow-ABI entry parameter (`width < 64`).
-public machine is_narrow_abi_entry_param(ir: @|fir|::FlatIR, pid: u64) -> bool terminates? {
-    transition pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+public machine is_narrow_abi_entry_param(
+    ir: @|psi|::TerminalMachine,
+    pid: u64
+) -> bool
+    terminates?
+{
+    transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
         true -> chk_narrow(ir, pid),
         _ -> false
     }
 
-    machine chk_narrow(ir: @|fir|::FlatIR, pid: u64) -> bool
-    requires pid < |fir|::MAX_PLACES terminates? {
-        let p: |fir|::Place = ir.places[pid];
-        let w: u64 = |fir|::int_bit_width(p.type_id);
-        p.kind == |fir|::PLACE_PARAM && w > 0 && w < 64
+    machine chk_narrow(
+        ir: @|psi|::TerminalMachine,
+        pid: u64
+    ) -> bool
+        requires pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        let p: |psi|::Place = ir.places[pid];
+        let w: u64 = |psi|::int_bit_width(p.type_id);
+        p.kind == |psi|::PLACE_PARAM && w > 0 && w < 64
     }
 }
 
 // If `vid` is an `OP_READ` of an immutable entry parameter (`PLACE_PARAM`,
 // `mutable_flag == 0`), returns that `PlaceId`; otherwise returns 0.
-public machine val_immutable_param_place(ir: @|fir|::FlatIR, vid: u64) -> u64 terminates? {
-    transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+public machine val_immutable_param_place(
+    ir: @|psi|::TerminalMachine,
+    vid: u64
+) -> u64
+    terminates?
+{
+    transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
         true -> chk_val(ir, vid),
         _ -> 0
     }
 
-    machine chk_val(ir: @|fir|::FlatIR, vid: u64) -> u64
-    requires vid < |fir|::MAX_VALS terminates? {
+    machine chk_val(
+        ir: @|psi|::TerminalMachine,
+        vid: u64
+    ) -> u64
+        requires vid < |psi|::MAX_VALS
+        terminates?
+    {
         let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> chk_inst(ir, di),
             _ -> 0
         }
     }
 
-    machine chk_inst(ir: @|fir|::FlatIR, di: u64) -> u64
-    requires di < |fir|::MAX_INSTS terminates? {
-        let ins: |fir|::Inst = ir.insts[di];
+    machine chk_inst(
+        ir: @|psi|::TerminalMachine,
+        di: u64
+    ) -> u64
+        requires di < |psi|::MAX_INSTS
+        terminates?
+    {
+        let ins: |psi|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
-        transition ins.op == |fir|::OP_READ && pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+        transition ins.op == |psi|::OP_READ && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
             true -> chk_place(ir, pid),
             _ -> 0
         }
     }
 
-    machine chk_place(ir: @|fir|::FlatIR, pid: u64) -> u64
-    requires pid < |fir|::MAX_PLACES terminates? {
-        let p: |fir|::Place = ir.places[pid];
-        transition p.kind == |fir|::PLACE_PARAM && p.mutable_flag == 0 {
+    machine chk_place(
+        ir: @|psi|::TerminalMachine,
+        pid: u64
+    ) -> u64
+        requires pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        let p: |psi|::Place = ir.places[pid];
+        transition p.kind == |psi|::PLACE_PARAM && p.mutable_flag == 0 {
             true -> pid,
             _ -> 0
         }
@@ -132,17 +179,24 @@ public machine val_immutable_param_place(ir: @|fir|::FlatIR, vid: u64) -> u64 te
 // Parameter entries are keyed by immutable entry `PlaceId` (`1..=ir.place_count`).
 public machine admit_value_ranges(
     hdr: |tp|::TargetProgramHeader,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     out: @mutable |vr|::MachineValueRanges
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     |vr|::machine_ranges_init(out);
-    transition !hdr.ok || !ir.ok || !cs.ok || ir.block_count == 0 || ir.block_count >= |fir|::MAX_BLOCKS {
+    transition !hdr.ok || !ir.ok || !cs.ok || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
         true -> false,
         _ -> extract_all(ir, out)
     }
 
-    machine extract_all(ir: @|fir|::FlatIR, out: @mutable |vr|::MachineValueRanges) -> bool terminates? {
+    machine extract_all(
+        ir: @|psi|::TerminalMachine,
+        out: @mutable |vr|::MachineValueRanges
+    ) -> bool
+        terminates?
+    {
         seed_params(ir, 1, out);
         |vr|::machine_ranges_sort_params(out);
         let ret_r: |vr|::OptValueRange = value_range_for_flat_type(ir.ret_type);
@@ -151,23 +205,37 @@ public machine admit_value_ranges(
                 out.has_return_range = true;
                 out.return_range = ret_r.value;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         apply_entry_assumes(ir, out);
         true
     }
 
-    machine seed_params(ir: @|fir|::FlatIR, pid: u64, out: @mutable |vr|::MachineValueRanges) terminates? {
-        transition pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+    machine seed_params(
+        ir: @|psi|::TerminalMachine,
+        pid: u64,
+        out: @mutable |vr|::MachineValueRanges
+    )
+        terminates?
+    {
+        transition pid <= ir.place_count && pid < |psi|::MAX_PLACES {
             true -> step_param(ir, pid, out),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine step_param(ir: @|fir|::FlatIR, pid: u64, out: @mutable |vr|::MachineValueRanges)
-    requires pid < |fir|::MAX_PLACES terminates? {
-        let p: |fir|::Place = ir.places[pid];
-        let is_imm_param: bool = p.kind == |fir|::PLACE_PARAM && p.mutable_flag == 0;
+    machine step_param(
+        ir: @|psi|::TerminalMachine,
+        pid: u64,
+        out: @mutable |vr|::MachineValueRanges
+    )
+        requires pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        let p: |psi|::Place = ir.places[pid];
+        let is_imm_param: bool = p.kind == |psi|::PLACE_PARAM && p.mutable_flag == 0;
         match is_imm_param {
             true -> {
                 let opt_r: |vr|::OptValueRange = value_range_for_flat_type(p.type_id);
@@ -175,21 +243,29 @@ public machine admit_value_ranges(
                     true -> {
                         _ = |vr|::machine_ranges_push_param(out, pid, opt_r.value);
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> seed_params(ir, pid + 1, out) }
+        transition {
+            _ -> seed_params(ir, pid + 1, out)
+        }
     }
 
     // Scan entry block `blocks[1]` for erased `OP_ASSUME` contract observations
     // comparing an immutable entry parameter against a constant integer.
-    machine apply_entry_assumes(ir: @|fir|::FlatIR, out: @mutable |vr|::MachineValueRanges) terminates? {
-        let b1: |fir|::Block = ir.blocks[1];
+    machine apply_entry_assumes(
+        ir: @|psi|::TerminalMachine,
+        out: @mutable |vr|::MachineValueRanges
+    )
+        terminates?
+    {
+        let b1: |psi|::Block = ir.blocks[1];
         let start_i: u64 = b1.first_inst;
-        let end_excl: u64 = match b1.first_inst <= |fir|::MAX_INSTS && b1.inst_count <= |fir|::MAX_INSTS
-            && b1.first_inst + b1.inst_count <= |fir|::MAX_INSTS {
+        let end_excl: u64 = match b1.first_inst <= |psi|::MAX_INSTS && b1.inst_count <= |psi|::MAX_INSTS && b1.first_inst + b1.inst_count <= |psi|::MAX_INSTS {
             true -> b1.first_inst + b1.inst_count,
             _ -> 0
         };
@@ -197,100 +273,118 @@ public machine admit_value_ranges(
         let n: u64 = collect_assumes(ir, start_i, end_excl, @mutable cbuf, 0);
         match n > 0 && n <= 32 {
             true -> |vr|::apply_constraints(out, @cbuf[0..n]),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
     machine collect_assumes(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires cnt <= 32 terminates? {
-        transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS && cnt < 32 {
+        requires cnt <= 32
+        terminates?
+    {
+        transition i < end_excl && i <= ir.inst_count && i < |psi|::MAX_INSTS && cnt < 32 {
             true -> step_assume(ir, i, end_excl, cbuf, cnt),
             _ -> cnt
         }
     }
 
     machine step_assume(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires i < |fir|::MAX_INSTS, cnt < 32 terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        let next_cnt: u64 = match erased && ins.op == |fir|::OP_ASSUME {
+        requires i < |psi|::MAX_INSTS, cnt < 32
+        terminates?
+    {
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[i];
+        let next_cnt: u64 = match erased && ins.op == |psi|::OP_ASSUME {
             true -> decode_assume_val(ir, ins.arg0, false, cbuf, cnt),
             _ -> cnt
         };
-        let safe_cnt: u64 = match next_cnt <= 32 { true -> next_cnt, _ -> 32 };
-        transition { _ -> collect_assumes(ir, i + 1, end_excl, cbuf, safe_cnt) }
+        let safe_cnt: u64 = match next_cnt <= 32 {
+            true -> next_cnt,
+            _ -> 32
+        };
+        transition {
+            _ -> collect_assumes(ir, i + 1, end_excl, cbuf, safe_cnt)
+        }
     }
 
     machine decode_assume_val(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         neg: bool,
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires cnt < 32 terminates? {
-        transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+        requires cnt < 32
+        terminates?
+    {
+        transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
             true -> inspect_def(ir, vid, neg, cbuf, cnt),
             _ -> cnt
         }
     }
 
     machine inspect_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         neg: bool,
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires vid < |fir|::MAX_VALS, cnt < 32 terminates? {
+        requires vid < |psi|::MAX_VALS, cnt < 32
+        terminates?
+    {
         let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> inspect_cmp(ir, di, neg, cbuf, cnt),
             _ -> cnt
         }
     }
 
     machine inspect_cmp(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         neg: bool,
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires di < |fir|::MAX_INSTS, cnt < 32 terminates? {
-        let ins: |fir|::Inst = ir.insts[di];
+        requires di < |psi|::MAX_INSTS, cnt < 32
+        terminates?
+    {
+        let ins: |psi|::Inst = ir.insts[di];
         transition ins.op {
-            30 -> match !neg {
-                // Single `OP_LOG_NOT` negation: unwrap once (bounded).
-                true -> decode_assume_val(ir, ins.arg0, true, cbuf, cnt),
-                _ -> cnt
-            },
-            7  -> try_push_cmp(ir, |vr|::CMP_LT, neg, ins.arg0, ins.arg1, cbuf, cnt),
-            8  -> try_push_cmp(ir, |vr|::CMP_LE, neg, ins.arg0, ins.arg1, cbuf, cnt),
-            9  -> try_push_cmp(ir, |vr|::CMP_EQ, neg, ins.arg0, ins.arg1, cbuf, cnt),
-            10 -> match neg {
-                // `!(a != b)` is `a == b`.
-                true -> try_push_cmp(ir, |vr|::CMP_EQ, false, ins.arg0, ins.arg1, cbuf, cnt),
-                _ -> cnt
-            },
+            30 ->
+                match !neg {
+                    // Single `OP_LOG_NOT` negation: unwrap once (bounded).
+                    true -> decode_assume_val(ir, ins.arg0, true, cbuf, cnt),
+                    _ -> cnt
+                },
+            7 -> try_push_cmp(ir, |vr|::CMP_LT, neg, ins.arg0, ins.arg1, cbuf, cnt),
+            8 -> try_push_cmp(ir, |vr|::CMP_LE, neg, ins.arg0, ins.arg1, cbuf, cnt),
+            9 -> try_push_cmp(ir, |vr|::CMP_EQ, neg, ins.arg0, ins.arg1, cbuf, cnt),
+            10 ->
+                match neg {
+                    // `!(a != b)` is `a == b`.
+                    true -> try_push_cmp(ir, |vr|::CMP_EQ, false, ins.arg0, ins.arg1, cbuf, cnt),
+                    _ -> cnt
+                },
             _ -> cnt
         }
     }
 
     machine try_push_cmp(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         neg: bool,
         lhs_v: u64,
@@ -298,7 +392,9 @@ public machine admit_value_ranges(
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires cnt < 32 terminates? {
+        requires cnt < 32
+        terminates?
+    {
         let lhs_p: u64 = val_immutable_param_place(ir, lhs_v);
         let rhs_p: u64 = val_immutable_param_place(ir, rhs_v);
         let lhs_c: bool = val_is_const_int(ir, lhs_v);
@@ -311,7 +407,7 @@ public machine admit_value_ranges(
     }
 
     machine push_one(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         neg: bool,
         lhs_is_val: bool,
@@ -320,15 +416,17 @@ public machine admit_value_ranges(
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires cnt < 32 terminates? {
-        transition pid < |fir|::MAX_PLACES && const_v > 0 && const_v < |fir|::MAX_VALS {
+        requires cnt < 32
+        terminates?
+    {
+        transition pid < |psi|::MAX_PLACES && const_v > 0 && const_v < |psi|::MAX_VALS {
             true -> do_push(ir, op, neg, lhs_is_val, pid, const_v, cbuf, cnt),
             _ -> cnt
         }
     }
 
     machine do_push(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         neg: bool,
         lhs_is_val: bool,
@@ -337,16 +435,18 @@ public machine admit_value_ranges(
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires pid < |fir|::MAX_PLACES, const_v < |fir|::MAX_VALS, cnt < 32 terminates? {
+        requires pid < |psi|::MAX_PLACES, const_v < |psi|::MAX_VALS, cnt < 32
+        terminates?
+    {
         let c_di: u64 = ir.vals[const_v].def_inst;
-        transition c_di > 0 && c_di < |fir|::MAX_INSTS {
+        transition c_di > 0 && c_di < |psi|::MAX_INSTS {
             true -> emit_c(ir, op, neg, lhs_is_val, pid, c_di, cbuf, cnt),
             _ -> cnt
         }
     }
 
     machine emit_c(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         neg: bool,
         lhs_is_val: bool,
@@ -355,8 +455,10 @@ public machine admit_value_ranges(
         cbuf: @mutable [|vr|::RangeConstraint; 32],
         cnt: u64
     ) -> u64
-    requires pid < |fir|::MAX_PLACES, c_di < |fir|::MAX_INSTS, cnt < 32 terminates? {
-        let is_sig: bool = |fir|::is_signed_type(ir.places[pid].type_id);
+        requires pid < |psi|::MAX_PLACES, c_di < |psi|::MAX_INSTS, cnt < 32
+        terminates?
+    {
+        let is_sig: bool = |psi|::is_signed_type(ir.places[pid].type_id);
         let c128: |vr|::I128 = i128_from_const_bits(ir.insts[c_di].imm, is_sig);
         cbuf[cnt] = |vr|::RangeConstraint {
             op: op,
@@ -368,24 +470,39 @@ public machine admit_value_ranges(
         cnt + 1
     }
 
-    machine val_is_const_int(ir: @|fir|::FlatIR, vid: u64) -> bool terminates? {
-        transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+    machine val_is_const_int(
+        ir: @|psi|::TerminalMachine,
+        vid: u64
+    ) -> bool
+        terminates?
+    {
+        transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
             true -> chk_c(ir, vid),
             _ -> false
         }
     }
 
-    machine chk_c(ir: @|fir|::FlatIR, vid: u64) -> bool
-    requires vid < |fir|::MAX_VALS terminates? {
+    machine chk_c(
+        ir: @|psi|::TerminalMachine,
+        vid: u64
+    ) -> bool
+        requires vid < |psi|::MAX_VALS
+        terminates?
+    {
         let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> chk_ci(ir, di),
             _ -> false
         }
     }
 
-    machine chk_ci(ir: @|fir|::FlatIR, di: u64) -> bool
-    requires di < |fir|::MAX_INSTS terminates? {
-        ir.insts[di].op == |fir|::OP_CONST_INT
+    machine chk_ci(
+        ir: @|psi|::TerminalMachine,
+        di: u64
+    ) -> bool
+        requires di < |psi|::MAX_INSTS
+        terminates?
+    {
+        ir.insts[di].op == |psi|::OP_CONST_INT
     }
 }

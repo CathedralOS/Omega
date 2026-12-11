@@ -2,20 +2,29 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
 
-public machine r_scalar_type(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::ReadTy terminates? {
+public machine r_scalar_type(
+    buf: @mutable |pw_cod|::PsiBuffer
+) -> |pw_cod|::ReadTy
+    terminates?
+{
     let t: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
     transition t.ok {
         true -> dispatch_ty(buf, t.val),
         _ -> |pw_cod|::ReadTy { ok: false, ty: 0 }
     }
-    machine dispatch_ty(buf: @mutable |pw_cod|::PsiBuffer, tag: u8) -> |pw_cod|::ReadTy terminates? {
+    machine dispatch_ty(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        tag: u8
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         transition tag {
-            1 -> |pw_cod|::ReadTy { ok: true, ty: |fir|::TY_BOOL },
+            1 -> |pw_cod|::ReadTy { ok: true, ty: |psi|::TY_BOOL },
             2 -> read_int_ty(buf),
             3 -> read_float_ty(buf),
             4 -> read_callable_ty(buf),
@@ -24,21 +33,33 @@ public machine r_scalar_type(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::Rea
             _ -> bad_ty(buf)
         }
     }
-    machine read_ext_ty(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::ReadTy terminates? {
+    machine read_ext_ty(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         let s: |pw_cod|::ReadU16 = |pw_cod|::r_u16(buf);
         transition s.ok && |pw_cod|::is_ext_wire_type(s.val) {
             true -> |pw_cod|::ReadTy { ok: true, ty: s.val },
             _ -> bad_ty(buf)
         }
     }
-    machine read_simd_ty(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::ReadTy terminates? {
+    machine read_simd_ty(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         let s: |pw_cod|::ReadU16 = |pw_cod|::r_u16(buf);
-        transition s.ok && |fir|::is_simd_type(s.val) {
+        transition s.ok && |psi|::is_simd_type(s.val) {
             true -> |pw_cod|::ReadTy { ok: true, ty: s.val },
             _ -> bad_ty(buf)
         }
     }
-    machine read_int_ty(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::ReadTy terminates? {
+    machine read_int_ty(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         let k: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let w: |pw_cod|::ReadU16 = |pw_cod|::r_u16(buf);
         transition k.ok && w.ok {
@@ -46,63 +67,113 @@ public machine r_scalar_type(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::Rea
             _ -> |pw_cod|::ReadTy { ok: false, ty: 0 }
         }
     }
-    machine decode_int_ty(buf: @mutable |pw_cod|::PsiBuffer, k: u8, w: u16) -> |pw_cod|::ReadTy terminates? {
+    machine decode_int_ty(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        k: u8,
+        w: u16
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         transition {
-            k == 3 && w == 64 -> |pw_cod|::ReadTy { ok: true, ty: |fir|::TY_ADDRESS },
-            k == 2 && w == 0  -> |pw_cod|::ReadTy { ok: true, ty: |fir|::TY_UNIT },
-            k == 1 && w >= 1 && w <= 64 -> |pw_cod|::ReadTy { ok: true, ty: |fir|::width_int_tid(true, w as u64) },
-            k == 2 && w >= 1 && w <= 64 -> |pw_cod|::ReadTy { ok: true, ty: |fir|::width_int_tid(false, w as u64) },
+            k == 3 && w == 64 -> |pw_cod|::ReadTy { ok: true, ty: |psi|::TY_ADDRESS },
+            k == 2 && w == 0 -> |pw_cod|::ReadTy { ok: true, ty: |psi|::TY_UNIT },
+            k == 1 && w >= 1 && w <= 64 -> |pw_cod|::ReadTy { ok: true, ty: |psi|::width_int_tid(true, w as u64) },
+            k == 2 && w >= 1 && w <= 64 -> |pw_cod|::ReadTy { ok: true, ty: |psi|::width_int_tid(false, w as u64) },
             _ -> bad_ty(buf)
         }
     }
-    machine read_float_ty(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::ReadTy terminates? {
+    machine read_float_ty(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         let f: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         transition f.ok {
-            true -> match f.val {
-                1 -> |pw_cod|::ReadTy { ok: true, ty: |fir|::TY_F32 },
-                2 -> |pw_cod|::ReadTy { ok: true, ty: |fir|::TY_F64 },
-                _ -> bad_ty(buf)
-            },
+            true ->
+                match f.val {
+                    1 -> |pw_cod|::ReadTy { ok: true, ty: |psi|::TY_F32 },
+                    2 -> |pw_cod|::ReadTy { ok: true, ty: |psi|::TY_F64 },
+                    _ -> bad_ty(buf)
+                },
             _ -> |pw_cod|::ReadTy { ok: false, ty: 0 }
         }
     }
-    machine read_callable_ty(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::ReadTy terminates? {
+    machine read_callable_ty(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         let cid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         transition cid.ok {
-            true -> |pw_cod|::ReadTy { ok: true, ty: |fir|::TY_U64 },
+            true -> |pw_cod|::ReadTy { ok: true, ty: |psi|::TY_U64 },
             _ -> |pw_cod|::ReadTy { ok: false, ty: 0 }
         }
     }
-    machine bad_ty(buf: @mutable |pw_cod|::PsiBuffer) -> |pw_cod|::ReadTy terminates? {
+    machine bad_ty(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> |pw_cod|::ReadTy
+        terminates?
+    {
         buf.err_code = |pw_cod|::PSI_ERR_UNKNOWN_TAG;
         buf.ok = false;
         |pw_cod|::ReadTy { ok: false, ty: 0 }
     }
 }
 
-// --- FlatIR -> PsiModule lowering (Pass 3 verified only) ---
+// --- TerminalMachine -> PsiModule lowering (Pass 3 verified only) ---
 
-public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule) -> bool terminates? {
+public machine append_checked_ir_to_psi(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState,
+    m: @mutable |pw_cod|::PsiModule
+) -> bool
+    terminates?
+{
     transition ir.ok && cs.ok {
         true -> check_cap(prog, ir, cs, m),
         _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
     }
-    machine check_cap(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule) -> bool terminates? {
+    machine check_cap(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
         transition m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1 && m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 && ir.decl_id > 0 {
             true -> check_order(prog, ir, cs, m),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
     }
-    machine check_order(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule) -> bool
-    requires m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1, m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 terminates? {
-        let prev_id: u64 = match m.machine_count > 0 { true -> m.machine_ids[m.machine_count], _ -> 0 };
+    machine check_order(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        requires m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1, m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1
+        terminates?
+    {
+        let prev_id: u64 = match m.machine_count > 0 {
+            true -> m.machine_ids[m.machine_count],
+            _ -> 0
+        };
         transition ir.decl_id > prev_id {
             true -> add_machine(prog, ir, cs, m),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_ORDER)
         }
     }
-    machine add_machine(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule) -> bool
-    requires m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1, m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 terminates? {
+    machine add_machine(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        requires m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1, m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1
+        terminates?
+    {
         let mslot: u64 = m.machine_count + 1;
         let first_blk: u64 = m.blk_count + 1;
         let pcnt: u64 = |pw_cod|::count_ir_params(ir);
@@ -117,47 +188,81 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
             true -> walk_blks(prog, ir, cs, m, 1),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
-        machine rec_big_places(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, mslot: u64, p: u64, prev_off: u64) -> bool
-        requires mslot < |pw_cod|::PSI_MAX_MACHINES terminates? {
-            transition p <= ir.place_count && p < |fir|::MAX_PLACES {
+        machine rec_big_places(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            m: @mutable |pw_cod|::PsiModule,
+            mslot: u64,
+            p: u64,
+            prev_off: u64
+        ) -> bool
+            requires mslot < |pw_cod|::PSI_MAX_MACHINES
+            terminates?
+        {
+            transition p <= ir.place_count && p < |psi|::MAX_PLACES {
                 true -> step_bp(prog, ir, m, mslot, p, prev_off),
                 _ -> true
             }
         }
-        machine step_bp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, mslot: u64, p: u64, prev_off: u64) -> bool
-        requires mslot < |pw_cod|::PSI_MAX_MACHINES, p < |fir|::MAX_PLACES terminates? {
-            let pl: |fir|::Place = ir.places[p];
+        machine step_bp(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            m: @mutable |pw_cod|::PsiModule,
+            mslot: u64,
+            p: u64,
+            prev_off: u64
+        ) -> bool
+            requires mslot < |pw_cod|::PSI_MAX_MACHINES, p < |psi|::MAX_PLACES
+            terminates?
+        {
+            let pl: |psi|::Place = ir.places[p];
             let ptype: u16 = |pw_cod|::strip_ir_domains(prog, pl.type_id);
             let bo: u64 = pl.byte_offset;
             let has_span: bool = bo > prev_off;
-            let span: u64 = match has_span { true -> bo - prev_off, _ -> 0 };
-            let next_prev: u64 = match has_span { true -> bo, _ -> prev_off };
-            let is_arr: bool = ptype == |fir|::TY_ARRAY;
+            let span: u64 = match has_span {
+                true -> bo - prev_off,
+                _ -> 0
+            };
+            let next_prev: u64 = match has_span {
+                true -> bo,
+                _ -> prev_off
+            };
+            let is_arr: bool = ptype == |psi|::TY_ARRAY;
             let ety: u16 = |pw_cod|::strip_ir_domains(prog, pl.elem_type);
-            let fc: u64 = match pl.field_count == 0 { true -> 1, _ -> pl.field_count };
+            let fc: u64 = match pl.field_count == 0 {
+                true -> 1,
+                _ -> pl.field_count
+            };
             let arr_esz: u64 = match {
                 !is_arr -> 0,
-                |fir|::is_data_type(ety) -> 0,
-                ety == |fir|::TY_SLICE || |fir|::is_simd_type(ety) -> 16,
-                ety == |fir|::TY_ARRAY -> 0,
-                _ -> |fir|::scalar_byte_size(ety)
+                |psi|::is_data_type(ety) -> 0,
+                ety == |psi|::TY_SLICE || |psi|::is_simd_type(ety) -> 16,
+                ety == |psi|::TY_ARRAY -> 0,
+                _ -> |psi|::scalar_byte_size(ety)
             };
             let arr_exact: u64 = match is_arr && arr_esz > 0 && arr_esz <= |pw_cod|::PSI_MAX_MEM && fc <= |pw_cod|::PSI_MAX_MEM {
                 true -> arr_esz * fc,
                 _ -> span
             };
-            let dt_exact: u64 = match |fir|::is_data_type(ptype) {
+            let dt_exact: u64 = match |psi|::is_data_type(ptype) {
                 true -> {
-                    let did: u64 = |fir|::data_decl_id(ptype);
-                    match did > 0 && did < |arena|::MAX_DECLS { true -> prog.decls[did].byte_size, _ -> 0 }
+                    let did: u64 = |psi|::data_decl_id(ptype);
+                    match did > 0 && did < |arena|::MAX_DECLS {
+                        true -> prog.decls[did].byte_size,
+                        _ -> 0
+                    }
                 },
-                _ -> match |fir|::is_layout_storage_type(ptype) {
-                    true -> {
-                        let ltid: u64 = |fir|::layout_storage_tid(ptype);
-                        match ltid > 0 && ltid < |arena|::MAX_TYPES { true -> prog.types[ltid].byte_size, _ -> 0 }
-                    },
-                    _ -> 0
-                }
+                _ ->
+                    match |psi|::is_layout_storage_type(ptype) {
+                        true -> {
+                            let ltid: u64 = |psi|::layout_storage_tid(ptype);
+                            match ltid > 0 && ltid < |arena|::MAX_TYPES {
+                                true -> prog.types[ltid].byte_size,
+                                _ -> 0
+                            }
+                        },
+                        _ -> 0
+                    }
             };
             let rec_sz: u64 = match {
                 is_arr -> arr_exact,
@@ -165,11 +270,14 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
                 _ -> span
             };
             let def_ty: u16 = match {
-                is_arr && |fir|::is_data_type(ety) -> ety,
-                |fir|::is_data_type(ptype) || |fir|::is_layout_storage_type(ptype) -> ptype,
+                is_arr && |psi|::is_data_type(ety) -> ety,
+                |psi|::is_data_type(ptype) || |psi|::is_layout_storage_type(ptype) -> ptype,
                 _ -> 0
             };
-            let def_fc: u64 = match is_arr && |fir|::is_data_type(ety) { true -> fc, _ -> 1 };
+            let def_fc: u64 = match is_arr && |psi|::is_data_type(ety) {
+                true -> fc,
+                _ -> 1
+            };
             let need_rec: bool = (|pw_cod|::is_agg_ir_type_id(ptype) || span > 64) && rec_sz > 0;
             transition {
                 rec_sz > |pw_cod|::PSI_MAX_MEM -> false,
@@ -177,8 +285,20 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
                 _ -> rec_big_places(prog, ir, m, mslot, p + 1, next_prev)
             }
         }
-        machine add_bp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, mslot: u64, p: u64, span: u64, def_ty: u16, def_fc: u64, next_prev: u64) -> bool
-        requires mslot < |pw_cod|::PSI_MAX_MACHINES, p < |fir|::MAX_PLACES, span > 0, span <= |pw_cod|::PSI_MAX_MEM terminates? {
+        machine add_bp(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            m: @mutable |pw_cod|::PsiModule,
+            mslot: u64,
+            p: u64,
+            span: u64,
+            def_ty: u16,
+            def_fc: u64,
+            next_prev: u64
+        ) -> bool
+            requires mslot < |pw_cod|::PSI_MAX_MACHINES, p < |psi|::MAX_PLACES, span > 0, span <= |pw_cod|::PSI_MAX_MEM
+            terminates?
+        {
             transition m.big_place_count < |pw_cod|::PSI_MAX_BIG_PLACES {
                 true -> {
                     let bpi: u64 = m.big_place_count;
@@ -186,7 +306,10 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
                     m.big_place_pid[bpi] = p as u16;
                     m.big_place_size[bpi] = span as u32;
                     m.big_place_ty[bpi] = def_ty;
-                    m.big_place_fc[bpi] = match def_fc <= |pw_cod|::PSI_MAX_MEM { true -> def_fc as u32, _ -> 1 };
+                    m.big_place_fc[bpi] = match def_fc <= |pw_cod|::PSI_MAX_MEM {
+                        true -> def_fc as u32,
+                        _ -> 1
+                    };
                     m.big_place_count = bpi + 1;
                     rec_big_places(prog, ir, m, mslot, p + 1, next_prev)
                 },
@@ -194,22 +317,46 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
             }
         }
     }
-    machine walk_blks(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bi: u64) -> bool terminates? {
-        transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
+    machine walk_blks(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bi: u64
+    ) -> bool
+        terminates?
+    {
+        transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
             true -> step_blk(prog, ir, cs, m, bi),
             _ -> finish_m(m)
         }
     }
-    machine step_blk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bi: u64) -> bool
-    requires bi < |fir|::MAX_BLOCKS terminates? {
+    machine step_blk(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bi: u64
+    ) -> bool
+        requires bi < |psi|::MAX_BLOCKS
+        terminates?
+    {
         transition m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 && m.op_count < |pw_cod|::PSI_MAX_OPS {
             true -> emit_blk(prog, ir, cs, m, bi),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
     }
-    machine emit_blk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bi: u64) -> bool
-    requires bi < |fir|::MAX_BLOCKS, m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1, m.op_count < |pw_cod|::PSI_MAX_OPS terminates? {
-        let b: |fir|::Block = ir.blocks[bi];
+    machine emit_blk(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bi: u64
+    ) -> bool
+        requires bi < |psi|::MAX_BLOCKS, m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1, m.op_count < |pw_cod|::PSI_MAX_OPS
+        terminates?
+    {
+        let b: |psi|::Block = ir.blocks[bi];
         let bslot: u64 = m.blk_count + 1;
         let first_op: u64 = m.op_count + 1;
         m.blk_ids[bslot] = bi;
@@ -226,89 +373,191 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
             _ -> false
         }
     }
-    machine copy_blk_insts(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, first_i: u64, cnt: u64) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine copy_blk_insts(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        first_i: u64,
+        cnt: u64
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         walk_i(prog, ir, cs, m, bslot, first_i, cnt, 0)
-        machine walk_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
-        requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
-            transition first_i < |fir|::MAX_INSTS && off < cnt {
+        machine walk_i(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|chk|::CheckState,
+            m: @mutable |pw_cod|::PsiModule,
+            bslot: u64,
+            first_i: u64,
+            cnt: u64,
+            off: u64
+        ) -> bool
+            requires bslot < |pw_cod|::PSI_MAX_BLKS
+            terminates?
+        {
+            transition first_i < |psi|::MAX_INSTS && off < cnt {
                 true -> check_i(prog, ir, cs, m, bslot, first_i, cnt, off),
                 _ -> true
             }
         }
-        machine check_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
-        requires bslot < |pw_cod|::PSI_MAX_BLKS, first_i < |fir|::MAX_INSTS terminates? {
-            transition off < |fir|::MAX_INSTS && off < |fir|::MAX_INSTS - first_i {
+        machine check_i(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|chk|::CheckState,
+            m: @mutable |pw_cod|::PsiModule,
+            bslot: u64,
+            first_i: u64,
+            cnt: u64,
+            off: u64
+        ) -> bool
+            requires bslot < |pw_cod|::PSI_MAX_BLKS, first_i < |psi|::MAX_INSTS
+            terminates?
+        {
+            transition off < |psi|::MAX_INSTS && off < |psi|::MAX_INSTS - first_i {
                 true -> step_i(prog, ir, cs, m, bslot, first_i, cnt, off),
                 _ -> true
             }
         }
-        machine step_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
-        requires bslot < |pw_cod|::PSI_MAX_BLKS, first_i < |fir|::MAX_INSTS, off < |fir|::MAX_INSTS, off < |fir|::MAX_INSTS - first_i terminates? {
+        machine step_i(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|chk|::CheckState,
+            m: @mutable |pw_cod|::PsiModule,
+            bslot: u64,
+            first_i: u64,
+            cnt: u64,
+            off: u64
+        ) -> bool
+            requires bslot < |pw_cod|::PSI_MAX_BLKS, first_i < |psi|::MAX_INSTS, off < |psi|::MAX_INSTS, off < |psi|::MAX_INSTS - first_i
+            terminates?
+        {
             transition process_one_inst(prog, ir, cs, m, bslot, first_i + off) {
                 true -> walk_i(prog, ir, cs, m, bslot, first_i, cnt, off + 1),
                 _ -> false
             }
         }
     }
-    machine process_one_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, idx: u64) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS, idx < |fir|::MAX_INSTS terminates? {
+    machine process_one_inst(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        idx: u64
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS, idx < |psi|::MAX_INSTS
+        terminates?
+    {
         let flags: u8 = ir.inst_flags[idx];
-        transition (flags & |fir|::INST_ERASED) != 0 {
+        transition (flags & |psi|::INST_ERASED) != 0 {
             true -> true,
             _ -> handle_inst(prog, ir, cs, m, bslot, ir.insts[idx])
         }
     }
-    machine handle_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine handle_inst(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         transition inst.op {
-            6  -> set_ret(m, bslot, inst),
+            6 -> set_ret(m, bslot, inst),
             12 -> set_jmp(m, bslot, inst),
             11 -> set_br(m, bslot, inst),
             58 -> set_exit(m, bslot, inst),
             47 -> set_crash(m, bslot),
             57 -> set_crash(m, bslot),
-            _  -> push_op(prog, ir, cs, m, bslot, inst)
+            _ -> push_op(prog, ir, cs, m, bslot, inst)
         }
     }
-    machine set_ret(m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
-        m.blk_term_tag[bslot] = match inst.arg0 > 0 { true -> |pw_cod|::P_TERM_RETURN, _ -> |pw_cod|::P_TERM_RETURN_UNIT };
+    machine set_ret(
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
+        m.blk_term_tag[bslot] = match inst.arg0 > 0 {
+            true -> |pw_cod|::P_TERM_RETURN,
+            _ -> |pw_cod|::P_TERM_RETURN_UNIT
+        };
         m.blk_term_arg0[bslot] = inst.arg0;
         true
     }
-    machine set_jmp(m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine set_jmp(
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         m.blk_term_tag[bslot] = |pw_cod|::P_TERM_JUMP;
         m.blk_term_arg0[bslot] = inst.arg0;
         true
     }
-    machine set_br(m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine set_br(
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         m.blk_term_tag[bslot] = |pw_cod|::P_TERM_COND;
         m.blk_term_arg0[bslot] = inst.arg0;
         m.blk_term_arg1[bslot] = inst.arg1;
         m.blk_term_arg2[bslot] = inst.imm;
         true
     }
-    machine set_exit(m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine set_exit(
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         m.blk_term_tag[bslot] = |pw_cod|::P_TERM_EXIT;
         m.blk_term_arg0[bslot] = inst.arg0;
         true
     }
-    machine set_crash(m: @mutable |pw_cod|::PsiModule, bslot: u64) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine set_crash(
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         m.blk_term_tag[bslot] = |pw_cod|::P_TERM_CRASH;
         true
     }
-    machine push_op(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
-        let bad_asm: bool = inst.op == |fir|::OP_ASM_INST && (inst.arg0 == 0 || inst.arg0 > |fir|::ASM_OP_CATALOG_MAX);
+    machine push_op(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
+        let bad_asm: bool = inst.op == |psi|::OP_ASM_INST && (inst.arg0 == 0 || inst.arg0 > |psi|::ASM_OP_CATALOG_MAX);
         let ptag: u8 = match {
             bad_asm -> 0,
-            inst.op == |fir|::OP_ASM_INST && inst.arg0 == |fir|::ASM_OP_HLT -> |pw_cod|::P_OP_ASM_HALT,
-            inst.op == |fir|::OP_MOVE && inst.arg1 != |fir|::FIELD_WHOLE -> |pw_cod|::P_OP_FIELD_READ,
+            inst.op == |psi|::OP_ASM_INST && inst.arg0 == |psi|::ASM_OP_HLT -> |pw_cod|::P_OP_ASM_HALT,
+            inst.op == |psi|::OP_MOVE && inst.arg1 != |psi|::FIELD_WHOLE -> |pw_cod|::P_OP_FIELD_READ,
             _ -> |pw_cod|::map_fir_op_to_psi(inst.op, inst.dst)
         };
         transition {
@@ -317,65 +566,106 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
             _ -> check_op_cap(prog, ir, cs, m, bslot, inst, ptag)
         }
     }
-    machine check_op_cap(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine check_op_cap(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst,
+        ptag: u8
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         transition m.op_count < |pw_cod|::PSI_MAX_OPS - 1 {
             true -> write_op(prog, ir, cs, m, bslot, inst, ptag),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
     }
-    machine pack_index_imm(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arr_pid: u64, raw_imm: u64) -> u64 terminates? {
-        let valid_p: bool = arr_pid > 0 && arr_pid < |fir|::MAX_PLACES;
-        let pty: u16 = match valid_p { true -> |pw_cod|::strip_ir_domains(prog, ir.places[arr_pid].type_id), _ -> 0 };
-        let is_bor: bool = valid_p && |fir|::is_borrow_type(pty);
-        let is_arr_p: bool = valid_p && (pty == |fir|::TY_ARRAY || ir.borrowed_array_params[arr_pid]);
+    machine pack_index_imm(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        arr_pid: u64,
+        raw_imm: u64
+    ) -> u64
+        terminates?
+    {
+        let valid_p: bool = arr_pid > 0 && arr_pid < |psi|::MAX_PLACES;
+        let pty: u16 = match valid_p {
+            true -> |pw_cod|::strip_ir_domains(prog, ir.places[arr_pid].type_id),
+            _ -> 0
+        };
+        let is_bor: bool = valid_p && |psi|::is_borrow_type(pty);
+        let is_arr_p: bool = valid_p && (pty == |psi|::TY_ARRAY || ir.borrowed_array_params[arr_pid]);
         let imm_alen: u64 = (raw_imm >> 40) & 4194303u64;
         let p_alen: u64 = match imm_alen == 0 && is_arr_p {
             true -> ir.places[arr_pid].field_count & 4194303u64,
             _ -> imm_alen
         };
         let has_bnd: bool = imm_alen > 0 || is_arr_p;
-        let bor_bit: u64 = match is_bor { true -> 9223372036854775808u64, _ -> 0u64 };
-        let bnd_bit: u64 = match has_bnd { true -> 4611686018427387904u64, _ -> 0u64 };
-        (raw_imm & 1099511627775u64)
-            | ((p_alen & 4194303u64) << 40)
-            | bor_bit
-            | bnd_bit
+        let bor_bit: u64 = match is_bor {
+            true -> 9223372036854775808u64,
+            _ -> 0u64
+        };
+        let bnd_bit: u64 = match has_bnd {
+            true -> 4611686018427387904u64,
+            _ -> 0u64
+        };
+        (raw_imm & 1099511627775u64) | ((p_alen & 4194303u64) << 40) | bor_bit | bnd_bit
     }
-    machine resolve_eff_rty(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, inst: |fir|::Inst) -> u16 terminates? {
+    machine resolve_eff_rty(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        inst: |psi|::Inst
+    ) -> u16
+        terminates?
+    {
         let raw: u16 = inst.type_id;
-        transition raw >= |fir|::TY_QUAL_BASE && raw < |fir|::TY_LAYOUT_BASE {
+        transition raw >= |psi|::TY_QUAL_BASE && raw < |psi|::TY_LAYOUT_BASE {
             true -> {
                 let s0: u16 = |pw_cod|::strip_ir_domains(prog, raw);
-                match s0 < |fir|::TY_QUAL_BASE || s0 >= |fir|::TY_LAYOUT_BASE {
+                match s0 < |psi|::TY_QUAL_BASE || s0 >= |psi|::TY_LAYOUT_BASE {
                     true -> s0,
                     _ -> strip_ir_op_ty(prog, ir, inst, s0)
                 }
             },
             _ -> raw
         }
-        machine strip_ir_op_ty(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, inst: |fir|::Inst, raw: u16) -> u16 terminates? {
+        machine strip_ir_op_ty(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            inst: |psi|::Inst,
+            raw: u16
+        ) -> u16
+            terminates?
+        {
             let op: u8 = inst.op;
             let is_place_write_a0: bool = op == 3 || op == 15 || op == 32 || op == 55;
-            let is_place_read: bool = op == 2 || op == 14 || op == 16 || op == 31 || op == 46 || op == 51 || op == 54 || op == 56 || op == 79 || op == 80 || op == 113;
-            let dst_is_val: bool = op != 3 && op != 15 && op != 17 && op != 32 && op != 42 && op != 44 && op != 55 && op != 68 && op != 84 && op != 86 && op != 100 && op != 122;
+            let is_place_read: bool = op == 2 || op == 14 || op == 16 || op == 31 || op == 46 || op == 51 || op == 54 || op == 56 || op == 79
+                || op == 80 || op == 113;
+            let dst_is_val: bool = op != 3 && op != 15 && op != 17 && op != 32 && op != 42 && op != 44 && op != 55 && op != 68 && op != 84 && op != 86
+                && op != 100 && op != 122;
             transition {
                 is_place_write_a0 -> |pw_cod|::ir_unqual_scalar_ty(prog, ir, inst.arg0, raw, 0),
                 op == 17 -> {
                     let t1: u16 = |pw_cod|::ir_unqual_scalar_ty(prog, ir, inst.arg1, raw, 0);
-                    match t1 >= |fir|::TY_QUAL_BASE && t1 < |fir|::TY_LAYOUT_BASE && inst.dst > 0 && inst.dst < |fir|::MAX_PLACES {
+                    match t1 >= |psi|::TY_QUAL_BASE && t1 < |psi|::TY_LAYOUT_BASE && inst.dst > 0 && inst.dst < |psi|::MAX_PLACES {
                         true -> {
                             let et: u16 = |pw_cod|::strip_ir_domains(prog, ir.places[inst.dst].elem_type);
-                            match et > 0 && (et < |fir|::TY_QUAL_BASE || et >= |fir|::TY_LAYOUT_BASE) { true -> et, _ -> t1 }
+                            match et > 0 && (et < |psi|::TY_QUAL_BASE || et >= |psi|::TY_LAYOUT_BASE) {
+                                true -> et,
+                                _ -> t1
+                            }
                         },
                         _ -> t1
                     }
                 },
                 is_place_read -> {
                     let t1: u16 = |pw_cod|::ir_unqual_scalar_ty(prog, ir, inst.dst, raw, 0);
-                    let is_whole_move: bool = op == 51 && inst.arg1 == |fir|::FIELD_WHOLE;
+                    let is_whole_move: bool = op == 51 && inst.arg1 == |psi|::FIELD_WHOLE;
                     let can_read_place_ty: bool = op == 2 || is_whole_move || op == 16 || op == 54;
-                    match t1 >= |fir|::TY_QUAL_BASE && t1 < |fir|::TY_LAYOUT_BASE && can_read_place_ty && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
+                    match t1 >= |psi|::TY_QUAL_BASE && t1 < |psi|::TY_LAYOUT_BASE && can_read_place_ty && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_PLACES {
                         true -> {
                             let pt_raw: u16 = match {
                                 op == 16 && (inst.imm & 1048575) == 0 -> ir.places[inst.arg0].elem_type,
@@ -384,7 +674,10 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
                                 _ -> 0
                             };
                             let pt: u16 = |pw_cod|::strip_ir_domains(prog, pt_raw);
-                            match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) && !|fir|::is_data_type(pt) && !|fir|::is_borrow_type(pt) { true -> pt, _ -> t1 }
+                            match pt > 0 && (pt < |psi|::TY_QUAL_BASE || pt >= |psi|::TY_LAYOUT_BASE) && !|psi|::is_data_type(pt) && !|psi|::is_borrow_type(pt) {
+                                true -> pt,
+                                _ -> t1
+                            }
                         },
                         _ -> t1
                     }
@@ -394,55 +687,88 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
             }
         }
     }
-    machine write_op(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
-    requires bslot < |pw_cod|::PSI_MAX_BLKS, m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine write_op(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|chk|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        bslot: u64,
+        inst: |psi|::Inst,
+        ptag: u8
+    ) -> bool
+        requires bslot < |pw_cod|::PSI_MAX_BLKS, m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let oslot: u64 = m.op_count + 1;
-        let a0_is_val: bool = inst.op == 7 || inst.op == 8 || inst.op == 24 || inst.op == 59 || inst.op == 60 || inst.op == 96 || inst.op == 97 || inst.op == 104;
-        let a0_ty_raw: u16 = match a0_is_val && inst.arg0 > 0 && inst.arg0 < 1024 { true -> ir.vals[inst.arg0].type_id, _ -> 0 };
-        let a0_vid: u64 = match a0_is_val { true -> inst.arg0, _ -> 0 };
+        let a0_is_val: bool = inst.op == 7 || inst.op == 8 || inst.op == 24 || inst.op == 59 || inst.op == 60 || inst.op == 96 || inst.op == 97
+            || inst.op == 104;
+        let a0_ty_raw: u16 = match a0_is_val && inst.arg0 > 0 && inst.arg0 < 1024 {
+            true -> ir.vals[inst.arg0].type_id,
+            _ -> 0
+        };
+        let a0_vid: u64 = match a0_is_val {
+            true -> inst.arg0,
+            _ -> 0
+        };
         let a0_ty: u16 = |pw_cod|::ir_unqual_scalar_ty(prog, ir, a0_vid, |pw_cod|::strip_ir_domains(prog, a0_ty_raw), 0);
-        let a0_is_at: bool = (inst.op >= 71 && inst.op <= 75) && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES;
-        let a0_pty: u16 = match a0_is_at { true -> |fir|::strip_domains(prog, ir.places[inst.arg0].type_id), _ -> 0 };
+        let a0_is_at: bool = (inst.op >= 71 && inst.op <= 75) && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_PLACES;
+        let a0_pty: u16 = match a0_is_at {
+            true -> |psi|::strip_domains(prog, ir.places[inst.arg0].type_id),
+            _ -> 0
+        };
         let a0_is_bor_ptr: u64 = match a0_is_at {
-            true -> match |fir|::is_borrow_type(a0_pty) { true -> 65536u64, _ -> 131072u64 },
+            true ->
+                match |psi|::is_borrow_type(a0_pty) {
+                    true -> 65536u64,
+                    _ -> 131072u64
+                },
             _ -> 0u64
         };
         let eff_rty: u16 = resolve_eff_rty(prog, ir, inst);
         let raw_imm: u64 = compute_raw_imm(prog, ir, cs, inst, a0_ty, a0_is_bor_ptr, eff_rty);
-        let is_move_field: bool = inst.op == |fir|::OP_MOVE && inst.arg1 != |fir|::FIELD_WHOLE;
-        let is_agg_field_op: bool = (inst.op == 14 || inst.op == 15 || inst.op == 31 || inst.op == 32 || is_move_field)
-            && |pw_cod|::is_agg_ir_type_id(eff_rty) && !|fir|::is_data_type(eff_rty)
-            && (raw_imm & 9223372036854775808u64) == 0;
-        let f_owner_pid: u64 = match inst.op == 14 || inst.op == 31 || is_move_field { true -> inst.arg0, _ -> inst.dst };
-        let f_owner_pty: u16 = match is_agg_field_op && f_owner_pid > 0 && f_owner_pid < |fir|::MAX_PLACES {
+        let is_move_field: bool = inst.op == |psi|::OP_MOVE && inst.arg1 != |psi|::FIELD_WHOLE;
+        let is_agg_field_op: bool = (inst.op == 14 || inst.op == 15 || inst.op == 31 || inst.op == 32 || is_move_field) && |pw_cod|::is_agg_ir_type_id(eff_rty)
+            && !|psi|::is_data_type(eff_rty) && (raw_imm & 9223372036854775808u64) == 0;
+        let f_owner_pid: u64 = match inst.op == 14 || inst.op == 31 || is_move_field {
+            true -> inst.arg0,
+            _ -> inst.dst
+        };
+        let f_owner_pty: u16 = match is_agg_field_op && f_owner_pid > 0 && f_owner_pid < |psi|::MAX_PLACES {
             true -> |pw_cod|::strip_ir_domains(prog, ir.places[f_owner_pid].type_id),
             _ -> 0
         };
-        let f_owner_ty: u16 = match is_agg_field_op && f_owner_pid > 0 && f_owner_pid < |fir|::MAX_PLACES {
-            true -> match |fir|::is_borrow_type(f_owner_pty) {
-                true -> |pw_cod|::strip_ir_domains(prog, ir.places[f_owner_pid].elem_type),
-                _ -> f_owner_pty
-            },
+        let f_owner_ty: u16 = match is_agg_field_op && f_owner_pid > 0 && f_owner_pid < |psi|::MAX_PLACES {
+            true ->
+                match |psi|::is_borrow_type(f_owner_pty) {
+                    true -> |pw_cod|::strip_ir_domains(prog, ir.places[f_owner_pid].elem_type),
+                    _ -> f_owner_pty
+                },
             _ -> 0
         };
-        let f_owner_did: u64 = match |fir|::is_data_type(f_owner_ty) {
-            true -> |fir|::data_decl_id(f_owner_ty),
+        let f_owner_did: u64 = match |psi|::is_data_type(f_owner_ty) {
+            true -> |psi|::data_decl_id(f_owner_ty),
             _ -> 0
         };
         let eff_imm: u64 = match {
-            is_agg_field_op && |fir|::is_layout_storage_type(eff_rty) -> {
-                let ltid: u64 = |fir|::layout_storage_tid(eff_rty);
-                let lsz: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES { true -> prog.types[ltid].byte_size, _ -> 0 };
-                match lsz > 0 { true -> (((lsz & 1073741823u64) << 32) | (raw_imm & 4294967295u64)), _ -> raw_imm }
+            is_agg_field_op && |psi|::is_layout_storage_type(eff_rty) -> {
+                let ltid: u64 = |psi|::layout_storage_tid(eff_rty);
+                let lsz: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES {
+                    true -> prog.types[ltid].byte_size,
+                    _ -> 0
+                };
+                match lsz > 0 {
+                    true -> (((lsz & 1073741823u64) << 32) | (raw_imm & 4294967295u64)),
+                    _ -> raw_imm
+                }
             },
             is_agg_field_op && f_owner_did > 0 && f_owner_did < |arena|::MAX_DECLS ->
                 4611686018427387904u64 | ((f_owner_did & 4095) << 32) | (raw_imm & 4294967295u64),
             _ -> raw_imm
         };
-        let eff_a1: u64 = match inst.op == 46 && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
+        let eff_a1: u64 = match inst.op == 46 && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_PLACES {
             true -> {
                 let cp_pty: u16 = |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id);
-                match cp_pty == |fir|::TY_BORROW || cp_pty == |fir|::TY_BORROW_MUT {
+                match cp_pty == |psi|::TY_BORROW || cp_pty == |psi|::TY_BORROW_MUT {
                     true -> inst.arg1 | 2147483648u64,
                     _ -> inst.arg1
                 }
@@ -453,158 +779,307 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
         m.op_res_ty[oslot] = eff_rty;
         m.op_dst[oslot] = inst.dst;
         m.op_arg0[oslot] = inst.arg0;
-        m.op_arg1[oslot] = match inst.op == |fir|::OP_DEREF_WRITE || inst.op == |fir|::OP_DEREF_FIELD_WRITE {
+        m.op_arg1[oslot] = match inst.op == |psi|::OP_DEREF_WRITE || inst.op == |psi|::OP_DEREF_FIELD_WRITE {
             true -> |pw_cod|::store_operand(prog, inst.type_id, inst.arg1),
             _ -> eff_a1
         };
         m.op_imm[oslot] = eff_imm;
         m.op_count = oslot;
         let cur_oc: u64 = m.blk_op_count[bslot];
-        m.blk_op_count[bslot] = match cur_oc < |pw_cod|::PSI_MAX_OPS { true -> cur_oc + 1, _ -> cur_oc };
-        let call_nargs: u64 = match ptag == |pw_cod|::P_OP_CALL_MACHINE { true -> inst.imm & 255, _ -> inst.imm };
+        m.blk_op_count[bslot] = match cur_oc < |pw_cod|::PSI_MAX_OPS {
+            true -> cur_oc + 1,
+            _ -> cur_oc
+        };
+        let call_nargs: u64 = match ptag == |pw_cod|::P_OP_CALL_MACHINE {
+            true -> inst.imm & 255,
+            _ -> inst.imm
+        };
         transition {
-            ptag == |pw_cod|::P_OP_CALL || ptag == |pw_cod|::P_OP_CALL_UNIT || ptag == |pw_cod|::P_OP_CALL_MACHINE -> copy_cargs(ir, m, oslot, inst.arg1, call_nargs, false),
+            ptag == |pw_cod|::P_OP_CALL || ptag == |pw_cod|::P_OP_CALL_UNIT || ptag == |pw_cod|::P_OP_CALL_MACHINE ->
+                copy_cargs(ir, m, oslot, inst.arg1, call_nargs, false),
             (ptag == |pw_cod|::P_OP_MAKE_CASE || ptag == |pw_cod|::P_OP_MAKE_RECORD) && inst.arg1 > 0 -> copy_cargs(ir, m, oslot, inst.arg0, inst.arg1, true),
             ptag == |pw_cod|::P_OP_ATOMIC_ACCESS && ((eff_imm >> 8) & 15) >= 5 -> copy_cargs(ir, m, oslot, inst.arg1, 2, false),
             _ -> true
         }
-        machine pack_op43(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, inst: |fir|::Inst) -> u64 terminates? {
-            let a0_pty: u16 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id), _ -> 0 };
-            let sk: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
-                true -> match |fir|::is_borrow_type(a0_pty) {
-                    true -> 1,
-                    _ -> match a0_pty == |fir|::TY_SLICE { true -> 2, _ -> 0 }
-                },
+        machine pack_op43(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            inst: |psi|::Inst
+        ) -> u64
+            terminates?
+        {
+            let a0_pty: u16 = match inst.arg0 > 0 && inst.arg0 < 128 {
+                true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id),
                 _ -> 0
             };
-            let is_arr_b: bool = inst.arg0 > 0 && inst.arg0 < 128 && (a0_pty == |fir|::TY_ARRAY || ir.borrowed_array_params[inst.arg0]);
-            let alen: u64 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> ir.places[inst.arg0].field_count, _ -> 0 };
-            let hb: u64 = match sk == 2 || is_arr_b || alen > 0 { true -> 4611686018427387904u64, _ -> 0 };
-            let ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 { true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg1].elem_type), _ -> 0 };
-            let esz_is_d: bool = |fir|::is_data_type(ety);
-            let esz: u64 = match esz_is_d {
-                true -> |fir|::data_decl_id(ety),
-                _ -> match inst.arg1 > 0 && inst.arg1 < 128 { true -> |fir|::scalar_byte_size(ety), _ -> 1 }
+            let sk: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
+                true ->
+                    match |psi|::is_borrow_type(a0_pty) {
+                        true -> 1,
+                        _ ->
+                            match a0_pty == |psi|::TY_SLICE {
+                                true -> 2,
+                                _ -> 0
+                            }
+                    },
+                _ -> 0
             };
-            let df: u64 = match esz_is_d { true -> 9223372036854775808u64, _ -> 0 };
+            let is_arr_b: bool = inst.arg0 > 0 && inst.arg0 < 128 && (a0_pty == |psi|::TY_ARRAY || ir.borrowed_array_params[inst.arg0]);
+            let alen: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
+                true -> ir.places[inst.arg0].field_count,
+                _ -> 0
+            };
+            let hb: u64 = match sk == 2 || is_arr_b || alen > 0 {
+                true -> 4611686018427387904u64,
+                _ -> 0
+            };
+            let ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 {
+                true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg1].elem_type),
+                _ -> 0
+            };
+            let esz_is_d: bool = |psi|::is_data_type(ety);
+            let esz: u64 = match esz_is_d {
+                true -> |psi|::data_decl_id(ety),
+                _ ->
+                    match inst.arg1 > 0 && inst.arg1 < 128 {
+                        true -> |psi|::scalar_byte_size(ety),
+                        _ -> 1
+                    }
+            };
+            let df: u64 = match esz_is_d {
+                true -> 9223372036854775808u64,
+                _ -> 0
+            };
             df | hb | ((sk & 3) << 60) | ((alen & 65535) << 44) | ((esz & 4095) << 32) | (inst.imm & 4294967295u64)
         }
-        machine pack_op82(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, inst: |fir|::Inst) -> u64 terminates? {
-            let a0_pty: u16 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id), _ -> 0 };
-            let sm: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
-                true -> match |fir|::is_borrow_type(a0_pty) {
-                    true -> 1,
-                    _ -> match a0_pty == |fir|::TY_SLICE { true -> 2, _ -> 0 }
-                },
+        machine pack_op82(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|chk|::CheckState,
+            inst: |psi|::Inst
+        ) -> u64
+            terminates?
+        {
+            let a0_pty: u16 = match inst.arg0 > 0 && inst.arg0 < 128 {
+                true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id),
                 _ -> 0
             };
-            let o_ety: u16 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].elem_type), _ -> 0 };
-            let n_ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 { true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg1].elem_type), _ -> 0 };
-            let o_is_d: bool = |fir|::is_data_type(o_ety);
-            let n_is_d: bool = |fir|::is_data_type(n_ety);
-            let o_sz_raw: u64 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> |fir|::scalar_byte_size(o_ety), _ -> 1 };
-            let n_sz_raw: u64 = match inst.arg1 > 0 && inst.arg1 < 128 { true -> |fir|::scalar_byte_size(n_ety), _ -> 1 };
+            let sm: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
+                true ->
+                    match |psi|::is_borrow_type(a0_pty) {
+                        true -> 1,
+                        _ ->
+                            match a0_pty == |psi|::TY_SLICE {
+                                true -> 2,
+                                _ -> 0
+                            }
+                    },
+                _ -> 0
+            };
+            let o_ety: u16 = match inst.arg0 > 0 && inst.arg0 < 128 {
+                true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].elem_type),
+                _ -> 0
+            };
+            let n_ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 {
+                true -> |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg1].elem_type),
+                _ -> 0
+            };
+            let o_is_d: bool = |psi|::is_data_type(o_ety);
+            let n_is_d: bool = |psi|::is_data_type(n_ety);
+            let o_sz_raw: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
+                true -> |psi|::scalar_byte_size(o_ety),
+                _ -> 1
+            };
+            let n_sz_raw: u64 = match inst.arg1 > 0 && inst.arg1 < 128 {
+                true -> |psi|::scalar_byte_size(n_ety),
+                _ -> 1
+            };
             let oesz: u64 = match o_is_d {
-                true -> |fir|::data_decl_id(o_ety),
-                _ -> match o_sz_raw > 0 { true -> o_sz_raw, _ -> 1 }
+                true -> |psi|::data_decl_id(o_ety),
+                _ ->
+                    match o_sz_raw > 0 {
+                        true -> o_sz_raw,
+                        _ -> 1
+                    }
             };
             let nesz: u64 = match n_is_d {
-                true -> |fir|::data_decl_id(n_ety),
-                _ -> match n_sz_raw > 0 { true -> n_sz_raw, _ -> 1 }
+                true -> |psi|::data_decl_id(n_ety),
+                _ ->
+                    match n_sz_raw > 0 {
+                        true -> n_sz_raw,
+                        _ -> 1
+                    }
             };
             let vlen: u64 = match inst.dst > 0 && inst.dst < 1024 && cs.val_known[inst.dst] == 1 && cs.val_lo_neg[inst.dst] == 0 {
                 true -> cs.val_lo[inst.dst],
                 _ -> 0
             };
-            let nf_b: u64 = match n_is_d { true -> 9223372036854775808u64, _ -> 0 };
-            let of_b: u64 = match o_is_d { true -> 4611686018427387904u64, _ -> 0 };
+            let nf_b: u64 = match n_is_d {
+                true -> 9223372036854775808u64,
+                _ -> 0
+            };
+            let of_b: u64 = match o_is_d {
+                true -> 4611686018427387904u64,
+                _ -> 0
+            };
             nf_b | of_b | ((oesz & 4095u64) << 50) | ((nesz & 4095u64) << 38) | ((vlen & 16777215u64) << 14) | ((sm & 3) << 12) | (inst.imm & 4095)
         }
-        machine deref_agg_size(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, eff_rty: u16) -> u64 terminates? {
+        machine deref_agg_size(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            pid: u64,
+            eff_rty: u16
+        ) -> u64
+            terminates?
+        {
             transition {
-                |fir|::is_layout_storage_type(eff_rty) -> {
-                    let ltid: u64 = |fir|::layout_storage_tid(eff_rty);
-                    match ltid > 0 && ltid < |arena|::MAX_TYPES { true -> prog.types[ltid].byte_size, _ -> 0 }
+                |psi|::is_layout_storage_type(eff_rty) -> {
+                    let ltid: u64 = |psi|::layout_storage_tid(eff_rty);
+                    match ltid > 0 && ltid < |arena|::MAX_TYPES {
+                        true -> prog.types[ltid].byte_size,
+                        _ -> 0
+                    }
                 },
-                eff_rty == |fir|::TY_ARRAY && pid > 0 && pid < 128 -> {
-                    let pl: |fir|::Place = ir.places[pid];
+                eff_rty == |psi|::TY_ARRAY && pid > 0 && pid < 128 -> {
+                    let pl: |psi|::Place = ir.places[pid];
                     let ety: u16 = |pw_cod|::strip_ir_domains(prog, pl.elem_type);
                     let fc: u64 = pl.field_count;
                     let esz: u64 = match {
-                        |fir|::is_data_type(ety) -> {
-                            let did: u64 = |fir|::data_decl_id(ety);
-                            match did > 0 && did < |arena|::MAX_DECLS { true -> prog.decls[did].byte_size, _ -> 0 }
+                        |psi|::is_data_type(ety) -> {
+                            let did: u64 = |psi|::data_decl_id(ety);
+                            match did > 0 && did < |arena|::MAX_DECLS {
+                                true -> prog.decls[did].byte_size,
+                                _ -> 0
+                            }
                         },
-                        |fir|::is_layout_storage_type(ety) -> {
-                            let ltid: u64 = |fir|::layout_storage_tid(ety);
-                            match ltid > 0 && ltid < |arena|::MAX_TYPES { true -> prog.types[ltid].byte_size, _ -> 0 }
+                        |psi|::is_layout_storage_type(ety) -> {
+                            let ltid: u64 = |psi|::layout_storage_tid(ety);
+                            match ltid > 0 && ltid < |arena|::MAX_TYPES {
+                                true -> prog.types[ltid].byte_size,
+                                _ -> 0
+                            }
                         },
-                        ety == |fir|::TY_SLICE || |fir|::is_simd_type(ety) -> 16,
-                        _ -> |fir|::scalar_byte_size(ety)
+                        ety == |psi|::TY_SLICE || |psi|::is_simd_type(ety) -> 16,
+                        _ -> |psi|::scalar_byte_size(ety)
                     };
-                    match esz > 0 && esz <= 65536 && fc > 0 && fc <= 65536 { true -> esz * fc, _ -> 0 }
+                    match esz > 0 && esz <= 65536 && fc > 0 && fc <= 65536 {
+                        true -> esz * fc,
+                        _ -> 0
+                    }
                 },
                 _ -> 0
             }
         }
-        machine compute_raw_imm(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, inst: |fir|::Inst, a0_ty: u16, a0_is_bor_ptr: u64, eff_rty: u16) -> u64 terminates? {
-            let esz15: u64 = |fir|::scalar_byte_size(eff_rty);
-            let sb: u64 = match |fir|::is_signed_type(a0_ty) { true -> 1u64, _ -> 0u64 };
-            let signed_w: u64 = (sb << 8) | (|fir|::int_bit_width(a0_ty) & 255);
+        machine compute_raw_imm(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|chk|::CheckState,
+            inst: |psi|::Inst,
+            a0_ty: u16,
+            a0_is_bor_ptr: u64,
+            eff_rty: u16
+        ) -> u64
+            terminates?
+        {
+            let esz15: u64 = |psi|::scalar_byte_size(eff_rty);
+            let sb: u64 = match |psi|::is_signed_type(a0_ty) {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let signed_w: u64 = (sb << 8) | (|psi|::int_bit_width(a0_ty) & 255);
             match inst.op {
-                1  -> match inst.arg0 != 0 { true -> |pw_cod|::sub_w(0, inst.imm), _ -> inst.imm },
-                2  -> match |pw_cod|::is_agg_ir_type_id(eff_rty) { true -> 64, _ -> inst.imm },
-                51 -> match inst.arg1 != |fir|::FIELD_WHOLE {
-                    true -> inst.imm,
-                    _ -> match |pw_cod|::is_agg_ir_type_id(eff_rty) { true -> 64, _ -> inst.imm }
-                },
+                1 ->
+                    match inst.arg0 != 0 {
+                        true -> |pw_cod|::sub_w(0, inst.imm),
+                        _ -> inst.imm
+                    },
+                2 ->
+                    match |pw_cod|::is_agg_ir_type_id(eff_rty) {
+                        true -> 64,
+                        _ -> inst.imm
+                    },
+                51 ->
+                    match inst.arg1 != |psi|::FIELD_WHOLE {
+                        true -> inst.imm,
+                        _ ->
+                            match |pw_cod|::is_agg_ir_type_id(eff_rty) {
+                                true -> 64,
+                                _ -> inst.imm
+                            }
+                    },
                 38 -> {
-                    let io_a0_ty: u16 = match inst.arg0 > 0 && inst.arg0 < 1024 { true -> |pw_cod|::strip_ir_domains(prog, ir.vals[inst.arg0].type_id), _ -> 0 };
-                    match inst.imm == |fir|::IO_CONSOLE_WRITE && io_a0_ty != |fir|::TY_SLICE {
+                    let io_a0_ty: u16 = match inst.arg0 > 0 && inst.arg0 < 1024 {
+                        true -> |pw_cod|::strip_ir_domains(prog, ir.vals[inst.arg0].type_id),
+                        _ -> 0
+                    };
+                    match inst.imm == |psi|::IO_CONSOLE_WRITE && io_a0_ty != |psi|::TY_SLICE {
                         true -> inst.imm | 65536u64,
                         _ -> inst.imm
                     }
                 },
                 54 -> {
                     let dsz54: u64 = deref_agg_size(prog, ir, inst.arg0, eff_rty);
-                    match dsz54 > 0 { true -> ((dsz54 & 1073741823u64) << 32) | (inst.imm & 4294967295u64), _ -> inst.imm }
+                    match dsz54 > 0 {
+                        true -> ((dsz54 & 1073741823u64) << 32) | (inst.imm & 4294967295u64),
+                        _ -> inst.imm
+                    }
                 },
                 55 -> {
                     let dsz55: u64 = deref_agg_size(prog, ir, inst.dst, eff_rty);
-                    match dsz55 > 0 { true -> ((dsz55 & 1073741823u64) << 32) | (inst.imm & 4294967295u64), _ -> inst.imm }
+                    match dsz55 > 0 {
+                        true -> ((dsz55 & 1073741823u64) << 32) | (inst.imm & 4294967295u64),
+                        _ -> inst.imm
+                    }
                 },
-                115 -> match inst.arg0 > 0 && inst.arg0 < 128 && |fir|::is_borrow_type(|pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id)) {
-                    true -> inst.imm | 9223372036854775808u64,
-                    _ -> inst.imm
-                },
-                15 -> match inst.dst > 0 && inst.dst < 128 && |pw_cod|::strip_ir_domains(prog, ir.places[inst.dst].type_id) == |fir|::TY_ARRAY && inst.arg1 == inst.imm {
-                    true -> match |pw_cod|::is_agg_ir_type_id(eff_rty) {
-                        true -> 9223372036854775808u64 | (inst.imm & 4294967295u64),
-                        _ -> match inst.imm <= 65536 && esz15 <= 64 { true -> inst.imm * esz15, _ -> inst.imm }
+                115 ->
+                    match inst.arg0 > 0 && inst.arg0 < 128 && |psi|::is_borrow_type(|pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id)) {
+                        true -> inst.imm | 9223372036854775808u64,
+                        _ -> inst.imm
                     },
-                    _ -> inst.imm
-                },
+                15 ->
+                    match inst.dst > 0 && inst.dst < 128 && |pw_cod|::strip_ir_domains(prog, ir.places[inst.dst].type_id) == |psi|::TY_ARRAY && inst.arg1 == inst.imm {
+                        true ->
+                            match |pw_cod|::is_agg_ir_type_id(eff_rty) {
+                                true -> 9223372036854775808u64 | (inst.imm & 4294967295u64),
+                                _ ->
+                                    match inst.imm <= 65536 && esz15 <= 64 {
+                                        true -> inst.imm * esz15,
+                                        _ -> inst.imm
+                                    }
+                            },
+                        _ -> inst.imm
+                    },
                 16 -> pack_index_imm(prog, ir, inst.arg0, inst.imm),
                 17 -> pack_index_imm(prog, ir, inst.dst, inst.imm),
-                37 -> match inst.arg0 > 0 && inst.arg0 < 128 {
-                    true -> {
-                        let a0p: u16 = |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id);
-                        match |fir|::is_borrow_type(a0p) {
-                            true -> inst.imm | 9223372036854775808u64,
-                            _ -> match a0p == |fir|::TY_SLICE {
-                                true -> inst.imm | 4611686018427387904u64,
-                                _ -> inst.imm
+                37 ->
+                    match inst.arg0 > 0 && inst.arg0 < 128 {
+                        true -> {
+                            let a0p: u16 = |pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id);
+                            match |psi|::is_borrow_type(a0p) {
+                                true -> inst.imm | 9223372036854775808u64,
+                                _ ->
+                                    match a0p == |psi|::TY_SLICE {
+                                        true -> inst.imm | 4611686018427387904u64,
+                                        _ -> inst.imm
+                                    }
                             }
-                        }
+                        },
+                        _ -> inst.imm
                     },
-                    _ -> inst.imm
-                },
                 43 -> pack_op43(prog, ir, inst),
                 24 -> signed_w,
                 59 -> signed_w,
                 60 -> signed_w,
-                7  -> match |fir|::is_signed_type(a0_ty) { true -> ((|fir|::int_bit_width(a0_ty) & 127) << 1) | 1, _ -> 0 },
-                8  -> match |fir|::is_signed_type(a0_ty) { true -> ((|fir|::int_bit_width(a0_ty) & 127) << 1) | 1, _ -> 0 },
+                7 ->
+                    match |psi|::is_signed_type(a0_ty) {
+                        true -> ((|psi|::int_bit_width(a0_ty) & 127) << 1) | 1,
+                        _ -> 0
+                    },
+                8 ->
+                    match |psi|::is_signed_type(a0_ty) {
+                        true -> ((|psi|::int_bit_width(a0_ty) & 127) << 1) | 1,
+                        _ -> 0
+                    },
                 71 -> a0_is_bor_ptr | (1u64 << 8) | inst.imm,
                 72 -> a0_is_bor_ptr | (2u64 << 8) | inst.imm,
                 73 -> a0_is_bor_ptr | (4u64 << 8) | inst.imm,
@@ -624,18 +1099,33 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
                     a0_is_bor_ptr | (3u64 << 8) | ((rop & 15) << 12) | (ord & 255)
                 },
                 82 -> pack_op82(prog, ir, cs, inst),
-                87 -> match inst.dst > 0 && inst.dst < 1024 && cs.val_known[inst.dst] == 1 && cs.val_lo_neg[inst.dst] == 0 {
-                    true -> cs.val_lo[inst.dst],
-                    _ -> match inst.arg0 > 0 && inst.arg0 < 128 { true -> |fir|::scalar_byte_size(|pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id)), _ -> 8 }
-                },
-                177 -> match inst.imm { 1 -> 2, 2 -> 1, 4 -> 4, 8 -> 8, _ -> 0 },
+                87 ->
+                    match inst.dst > 0 && inst.dst < 1024 && cs.val_known[inst.dst] == 1 && cs.val_lo_neg[inst.dst] == 0 {
+                        true -> cs.val_lo[inst.dst],
+                        _ ->
+                            match inst.arg0 > 0 && inst.arg0 < 128 {
+                                true -> |psi|::scalar_byte_size(|pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id)),
+                                _ -> 8
+                            }
+                    },
+                177 ->
+                    match inst.imm {
+                        1 -> 2,
+                        2 -> 1,
+                        4 -> 4,
+                        8 -> 8,
+                        _ -> 0
+                    },
                 89 -> (0u64 << 8) | (inst.imm & 255),
                 90 -> (1u64 << 8) | (inst.imm & 255),
                 91 -> (2u64 << 8) | (inst.imm & 255),
                 92 -> (3u64 << 8) | (inst.imm & 255),
                 93 -> (4u64 << 8) | (inst.imm & 255),
                 95 -> {
-                    let fb: u64 = match |pw_cod|::ir_val_is_f64(prog, ir, inst.arg0, 0) { true -> 256u64, _ -> 0u64 };
+                    let fb: u64 = match |pw_cod|::ir_val_is_f64(prog, ir, inst.arg0, 0) {
+                        true -> 256u64,
+                        _ -> 0u64
+                    };
                     fb | (inst.imm & 15)
                 },
                 96 -> ((a0_ty as u64) << 16) | (inst.imm & 255),
@@ -645,58 +1135,123 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
             }
         }
     }
-    machine copy_cargs(ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, oslot: u64, fir_first: u64, n_args: u64, into_arg0: bool) -> bool
-    requires oslot < |pw_cod|::PSI_MAX_OPS terminates? {
+    machine copy_cargs(
+        ir: @|psi|::TerminalMachine,
+        m: @mutable |pw_cod|::PsiModule,
+        oslot: u64,
+        machine_first_arg: u64,
+        n_args: u64,
+        into_arg0: bool
+    ) -> bool
+        requires oslot < |pw_cod|::PSI_MAX_OPS
+        terminates?
+    {
         transition m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
-            true -> do_cc(ir, m, oslot, fir_first, n_args, into_arg0),
+            true -> do_cc(ir, m, oslot, machine_first_arg, n_args, into_arg0),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
     }
-    machine do_cc(ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, oslot: u64, fir_first: u64, n_args: u64, into_arg0: bool) -> bool
-    requires oslot < |pw_cod|::PSI_MAX_OPS, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 terminates? {
+    machine do_cc(
+        ir: @|psi|::TerminalMachine,
+        m: @mutable |pw_cod|::PsiModule,
+        oslot: u64,
+        machine_first_arg: u64,
+        n_args: u64,
+        into_arg0: bool
+    ) -> bool
+        requires oslot < |pw_cod|::PSI_MAX_OPS, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1
+        terminates?
+    {
         let psi_first: u64 = m.call_arg_count + 1;
         match into_arg0 {
-            true -> { m.op_arg0[oslot] = psi_first; },
-            _ -> { m.op_arg1[oslot] = psi_first; }
+            true -> {
+                m.op_arg0[oslot] = psi_first;
+            },
+            _ -> {
+                m.op_arg1[oslot] = psi_first;
+            }
         };
-        transition copy_ca(ir, m, fir_first, n_args, 0) {
+        transition copy_ca(ir, m, machine_first_arg, n_args, 0) {
             true -> true,
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
     }
-    machine copy_ca(ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool terminates? {
-        transition k < n_args && k < |fir|::MAX_CALL_ARGS {
-            true -> step_ca(ir, m, fir_first, n_args, k),
+    machine copy_ca(
+        ir: @|psi|::TerminalMachine,
+        m: @mutable |pw_cod|::PsiModule,
+        machine_first_arg: u64,
+        n_args: u64,
+        k: u64
+    ) -> bool
+        terminates?
+    {
+        transition k < n_args && k < |psi|::MAX_CALL_ARGS {
+            true -> step_ca(ir, m, machine_first_arg, n_args, k),
             _ -> true
         }
     }
-    machine step_ca(ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
-    requires k < |fir|::MAX_CALL_ARGS terminates? {
-        transition fir_first < |fir|::MAX_CALL_ARGS && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
-            true -> chk_ca(ir, m, fir_first, n_args, k),
+    machine step_ca(
+        ir: @|psi|::TerminalMachine,
+        m: @mutable |pw_cod|::PsiModule,
+        machine_first_arg: u64,
+        n_args: u64,
+        k: u64
+    ) -> bool
+        requires k < |psi|::MAX_CALL_ARGS
+        terminates?
+    {
+        transition machine_first_arg < |psi|::MAX_CALL_ARGS && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
+            true -> chk_ca(ir, m, machine_first_arg, n_args, k),
             _ -> false
         }
     }
-    machine chk_ca(ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
-    requires k < |fir|::MAX_CALL_ARGS, fir_first < |fir|::MAX_CALL_ARGS, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 terminates? {
-        transition k < |fir|::MAX_CALL_ARGS - fir_first {
-            true -> do_ca(ir, m, fir_first, n_args, k),
+    machine chk_ca(
+        ir: @|psi|::TerminalMachine,
+        m: @mutable |pw_cod|::PsiModule,
+        machine_first_arg: u64,
+        n_args: u64,
+        k: u64
+    ) -> bool
+        requires k < |psi|::MAX_CALL_ARGS, machine_first_arg < |psi|::MAX_CALL_ARGS, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1
+        terminates?
+    {
+        transition k < |psi|::MAX_CALL_ARGS - machine_first_arg {
+            true -> do_ca(ir, m, machine_first_arg, n_args, k),
             _ -> false
         }
     }
-    machine do_ca(ir: @|fir|::FlatIR, m: @mutable |pw_cod|::PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
-    requires k < |fir|::MAX_CALL_ARGS, fir_first < |fir|::MAX_CALL_ARGS, k < |fir|::MAX_CALL_ARGS - fir_first, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 terminates? {
+    machine do_ca(
+        ir: @|psi|::TerminalMachine,
+        m: @mutable |pw_cod|::PsiModule,
+        machine_first_arg: u64,
+        n_args: u64,
+        k: u64
+    ) -> bool
+        requires k < |psi|::MAX_CALL_ARGS, machine_first_arg < |psi|::MAX_CALL_ARGS, k < |psi|::MAX_CALL_ARGS - machine_first_arg, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1
+        terminates?
+    {
         let next_ca: u64 = m.call_arg_count + 1;
-        m.call_args[next_ca] = ir.call_args[fir_first + k];
-        m.call_arg_offs[next_ca] = (ir.call_arg_offs[fir_first + k] & 65535) as u16;
+        m.call_args[next_ca] = ir.call_args[machine_first_arg + k];
+        m.call_arg_offs[next_ca] = (ir.call_arg_offs[machine_first_arg + k] & 65535) as u16;
         m.call_arg_count = next_ca;
-        transition { _ -> copy_ca(ir, m, fir_first, n_args, k + 1) }
+        transition {
+            _ -> copy_ca(ir, m, machine_first_arg, n_args, k + 1)
+        }
     }
-    machine finish_m(m: @mutable |pw_cod|::PsiModule) -> bool terminates? {
+    machine finish_m(
+        m: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
         m.ok = true;
         true
     }
-    machine fail_m(m: @mutable |pw_cod|::PsiModule, code: u8) -> bool terminates? {
+    machine fail_m(
+        m: @mutable |pw_cod|::PsiModule,
+        code: u8
+    ) -> bool
+        terminates?
+    {
         m.err_code = code;
         m.ok = false;
         false
@@ -705,21 +1260,26 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
 
 // --- `PSITERM\0` Wire Encoder ---
 
-machine encode_op_row(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, oidx: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-requires oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+machine encode_op_row(
+    prog: @|pops|::ProgramArena,
+    m: @|pw_cod|::PsiModule,
+    oidx: u64,
+    out: @mutable |pw_cod|::PsiBuffer
+) -> bool
+    requires oidx < |pw_cod|::PSI_MAX_OPS
+    terminates?
+{
     let tag: u8 = m.op_tag[oidx];
     let raw_rty: u16 = m.op_res_ty[oidx];
-    let rty: u16 = match raw_rty > |fir|::TY_QUAL_BASE || raw_rty == |fir|::TY_U32_WRAP || raw_rty == |fir|::TY_U64_WRAP {
-        true -> |fir|::strip_domains(prog, raw_rty),
+    let rty: u16 = match raw_rty > |psi|::TY_QUAL_BASE || raw_rty == |psi|::TY_U32_WRAP || raw_rty == |psi|::TY_U64_WRAP {
+        true -> |psi|::strip_domains(prog, raw_rty),
         _ -> raw_rty
     };
     let dst: u64 = m.op_dst[oidx];
     let a0: u64 = m.op_arg0[oidx];
     let a1: u64 = m.op_arg1[oidx];
     let raw_imm: u64 = m.op_imm[oidx];
-    let is_res_field: bool = (tag == 46 || tag == 47 || tag == 168 || tag == 169)
-        && (raw_imm & 4611686018427387904u64) != 0
-        && (raw_imm & 9223372036854775808u64) == 0;
+    let is_res_field: bool = (tag == 46 || tag == 47 || tag == 168 || tag == 169) && (raw_imm & 4611686018427387904u64) != 0 && (raw_imm & 9223372036854775808u64) == 0;
     let imm: u64 = match is_res_field {
         true -> {
             let odid: u64 = (raw_imm >> 32) & 4095u64;
@@ -731,10 +1291,11 @@ requires oidx < |pw_cod|::PSI_MAX_OPS terminates? {
     };
     let h0_ok: bool = |pw_cod|::w_u64(out, oidx) && |pw_cod|::w_u8(out, 0);
     let h1_ok: bool = match h0_ok {
-        true -> match dst > 0 {
-            true -> |pw_cod|::w_u8(out, 1) && |pw_cod|::w_u64(out, dst) && |pw_cod|::w_scalar_type(out, rty) && |pw_cod|::w_u64(out, 0),
-            _ -> |pw_cod|::w_u8(out, 0)
-        },
+        true ->
+            match dst > 0 {
+                true -> |pw_cod|::w_u8(out, 1) && |pw_cod|::w_u64(out, dst) && |pw_cod|::w_scalar_type(out, rty) && |pw_cod|::w_u64(out, 0),
+                _ -> |pw_cod|::w_u8(out, 0)
+            },
         _ -> false
     };
     let hdr_ok: bool = h1_ok && |pw_cod|::w_u8(out, tag);
@@ -742,108 +1303,226 @@ requires oidx < |pw_cod|::PSI_MAX_OPS terminates? {
         true -> emit_payload(m, tag, rty, a0, a1, imm, out),
         _ -> false
     }
-    machine emit_payload(m: @|pw_cod|::PsiModule, tag: u8, rty: u16, a0: u64, a1: u64, imm: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
-        let signed_hi: u64 = match (imm & 9223372036854775808u64) != 0 { true -> 18446744073709551615u64, _ -> 0u64 };
+    machine emit_payload(
+        m: @|pw_cod|::PsiModule,
+        tag: u8,
+        rty: u16,
+        a0: u64,
+        a1: u64,
+        imm: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
+        let signed_hi: u64 = match (imm & 9223372036854775808u64) != 0 {
+            true -> 18446744073709551615u64,
+            _ -> 0u64
+        };
         let pay_ok: bool = match tag {
-            1 -> match |fir|::is_signed_type(rty) {
-                true -> |pw_cod|::w_u8(out, 1) && |pw_cod|::w_u64(out, imm) && |pw_cod|::w_u64(out, signed_hi),
-                _ -> |pw_cod|::w_u8(out, 2) && |pw_cod|::w_u64(out, imm) && |pw_cod|::w_u64(out, 0)
-            }, // IntegerConstant (i128/u128 LE)
-            2   -> |pw_cod|::w_u8(out, (imm & 1) as u8),                       // BooleanConstant
-            93  -> emit_atomic(m, a0, a1, imm, out),
-            33  -> |pw_cod|::w_u64(out, a0) && encode_call_args(m, a1, imm, out), // Call
-            34  -> |pw_cod|::w_u64(out, a0) && encode_call_args(m, a1, imm, out), // CallUnit
+            1 ->
+                match |psi|::is_signed_type(rty) {
+                    true -> |pw_cod|::w_u8(out, 1) && |pw_cod|::w_u64(out, imm) && |pw_cod|::w_u64(out, signed_hi),
+                    _ -> |pw_cod|::w_u8(out, 2) && |pw_cod|::w_u64(out, imm) && |pw_cod|::w_u64(out, 0)
+                }, // IntegerConstant (i128/u128 LE)
+            2 -> |pw_cod|::w_u8(out, (imm & 1) as u8), // BooleanConstant
+            93 -> emit_atomic(m, a0, a1, imm, out),
+            33 -> |pw_cod|::w_u64(out, a0) && encode_call_args(m, a1, imm, out), // Call
+            34 -> |pw_cod|::w_u64(out, a0) && encode_call_args(m, a1, imm, out), // CallUnit
             139 -> |pw_cod|::w_u64(out, a0) && |pw_cod|::w_u64(out, imm) && encode_call_args(m, a1, imm & 255, out), // CallMachine
-            42  -> |pw_cod|::w_u64(out, imm) && encode_agg_args(m, a0, a1, out),  // MakeCase
-            170 -> |pw_cod|::w_u64(out, imm) && encode_agg_args(m, a0, a1, out),  // MakeRecord
-            _   -> |pw_cod|::w_u64(out, a0) && |pw_cod|::w_u64(out, a1) && |pw_cod|::w_u64(out, imm)
+            42 -> |pw_cod|::w_u64(out, imm) && encode_agg_args(m, a0, a1, out), // MakeCase
+            170 -> |pw_cod|::w_u64(out, imm) && encode_agg_args(m, a0, a1, out), // MakeRecord
+            _ -> |pw_cod|::w_u64(out, a0) && |pw_cod|::w_u64(out, a1) && |pw_cod|::w_u64(out, imm)
         };
         pay_ok && |pw_cod|::w_u8(out, 0) // suspending = 0
     }
-    machine emit_atomic(m: @|pw_cod|::PsiModule, place: u64, value: u64, imm: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine emit_atomic(
+        m: @|pw_cod|::PsiModule,
+        place: u64,
+        value: u64,
+        imm: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         let event: u64 = (imm >> 8) & 15;
         let order: u64 = imm & 255;
         let aux: u64 = (imm >> 12) & 15;
-        transition event >= 1 && event <= 6 && order <= 4 && |pw_cod|::atomic_order_ok(event, order) && place > 0 && place < |fir|::MAX_PLACES {
+        transition event >= 1 && event <= 6 && order <= 4 && |pw_cod|::atomic_order_ok(event, order) && place > 0 && place < |psi|::MAX_PLACES {
             true -> write_event(m, place, value, event, order, aux, out),
             _ -> false
         }
     }
-    machine write_event(m: @|pw_cod|::PsiModule, place: u64, value: u64, event: u64, order: u64, aux: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires event >= 1, event <= 6, order <= 4, aux <= 15 terminates? {
+    machine write_event(
+        m: @|pw_cod|::PsiModule,
+        place: u64,
+        value: u64,
+        event: u64,
+        order: u64,
+        aux: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires event >= 1, event <= 6, order <= 4, aux <= 15
+        terminates?
+    {
         let wire_event: u8 = event as u8;
         let wire_order: u8 = (order + 1) as u8;
         let hdr: bool = |pw_cod|::w_u64(out, place) && |pw_cod|::w_u32(out, 1) && |pw_cod|::w_u8(out, 3) && |pw_cod|::w_u8(out, wire_event);
         transition {
             !hdr -> false,
             event == 1 -> |pw_cod|::w_u8(out, wire_order),
-            event == 2 || event == 4 -> (value > 0 && value < |fir|::MAX_VALS && |pw_cod|::w_u64(out, value) && |pw_cod|::w_u8(out, wire_order)),
-            event == 3 -> (aux <= 4 && value > 0 && value < |fir|::MAX_VALS && |pw_cod|::w_u8(out, (aux + 1) as u8) && |pw_cod|::w_u64(out, value) && |pw_cod|::w_u8(out, wire_order)),
+            event == 2 || event == 4 -> (value > 0 && value < |psi|::MAX_VALS && |pw_cod|::w_u64(out, value) && |pw_cod|::w_u8(out, wire_order)),
+            event == 3 ->
+                (aux <= 4 && value > 0 && value < |psi|::MAX_VALS && |pw_cod|::w_u8(out, (aux + 1) as u8) && |pw_cod|::w_u64(out, value) && |pw_cod|::w_u8(
+                    out,
+                    wire_order
+                )),
             _ -> write_cas_ev(m, value, wire_order, aux, out)
         }
     }
-    machine write_cas_ev(m: @|pw_cod|::PsiModule, first_ca: u64, succ_wo: u8, fail_ord: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires fail_ord <= 15 terminates? {
+    machine write_cas_ev(
+        m: @|pw_cod|::PsiModule,
+        first_ca: u64,
+        succ_wo: u8,
+        fail_ord: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires fail_ord <= 15
+        terminates?
+    {
         let fail_ok: bool = fail_ord == 0 || fail_ord == 1 || fail_ord == 4;
         transition fail_ok && first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
             true -> do_cas_w(m, first_ca, succ_wo, (fail_ord + 1) as u8, out),
             _ -> false
         }
-        machine do_cas_w(m: @|pw_cod|::PsiModule, first_ca: u64, succ_wo: u8, fail_wo: u8, out: @mutable |pw_cod|::PsiBuffer) -> bool
-        requires first_ca < |pw_cod|::PSI_MAX_CALL_ARGS - 1 terminates? {
+        machine do_cas_w(
+            m: @|pw_cod|::PsiModule,
+            first_ca: u64,
+            succ_wo: u8,
+            fail_wo: u8,
+            out: @mutable |pw_cod|::PsiBuffer
+        ) -> bool
+            requires first_ca < |pw_cod|::PSI_MAX_CALL_ARGS - 1
+            terminates?
+        {
             let exp_v: u64 = m.call_args[first_ca];
             let des_v: u64 = m.call_args[first_ca + 1];
-            exp_v > 0 && exp_v < |fir|::MAX_VALS && des_v > 0 && des_v < |fir|::MAX_VALS
-                && |pw_cod|::w_u64(out, exp_v) && |pw_cod|::w_u64(out, des_v) && |pw_cod|::w_u8(out, succ_wo) && |pw_cod|::w_u8(out, fail_wo)
+            exp_v > 0 && exp_v < |psi|::MAX_VALS && des_v > 0 && des_v < |psi|::MAX_VALS && |pw_cod|::w_u64(out, exp_v) && |pw_cod|::w_u64(out, des_v)
+                && |pw_cod|::w_u8(out, succ_wo) && |pw_cod|::w_u8(out, fail_wo)
         }
     }
-    machine encode_call_args(m: @|pw_cod|::PsiModule, first: u64, cnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine encode_call_args(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        cnt: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         transition cnt <= 64 && |pw_cod|::w_u32(out, cnt as u32) {
             true -> walk_ca(m, first, cnt, 0, out),
             _ -> false
         }
     }
-    machine walk_ca(m: @|pw_cod|::PsiModule, first: u64, cnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine walk_ca(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        cnt: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         transition k < cnt && k < |pw_cod|::PSI_MAX_CALL_ARGS {
             true -> step_ca(m, first, cnt, k, out),
             _ -> true
         }
     }
-    machine step_ca(m: @|pw_cod|::PsiModule, first: u64, cnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires k < |pw_cod|::PSI_MAX_CALL_ARGS terminates? {
+    machine step_ca(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        cnt: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires k < |pw_cod|::PSI_MAX_CALL_ARGS
+        terminates?
+    {
         transition first < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first {
             true -> do_ca(m, first, cnt, k, out),
             _ -> false
         }
     }
-    machine do_ca(m: @|pw_cod|::PsiModule, first: u64, cnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires k < |pw_cod|::PSI_MAX_CALL_ARGS, first < |pw_cod|::PSI_MAX_CALL_ARGS, k < |pw_cod|::PSI_MAX_CALL_ARGS - first terminates? {
+    machine do_ca(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        cnt: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires k < |pw_cod|::PSI_MAX_CALL_ARGS, first < |pw_cod|::PSI_MAX_CALL_ARGS, k < |pw_cod|::PSI_MAX_CALL_ARGS - first
+        terminates?
+    {
         transition |pw_cod|::w_u64(out, m.call_args[first + k]) {
             true -> walk_ca(m, first, cnt, k + 1, out),
             _ -> false
         }
     }
-    machine encode_agg_args(m: @|pw_cod|::PsiModule, first: u64, fc: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine encode_agg_args(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        fc: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         transition fc <= 64 && |pw_cod|::w_u32(out, fc as u32) {
-            true -> match fc == 0 { true -> true, _ -> walk_aa(m, first, fc, 0, out) },
+            true ->
+                match fc == 0 {
+                    true -> true,
+                    _ -> walk_aa(m, first, fc, 0, out)
+                },
             _ -> false
         }
     }
-    machine walk_aa(m: @|pw_cod|::PsiModule, first: u64, fc: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine walk_aa(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        fc: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         transition k < fc && k < |pw_cod|::PSI_MAX_CALL_ARGS {
             true -> step_aa(m, first, fc, k, out),
             _ -> true
         }
     }
-    machine step_aa(m: @|pw_cod|::PsiModule, first: u64, fc: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires k < |pw_cod|::PSI_MAX_CALL_ARGS terminates? {
+    machine step_aa(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        fc: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires k < |pw_cod|::PSI_MAX_CALL_ARGS
+        terminates?
+    {
         transition first > 0 && first < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first {
             true -> do_aa(m, first, fc, k, out),
             _ -> false
         }
     }
-    machine do_aa(m: @|pw_cod|::PsiModule, first: u64, fc: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires k < |pw_cod|::PSI_MAX_CALL_ARGS, first < |pw_cod|::PSI_MAX_CALL_ARGS, k < |pw_cod|::PSI_MAX_CALL_ARGS - first terminates? {
+    machine do_aa(
+        m: @|pw_cod|::PsiModule,
+        first: u64,
+        fc: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires k < |pw_cod|::PSI_MAX_CALL_ARGS, first < |pw_cod|::PSI_MAX_CALL_ARGS, k < |pw_cod|::PSI_MAX_CALL_ARGS - first
+        terminates?
+    {
         transition |pw_cod|::w_u64(out, m.call_args[first + k]) && |pw_cod|::w_u16(out, m.call_arg_offs[first + k]) {
             true -> walk_aa(m, first, fc, k + 1, out),
             _ -> false
@@ -851,8 +1530,15 @@ requires oidx < |pw_cod|::PSI_MAX_OPS terminates? {
     }
 }
 
-public machine encode_blk_row(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, bidx: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-requires bidx < |pw_cod|::PSI_MAX_BLKS terminates? {
+public machine encode_blk_row(
+    prog: @|pops|::ProgramArena,
+    m: @|pw_cod|::PsiModule,
+    bidx: u64,
+    out: @mutable |pw_cod|::PsiBuffer
+) -> bool
+    requires bidx < |pw_cod|::PSI_MAX_BLKS
+    terminates?
+{
     let bid: u64 = m.blk_ids[bidx];
     let fop: u64 = m.blk_first_op[bidx];
     let ocnt: u64 = m.blk_op_count[bidx];
@@ -860,56 +1546,106 @@ requires bidx < |pw_cod|::PSI_MAX_BLKS terminates? {
         true -> do_eb(prog, m, bidx, bid, fop, ocnt, out),
         _ -> false
     }
-    machine do_eb(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, bidx: u64, bid: u64, fop: u64, ocnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires bidx < |pw_cod|::PSI_MAX_BLKS, ocnt <= |pw_cod|::PSI_MAX_OPS terminates? {
-        let ok: bool = |pw_cod|::w_u64(out, bid)
-            && |pw_cod|::w_u32(out, 0) // block params count = 0
+    machine do_eb(
+        prog: @|pops|::ProgramArena,
+        m: @|pw_cod|::PsiModule,
+        bidx: u64,
+        bid: u64,
+        fop: u64,
+        ocnt: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires bidx < |pw_cod|::PSI_MAX_BLKS, ocnt <= |pw_cod|::PSI_MAX_OPS
+        terminates?
+    {
+        let ok: bool = |pw_cod|::w_u64(out, bid) && |pw_cod|::w_u32(out, 0) // block params count = 0
             && |pw_cod|::w_u32(out, ocnt as u32);
         transition ok {
             true -> walk_ops(prog, m, bidx, fop, ocnt, 0, out),
             _ -> false
         }
     }
-    machine walk_ops(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires bidx < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine walk_ops(
+        prog: @|pops|::ProgramArena,
+        m: @|pw_cod|::PsiModule,
+        bidx: u64,
+        fop: u64,
+        ocnt: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires bidx < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         transition k < ocnt {
             true -> step_op(prog, m, bidx, fop, ocnt, k, out),
             _ -> emit_term(m, bidx, out)
         }
     }
-    machine step_op(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires bidx < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine step_op(
+        prog: @|pops|::ProgramArena,
+        m: @|pw_cod|::PsiModule,
+        bidx: u64,
+        fop: u64,
+        ocnt: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires bidx < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         transition fop < |pw_cod|::PSI_MAX_OPS && k < |pw_cod|::PSI_MAX_OPS && k < |pw_cod|::PSI_MAX_OPS - fop {
             true -> do_op(prog, m, bidx, fop, ocnt, k, out),
             _ -> false
         }
     }
-    machine do_op(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires bidx < |pw_cod|::PSI_MAX_BLKS, fop < |pw_cod|::PSI_MAX_OPS, k < |pw_cod|::PSI_MAX_OPS, k < |pw_cod|::PSI_MAX_OPS - fop terminates? {
+    machine do_op(
+        prog: @|pops|::ProgramArena,
+        m: @|pw_cod|::PsiModule,
+        bidx: u64,
+        fop: u64,
+        ocnt: u64,
+        k: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires bidx < |pw_cod|::PSI_MAX_BLKS, fop < |pw_cod|::PSI_MAX_OPS, k < |pw_cod|::PSI_MAX_OPS, k < |pw_cod|::PSI_MAX_OPS - fop
+        terminates?
+    {
         transition encode_op_row(prog, m, fop + k, out) {
             true -> walk_ops(prog, m, bidx, fop, ocnt, k + 1, out),
             _ -> false
         }
     }
-    machine emit_term(m: @|pw_cod|::PsiModule, bidx: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
-    requires bidx < |pw_cod|::PSI_MAX_BLKS terminates? {
+    machine emit_term(
+        m: @|pw_cod|::PsiModule,
+        bidx: u64,
+        out: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        requires bidx < |pw_cod|::PSI_MAX_BLKS
+        terminates?
+    {
         let ttag: u8 = m.blk_term_tag[bidx];
         let a0: u64 = m.blk_term_arg0[bidx];
         let a1: u64 = m.blk_term_arg1[bidx];
         let a2: u64 = m.blk_term_arg2[bidx];
         match ttag {
-            2  -> |pw_cod|::w_u8(out, 2) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u64(out, a0) && |pw_cod|::w_u32(out, 0),
+            2 -> |pw_cod|::w_u8(out, 2) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u64(out, a0) && |pw_cod|::w_u32(out, 0),
             13 -> |pw_cod|::w_u8(out, 13) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u32(out, 0),
             14 -> |pw_cod|::w_u8(out, 14) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u64(out, a0) && |pw_cod|::w_u32(out, 0) && |pw_cod|::w_u32(out, 0),
             15 -> |pw_cod|::w_u8(out, 15) && |pw_cod|::w_u64(out, a0) && |pw_cod|::w_u64(out, a1) && |pw_cod|::w_u64(out, a2),
             17 -> |pw_cod|::w_u8(out, 17) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u8(out, 1) && |pw_cod|::w_u64(out, a0),
-            4  -> |pw_cod|::w_u8(out, 4) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u8(out, 1),
-            _  -> false
+            4 -> |pw_cod|::w_u8(out, 4) && |pw_cod|::w_u64(out, 1) && |pw_cod|::w_u8(out, 1),
+            _ -> false
         }
     }
 }
 
-public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule) -> bool terminates? {
+public machine decode_op_row(
+    buf: @mutable |pw_cod|::PsiBuffer,
+    m: @mutable |pw_cod|::PsiModule
+) -> bool
+    terminates?
+{
     let oid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
     let reach: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
     let rtag: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
@@ -917,20 +1653,38 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
         true -> check_reach(buf, m, reach.val, rtag.val),
         _ -> false
     }
-    machine check_reach(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, reach: u8, rtag: u8) -> bool terminates? {
+    machine check_reach(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        reach: u8,
+        rtag: u8
+    ) -> bool
+        terminates?
+    {
         transition reach <= 1 && rtag <= 2 {
             true -> read_res(buf, m, rtag),
             _ -> fail_tag(buf)
         }
     }
-    machine read_res(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, rtag: u8) -> bool terminates? {
+    machine read_res(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        rtag: u8
+    ) -> bool
+        terminates?
+    {
         transition rtag {
-            0 -> read_op_tag(buf, m, 0, |fir|::TY_UNIT),
+            0 -> read_op_tag(buf, m, 0, |psi|::TY_UNIT),
             1 -> read_scalar_res(buf, m),
             _ -> fail_tag(buf)
         }
     }
-    machine read_scalar_res(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule) -> bool terminates? {
+    machine read_scalar_res(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule
+    ) -> bool
+        terminates?
+    {
         let vid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let rty: |pw_cod|::ReadTy = r_scalar_type(buf);
         let qset: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
@@ -939,97 +1693,172 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
             _ -> false
         }
     }
-    machine read_op_tag(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16) -> bool terminates? {
+    machine read_op_tag(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16
+    ) -> bool
+        terminates?
+    {
         let t: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         transition t.ok {
             true -> validate_op_tag(buf, m, dst, rty, t.val),
             _ -> false
         }
     }
-    machine validate_op_tag(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool terminates? {
+    machine validate_op_tag(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        terminates?
+    {
         transition |pw_cod|::is_valid_psi_op_tag(tag) {
             true -> check_op_cap(buf, m, dst, rty, tag),
             _ -> fail_tag(buf)
         }
     }
-    machine check_op_cap(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool terminates? {
+    machine check_op_cap(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        terminates?
+    {
         transition m.op_count < |pw_cod|::PSI_MAX_OPS - 1 {
             true -> read_payload(buf, m, dst, rty, tag),
             _ -> fail_lim(buf)
         }
     }
-    machine read_payload(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_payload(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         transition tag {
-            1   -> read_int_const(buf, m, dst, rty, tag),
-            2   -> read_bool_const(buf, m, dst, rty, tag),
-            93  -> read_atomic(buf, m, dst, rty),
-            33  -> read_call(buf, m, dst, rty, tag),
-            34  -> read_call(buf, m, dst, rty, tag),
+            1 -> read_int_const(buf, m, dst, rty, tag),
+            2 -> read_bool_const(buf, m, dst, rty, tag),
+            93 -> read_atomic(buf, m, dst, rty),
+            33 -> read_call(buf, m, dst, rty, tag),
+            34 -> read_call(buf, m, dst, rty, tag),
             139 -> read_call_machine(buf, m, dst, rty, tag),
-            42  -> read_agg_make(buf, m, dst, rty, tag),
+            42 -> read_agg_make(buf, m, dst, rty, tag),
             170 -> read_agg_make(buf, m, dst, rty, tag),
-            _   -> read_generic(buf, m, dst, rty, tag)
+            _ -> read_generic(buf, m, dst, rty, tag)
         }
     }
-    machine read_atomic(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_atomic(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let place: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let count: |pw_cod|::ReadU32 = |pw_cod|::r_u32(buf);
         let segment: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let event: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-        transition place.ok && place.val > 0 && place.val < 128 && count.ok && count.val == 1 && segment.ok && segment.val == 3
-            && event.ok && event.val >= 1 && event.val <= 6
-        {
+        transition place.ok && place.val > 0 && place.val < 128 && count.ok && count.val == 1 && segment.ok && segment.val == 3 && event.ok && event.val >= 1
+                && event.val <= 6 {
             true -> atomic_operand(buf, m, dst, rty, place.val, event.val),
             _ -> fail_tag(buf)
         }
     }
-    machine atomic_operand(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, place: u64, event: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, event >= 1, event <= 6 terminates? {
+    machine atomic_operand(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        place: u64,
+        event: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, event >= 1, event <= 6
+        terminates?
+    {
         transition {
             event == 3 -> atomic_rmw_op(buf, m, dst, rty, place),
             event >= 5 && event <= 6 -> atomic_cas_op(buf, m, dst, rty, place, event),
             _ -> atomic_simple_op(buf, m, dst, rty, place, event)
         }
     }
-    machine atomic_simple_op(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, place: u64, event: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, event >= 1, event <= 6 terminates? {
-        let value: |pw_cod|::ReadU64 = match event == 1 { true -> |pw_cod|::ReadU64 { ok: true, val: 0 }, _ -> |pw_cod|::r_u64(buf) };
+    machine atomic_simple_op(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        place: u64,
+        event: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, event >= 1, event <= 6
+        terminates?
+    {
+        let value: |pw_cod|::ReadU64 = match event == 1 {
+            true -> |pw_cod|::ReadU64 { ok: true, val: 0 },
+            _ -> |pw_cod|::r_u64(buf)
+        };
         let order: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-        transition value.ok && (event == 1 || (value.val > 0 && value.val < |fir|::MAX_VALS)) && order.ok && order.val > 0 && order.val <= 5
-            && susp.ok && susp.val == 0 && ((event == 2 && dst == 0) || (event != 2 && dst > 0 && dst < |fir|::MAX_VALS)) {
+        transition value.ok && (event == 1 || (value.val > 0 && value.val < |psi|::MAX_VALS)) && order.ok && order.val > 0 && order.val <= 5 && susp.ok
+                && susp.val == 0 && ((event == 2 && dst == 0) || (event != 2 && dst > 0 && dst < |psi|::MAX_VALS)) {
             true -> atomic_event(buf, m, dst, rty, place, event, value.val, 0, (order.val as u64) - 1),
             _ -> fail_tag(buf)
         }
     }
-    machine atomic_rmw_op(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, place: u64) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine atomic_rmw_op(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        place: u64
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let rmw_op: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let value: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let order: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-        transition rmw_op.ok && rmw_op.val >= 1 && rmw_op.val <= 5 && value.ok && value.val > 0 && value.val < 1024
-            && order.ok && order.val > 0 && order.val <= 5 && susp.ok && susp.val == 0 && dst > 0 && dst < 1024
-        {
+        transition rmw_op.ok && rmw_op.val >= 1 && rmw_op.val <= 5 && value.ok && value.val > 0 && value.val < 1024 && order.ok && order.val > 0
+                && order.val <= 5 && susp.ok && susp.val == 0 && dst > 0 && dst < 1024 {
             true -> atomic_event(buf, m, dst, rty, place, 3, value.val, (rmw_op.val as u64) - 1, (order.val as u64) - 1),
             _ -> fail_tag(buf)
         }
     }
-    machine atomic_cas_op(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, place: u64, event: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, event >= 5, event <= 6 terminates? {
+    machine atomic_cas_op(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        place: u64,
+        event: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, event >= 5, event <= 6
+        terminates?
+    {
         let exp_v: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let des_v: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let succ_o: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let fail_o: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-        let fail_v: u64 = match fail_o.ok && fail_o.val > 0 { true -> (fail_o.val as u64) - 1, _ -> 255 };
+        let fail_v: u64 = match fail_o.ok && fail_o.val > 0 {
+            true -> (fail_o.val as u64) - 1,
+            _ -> 255
+        };
         let fail_ok: bool = fail_v == 0 || fail_v == 1 || fail_v == 4;
-        transition exp_v.ok && exp_v.val > 0 && exp_v.val < 1024 && des_v.ok && des_v.val > 0 && des_v.val < 1024
-            && succ_o.ok && succ_o.val > 0 && succ_o.val <= 5 && fail_ok && susp.ok && susp.val == 0
-            && dst > 0 && dst < 1024 && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 2
-        {
+        transition exp_v.ok && exp_v.val > 0 && exp_v.val < 1024 && des_v.ok && des_v.val > 0 && des_v.val < 1024 && succ_o.ok && succ_o.val > 0
+                && succ_o.val <= 5 && fail_ok && susp.ok && susp.val == 0 && dst > 0 && dst < 1024 && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 2 {
             true -> {
                 let first_ca: u64 = m.call_arg_count + 1;
                 m.call_args[first_ca] = exp_v.val;
@@ -1037,18 +1866,42 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
                 m.call_arg_count = first_ca + 1;
                 atomic_event(buf, m, dst, rty, place, event, first_ca, fail_v, (succ_o.val as u64) - 1)
             },
-            _ -> match m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS - 2 { true -> fail_lim(buf), _ -> fail_tag(buf) }
+            _ ->
+                match m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS - 2 {
+                    true -> fail_lim(buf),
+                    _ -> fail_tag(buf)
+                }
         }
     }
-    machine atomic_event(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, place: u64,
-        event: u8, value: u64, aux: u64, order: u64) -> bool requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine atomic_event(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        place: u64,
+        event: u8,
+        value: u64,
+        aux: u64,
+        order: u64
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         transition |pw_cod|::atomic_order_ok(event as u64, order) {
             true -> commit_op(m, dst, rty, |pw_cod|::P_OP_ATOMIC_ACCESS, place, value, ((event as u64) << 8) | ((aux & 15) << 12) | order),
             _ -> fail_tag(buf)
         }
     }
-    machine read_int_const(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_int_const(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let sk: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let lo: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let hi: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
@@ -1058,8 +1911,16 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
             _ -> false
         }
     }
-    machine read_bool_const(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_bool_const(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let bv: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         transition bv.ok && susp.ok && bv.val <= 1 {
@@ -1067,8 +1928,16 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
             _ -> fail_tag(buf)
         }
     }
-    machine read_call(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_call(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let callee: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let cnt: |pw_cod|::ReadU32 = |pw_cod|::r_u32(buf);
         transition callee.ok && cnt.ok {
@@ -1076,8 +1945,16 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
             _ -> false
         }
     }
-    machine read_call_machine(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_call_machine(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let callee_val: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let imm: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let cnt: |pw_cod|::ReadU32 = |pw_cod|::r_u32(buf);
@@ -1086,9 +1963,24 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
             _ -> false
         }
     }
-    machine check_call_cnt(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8, callee: u64, cnt: u64, full_imm: u64, keep_imm: bool) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
-        let rem: u64 = match buf.pos <= buf.len { true -> buf.len - buf.pos, _ -> 0 };
+    machine check_call_cnt(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8,
+        callee: u64,
+        cnt: u64,
+        full_imm: u64,
+        keep_imm: bool
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
+        let rem: u64 = match buf.pos <= buf.len {
+            true -> buf.len - buf.pos,
+            _ -> 0
+        };
         transition {
             cnt > rem -> fail_trunc(buf),
             cnt > 64 -> fail_lim(buf),
@@ -1096,22 +1988,48 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
             _ -> read_call_args(buf, m, dst, rty, tag, callee, cnt, full_imm, keep_imm)
         }
     }
-    machine read_call_args(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8, callee: u64, cnt: u64, full_imm: u64, keep_imm: bool) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS terminates? {
+    machine read_call_args(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8,
+        callee: u64,
+        cnt: u64,
+        full_imm: u64,
+        keep_imm: bool
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS
+        terminates?
+    {
         let first_ca: u64 = m.call_arg_count + 1;
         let ok: bool = walk_ca(buf, m, cnt, 0);
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-        let out_imm: u64 = match keep_imm { true -> full_imm, _ -> cnt };
+        let out_imm: u64 = match keep_imm {
+            true -> full_imm,
+            _ -> cnt
+        };
         transition ok && susp.ok {
             true -> store_op(buf, m, dst, rty, tag, callee, first_ca, out_imm, 2, susp.val),
             _ -> false
         }
     }
-    machine read_agg_make(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_agg_make(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let imm: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let fc: |pw_cod|::ReadU32 = |pw_cod|::r_u32(buf);
-        let rem: u64 = match buf.pos <= buf.len { true -> buf.len - buf.pos, _ -> 0 };
+        let rem: u64 = match buf.pos <= buf.len {
+            true -> buf.len - buf.pos,
+            _ -> 0
+        };
         transition {
             !(imm.ok && fc.ok) -> false,
             (fc.val as u64) > rem -> fail_trunc(buf),
@@ -1120,85 +2038,185 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
             _ -> read_agg_args(buf, m, dst, rty, tag, imm.val, fc.val as u64)
         }
     }
-    machine read_agg_args(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8, imm: u64, fc: u64) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, fc <= 64 terminates? {
-        let first_ca: u64 = match fc > 0 && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS { true -> m.call_arg_count + 1, _ -> 0 };
-        let ok: bool = match fc > 0 { true -> walk_aa(buf, m, fc, 0), _ -> true };
+    machine read_agg_args(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8,
+        imm: u64,
+        fc: u64
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1, fc <= 64
+        terminates?
+    {
+        let first_ca: u64 = match fc > 0 && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS {
+            true -> m.call_arg_count + 1,
+            _ -> 0
+        };
+        let ok: bool = match fc > 0 {
+            true -> walk_aa(buf, m, fc, 0),
+            _ -> true
+        };
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         transition ok && susp.ok {
             true -> store_op(buf, m, dst, rty, tag, first_ca, fc, imm, 2, susp.val),
             _ -> false
         }
-        machine walk_aa(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, fc: u64, k: u64) -> bool
-        requires fc <= 64 terminates? {
+        machine walk_aa(
+            buf: @mutable |pw_cod|::PsiBuffer,
+            m: @mutable |pw_cod|::PsiModule,
+            fc: u64,
+            k: u64
+        ) -> bool
+            requires fc <= 64
+            terminates?
+        {
             transition k < fc {
                 true -> step_aa(buf, m, fc, k),
                 _ -> true
             }
         }
-        machine step_aa(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, fc: u64, k: u64) -> bool
-        requires fc <= 64, k < fc terminates? {
+        machine step_aa(
+            buf: @mutable |pw_cod|::PsiBuffer,
+            m: @mutable |pw_cod|::PsiModule,
+            fc: u64,
+            k: u64
+        ) -> bool
+            requires fc <= 64, k < fc
+            terminates?
+        {
             let vid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
             let foff: |pw_cod|::ReadU16 = |pw_cod|::r_u16(buf);
             transition vid.ok && foff.ok && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
                 true -> put_aa(buf, m, fc, k, vid.val, foff.val),
-                _ -> match m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS - 1 { true -> fail_lim(buf), _ -> false }
+                _ ->
+                    match m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
+                        true -> fail_lim(buf),
+                        _ -> false
+                    }
             }
         }
-        machine put_aa(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, fc: u64, k: u64, vid: u64, foff: u16) -> bool
-        requires fc <= 64, k < fc, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 terminates? {
+        machine put_aa(
+            buf: @mutable |pw_cod|::PsiBuffer,
+            m: @mutable |pw_cod|::PsiModule,
+            fc: u64,
+            k: u64,
+            vid: u64,
+            foff: u16
+        ) -> bool
+            requires fc <= 64, k < fc, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1
+            terminates?
+        {
             let next_ca: u64 = m.call_arg_count + 1;
             m.call_args[next_ca] = vid;
             m.call_arg_offs[next_ca] = foff;
             m.call_arg_count = next_ca;
-            transition { _ -> walk_aa(buf, m, fc, k + 1) }
+            transition {
+                _ -> walk_aa(buf, m, fc, k + 1)
+            }
         }
     }
-    machine walk_ca(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, cnt: u64, k: u64) -> bool terminates? {
+    machine walk_ca(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        cnt: u64,
+        k: u64
+    ) -> bool
+        terminates?
+    {
         transition k < cnt && k < 64 {
             true -> step_ca(buf, m, cnt, k),
             _ -> true
         }
     }
-    machine step_ca(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, cnt: u64, k: u64) -> bool
-    requires k < 64 terminates? {
+    machine step_ca(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        cnt: u64,
+        k: u64
+    ) -> bool
+        requires k < 64
+        terminates?
+    {
         let a: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         transition a.ok && m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
             true -> put_ca(buf, m, cnt, k, a.val),
             _ -> fail_lim(buf)
         }
     }
-    machine put_ca(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, cnt: u64, k: u64, v: u64) -> bool
-    requires k < 64, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1 terminates? {
+    machine put_ca(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        cnt: u64,
+        k: u64,
+        v: u64
+    ) -> bool
+        requires k < 64, m.call_arg_count < |pw_cod|::PSI_MAX_CALL_ARGS - 1
+        terminates?
+    {
         let next_ca: u64 = m.call_arg_count + 1;
         m.call_args[next_ca] = v;
         m.call_arg_count = next_ca;
-        transition { _ -> walk_ca(buf, m, cnt, k + 1) }
+        transition {
+            _ -> walk_ca(buf, m, cnt, k + 1)
+        }
     }
-    machine read_generic(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine read_generic(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let a0: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let a1: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let imm: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let bad_act_tag: bool = tag == |pw_cod|::P_OP_OWNED_ACT && (((imm.val >> 8) & 255) == 1 || ((imm.val >> 8) & 255) > 5);
         let bad_bobs: bool = tag == |pw_cod|::P_OP_BYTE_SEQ_PRED && imm.val != 1 && imm.val != 2 && imm.val != 4 && imm.val != 8;
-        let bad_bitop: bool = tag == |pw_cod|::P_OP_INT_BIT_OP && !|fir|::is_valid_int_bit_op(rty, imm.val);
+        let bad_bitop: bool = tag == |pw_cod|::P_OP_INT_BIT_OP && !|psi|::is_valid_int_bit_op(rty, imm.val);
         transition {
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
             bad_act_tag || bad_bobs || bad_bitop -> fail_tag(buf),
             _ -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val)
         }
     }
-    machine store_op(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8, a0: u64, a1: u64, imm: u64, sk: u8, susp: u8) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine store_op(
+        buf: @mutable |pw_cod|::PsiBuffer,
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8,
+        a0: u64,
+        a1: u64,
+        imm: u64,
+        sk: u8,
+        susp: u8
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         transition (sk == 1 || sk == 2) && susp <= 1 {
             true -> commit_op(m, dst, rty, tag, a0, a1, imm),
             _ -> fail_tag(buf)
         }
     }
-    machine commit_op(m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16, tag: u8, a0: u64, a1: u64, imm: u64) -> bool
-    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 terminates? {
+    machine commit_op(
+        m: @mutable |pw_cod|::PsiModule,
+        dst: u64,
+        rty: u16,
+        tag: u8,
+        a0: u64,
+        a1: u64,
+        imm: u64
+    ) -> bool
+        requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
+        terminates?
+    {
         let oslot: u64 = m.op_count + 1;
         m.op_tag[oslot] = tag;
         m.op_res_ty[oslot] = rty;
@@ -1209,36 +2227,80 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
         m.op_count = oslot;
         true
     }
-    machine fail_tag(buf: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine fail_tag(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         buf.err_code = |pw_cod|::PSI_ERR_UNKNOWN_TAG;
         buf.ok = false;
         false
     }
-    machine fail_lim(buf: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine fail_lim(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         buf.err_code = |pw_cod|::PSI_ERR_LIMIT;
         buf.ok = false;
         false
     }
-    machine fail_trunc(buf: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine fail_trunc(
+        buf: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
         buf.err_code = |pw_cod|::PSI_ERR_TRUNCATED;
         buf.ok = false;
         false
     }
 }
 
-public machine reserve_frame(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, mid: u64, f: u64) -> bool
-requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES terminates? {
-    let shape: |pw_cod|::FrameShape = match st.shapes[mid].places == 0 { true -> |pw_cod|::measure_frame(m, mid), _ -> st.shapes[mid] };
+public machine reserve_frame(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    mid: u64,
+    f: u64
+) -> bool
+    requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES
+    terminates?
+{
+    let shape: |pw_cod|::FrameShape = match st.shapes[mid].places == 0 {
+        true -> |pw_cod|::measure_frame(m, mid),
+        _ -> st.shapes[mid]
+    };
     st.shapes[mid] = shape;
-    let pb: u64 = match f > 0 { true -> end_of(st.frame_places[f - 1], |pw_cod|::PSI_MAX_SLOTS), _ -> 0 };
-    let vb: u64 = match f > 0 { true -> end_of(st.frame_values[f - 1], |pw_cod|::PSI_MAX_SLOTS), _ -> 0 };
-    let mem_base: u64 = match f > 0 { true -> st.frame_mem_end[f - 1] as u64, _ -> 64 };
-    transition pb <= |pw_cod|::PSI_MAX_SLOTS && shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb && vb <= |pw_cod|::PSI_MAX_SLOTS && shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb && mem_base <= |pw_cod|::PSI_MAX_MEM {
+    let pb: u64 = match f > 0 {
+        true -> end_of(st.frame_places[f - 1], |pw_cod|::PSI_MAX_SLOTS),
+        _ -> 0
+    };
+    let vb: u64 = match f > 0 {
+        true -> end_of(st.frame_values[f - 1], |pw_cod|::PSI_MAX_SLOTS),
+        _ -> 0
+    };
+    let mem_base: u64 = match f > 0 {
+        true -> st.frame_mem_end[f - 1] as u64,
+        _ -> 64
+    };
+    transition pb <= |pw_cod|::PSI_MAX_SLOTS && shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb && vb <= |pw_cod|::PSI_MAX_SLOTS && shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb
+            && mem_base <= |pw_cod|::PSI_MAX_MEM {
         true -> alloc_places(m, st, mid, f, pb, vb, shape, 0, mem_base),
         _ -> false
     }
-    machine alloc_places(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, mid: u64, f: u64, pb: u64, vb: u64, shape: |pw_cod|::FrameShape, pid: u64, cur_mem: u64) -> bool
-    requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES, pb <= |pw_cod|::PSI_MAX_SLOTS, shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb, vb <= |pw_cod|::PSI_MAX_SLOTS, shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb, cur_mem <= |pw_cod|::PSI_MAX_MEM terminates? {
+    machine alloc_places(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        mid: u64,
+        f: u64,
+        pb: u64,
+        vb: u64,
+        shape: |pw_cod|::FrameShape,
+        pid: u64,
+        cur_mem: u64
+    ) -> bool
+        requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES, pb <= |pw_cod|::PSI_MAX_SLOTS, shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb, vb <= |pw_cod|::PSI_MAX_SLOTS, shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb, cur_mem <= |pw_cod|::PSI_MAX_MEM
+        terminates?
+    {
         transition pid < shape.places && pb + pid < |pw_cod|::PSI_MAX_SLOTS {
             true -> step_ap(m, st, mid, f, pb, vb, shape, pid, cur_mem),
             _ -> {
@@ -1249,14 +2311,33 @@ requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES terminat
             }
         }
     }
-    machine step_ap(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, mid: u64, f: u64, pb: u64, vb: u64, shape: |pw_cod|::FrameShape, pid: u64, cur_mem: u64) -> bool
-    requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES, pb <= |pw_cod|::PSI_MAX_SLOTS, shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb, vb <= |pw_cod|::PSI_MAX_SLOTS, shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb, pid < shape.places, pb + pid < |pw_cod|::PSI_MAX_SLOTS, cur_mem <= |pw_cod|::PSI_MAX_MEM terminates? {
+    machine step_ap(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        mid: u64,
+        f: u64,
+        pb: u64,
+        vb: u64,
+        shape: |pw_cod|::FrameShape,
+        pid: u64,
+        cur_mem: u64
+    ) -> bool
+        requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES, pb <= |pw_cod|::PSI_MAX_SLOTS, shape.places <= |pw_cod|::PSI_MAX_SLOTS - pb, vb <= |pw_cod|::PSI_MAX_SLOTS, shape.values <= |pw_cod|::PSI_MAX_SLOTS - vb, pid < shape.places, pb + pid < |pw_cod|::PSI_MAX_SLOTS, cur_mem <= |pw_cod|::PSI_MAX_MEM
+        terminates?
+    {
         let raw_sz: u64 = |pw_cod|::lookup_big_place_size(m, mid, pid);
         let psz: u64 = match raw_sz > 0 {
-            true -> match raw_sz <= |pw_cod|::PSI_MAX_MEM { true -> raw_sz, _ -> |pw_cod|::PSI_MAX_MEM },
+            true ->
+                match raw_sz <= |pw_cod|::PSI_MAX_MEM {
+                    true -> raw_sz,
+                    _ -> |pw_cod|::PSI_MAX_MEM
+                },
             _ -> 16
         };
-        let alloc_sz: u64 = match psz <= |pw_cod|::PSI_MAX_MEM - 8 { true -> ((psz + 7) / 8) * 8, _ -> |pw_cod|::PSI_MAX_MEM };
+        let alloc_sz: u64 = match psz <= |pw_cod|::PSI_MAX_MEM - 8 {
+            true -> ((psz + 7) / 8) * 8,
+            _ -> |pw_cod|::PSI_MAX_MEM
+        };
         let slot_p: u64 = pb + pid;
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS && alloc_sz <= |pw_cod|::PSI_MAX_MEM - cur_mem {
             true -> {
@@ -1267,90 +2348,207 @@ requires mid < |pw_cod|::PSI_MAX_MACHINES, f < |pw_cod|::PSI_MAX_FRAMES terminat
             _ -> false
         }
     }
-    machine write_place_slot(st: @mutable |pw_cod|::PsiExecState, slot_p: u64, off: u32, sz: u32) terminates? {
+    machine write_place_slot(
+        st: @mutable |pw_cod|::PsiExecState,
+        slot_p: u64,
+        off: u32,
+        sz: u32
+    )
+        terminates?
+    {
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS {
             true -> do_w(st, slot_p, off, sz),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine do_w(st: @mutable |pw_cod|::PsiExecState, s: u64, off: u32, sz: u32)
-        requires s < |pw_cod|::PSI_MAX_SLOTS terminates? {
+        machine do_w(
+            st: @mutable |pw_cod|::PsiExecState,
+            s: u64,
+            off: u32,
+            sz: u32
+        )
+            requires s < |pw_cod|::PSI_MAX_SLOTS
+            terminates?
+        {
             st.place_offs[s] = off;
             st.place_sizes[s] = sz;
             st.place_is_ptr[s] = 0;
         }
     }
-    machine end_of(w: |pw_cod|::FrameWindow, cap: u64) -> u64 {
-        match w.base <= cap && w.count <= cap - w.base { true -> w.base + w.count, _ -> cap }
+    machine end_of(
+        w: |pw_cod|::FrameWindow,
+        cap: u64
+    ) -> u64 {
+        match w.base <= cap && w.count <= cap - w.base {
+            true -> w.base + w.count,
+            _ -> cap
+        }
     }
 }
 
-public machine get_place(st: @|pw_cod|::PsiExecState, f: u64, pid: u64) -> u64 requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+public machine get_place(
+    st: @|pw_cod|::PsiExecState,
+    f: u64,
+    pid: u64
+) -> u64
+    requires f < |pw_cod|::PSI_MAX_FRAMES
+    terminates?
+{
     |pw_cod|::mem_read_le(st, |pw_cod|::place_addr(st, f, pid), 8)
 }
 
-public machine mem_copy_safe(st: @mutable |pw_cod|::PsiExecState, dst_addr: u64, src_addr: u64, n: u64) terminates? {
+public machine mem_copy_safe(
+    st: @mutable |pw_cod|::PsiExecState,
+    dst_addr: u64,
+    src_addr: u64,
+    n: u64
+)
+    terminates?
+{
     transition {
-        n == 0 || dst_addr == src_addr -> {},
+        n == 0 || dst_addr == src_addr -> {
+        },
         dst_addr < src_addr -> |pw_cod|::mem_copy_n(st, dst_addr, src_addr, n),
         _ -> mem_copy_rev(st, dst_addr, src_addr, n)
     }
-    machine mem_copy_rev(st: @mutable |pw_cod|::PsiExecState, dst_addr: u64, src_addr: u64, n: u64) terminates? {
+    machine mem_copy_rev(
+        st: @mutable |pw_cod|::PsiExecState,
+        dst_addr: u64,
+        src_addr: u64,
+        n: u64
+    )
+        terminates?
+    {
         match dst_addr <= |pw_cod|::PSI_MAX_MEM && src_addr <= |pw_cod|::PSI_MAX_MEM && n <= |pw_cod|::PSI_MAX_MEM - dst_addr && n <= |pw_cod|::PSI_MAX_MEM - src_addr {
             true -> walk(st, dst_addr, src_addr, n),
-            _ -> {}
+            _ -> {
+            }
         };
-        machine walk(st: @mutable |pw_cod|::PsiExecState, d: u64, s: u64, rem: u64)
-        requires d <= |pw_cod|::PSI_MAX_MEM, s <= |pw_cod|::PSI_MAX_MEM, rem <= |pw_cod|::PSI_MAX_MEM - d, rem <= |pw_cod|::PSI_MAX_MEM - s terminates? {
+        machine walk(
+            st: @mutable |pw_cod|::PsiExecState,
+            d: u64,
+            s: u64,
+            rem: u64
+        )
+            requires d <= |pw_cod|::PSI_MAX_MEM, s <= |pw_cod|::PSI_MAX_MEM, rem <= |pw_cod|::PSI_MAX_MEM - d, rem <= |pw_cod|::PSI_MAX_MEM - s
+            terminates?
+        {
             transition rem > 0 {
                 true -> step(st, d, s, rem),
-                _ -> {}
+                _ -> {
+                }
             }
         }
-        machine step(st: @mutable |pw_cod|::PsiExecState, d: u64, s: u64, rem: u64)
-        requires d <= |pw_cod|::PSI_MAX_MEM, s <= |pw_cod|::PSI_MAX_MEM, rem > 0, rem <= |pw_cod|::PSI_MAX_MEM - d, rem <= |pw_cod|::PSI_MAX_MEM - s terminates? {
+        machine step(
+            st: @mutable |pw_cod|::PsiExecState,
+            d: u64,
+            s: u64,
+            rem: u64
+        )
+            requires d <= |pw_cod|::PSI_MAX_MEM, s <= |pw_cod|::PSI_MAX_MEM, rem > 0, rem <= |pw_cod|::PSI_MAX_MEM - d, rem <= |pw_cod|::PSI_MAX_MEM - s
+            terminates?
+        {
             let idx: u64 = rem - 1;
             st.mem[d + idx] = st.mem[s + idx];
-            transition { _ -> walk(st, d, s, idx) }
+            transition {
+                _ -> walk(st, d, s, idx)
+            }
         }
     }
 }
 
-machine mem_copy_64(st: @mutable |pw_cod|::PsiExecState, dst_addr: u64, src_addr: u64) terminates? {
+machine mem_copy_64(
+    st: @mutable |pw_cod|::PsiExecState,
+    dst_addr: u64,
+    src_addr: u64
+)
+    terminates?
+{
     |pw_cod|::mem_copy_n(st, dst_addr, src_addr, 64);
 }
 
-public machine set_place(st: @mutable |pw_cod|::PsiExecState, f: u64, pid: u64, v: u64) requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+public machine set_place(
+    st: @mutable |pw_cod|::PsiExecState,
+    f: u64,
+    pid: u64,
+    v: u64
+)
+    requires f < |pw_cod|::PSI_MAX_FRAMES
+    terminates?
+{
     let address: u64 = |pw_cod|::place_addr(st, f, pid);
     |pw_cod|::set_place_ptr(st, f, pid, 0);
     |pw_cod|::mem_write_le(st, address, 8, v)
 }
 
-public machine copy_call_params(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, caller_f: u64, callee_f: u64, first_ca: u64, cnt: u64)
-requires caller_f < |pw_cod|::PSI_MAX_FRAMES, callee_f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+public machine copy_call_params(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    caller_f: u64,
+    callee_f: u64,
+    first_ca: u64,
+    cnt: u64
+)
+    requires caller_f < |pw_cod|::PSI_MAX_FRAMES, callee_f < |pw_cod|::PSI_MAX_FRAMES
+    terminates?
+{
     walk(m, st, caller_f, callee_f, first_ca, cnt, 0)
-    machine walk(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, cf: u64, nf: u64, first_ca: u64, cnt: u64, k: u64)
-    requires cf < |pw_cod|::PSI_MAX_FRAMES, nf < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine walk(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        cf: u64,
+        nf: u64,
+        first_ca: u64,
+        cnt: u64,
+        k: u64
+    )
+        requires cf < |pw_cod|::PSI_MAX_FRAMES, nf < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         transition first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < cnt && k < 64 && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step(m, st, cf, nf, first_ca, cnt, k),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, cf: u64, nf: u64, first_ca: u64, cnt: u64, k: u64)
-    requires cf < |pw_cod|::PSI_MAX_FRAMES, nf < |pw_cod|::PSI_MAX_FRAMES, first_ca < |pw_cod|::PSI_MAX_CALL_ARGS, k < 64, k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca terminates? {
+    machine step(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        cf: u64,
+        nf: u64,
+        first_ca: u64,
+        cnt: u64,
+        k: u64
+    )
+        requires cf < |pw_cod|::PSI_MAX_FRAMES, nf < |pw_cod|::PSI_MAX_FRAMES, first_ca < |pw_cod|::PSI_MAX_CALL_ARGS, k < 64, k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca
+        terminates?
+    {
         let vid: u64 = m.call_args[first_ca + k];
         let av: u64 = |pw_cod|::get_val(st, cf, vid);
         let is_agg: u8 = |pw_cod|::get_val_agg(st, cf, vid);
         let param: u64 = |pw_cod|::slot(st.frame_places[nf], k + 1, |pw_cod|::PSI_MAX_SLOTS);
         let hi: u64 = |pw_cod|::get_vec_hi(st, cf, vid);
-        match param < |pw_cod|::PSI_MAX_SLOTS { true -> { st.places_hi[param] = hi; }, _ -> {} };
+        match param < |pw_cod|::PSI_MAX_SLOTS {
+            true -> {
+                st.places_hi[param] = hi;
+            },
+            _ -> {
+            }
+        };
         match is_agg != 0 {
             true -> {
                 |pw_cod|::set_place_ptr(st, nf, k + 1, 0);
                 let dest: u64 = |pw_cod|::place_addr(st, nf, k + 1);
                 let psz: u64 = |pw_cod|::place_size(st, nf, k + 1);
                 let vsz: u64 = |pw_cod|::get_val_agg_size(st, cf, vid);
-                let raw_sz: u64 = match vsz > 0 { true -> vsz, _ -> psz };
-                let csz: u64 = match psz > 0 && raw_sz > psz { true -> psz, _ -> raw_sz };
+                let raw_sz: u64 = match vsz > 0 {
+                    true -> vsz,
+                    _ -> psz
+                };
+                let csz: u64 = match psz > 0 && raw_sz > psz {
+                    true -> psz,
+                    _ -> raw_sz
+                };
                 |pw_cod|::mem_copy_n(st, dest, av, csz)
             },
             _ -> {
@@ -1359,13 +2557,20 @@ requires caller_f < |pw_cod|::PSI_MAX_FRAMES, callee_f < |pw_cod|::PSI_MAX_FRAME
                 |pw_cod|::set_place_ptr(st, nf, k + 1, ptr_f)
             }
         };
-        transition { _ -> walk(m, st, cf, nf, first_ca, cnt, k + 1) }
+        transition {
+            _ -> walk(m, st, cf, nf, first_ca, cnt, k + 1)
+        }
     }
 }
 
 // --- M15 Pure Bit-Level IEEE 754 f32/f64 & 128-bit SIMD Execution Engine ---
 
-public machine ieee_f64_add(a: u64, b: u64) -> u64 terminates? {
+public machine ieee_f64_add(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
     let sa: u64 = (a >> 63) & 1;
     let sb: u64 = (b >> 63) & 1;
     let ea_raw: u64 = (a >> 52) & 2047;
@@ -1374,32 +2579,77 @@ public machine ieee_f64_add(a: u64, b: u64) -> u64 terminates? {
     let fb: u64 = b & 4503599627370495u64;
     transition {
         |pw_cod|::f64_is_nan(a) || |pw_cod|::f64_is_nan(b) -> |pw_cod|::F64_QNAN,
-        ea_raw == 2047 && eb_raw == 2047 -> match sa == sb { true -> a, _ -> |pw_cod|::F64_QNAN },
+        ea_raw == 2047 && eb_raw == 2047 ->
+            match sa == sb {
+                true -> a,
+                _ -> |pw_cod|::F64_QNAN
+            },
         ea_raw == 2047 -> a,
         eb_raw == 2047 -> b,
-        |pw_cod|::f64_is_zero(a) && |pw_cod|::f64_is_zero(b) -> match sa == 1 && sb == 1 { true -> 9223372036854775808u64, _ -> 0u64 },
+        |pw_cod|::f64_is_zero(a) && |pw_cod|::f64_is_zero(b) ->
+            match sa == 1 && sb == 1 {
+                true -> 9223372036854775808u64,
+                _ -> 0u64
+            },
         |pw_cod|::f64_is_zero(a) -> b,
         |pw_cod|::f64_is_zero(b) -> a,
         _ -> add_fin(sa, ea_raw, fa, sb, eb_raw, fb)
     }
-    machine add_fin(sa: u64, ea_r: u64, fa: u64, sb: u64, eb_r: u64, fb: u64) -> u64
-    requires ea_r <= 2047, eb_r <= 2047 terminates? {
+    machine add_fin(
+        sa: u64,
+        ea_r: u64,
+        fa: u64,
+        sb: u64,
+        eb_r: u64,
+        fb: u64
+    ) -> u64
+        requires ea_r <= 2047, eb_r <= 2047
+        terminates?
+    {
         let ea: i64 = |pw_cod|::decode_f64_exp(ea_r);
         let eb: i64 = |pw_cod|::decode_f64_exp(eb_r);
-        let ma_raw: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
+        let ma_raw: u64 = match ea_r == 0 {
+            true -> fa,
+            _ -> (4503599627370496u64 | fa)
+        };
         let ma: u64 = |pw_cod|::shl_w(ma_raw, 10);
-        let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
+        let mb_raw: u64 = match eb_r == 0 {
+            true -> fb,
+            _ -> (4503599627370496u64 | fb)
+        };
         let mb: u64 = |pw_cod|::shl_w(mb_raw, 10);
         transition ea > eb || (ea == eb && ma >= mb) {
             true -> align_add(sa, ea, ma, sb, eb, mb),
             _ -> align_add(sb, eb, mb, sa, ea, ma)
         }
     }
-    machine align_add(s1: u64, e1: i64, m1: u64, s2: u64, e2: i64, m2: u64) -> u64
-    requires e1 < 100000 terminates? {
-        let diff: i64 = match e1 >= -2000 && e1 <= 2000 && e2 >= -2000 && e2 <= 2000 && e1 >= e2 { true -> e1 - e2, _ -> 100 };
-        let m2_hi: u64 = match diff == 0 { true -> m2, _ -> match diff > 0 && diff < 64 { true -> (m2 >> (diff as u64)), _ -> 0u64 } };
-        let m2_lo: u64 = match diff > 0 && diff < 64 { true -> |pw_cod|::shl_w(m2, (64 - diff) as u64), _ -> 0u64 };
+    machine align_add(
+        s1: u64,
+        e1: i64,
+        m1: u64,
+        s2: u64,
+        e2: i64,
+        m2: u64
+    ) -> u64
+        requires e1 < 100000
+        terminates?
+    {
+        let diff: i64 = match e1 >= -2000 && e1 <= 2000 && e2 >= -2000 && e2 <= 2000 && e1 >= e2 {
+            true -> e1 - e2,
+            _ -> 100
+        };
+        let m2_hi: u64 = match diff == 0 {
+            true -> m2,
+            _ ->
+                match diff > 0 && diff < 64 {
+                    true -> (m2 >>(diff as u64)),
+                    _ -> 0u64
+                }
+        };
+        let m2_lo: u64 = match diff > 0 && diff < 64 {
+            true -> |pw_cod|::shl_w(m2, (64 - diff) as u64),
+            _ -> 0u64
+        };
         let st: bool = diff >= 64 && m2 != 0;
         let e1_next: i64 = e1 + 1;
         transition s1 == s2 {
@@ -1407,14 +2657,38 @@ public machine ieee_f64_add(a: u64, b: u64) -> u64 terminates? {
             _ -> do_diff(s1, e1_next, m1, m2_hi, m2_lo, st)
         }
     }
-    machine do_same(s1: u64, e1_next: i64, m1: u64, m2_hi: u64, m2_lo: u64, st: bool) -> u64 terminates? {
+    machine do_same(
+        s1: u64,
+        e1_next: i64,
+        m1: u64,
+        m2_hi: u64,
+        m2_lo: u64,
+        st: bool
+    ) -> u64
+        terminates?
+    {
         let sum: u64 = |pw_cod|::add_w(m1, m2_hi);
         |pw_cod|::pack_f64_rne(s1, e1_next, sum, m2_lo, st)
     }
-    machine do_diff(s1: u64, e1_next: i64, m1: u64, m2_hi: u64, m2_lo: u64, st: bool) -> u64 terminates? {
-        let borrow: u64 = match m2_lo != 0 || st { true -> 1, _ -> 0 };
+    machine do_diff(
+        s1: u64,
+        e1_next: i64,
+        m1: u64,
+        m2_hi: u64,
+        m2_lo: u64,
+        st: bool
+    ) -> u64
+        terminates?
+    {
+        let borrow: u64 = match m2_lo != 0 || st {
+            true -> 1,
+            _ -> 0
+        };
         let lo_res: u64 = |pw_cod|::sub_w(0u64, m2_lo);
-        let lo_adj: u64 = match st { true -> |pw_cod|::sub_w(lo_res, 1), _ -> lo_res };
+        let lo_adj: u64 = match st {
+            true -> |pw_cod|::sub_w(lo_res, 1),
+            _ -> lo_res
+        };
         let hi_sub: u64 = |pw_cod|::sub_w(|pw_cod|::sub_w(m1, m2_hi), borrow);
         transition hi_sub == 0 && lo_adj == 0 && !st {
             true -> 0u64,
@@ -1423,7 +2697,12 @@ public machine ieee_f64_add(a: u64, b: u64) -> u64 terminates? {
     }
 }
 
-public machine ieee_f64_mul(a: u64, b: u64) -> u64 terminates? {
+public machine ieee_f64_mul(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
     let sa: u64 = (a >> 63) & 1;
     let sb: u64 = (b >> 63) & 1;
     let sr: u64 = sa ^ sb;
@@ -1439,20 +2718,39 @@ public machine ieee_f64_mul(a: u64, b: u64) -> u64 terminates? {
         |pw_cod|::f64_is_zero(a) || |pw_cod|::f64_is_zero(b) -> s63,
         _ -> mul_fin(sr, ea_r, fa, eb_r, fb)
     }
-    machine mul_fin(sr: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64) -> u64
-    requires ea_r <= 2047, eb_r <= 2047 terminates? {
+    machine mul_fin(
+        sr: u64,
+        ea_r: u64,
+        fa: u64,
+        eb_r: u64,
+        fb: u64
+    ) -> u64
+        requires ea_r <= 2047, eb_r <= 2047
+        terminates?
+    {
         let ea: i64 = |pw_cod|::decode_f64_exp(ea_r);
         let eb: i64 = |pw_cod|::decode_f64_exp(eb_r);
-        let ma_raw: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
+        let ma_raw: u64 = match ea_r == 0 {
+            true -> fa,
+            _ -> (4503599627370496u64 | fa)
+        };
         let ma: u64 = |pw_cod|::shl_w(ma_raw, 11);
-        let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
+        let mb_raw: u64 = match eb_r == 0 {
+            true -> fb,
+            _ -> (4503599627370496u64 | fb)
+        };
         let mb: u64 = |pw_cod|::shl_w(mb_raw, 11);
         let p: |pw_cod|::U128 = |pw_cod|::mul_u64_full(ma, mb);
         |pw_cod|::pack_f64_rne(sr, ea + eb + 1, p.hi, p.lo, false)
     }
 }
 
-public machine ieee_f64_div(a: u64, b: u64) -> u64 terminates? {
+public machine ieee_f64_div(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
     let sa: u64 = (a >> 63) & 1;
     let sb: u64 = (b >> 63) & 1;
     let sr: u64 = sa ^ sb;
@@ -1468,42 +2766,106 @@ public machine ieee_f64_div(a: u64, b: u64) -> u64 terminates? {
         eb_r == 2047 || |pw_cod|::f64_is_zero(a) -> s63,
         _ -> div_fin(sr, ea_r, fa, eb_r, fb)
     }
-    machine div_fin(sr: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64) -> u64
-    requires ea_r <= 2047, eb_r <= 2047 terminates? {
-        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> (ea_r as i64) - 1023 };
-        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> (eb_r as i64) - 1023 };
-        let ma0: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
-        let mb0: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
+    machine div_fin(
+        sr: u64,
+        ea_r: u64,
+        fa: u64,
+        eb_r: u64,
+        fb: u64
+    ) -> u64
+        requires ea_r <= 2047, eb_r <= 2047
+        terminates?
+    {
+        let ea: i64 = match ea_r == 0 {
+            true -> -1022,
+            _ -> (ea_r as i64) - 1023
+        };
+        let eb: i64 = match eb_r == 0 {
+            true -> -1022,
+            _ -> (eb_r as i64) - 1023
+        };
+        let ma0: u64 = match ea_r == 0 {
+            true -> fa,
+            _ -> (4503599627370496u64 | fa)
+        };
+        let mb0: u64 = match eb_r == 0 {
+            true -> fb,
+            _ -> (4503599627370496u64 | fb)
+        };
         let na: |pw_cod|::Norm53 = norm53(ma0, ea);
         let nb: |pw_cod|::Norm53 = norm53(mb0, eb);
-        let er: i64 = match na.e >= -10000 && na.e <= 10000 && nb.e >= -10000 && nb.e <= 10000 { true -> na.e - nb.e, _ -> 0 };
+        let er: i64 = match na.e >= -10000 && na.e <= 10000 && nb.e >= -10000 && nb.e <= 10000 {
+            true -> na.e - nb.e,
+            _ -> 0
+        };
         div_loop(sr, er, na.m, nb.m, 0, 0)
     }
-    machine norm53(m: u64, e: i64) -> |pw_cod|::Norm53 terminates? {
+    machine norm53(
+        m: u64,
+        e: i64
+    ) -> |pw_cod|::Norm53
+        terminates?
+    {
         walk(m, e, 0)
-        machine walk(m: u64, e: i64, steps: u64) -> |pw_cod|::Norm53 terminates? {
-            transition (m & 4503599627370496u64) == 0 && m != 0 && steps < 64 && e > -10000 {
+        machine walk(
+            m: u64,
+            e: i64,
+            steps: u64
+        ) -> |pw_cod|::Norm53
+            terminates?
+        {
+            transition (m & 4503599627370496u64) == 0 && m != 0 && steps < 64 && e > - 10000 {
                 true -> walk(|pw_cod|::shl_w(m, 1), e - 1, steps + 1),
                 _ -> |pw_cod|::Norm53 { m: m, e: e }
             }
         }
     }
-    machine div_loop(sr: u64, er: i64, rem: u64, den: u64, q: u64, i: u64) -> u64 terminates? {
+    machine div_loop(
+        sr: u64,
+        er: i64,
+        rem: u64,
+        den: u64,
+        q: u64,
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i < 56 {
             true -> step_d(sr, er, rem, den, q, i),
             _ -> |pw_cod|::pack_f64_rne(sr, er, |pw_cod|::shl_w(q, 8), 0, rem != 0)
         }
     }
-    machine step_d(sr: u64, er: i64, rem: u64, den: u64, q: u64, i: u64) -> u64
-    requires i < 56 terminates? {
-        let bit: u64 = match rem >= den { true -> 1, _ -> 0 };
-        let nrem: u64 = match rem >= den { true -> |pw_cod|::shl_w(rem - den, 1), _ -> |pw_cod|::shl_w(rem, 1) };
+    machine step_d(
+        sr: u64,
+        er: i64,
+        rem: u64,
+        den: u64,
+        q: u64,
+        i: u64
+    ) -> u64
+        requires i < 56
+        terminates?
+    {
+        let bit: u64 = match rem >= den {
+            true -> 1,
+            _ -> 0
+        };
+        let nrem: u64 = match rem >= den {
+            true -> |pw_cod|::shl_w(rem - den, 1),
+            _ -> |pw_cod|::shl_w(rem, 1)
+        };
         div_loop(sr, er, nrem, den, |pw_cod|::shl_w(q, 1) | bit, i + 1)
     }
 }
 
 // Single-rounding IEEE 754 f64 FMA (a * b + c) using exact 106-bit product!
-public machine ieee_f64_fma(a: u64, b: u64, c: u64) -> u64 terminates? {
+public machine ieee_f64_fma(
+    a: u64,
+    b: u64,
+    c: u64
+) -> u64
+    terminates?
+{
     let sa: u64 = (a >> 63) & 1;
     let sb: u64 = (b >> 63) & 1;
     let sc: u64 = (c >> 63) & 1;
@@ -1513,22 +2875,42 @@ public machine ieee_f64_fma(a: u64, b: u64, c: u64) -> u64 terminates? {
     let ec_r: u64 = (c >> 52) & 2047;
     transition {
         |pw_cod|::f64_is_nan(a) || |pw_cod|::f64_is_nan(b) || |pw_cod|::f64_is_nan(c) -> |pw_cod|::F64_QNAN,
-        ea_r == 2047 || eb_r == 2047 || ec_r == 2047 || |pw_cod|::f64_is_zero(a) || |pw_cod|::f64_is_zero(b) || |pw_cod|::f64_is_zero(c)
-            -> ieee_f64_add(ieee_f64_mul(a, b), c),
+        ea_r == 2047 || eb_r == 2047 || ec_r == 2047 || |pw_cod|::f64_is_zero(a) || |pw_cod|::f64_is_zero(b) || |pw_cod|::f64_is_zero(c) ->
+            ieee_f64_add(ieee_f64_mul(a, b), c),
         _ -> fma_fin(sp, ea_r, a & 4503599627370495u64, eb_r, b & 4503599627370495u64, sc, ec_r, c & 4503599627370495u64)
     }
-    machine fma_fin(sp: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64, sc: u64, ec_r: u64, fc: u64) -> u64
-    requires ea_r <= 2047, eb_r <= 2047, ec_r <= 2047 terminates? {
+    machine fma_fin(
+        sp: u64,
+        ea_r: u64,
+        fa: u64,
+        eb_r: u64,
+        fb: u64,
+        sc: u64,
+        ec_r: u64,
+        fc: u64
+    ) -> u64
+        requires ea_r <= 2047, eb_r <= 2047, ec_r <= 2047
+        terminates?
+    {
         let ea: i64 = |pw_cod|::decode_f64_exp(ea_r);
         let eb: i64 = |pw_cod|::decode_f64_exp(eb_r);
         let ec: i64 = |pw_cod|::decode_f64_exp(ec_r);
-        let ma_raw: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
+        let ma_raw: u64 = match ea_r == 0 {
+            true -> fa,
+            _ -> (4503599627370496u64 | fa)
+        };
         let ma: u64 = |pw_cod|::shl_w(ma_raw, 10);
-        let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
+        let mb_raw: u64 = match eb_r == 0 {
+            true -> fb,
+            _ -> (4503599627370496u64 | fb)
+        };
         let mb: u64 = |pw_cod|::shl_w(mb_raw, 10);
         let prod: |pw_cod|::U128 = |pw_cod|::mul_u64_full(ma, mb);
         let ep: i64 = ea + eb + 3;
-        let mc_raw: u64 = match ec_r == 0 { true -> fc, _ -> (4503599627370496u64 | fc) };
+        let mc_raw: u64 = match ec_r == 0 {
+            true -> fc,
+            _ -> (4503599627370496u64 | fc)
+        };
         let mc_hi: u64 = |pw_cod|::shl_w(mc_raw, 10);
         let ec_adj: i64 = ec + 1;
         let p_bigger: bool = ep > ec_adj || (ep == ec_adj && prod.hi >= mc_hi);
@@ -1537,39 +2919,96 @@ public machine ieee_f64_fma(a: u64, b: u64, c: u64) -> u64 terminates? {
             _ -> add128(sc, ec_adj, mc_hi, 0, sp, ep, prod.hi, prod.lo)
         }
     }
-    machine add128(s1: u64, e1: i64, h1: u64, l1: u64, s2: u64, e2: i64, h2: u64, l2: u64) -> u64 terminates? {
-        let diff: i64 = match e1 >= -10000 && e1 <= 10000 && e2 >= -10000 && e2 <= 10000 && e1 >= e2 { true -> e1 - e2, _ -> 200 };
-        let sh_h2: u64 = match diff == 0 { true -> h2, _ -> match diff > 0 && diff < 64 { true -> h2 >> (diff as u64), _ -> 0u64 } };
+    machine add128(
+        s1: u64,
+        e1: i64,
+        h1: u64,
+        l1: u64,
+        s2: u64,
+        e2: i64,
+        h2: u64,
+        l2: u64
+    ) -> u64
+        terminates?
+    {
+        let diff: i64 = match e1 >= -10000 && e1 <= 10000 && e2 >= -10000 && e2 <= 10000 && e1 >= e2 {
+            true -> e1 - e2,
+            _ -> 200
+        };
+        let sh_h2: u64 = match diff == 0 {
+            true -> h2,
+            _ ->
+                match diff > 0 && diff < 64 {
+                    true -> h2 >>(diff as u64),
+                    _ -> 0u64
+                }
+        };
         let sh_l2: u64 = match diff == 0 {
             true -> l2,
-            _ -> match diff > 0 && diff < 64 {
-                true -> |pw_cod|::shl_w(h2, (64 - diff) as u64) | (l2 >> (diff as u64)),
-                _ -> match diff >= 64 && diff < 128 { true -> h2 >> ((diff - 64) as u64), _ -> 0u64 }
-            }
+            _ ->
+                match diff > 0 && diff < 64 {
+                    true -> |pw_cod|::shl_w(h2, (64 - diff) as u64) | (l2 >>(diff as u64)),
+                    _ ->
+                        match diff >= 64 && diff < 128 {
+                            true -> h2 >>((diff - 64) as u64),
+                            _ -> 0u64
+                        }
+                }
         };
-        let st: bool = (diff >= 128 && (h2 != 0 || l2 != 0))
-            || (diff >= 64 && diff < 128 && (l2 != 0 || (diff > 64 && |pw_cod|::shl_w(h2, (128 - diff) as u64) != 0)))
+        let st: bool = (diff >= 128 && (h2 != 0 || l2 != 0)) || (diff >= 64 && diff < 128 && (l2 != 0 || (diff > 64 && |pw_cod|::shl_w(h2, (128 - diff) as u64) != 0)))
             || (diff > 0 && diff < 64 && |pw_cod|::shl_w(l2, (64 - diff) as u64) != 0);
         transition s1 == s2 {
             true -> same128(s1, e1, h1, l1, sh_h2, sh_l2, st),
             _ -> diff128(s1, e1, h1, l1, sh_h2, sh_l2, st)
         }
     }
-    machine same128(s: u64, e: i64, h1: u64, l1: u64, h2: u64, l2: u64, st: bool) -> u64 terminates? {
+    machine same128(
+        s: u64,
+        e: i64,
+        h1: u64,
+        l1: u64,
+        h2: u64,
+        l2: u64,
+        st: bool
+    ) -> u64
+        terminates?
+    {
         let lsum: u64 = |pw_cod|::add_w(l1, l2);
-        let carry: u64 = match lsum < l1 { true -> 1, _ -> 0 };
+        let carry: u64 = match lsum < l1 {
+            true -> 1,
+            _ -> 0
+        };
         let hsum: u64 = |pw_cod|::add_w(|pw_cod|::add_w(h1, h2), carry);
         let ovf: bool = hsum < h1 || (carry == 1 && hsum == h1);
-        let e_next: i64 = match e < 100000 { true -> e + 1, _ -> e };
+        let e_next: i64 = match e < 100000 {
+            true -> e + 1,
+            _ -> e
+        };
         transition ovf {
             true -> |pw_cod|::pack_f64_rne(s, e_next, 9223372036854775808u64 | (hsum >> 1), |pw_cod|::shl_w(hsum, 63) | (lsum >> 1), st || ((lsum & 1) != 0)),
             _ -> |pw_cod|::pack_f64_rne(s, e, hsum, lsum, st)
         }
     }
-    machine diff128(s: u64, e: i64, h1: u64, l1: u64, h2: u64, l2: u64, st: bool) -> u64 terminates? {
-        let b0: u64 = match st { true -> 1, _ -> 0 };
+    machine diff128(
+        s: u64,
+        e: i64,
+        h1: u64,
+        l1: u64,
+        h2: u64,
+        l2: u64,
+        st: bool
+    ) -> u64
+        terminates?
+    {
+        let b0: u64 = match st {
+            true -> 1,
+            _ -> 0
+        };
         let lsub: u64 = |pw_cod|::sub_w(|pw_cod|::sub_w(l1, l2), b0);
-        let borrow: u64 = match l1 < l2 || (b0 == 1 && l1 == l2) { true -> 1, _ -> 0 };
+        let borrow: u64 = match l1 < l2 || (b0 == 1 && l1 == l2) {
+            true -> 1,
+            _ -> 0
+        };
         let hsub: u64 = |pw_cod|::sub_w(|pw_cod|::sub_w(h1, h2), borrow);
         transition hsub == 0 && lsub == 0 && !st {
             true -> 0u64,
@@ -1578,50 +3017,92 @@ public machine ieee_f64_fma(a: u64, b: u64, c: u64) -> u64 terminates? {
     }
 }
 
-public machine ieee_int_to_f64(v: u64, is_signed: bool) -> u64 terminates? {
+public machine ieee_int_to_f64(
+    v: u64,
+    is_signed: bool
+) -> u64
+    terminates?
+{
     let neg: bool = is_signed && (v & 9223372036854775808u64) != 0;
-    let mag_w: u64 in |numeric_policy|::Wrapping = match neg { true -> (0u64 as + |numeric_policy|::Wrapping) - (v as + |numeric_policy|::Wrapping), _ -> (v as + |numeric_policy|::Wrapping) };
+    let mag_w: u64 in |numeric_policy|::Wrapping = match neg {
+        true -> (0u64 as + |numeric_policy|::Wrapping) - (v as + |numeric_policy|::Wrapping),
+        _ -> (v as + |numeric_policy|::Wrapping)
+    };
     let mag: u64 = mag_w as - |numeric_policy|::Wrapping;
-    let sign: u64 = match neg { true -> 1, _ -> 0 };
+    let sign: u64 = match neg {
+        true -> 1,
+        _ -> 0
+    };
     transition mag == 0 {
         true -> 0u64,
         _ -> |pw_cod|::pack_f64_rne(sign, 63, mag, 0, false)
     }
 }
 
-public machine reset_psi_summary(s: @mutable |pw_cod|::PsiInterfaceSummary) terminates? {
+public machine reset_psi_summary(
+    s: @mutable |pw_cod|::PsiInterfaceSummary
+)
+    terminates?
+{
     s.pkg_name_hash = 0;
     s.abi_hash = 0;
     s.decl_count = 0;
     s.err_code = |pw_cod|::PSI_ERR_NONE;
     s.ok = false;
     zero_hash(s, 0);
-    machine zero_hash(s: @mutable |pw_cod|::PsiInterfaceSummary, i: u64) terminates? {
+    machine zero_hash(
+        s: @mutable |pw_cod|::PsiInterfaceSummary,
+        i: u64
+    )
+        terminates?
+    {
         transition i < 32 {
             true -> step_z(s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_z(s: @mutable |pw_cod|::PsiInterfaceSummary, i: u64)
-    requires i < 32 terminates? {
+    machine step_z(
+        s: @mutable |pw_cod|::PsiInterfaceSummary,
+        i: u64
+    )
+        requires i < 32
+        terminates?
+    {
         s.content_blake3[i] = 0;
-        transition { _ -> zero_hash(s, i + 1) }
+        transition {
+            _ -> zero_hash(s, i + 1)
+        }
     }
 }
 
-public machine psi_summary_add_decl(s: @mutable |pw_cod|::PsiInterfaceSummary, d: |pw_cod|::PsiPublicDeclSummary) -> bool terminates? {
+public machine psi_summary_add_decl(
+    s: @mutable |pw_cod|::PsiInterfaceSummary,
+    d: |pw_cod|::PsiPublicDeclSummary
+) -> bool
+    terminates?
+{
     transition s.decl_count < |pw_cod|::PSI_MAX_SUMMARY_DECLS {
         true -> do_add(s, d),
         _ -> fail_add(s)
     }
-    machine do_add(s: @mutable |pw_cod|::PsiInterfaceSummary, d: |pw_cod|::PsiPublicDeclSummary) -> bool
-    requires s.decl_count < 64 terminates? {
+    machine do_add(
+        s: @mutable |pw_cod|::PsiInterfaceSummary,
+        d: |pw_cod|::PsiPublicDeclSummary
+    ) -> bool
+        requires s.decl_count < 64
+        terminates?
+    {
         let idx: u64 = s.decl_count;
         s.decls[idx] = d;
         s.decl_count = idx + 1;
         true
     }
-    machine fail_add(s: @mutable |pw_cod|::PsiInterfaceSummary) -> bool terminates? {
+    machine fail_add(
+        s: @mutable |pw_cod|::PsiInterfaceSummary
+    ) -> bool
+        terminates?
+    {
         s.err_code = |pw_cod|::PSI_ERR_LIMIT;
         s.ok = false;
         false
@@ -1637,7 +3118,9 @@ public machine import_summary_into_program_view(
     decl_kinds: @mutable [u8],
     decl_hashes: @mutable [u64],
     buckets: @mutable [u32]
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     transition {
         !summary.ok -> |arena|::CHK_PSI_SUMMARY_ABI,
         expected_abi_hash != 0 && summary.abi_hash != expected_abi_hash -> |arena|::CHK_PSI_SUMMARY_ABI,
@@ -1650,7 +3133,9 @@ public machine import_summary_into_program_view(
         decl_kinds: @mutable [u8],
         decl_hashes: @mutable [u64],
         buckets: @mutable [u32]
-    ) -> u8 terminates? {
+    ) -> u8
+        terminates?
+    {
         transition i < summary.decl_count && i < 64 {
             true -> step(summary, i, view, decl_kinds, decl_hashes, buckets),
             _ -> 0
@@ -1664,7 +3149,9 @@ public machine import_summary_into_program_view(
         decl_hashes: @mutable [u64],
         buckets: @mutable [u32]
     ) -> u8
-    requires i < 64 terminates? {
+        requires i < 64
+        terminates?
+    {
         let d: |pw_cod|::PsiPublicDeclSummary = summary.decls[i];
         let pushed: u32 = |slab|::prog_view_push_decl(view, decl_kinds, decl_hashes, buckets, d.kind, d.name_hash);
         transition pushed > 0 {
@@ -1674,20 +3161,44 @@ public machine import_summary_into_program_view(
     }
 }
 
-machine read_host_arg(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64, first_ca: u64, cnt: u64, arg_idx: u64) -> u64
-requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+machine read_host_arg(
+    m: @|pw_cod|::PsiModule,
+    st: @|pw_cod|::PsiExecState,
+    f: u64,
+    first_ca: u64,
+    cnt: u64,
+    arg_idx: u64
+) -> u64
+    requires f < |pw_cod|::PSI_MAX_FRAMES
+    terminates?
+{
     transition arg_idx < cnt && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && arg_idx < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
         true -> do_rd(m, st, f, first_ca + arg_idx),
         _ -> 0
     }
-    machine do_rd(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64, slot: u64) -> u64
-    requires f < |pw_cod|::PSI_MAX_FRAMES, slot < |pw_cod|::PSI_MAX_CALL_ARGS terminates? {
+    machine do_rd(
+        m: @|pw_cod|::PsiModule,
+        st: @|pw_cod|::PsiExecState,
+        f: u64,
+        slot: u64
+    ) -> u64
+        requires f < |pw_cod|::PSI_MAX_FRAMES, slot < |pw_cod|::PSI_MAX_CALL_ARGS
+        terminates?
+    {
         |pw_cod|::get_val(st, f, m.call_args[slot])
     }
 }
 
-public machine exec_build_host_call(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+public machine exec_build_host_call(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    f: u64,
+    oidx: u64,
+    host: @mutable |pw_cod|::BuildPlanHost
+) -> |pw_cod|::StepRes
+    requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+    terminates?
+{
     let cid: u64 = m.op_arg0[oidx];
     let first_ca: u64 = m.op_arg1[oidx];
     let cnt: u64 = m.op_imm[oidx];
@@ -1700,23 +3211,49 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET)
     }
 
-    machine fail_host(host: @mutable |pw_cod|::BuildPlanHost, code: u8) -> |pw_cod|::StepRes terminates? {
+    machine fail_host(
+        host: @mutable |pw_cod|::BuildPlanHost,
+        code: u8
+    ) -> |pw_cod|::StepRes
+        terminates?
+    {
         host.err_code = code;
         host.ok = false;
-        |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: code as u64 }
+        |pw_cod|::StepRes {
+            status: |pw_cod|::PSI_OUTCOME_FAULTED,
+            exit_code: code as u64
+        }
     }
 
-    machine ok_ret(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, rval: u64) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine ok_ret(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        rval: u64
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {}
+            _ -> {
+            }
         };
         |pw_cod|::StepRes { status: 0, exit_code: 0 }
     }
 
-    machine dispatch_host(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, cid: u64, a1: u64, a2: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine dispatch_host(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        cid: u64,
+        a1: u64,
+        a2: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         transition cid {
             1001 -> do_product(st, f, dst, a1, a2, host),
             1002 -> do_dep(st, f, dst, a1, host),
@@ -1727,19 +3264,36 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             1007 -> do_service(st, f, dst, a1, host),
             1008 -> do_test_group(st, f, dst, host),
             1009 -> do_opt_enable(st, f, dst, a1, host),
-            _    -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET)
+            _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET)
         }
     }
 
-    machine do_product(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, kind: u64, pid: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine do_product(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        kind: u64,
+        pid: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         host.product_kind = (kind & 255) as u8;
         host.product_id = pid;
         ok_ret(st, f, dst, pid)
     }
 
-    machine do_dep(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, dep_id: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine do_dep(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        dep_id: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         let cur: u64 = host.dep_count;
         transition cur < 16 {
             true -> wr_dep(st, f, dst, cur, dep_id, host),
@@ -1747,22 +3301,51 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         }
     }
 
-    machine wr_dep(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, cur: u64, dep_id: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES, cur < 16 terminates? {
+    machine wr_dep(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        cur: u64,
+        dep_id: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES, cur < 16
+        terminates?
+    {
         host.dep_ids[cur] = dep_id;
         host.dep_count = cur + 1;
         ok_ret(st, f, dst, cur + 1)
     }
 
-    machine do_dep_add(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, reach_mask: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
-        host.dep_added_count = match host.dep_added_count < 64 { true -> host.dep_added_count + 1, _ -> host.dep_added_count };
+    machine do_dep_add(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        reach_mask: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        host.dep_added_count = match host.dep_added_count < 64 {
+            true -> host.dep_added_count + 1,
+            _ -> host.dep_added_count
+        };
         host.service_mask = host.service_mask | reach_mask;
         ok_ret(st, f, dst, host.dep_added_count)
     }
 
-    machine do_bind(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, tgt: u64, entry_id: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine do_bind(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        tgt: u64,
+        entry_id: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         let bit: u8 = |pw_cod|::build_tgt_bit(tgt);
         transition {
             bit == 0 -> fail_host(host, 77),
@@ -1772,56 +3355,131 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         }
     }
 
-    machine wr_bind(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, tgt: u64, bit: u8, entry_id: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES, tgt >= 1, tgt <= 6 terminates? {
+    machine wr_bind(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        tgt: u64,
+        bit: u8,
+        entry_id: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES, tgt >= 1, tgt <= 6
+        terminates?
+    {
         host.bound_targets = host.bound_targets | bit;
         host.target_entry_id[tgt] = entry_id;
         ok_ret(st, f, dst, 1)
     }
 
-    machine do_bind_native(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, tgt: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine do_bind_native(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        tgt: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         transition |pw_cod|::build_tgt_bit(tgt) != 0 {
             true -> ok_nat(st, f, dst, host),
             _ -> fail_host(host, 77)
         }
     }
 
-    machine ok_nat(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
-        host.native_bind_count = match host.native_bind_count < 64 { true -> host.native_bind_count + 1, _ -> host.native_bind_count };
+    machine ok_nat(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        host.native_bind_count = match host.native_bind_count < 64 {
+            true -> host.native_bind_count + 1,
+            _ -> host.native_bind_count
+        };
         ok_ret(st, f, dst, host.native_bind_count)
     }
 
-    machine do_sel_prov(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
-        host.provider_count = match host.provider_count < 64 { true -> host.provider_count + 1, _ -> host.provider_count };
+    machine do_sel_prov(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        host.provider_count = match host.provider_count < 64 {
+            true -> host.provider_count + 1,
+            _ -> host.provider_count
+        };
         ok_ret(st, f, dst, host.provider_count)
     }
 
-    machine do_service(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, svc_bit: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
-        let mask: u64 = match svc_bit < 64 { true -> |arena|::bit_u64(svc_bit as u8), _ -> 0 };
+    machine do_service(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        svc_bit: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        let mask: u64 = match svc_bit < 64 {
+            true -> |arena|::bit_u64(svc_bit as u8),
+            _ -> 0
+        };
         host.service_mask = host.service_mask | mask;
         ok_ret(st, f, dst, mask)
     }
 
-    machine do_test_group(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
-        host.test_group_count = match host.test_group_count < 64 { true -> host.test_group_count + 1, _ -> host.test_group_count };
+    machine do_test_group(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        host.test_group_count = match host.test_group_count < 64 {
+            true -> host.test_group_count + 1,
+            _ -> host.test_group_count
+        };
         ok_ret(st, f, dst, host.test_group_count)
     }
 
-    machine do_opt_enable(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, pass_mask: u64, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine do_opt_enable(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        pass_mask: u64,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         transition (pass_mask & (~63u64)) != 0 {
             true -> fail_host(host, |chk|::CHK_OPT_UNSUPPORTED),
             _ -> wr_opt(st, f, dst, (pass_mask & 63) as u32, host)
         }
     }
 
-    machine wr_opt(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, pm: u32, host: @mutable |pw_cod|::BuildPlanHost) -> |pw_cod|::StepRes
-    requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+    machine wr_opt(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        pm: u32,
+        host: @mutable |pw_cod|::BuildPlanHost
+    ) -> |pw_cod|::StepRes
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         host.opt_mask = host.opt_mask | pm;
         ok_ret(st, f, dst, host.opt_mask as u64)
     }
@@ -1837,7 +3495,9 @@ public machine psi_exec_init_host(
     ram_pos: u64,
     ram_val: u64,
     st: @mutable |pw_cod|::PsiExecState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     st.frame_depth = 0;
     |pw_cod|::reset_shapes(st, 0);
     |pw_cod|::reset_act_pool(@mutable st.act_pool);
@@ -1847,51 +3507,101 @@ public machine psi_exec_init_host(
         true -> start_entry(m, has_ram, ram_slot, ram_pos, ram_val, st),
         _ -> false
     }
-    machine start_entry(m: @|pw_cod|::PsiModule, has_ram: bool, ram_slot: u64, ram_pos: u64, ram_val: u64, st: @mutable |pw_cod|::PsiExecState) -> bool terminates? {
+    machine start_entry(
+        m: @|pw_cod|::PsiModule,
+        has_ram: bool,
+        ram_slot: u64,
+        ram_pos: u64,
+        ram_val: u64,
+        st: @mutable |pw_cod|::PsiExecState
+    ) -> bool
+        terminates?
+    {
         let eslot: u64 = |pw_cod|::find_machine_slot(m, m.entry_machine_id);
         transition eslot > 0 && eslot < |pw_cod|::PSI_MAX_MACHINES {
             true -> init_frame(m, eslot, has_ram, ram_slot, ram_pos, ram_val, st),
             _ -> false
         }
     }
-    machine init_frame(m: @|pw_cod|::PsiModule, eslot: u64, has_ram: bool, ram_slot: u64, ram_pos: u64, ram_val: u64, st: @mutable |pw_cod|::PsiExecState) -> bool
-    requires eslot < |pw_cod|::PSI_MAX_MACHINES terminates? {
+    machine init_frame(
+        m: @|pw_cod|::PsiModule,
+        eslot: u64,
+        has_ram: bool,
+        ram_slot: u64,
+        ram_pos: u64,
+        ram_val: u64,
+        st: @mutable |pw_cod|::PsiExecState
+    ) -> bool
+        requires eslot < |pw_cod|::PSI_MAX_MACHINES
+        terminates?
+    {
         let fblk: u64 = m.machine_first_blk[eslot];
         transition m.machine_blk_count[eslot] > 0 && fblk < |pw_cod|::PSI_MAX_BLKS && reserve_frame(m, st, eslot, 0) {
             true -> boot(m, eslot, fblk, has_ram, ram_slot, ram_pos, ram_val, st),
             _ -> false
         }
     }
-    machine boot(m: @|pw_cod|::PsiModule, eslot: u64, fblk: u64, has_ram: bool, ram_slot: u64, ram_pos: u64, ram_val: u64, st: @mutable |pw_cod|::PsiExecState) -> bool
-    requires eslot < |pw_cod|::PSI_MAX_MACHINES terminates? {
+    machine boot(
+        m: @|pw_cod|::PsiModule,
+        eslot: u64,
+        fblk: u64,
+        has_ram: bool,
+        ram_slot: u64,
+        ram_pos: u64,
+        ram_val: u64,
+        st: @mutable |pw_cod|::PsiExecState
+    ) -> bool
+        requires eslot < |pw_cod|::PSI_MAX_MACHINES
+        terminates?
+    {
         st.frame_depth = 1;
         st.frame_mid[0] = eslot;
         st.frame_blk[0] = fblk;
         st.frame_pc[0] = 0;
         st.frame_ret_dst[0] = 0;
         match has_ram && ram_pos < |pw_cod|::PSI_MAX_MEM {
-            true -> { st.mem[ram_pos] = (ram_val & 255) as u8; },
-            _ -> {}
+            true -> {
+                st.mem[ram_pos] = (ram_val & 255) as u8;
+            },
+            _ -> {
+            }
         };
         match has_ram && ram_slot > 0 && m.machine_param_count[eslot] > 0 {
             true -> {
                 set_place(st, 0, 1, ram_slot);
                 |pw_cod|::set_val(st, 0, 1, ram_slot);
             },
-            _ -> {}
+            _ -> {
+            }
         };
         true
     }
 }
 
 // Read argument `arg_idx` of a host service call at `(f, oidx)`.
-public machine psi_host_read_arg(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64, oidx: u64, arg_idx: u64) -> u64 terminates? {
+public machine psi_host_read_arg(
+    m: @|pw_cod|::PsiModule,
+    st: @|pw_cod|::PsiExecState,
+    f: u64,
+    oidx: u64,
+    arg_idx: u64
+) -> u64
+    terminates?
+{
     transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
         true -> do_rd(m, st, f, oidx, arg_idx),
         _ -> 0
     }
-    machine do_rd(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64, oidx: u64, arg_idx: u64) -> u64
-    requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+    machine do_rd(
+        m: @|pw_cod|::PsiModule,
+        st: @|pw_cod|::PsiExecState,
+        f: u64,
+        oidx: u64,
+        arg_idx: u64
+    ) -> u64
+        requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+        terminates?
+    {
         let first_ca: u64 = m.op_arg1[oidx];
         let cnt: u64 = m.op_imm[oidx];
         read_host_arg(m, st, f, first_ca, cnt, arg_idx)
@@ -1899,18 +3609,35 @@ public machine psi_host_read_arg(m: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExec
 }
 
 // Write return value `rval` to the destination register of host service call `(f, oidx)`.
-public machine psi_host_write_ret(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64, rval: u64) terminates? {
+public machine psi_host_write_ret(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    f: u64,
+    oidx: u64,
+    rval: u64
+)
+    terminates?
+{
     transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
         true -> do_wr(m, st, f, oidx, rval),
-        _ -> {}
+        _ -> {
+        }
     }
-    machine do_wr(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64, rval: u64)
-    requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+    machine do_wr(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        oidx: u64,
+        rval: u64
+    )
+        requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+        terminates?
+    {
         let dst: u64 = m.op_dst[oidx];
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {}
+            _ -> {
+            }
         };
     }
 }
-

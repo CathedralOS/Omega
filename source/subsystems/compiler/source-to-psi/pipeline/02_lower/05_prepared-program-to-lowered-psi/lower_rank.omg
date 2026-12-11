@@ -3,7 +3,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
@@ -18,7 +18,7 @@ machine lower_measure_body(
     subst_did: u64,
     subst_ca: u64,
     err_pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires s <= src.length, l <= src.length - s
     terminates?
@@ -30,7 +30,7 @@ machine lower_measure_body(
         1
     ) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@cts, 2) == |lex|::TOK_LPAREN;
     let input_type: u16 = match cts.count >= 2 && |lcor|::ctok_kind(@cts, cts.count - 1) == |lex|::TOK_AS {
-        true -> |fir|::TY_NONE,
+        true -> |psi|::TY_NONE,
         false -> expected
     };
     let res: |lcor|::ExprResult = match {
@@ -54,7 +54,7 @@ machine lower_rank_helper(
     measure: u64,
     actuals: u64,
     pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -73,7 +73,7 @@ machine lower_rank_helper(
         actuals: u64,
         did: u64,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires did < |arena|::MAX_DECLS
         terminates?
@@ -93,7 +93,7 @@ machine lower_rank_helper(
             prog,
             did,
             |arena|::CONTRACT_REQUIRES,
-            |fir|::OP_ASSERT_REQ,
+            |psi|::OP_ASSERT_REQ,
             0,
             did,
             saved + 1,
@@ -106,7 +106,7 @@ machine lower_rank_helper(
                 let inside: u64 = d.body_start + 1;
                 let length: u64 = d.body_len - 2;
                 match inside <= src.length && length < src.length - inside {
-                    true -> |lcon|::lower_rank_arithmetic(src, prog, inside, length, |fir|::TY_NONE, did, saved + 1, pos, ir),
+                    true -> |lcon|::lower_rank_arithmetic(src, prog, inside, length, |psi|::TY_NONE, did, saved + 1, pos, ir),
                     false -> |lcor|::err_expr_d(ir, 120, pos)
                 }
             },
@@ -128,15 +128,15 @@ machine lower_one_rank_comp(
     subst_did: u64,
     subst_ca: u64,
     err_pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> u64
     terminates?
 {
     transition {
         view == |arena|::RANK_VIEW_SCALAR -> do_scalar(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_RECORD_FIELDS -> do_field(src, prog, comp, subst_did, subst_ca, err_pos, ir),
-        view == |arena|::RANK_VIEW_INC_TO -> do_diff(src, prog, comp, |fir|::ARITH_EXACT, subst_did, subst_ca, err_pos, ir),
-        view == |arena|::RANK_VIEW_BOUNDED_DIST -> do_diff(src, prog, comp, |fir|::ARITH_SAT, subst_did, subst_ca, err_pos, ir),
+        view == |arena|::RANK_VIEW_INC_TO -> do_diff(src, prog, comp, |psi|::ARITH_EXACT, subst_did, subst_ca, err_pos, ir),
+        view == |arena|::RANK_VIEW_BOUNDED_DIST -> do_diff(src, prog, comp, |psi|::ARITH_SAT, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_SLICE_LEN -> do_slice_len(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_DESC -> |lcon|::lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, err_pos, ir).val_id,
         _ -> |lcor|::fail_zero(ir, err_pos)
@@ -148,7 +148,7 @@ machine lower_one_rank_comp(
         subst_did: u64,
         subst_ca: u64,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u64
         terminates?
     {
@@ -172,7 +172,7 @@ machine lower_one_rank_comp(
         measure: u64,
         subject: |lcor|::ExprResult,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u64
         requires d.first_param < |arena|::MAX_PARAMS
         terminates?
@@ -181,8 +181,8 @@ machine lower_one_rank_comp(
         let formal: u16 = |llfp|::resolve_type_in_file(src, prog, d.file_id, p.type_start, p.type_len);
         let result: u16 = |llfp|::resolve_type_in_file(src, prog, d.file_id, d.ret_type_start, d.ret_type_len);
         let saved: u64 = ir.call_arg_count;
-        let args: u64 = match formal == subject.type_id && result != |fir|::TY_BOOL && |fir|::int_bit_width(result) > 0 {
-            true -> |fir|::push_call_arg(ir, subject.val_id, pos),
+        let args: u64 = match formal == subject.type_id && result != |psi|::TY_BOOL && |psi|::int_bit_width(result) > 0 {
+            true -> |psi|::push_call_arg(ir, subject.val_id, pos),
             false -> 0
         };
         let value: |lcor|::ExprResult = match args > 0 && d.body_start <= src.length && d.body_len <= src.length - d.body_start {
@@ -203,20 +203,20 @@ machine lower_one_rank_comp(
         subst_did: u64,
         subst_ca: u64,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u64
         terminates?
     {
         let subject: |lcor|::ExprResult = |lcon|::lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, pos, ir);
-        let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, subject.type_id));
+        let did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, subject.type_id));
         transition subject.val_id > 0 && subject.val_id < 1024 && did > 0 && did == comp.projection_decl as u64 {
             true -> {
                 let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, comp.aux_start, comp.aux_len);
                 let pid: u64 = record_place(ir, ir.vals[subject.val_id].def_inst, subject.val_id);
-                let ty: u16 = |fir|::strip_domains(prog, field.type_id);
-                let numeric: bool = ty == |fir|::TY_NAT || (ty != |fir|::TY_BOOL && |fir|::int_bit_width(ty) > 0);
+                let ty: u16 = |psi|::strip_domains(prog, field.type_id);
+                let numeric: bool = ty == |psi|::TY_NAT || (ty != |psi|::TY_BOOL && |psi|::int_bit_width(ty) > 0);
                 match field.found && numeric && pid > 0 {
-                    true -> |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, field.type_id, pid, field.leaf_slot, field.byte_off, pos, ir),
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_FIELD_READ, field.type_id, pid, field.leaf_slot, field.byte_off, pos, ir),
                     false -> |lcor|::fail_zero(ir, pos)
                 }
             },
@@ -224,22 +224,22 @@ machine lower_one_rank_comp(
         }
     }
     machine record_place(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         def: u64,
         vid: u64
     ) -> u64
         terminates?
     {
-        transition def > 0 && def <= ir.inst_count && def < 1024 && ir.inst_count < |fir|::MAX_INSTS {
+        transition def > 0 && def <= ir.inst_count && def < 1024 && ir.inst_count < |psi|::MAX_INSTS {
             true -> {
-                let ins: |fir|::Inst = ir.insts[def];
+                let ins: |psi|::Inst = ir.insts[def];
                 let saved: u64 = match def < ir.inst_count && def < 1023 {
                     true -> |lcor|::saved_record_place(ir, vid, def + 1),
                     false -> 0
                 };
                 match {
                     saved > 0 -> saved,
-                    (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 && |fir|::observed_place_unchanged(ir, def + 1, ir.inst_count + 1) ->
+                    (ins.op == |psi|::OP_READ || (ins.op == |psi|::OP_MOVE && ins.arg1 == |psi|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 && |psi|::observed_place_unchanged(ir, def + 1, ir.inst_count + 1) ->
                         ins.arg0,
                     _ -> 0
                 }
@@ -255,7 +255,7 @@ machine lower_one_rank_comp(
         subst_did: u64,
         subst_ca: u64,
         err_pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u64
         terminates?
     {
@@ -264,9 +264,9 @@ machine lower_one_rank_comp(
             true -> |lcon|::lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, err_pos, ir),
             _ -> |lcor|::err_expr_d(ir, 121, err_pos)
         };
-        let bty: u16 = |fir|::strip_domains(prog, lim.type_id);
-        transition cur.val_id > 0 && bty == |fir|::strip_domains(prog, cur.type_id) {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_SUB_TRAP, bty, lim.val_id, cur.val_id, mode, err_pos, ir),
+        let bty: u16 = |psi|::strip_domains(prog, lim.type_id);
+        transition cur.val_id > 0 && bty == |psi|::strip_domains(prog, cur.type_id) {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, bty, lim.val_id, cur.val_id, mode, err_pos, ir),
             _ -> 0
         }
     }
@@ -277,7 +277,7 @@ machine lower_one_rank_comp(
         subst_did: u64,
         subst_ca: u64,
         err_pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u64
         terminates?
     {
@@ -286,7 +286,7 @@ machine lower_one_rank_comp(
             _ -> 0
         };
         transition pid > 0 {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_SLICE_LEN, |fir|::TY_U64, pid, 0, 0, err_pos, ir),
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_LEN, |psi|::TY_U64, pid, 0, 0, err_pos, ir),
             _ -> do_subst_slice_len(src, prog, comp, subst_did, subst_ca, err_pos, ir)
         }
     }
@@ -297,7 +297,7 @@ machine lower_one_rank_comp(
         subst_did: u64,
         subst_ca: u64,
         err_pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u64
         terminates?
     {
@@ -305,21 +305,21 @@ machine lower_one_rank_comp(
             true -> |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, comp.start, comp.len),
             _ -> 0
         };
-        let def_i: u64 = match av > 0 && av < |fir|::MAX_VALS {
+        let def_i: u64 = match av > 0 && av < |psi|::MAX_VALS {
             true -> ir.vals[av].def_inst,
             _ -> 0
         };
-        let spid: u64 = match def_i > 0 && def_i < 1024 && (ir.insts[def_i].op == |fir|::OP_READ || ir.insts[def_i].op == |fir|::OP_MAKE_SLICE
-                || ir.insts[def_i].op == |fir|::OP_MAKE_SUBSLICE) {
+        let spid: u64 = match def_i > 0 && def_i < 1024 && (ir.insts[def_i].op == |psi|::OP_READ || ir.insts[def_i].op == |psi|::OP_MAKE_SLICE
+                || ir.insts[def_i].op == |psi|::OP_MAKE_SUBSLICE) {
             true ->
-                match ir.insts[def_i].op == |fir|::OP_READ {
+                match ir.insts[def_i].op == |psi|::OP_READ {
                     true -> ir.insts[def_i].arg0,
                     _ -> ir.insts[def_i].arg1
                 },
             _ -> 0
         };
         transition spid > 0 {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_SLICE_LEN, |fir|::TY_U64, spid, 0, 0, err_pos, ir),
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_LEN, |psi|::TY_U64, spid, 0, 0, err_pos, ir),
             _ -> 0
         }
     }
@@ -410,7 +410,7 @@ public machine emit_entry_rank_capture(
     prog: @|pops|::ProgramArena,
     decl_id: u64,
     err_pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -423,7 +423,7 @@ public machine emit_entry_rank_capture(
         prog: @|pops|::ProgramArena,
         decl_id: u64,
         err_pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires decl_id < |arena|::MAX_DECLS
         terminates?
@@ -445,13 +445,13 @@ public machine emit_entry_rank_capture(
         arity: u64,
         view: u8,
         err_pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity <= 4, first_rc < |arena|::MAX_RANK_COMPS, first_rc + arity <= |arena|::MAX_RANK_COMPS
         terminates?
     {
         let old_em: u8 = ir.erased_mode;
-        ir.erased_mode = |fir|::INST_ERASED;
+        ir.erased_mode = |psi|::INST_ERASED;
         let ok: bool = walk(src, prog, first_rc, arity, view, err_pos, 0, ir);
         ir.erased_mode = old_em;
         ok
@@ -464,7 +464,7 @@ public machine emit_entry_rank_capture(
         view: u8,
         err_pos: u64,
         k: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity <= 4, first_rc < |arena|::MAX_RANK_COMPS
         terminates?
@@ -482,7 +482,7 @@ public machine emit_entry_rank_capture(
         view: u8,
         err_pos: u64,
         k: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity <= 4, k < arity, first_rc < |arena|::MAX_RANK_COMPS
         terminates?
@@ -502,22 +502,22 @@ public machine emit_entry_rank_capture(
         view: u8,
         err_pos: u64,
         k: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity <= 4, k < arity, first_rc < |arena|::MAX_RANK_COMPS, rc_idx < |arena|::MAX_RANK_COMPS
         terminates?
     {
         let comp: |ptab|::RankCompSpan = prog.term.rank_comps[rc_idx];
         let r_val: u64 = lower_one_rank_comp(src, prog, comp, view, 0, 0, err_pos, ir);
-        let rty: u16 = match r_val > 0 && r_val < |fir|::MAX_VALS {
+        let rty: u16 = match r_val > 0 && r_val < |psi|::MAX_VALS {
             true -> ir.vals[r_val].type_id,
-            false -> |fir|::TY_NONE
+            false -> |psi|::TY_NONE
         };
-        let bits: u64 = |fir|::int_bit_width(rty);
-        let signed_view: bool = view == |arena|::RANK_VIEW_SCALAR && |fir|::is_signed_type(rty);
+        let bits: u64 = |psi|::int_bit_width(rty);
+        let signed_view: bool = view == |arena|::RANK_VIEW_SCALAR && |psi|::is_signed_type(rty);
         let floor: u64 = match {
             r_val > 0 && comp.floor_len > 0 -> |lcon|::lower_rank_endpoint(src, prog, comp.floor_start, comp.floor_len, rty, err_pos, ir),
-            signed_view && bits > 0 && bits <= 64 -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, rty, 1, 0, 1u64 << (bits - 1), err_pos, ir),
+            signed_view && bits > 0 && bits <= 64 -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, rty, 1, 0, 1u64 << (bits - 1), err_pos, ir),
             _ -> 0
         };
         let upper: u64 = match r_val > 0 && comp.upper_len > 0 {
@@ -525,12 +525,12 @@ public machine emit_entry_rank_capture(
             false -> 0
         };
         let bounds_ok: bool = ((comp.floor_len == 0 && !signed_view) || floor > 0) && (comp.upper_len == 0 || upper > 0);
-        let iid: u64 = match r_val > 0 && bounds_ok && floor < |fir|::MAX_VALS && upper < |fir|::MAX_VALS {
+        let iid: u64 = match r_val > 0 && bounds_ok && floor < |psi|::MAX_VALS && upper < |psi|::MAX_VALS {
             true ->
-                |fir|::push_inst(
+                |psi|::push_inst(
                     ir,
-                    |fir|::Inst {
-                        op: |fir|::OP_RANK_CAPTURE,
+                    |psi|::Inst {
+                        op: |psi|::OP_RANK_CAPTURE,
                         type_id: rty,
                         dst: 0,
                         arg0: r_val,
@@ -555,7 +555,7 @@ public machine emit_call_rank_check(
     callee_id: u64,
     first_ca: u64,
     pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -571,7 +571,7 @@ public machine emit_call_rank_check(
         callee_id: u64,
         first_ca: u64,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires cur_did < |arena|::MAX_DECLS, callee_id < |arena|::MAX_DECLS
         terminates?
@@ -592,7 +592,7 @@ public machine emit_call_rank_check(
                 match arity > 0 && arity <= 4 && first_rc > 0 && first_rc < |arena|::MAX_RANK_COMPS && first_rc + arity <= |arena|::MAX_RANK_COMPS
                         && eid > 0 && eid < |arena|::MAX_CALL_EDGES {
                     true -> run_chk(src, prog, callee_id, first_ca, first_rc, arity, view, eid, pos, ir),
-                    _ -> |fir|::fail_ir_diag(ir, 122, pos)
+                    _ -> |psi|::fail_machine_diagnostic(ir, 122, pos)
                 },
             _ -> true
         }
@@ -607,13 +607,13 @@ public machine emit_call_rank_check(
         view: u8,
         eid: u64,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity > 0, arity <= 4, first_rc < |arena|::MAX_RANK_COMPS, first_rc + arity <= |arena|::MAX_RANK_COMPS, eid < |arena|::MAX_CALL_EDGES
         terminates?
     {
         let old_em: u8 = ir.erased_mode;
-        ir.erased_mode = |fir|::INST_ERASED;
+        ir.erased_mode = |psi|::INST_ERASED;
         mutable rvals: [u64; 32];
         let ok_l: bool = walk_r(src, prog, callee_id, first_ca, first_rc, arity, view, pos, 0, @mutable rvals, ir);
         let rk_first: u64 = match ok_l {
@@ -623,11 +623,11 @@ public machine emit_call_rank_check(
         let packed_imm: u64 = (eid << 8) | arity;
         let iid: u64 = match rk_first > 0 {
             true ->
-                |fir|::push_inst(
+                |psi|::push_inst(
                     ir,
-                    |fir|::Inst {
-                        op: |fir|::OP_RANK_CHECK,
-                        type_id: |fir|::TY_UNIT,
+                    |psi|::Inst {
+                        op: |psi|::OP_RANK_CHECK,
+                        type_id: |psi|::TY_UNIT,
                         dst: 0,
                         arg0: callee_id,
                         arg1: rk_first,
@@ -652,7 +652,7 @@ public machine emit_call_rank_check(
         pos: u64,
         k: u64,
         rvals: @mutable [u64; 32],
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity <= 4, first_rc < |arena|::MAX_RANK_COMPS
         terminates?
@@ -673,7 +673,7 @@ public machine emit_call_rank_check(
         pos: u64,
         k: u64,
         rvals: @mutable [u64; 32],
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity <= 4, k < arity, first_rc < |arena|::MAX_RANK_COMPS
         terminates?
@@ -696,7 +696,7 @@ public machine emit_call_rank_check(
         pos: u64,
         k: u64,
         rvals: @mutable [u64; 32],
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires arity <= 4, k < arity, first_rc < |arena|::MAX_RANK_COMPS, rc_idx < |arena|::MAX_RANK_COMPS
         terminates?

@@ -44,6 +44,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/foundation" })
     );
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi" }));
     let source_to_psi: DependencyRegistration = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })

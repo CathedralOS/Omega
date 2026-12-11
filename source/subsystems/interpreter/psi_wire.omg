@@ -3,7 +3,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
@@ -70,12 +70,12 @@ public machine encode_psi_module(
         )
             terminates?
         {
-            let st: u16 = match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP {
-                true -> |fir|::strip_domains(prog, raw_ty),
+            let st: u16 = match raw_ty > |psi|::TY_QUAL_BASE || raw_ty == |psi|::TY_U32_WRAP || raw_ty == |psi|::TY_U64_WRAP {
+                true -> |psi|::strip_domains(prog, raw_ty),
                 _ -> raw_ty
             };
-            transition |fir|::is_data_type(st) {
-                true -> record_did(prog, dsz, |fir|::data_decl_id(st)),
+            transition |psi|::is_data_type(st) {
+                true -> record_did(prog, dsz, |psi|::data_decl_id(st)),
                 _ -> {
                 }
             }
@@ -235,7 +235,7 @@ public machine encode_psi_module(
             transition k < m.big_place_count && k < |pw_cod|::PSI_MAX_BIG_PLACES {
                 true -> {
                     let bty: u16 = m.big_place_ty[k];
-                    record_did_if(prog, dsz, |fir|::is_data_type(bty), |fir|::data_decl_id(bty));
+                    record_did_if(prog, dsz, |psi|::is_data_type(bty), |psi|::data_decl_id(bty));
                     mark_bps(prog, m, dsz, k + 1)
                 },
                 _ -> {
@@ -272,9 +272,9 @@ public machine encode_psi_module(
                 _ -> 1
             };
             let raw_sz: u64 = m.big_place_size[k] as u64;
-            let is_dt: bool = |fir|::is_data_type(bty);
+            let is_dt: bool = |psi|::is_data_type(bty);
             let did: u64 = match is_dt {
-                true -> |fir|::data_decl_id(bty),
+                true -> |psi|::data_decl_id(bty),
                 _ -> 0
             };
             let dsz_v: u64 = match is_dt && did > 0 && did < |arena|::MAX_DECLS {
@@ -285,9 +285,9 @@ public machine encode_psi_module(
                 true -> dsz_v * bfc,
                 _ -> raw_sz
             };
-            let is_lt: bool = !is_dt && |fir|::is_layout_storage_type(bty);
+            let is_lt: bool = !is_dt && |psi|::is_layout_storage_type(bty);
             let ltid: u64 = match is_lt {
-                true -> |fir|::layout_storage_tid(bty),
+                true -> |psi|::layout_storage_tid(bty),
                 _ -> 0
             };
             let lsz: u64 = match is_lt && ltid > 0 && ltid < |arena|::MAX_TYPES {
@@ -395,8 +395,8 @@ public machine encode_psi_module(
     {
         let mid: u64 = m.machine_ids[mi];
         let raw_rty: u16 = m.machine_ret_ty[mi];
-        let rty: u16 = match raw_rty > |fir|::TY_QUAL_BASE || raw_rty == |fir|::TY_U32_WRAP || raw_rty == |fir|::TY_U64_WRAP {
-            true -> |fir|::strip_domains(prog, raw_rty),
+        let rty: u16 = match raw_rty > |psi|::TY_QUAL_BASE || raw_rty == |psi|::TY_U32_WRAP || raw_rty == |psi|::TY_U64_WRAP {
+            true -> |psi|::strip_domains(prog, raw_rty),
             _ -> raw_rty
         };
         let fblk: u64 = m.machine_first_blk[mi];
@@ -428,7 +428,7 @@ public machine encode_psi_module(
         requires k < 64
         terminates?
     {
-        let ok: bool = |pw_cod|::w_u64(out, k + 1) && |pw_cod|::w_scalar_type(out, |fir|::TY_U64) && |pw_cod|::w_u64(out, 0);
+        let ok: bool = |pw_cod|::w_u64(out, k + 1) && |pw_cod|::w_scalar_type(out, |psi|::TY_U64) && |pw_cod|::w_u64(out, 0);
         transition ok {
             true -> write_params(pcnt, k + 1, out),
             _ -> false
@@ -723,7 +723,7 @@ machine decode_psi_module_core(
                 out.has_decl_sizes = true;
                 walk_ty_cat(buf, out, tyc, k + 1)
             },
-            kind == 2 && a > 0 && a < |pw_cod|::PSI_MAX_MACHINES && b < |fir|::MAX_PLACES && sz > 0 && out.big_place_count < |pw_cod|::PSI_MAX_BIG_PLACES -> {
+            kind == 2 && a > 0 && a < |pw_cod|::PSI_MAX_MACHINES && b < |psi|::MAX_PLACES && sz > 0 && out.big_place_count < |pw_cod|::PSI_MAX_BIG_PLACES -> {
                 let bpi: u64 = out.big_place_count;
                 out.big_place_mslot[bpi] = a;
                 out.big_place_pid[bpi] = b;
@@ -1123,13 +1123,13 @@ machine exec_one_step(
         let sub_tag: u64 = (m.op_imm[oidx] >> 8) & 255;
         let plan: u8 = (m.op_imm[oidx] & 255) as u8;
         transition {
-            sub_tag == |fir|::ACT_OP_PARK -> |pw_cod|::StepRes {
+            sub_tag == |psi|::ACT_OP_PARK -> |pw_cod|::StepRes {
                     status: |pw_cod|::PSI_OUTCOME_PARKED,
                     exit_code: m.op_arg0[oidx]
                 },
-            sub_tag == |fir|::ACT_OP_UNASSIGNED || sub_tag > 5 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
-            sub_tag == |fir|::ACT_OP_PREPARE -> do_act_prep(m, st, f, oidx, plan),
-            sub_tag == |fir|::ACT_OP_STEP_FIXED || sub_tag == |fir|::ACT_OP_STEP_SPLIT -> do_act_step(m, st, f, oidx, sub_tag, plan),
+            sub_tag == |psi|::ACT_OP_UNASSIGNED || sub_tag > 5 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
+            sub_tag == |psi|::ACT_OP_PREPARE -> do_act_prep(m, st, f, oidx, plan),
+            sub_tag == |psi|::ACT_OP_STEP_FIXED || sub_tag == |psi|::ACT_OP_STEP_SPLIT -> do_act_step(m, st, f, oidx, sub_tag, plan),
             _ -> do_act_set(m, st, f, oidx)
         }
     }
@@ -1158,7 +1158,7 @@ machine exec_one_step(
         requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
         terminates?
     {
-        let plan_ok: bool = (sub_tag == |fir|::ACT_OP_STEP_FIXED && plan == |arena|::ACT_PLAN_FIXED) || (sub_tag == |fir|::ACT_OP_STEP_SPLIT && plan == |arena|::ACT_PLAN_SPLIT);
+        let plan_ok: bool = (sub_tag == |psi|::ACT_OP_STEP_FIXED && plan == |arena|::ACT_PLAN_FIXED) || (sub_tag == |psi|::ACT_OP_STEP_SPLIT && plan == |arena|::ACT_PLAN_SPLIT);
         transition plan_ok {
             true -> do_act_set(m, st, f, oidx),
             _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
@@ -1791,7 +1791,7 @@ public machine psi_act_step(
     {
         let pl: u8 = pool.plan[act_id];
         let st_ok: bool = pool.state [act_id] == |pw_cod|::ACT_STATE_READY;
-        let tag_ok: bool = (step_tag == |fir|::ACT_OP_STEP_FIXED && pl == |arena|::ACT_PLAN_FIXED) || (step_tag == |fir|::ACT_OP_STEP_SPLIT && pl == |arena|::ACT_PLAN_SPLIT);
+        let tag_ok: bool = (step_tag == |psi|::ACT_OP_STEP_FIXED && pl == |arena|::ACT_PLAN_FIXED) || (step_tag == |psi|::ACT_OP_STEP_SPLIT && pl == |arena|::ACT_PLAN_SPLIT);
         transition st_ok && tag_ok {
             true -> run_step(pool, act_id, m, budget, st),
             _ -> |pw_cod|::PsiExecResult {
@@ -2576,7 +2576,7 @@ public machine admit_psi_execution(
 
 public machine append_checked_ir_to_psi(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     m: @mutable |pw_cod|::PsiModule
 ) -> bool
@@ -2598,7 +2598,7 @@ public machine append_checked_ir_to_psi(
 
     machine normalize_cases(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         m: @mutable |pw_cod|::PsiModule,
         i: u64
     ) -> bool
@@ -2612,11 +2612,11 @@ public machine append_checked_ir_to_psi(
                 let tag: u64 = m.op_imm[i];
                 let ok: bool = match m.op_tag[i] == |pw_cod|::P_OP_MAKE_CASE && count > 0 {
                     true -> {
-                        let ty: u16 = match place > 0 && place < |fir|::MAX_PLACES {
+                        let ty: u16 = match place > 0 && place < |psi|::MAX_PLACES {
                             true -> |pw_cod|::strip_ir_domains(prog, ir.places[place].type_id),
                             _ -> 0
                         };
-                        let fields: u64 = case_payload_fields(prog, |fir|::data_decl_id(ty), tag, count);
+                        let fields: u64 = case_payload_fields(prog, |psi|::data_decl_id(ty), tag, count);
                         fill_case_offsets(prog, m, first, fields, count, 0)
                     },
                     _ -> true

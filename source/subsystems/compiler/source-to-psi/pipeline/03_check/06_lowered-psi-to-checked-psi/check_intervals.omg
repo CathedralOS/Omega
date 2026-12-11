@@ -1,51 +1,70 @@
-// Pass 3 undo-trail logging, CheckState reset, signed/unsigned intervals, and FlatIR query helpers.
+// Pass 3 undo-trail logging, CheckState reset, signed/unsigned intervals, and TerminalMachine query helpers.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 
-public machine tb_log_val(cs: @mutable |cst|::CheckState, v: u64)
-requires v < 1024 terminates? {
+public machine tb_log_val(
+    cs: @mutable |cst|::CheckState,
+    v: u64
+)
+    requires v < 1024
+    terminates?
+{
     transition cs.tb_undo_active != 0 {
         true -> do_log_v(cs, v),
-        _ -> {}
+        _ -> {
+        }
     }
-    machine do_log_v(cs: @mutable |cst|::CheckState, v: u64)
-    requires v < 1024 terminates? {
+    machine do_log_v(
+        cs: @mutable |cst|::CheckState,
+        v: u64
+    )
+        requires v < 1024
+        terminates?
+    {
         let k: u64 = cs.tb_uv_cnt as u64;
         transition k < 128 {
             true -> {
                 cs.tb_uv_id[k] = v as u16;
-                cs.tb_uv_fl[k] = (cs.val_known[v] & 1)
-                    | ((cs.val_lo_neg[v] & 1) << 1)
-                    | ((cs.val_hi_neg[v] & 1) << 2)
-                    | ((cs.val_flt_flags[v] & 15) << 3);
+                cs.tb_uv_fl[k] = (cs.val_known[v] & 1) | ((cs.val_lo_neg[v] & 1) << 1) | ((cs.val_hi_neg[v] & 1) << 2) | ((cs.val_flt_flags[v] & 15) << 3);
                 cs.tb_uv_lo[k] = cs.val_lo[v];
                 cs.tb_uv_hi[k] = cs.val_hi[v];
                 cs.tb_uv_cnt = (k + 1) as u16;
             },
-            _ -> { cs.tb_undo_overflow = 1; }
+            _ -> {
+                cs.tb_undo_overflow = 1;
+            }
         }
     }
 }
 
-public machine tb_log_place(cs: @mutable |cst|::CheckState, p: u64)
-requires p < 128 terminates? {
+public machine tb_log_place(
+    cs: @mutable |cst|::CheckState,
+    p: u64
+)
+    requires p < 128
+    terminates?
+{
     transition cs.tb_undo_active != 0 {
         true -> do_log_p(cs, p),
-        _ -> {}
+        _ -> {
+        }
     }
-    machine do_log_p(cs: @mutable |cst|::CheckState, p: u64)
-    requires p < 128 terminates? {
+    machine do_log_p(
+        cs: @mutable |cst|::CheckState,
+        p: u64
+    )
+        requires p < 128
+        terminates?
+    {
         let k: u64 = cs.tb_up_cnt as u64;
         transition k < 128 {
             true -> {
                 cs.tb_up_id[k] = p as u8;
-                cs.tb_up_fl[k] = (cs.place_live[p] & 1)
-                    | ((cs.place_lo_neg[p] & 1) << 1)
-                    | ((cs.place_hi_neg[p] & 1) << 2);
+                cs.tb_up_fl[k] = (cs.place_live[p] & 1) | ((cs.place_lo_neg[p] & 1) << 1) | ((cs.place_hi_neg[p] & 1) << 2);
                 cs.tb_up_val[k] = (cs.place_val[p] & 65535) as u16;
                 cs.tb_up_slv[k] = (cs.slice_len_val[p] & 65535) as u16;
                 cs.tb_up_lo[k] = cs.place_lo[p];
@@ -55,19 +74,34 @@ requires p < 128 terminates? {
                 cs.tb_up_ge[k] = cs.place_ge_val[p];
                 cs.tb_up_cnt = (k + 1) as u16;
             },
-            _ -> { cs.tb_undo_overflow = 1; }
+            _ -> {
+                cs.tb_undo_overflow = 1;
+            }
         }
     }
 }
 
-public machine tb_log_rel(cs: @mutable |cst|::CheckState, is_le: u8, slot: u64)
-requires slot < 32 terminates? {
+public machine tb_log_rel(
+    cs: @mutable |cst|::CheckState,
+    is_le: u8,
+    slot: u64
+)
+    requires slot < 32
+    terminates?
+{
     transition cs.tb_undo_active != 0 {
         true -> do_log_r(cs, is_le, slot),
-        _ -> {}
+        _ -> {
+        }
     }
-    machine do_log_r(cs: @mutable |cst|::CheckState, is_le: u8, slot: u64)
-    requires slot < 32 terminates? {
+    machine do_log_r(
+        cs: @mutable |cst|::CheckState,
+        is_le: u8,
+        slot: u64
+    )
+        requires slot < 32
+        terminates?
+    {
         let k: u64 = cs.tb_ur_cnt as u64;
         transition k < 64 {
             true -> {
@@ -85,30 +119,59 @@ requires slot < 32 terminates? {
                 };
                 cs.tb_ur_cnt = (k + 1) as u16;
             },
-            _ -> { cs.tb_undo_overflow = 1; }
+            _ -> {
+                cs.tb_undo_overflow = 1;
+            }
         }
     }
 }
 
-public machine tb_undo_replay(cs: @mutable |cst|::CheckState) terminates? {
+public machine tb_undo_replay(
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
     let vc: u64 = cs.tb_uv_cnt as u64;
     let pc: u64 = cs.tb_up_cnt as u64;
     let rc: u64 = cs.tb_ur_cnt as u64;
-    match vc > 0 { true -> rev_v(cs, vc), _ -> {} };
-    match pc > 0 { true -> rev_p(cs, pc), _ -> {} };
-    match rc > 0 { true -> rev_r(cs, rc), _ -> {} };
+    match vc > 0 {
+        true -> rev_v(cs, vc),
+        _ -> {
+        }
+    };
+    match pc > 0 {
+        true -> rev_p(cs, pc),
+        _ -> {
+        }
+    };
+    match rc > 0 {
+        true -> rev_r(cs, rc),
+        _ -> {
+        }
+    };
     cs.tb_uv_cnt = 0;
     cs.tb_up_cnt = 0;
     cs.tb_ur_cnt = 0;
 
-    machine rev_v(cs: @mutable |cst|::CheckState, rem: u64) terminates? {
+    machine rev_v(
+        cs: @mutable |cst|::CheckState,
+        rem: u64
+    )
+        terminates?
+    {
         transition rem > 0 && rem <= 128 {
             true -> step_v(cs, rem - 1),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_v(cs: @mutable |cst|::CheckState, k: u64)
-    requires k < 128 terminates? {
+    machine step_v(
+        cs: @mutable |cst|::CheckState,
+        k: u64
+    )
+        requires k < 128
+        terminates?
+    {
         let v: u64 = cs.tb_uv_id[k] as u64;
         match v < 1024 {
             true -> {
@@ -120,18 +183,32 @@ public machine tb_undo_replay(cs: @mutable |cst|::CheckState) terminates? {
                 cs.val_lo[v] = cs.tb_uv_lo[k];
                 cs.val_hi[v] = cs.tb_uv_hi[k];
             },
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> rev_v(cs, k) }
-    }
-    machine rev_p(cs: @mutable |cst|::CheckState, rem: u64) terminates? {
-        transition rem > 0 && rem <= 128 {
-            true -> step_p(cs, rem - 1),
-            _ -> {}
+        transition {
+            _ -> rev_v(cs, k)
         }
     }
-    machine step_p(cs: @mutable |cst|::CheckState, k: u64)
-    requires k < 128 terminates? {
+    machine rev_p(
+        cs: @mutable |cst|::CheckState,
+        rem: u64
+    )
+        terminates?
+    {
+        transition rem > 0 && rem <= 128 {
+            true -> step_p(cs, rem - 1),
+            _ -> {
+            }
+        }
+    }
+    machine step_p(
+        cs: @mutable |cst|::CheckState,
+        k: u64
+    )
+        requires k < 128
+        terminates?
+    {
         let p: u64 = cs.tb_up_id[k] as u64;
         match p < 128 {
             true -> {
@@ -147,37 +224,59 @@ public machine tb_undo_replay(cs: @mutable |cst|::CheckState) terminates? {
                 cs.place_le_val[p] = cs.tb_up_le[k];
                 cs.place_ge_val[p] = cs.tb_up_ge[k];
             },
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> rev_p(cs, k) }
-    }
-    machine rev_r(cs: @mutable |cst|::CheckState, rem: u64) terminates? {
-        transition rem > 0 && rem <= 64 {
-            true -> step_r(cs, rem - 1),
-            _ -> {}
+        transition {
+            _ -> rev_p(cs, k)
         }
     }
-    machine step_r(cs: @mutable |cst|::CheckState, k: u64)
-    requires k < 64 terminates? {
+    machine rev_r(
+        cs: @mutable |cst|::CheckState,
+        rem: u64
+    )
+        terminates?
+    {
+        transition rem > 0 && rem <= 64 {
+            true -> step_r(cs, rem - 1),
+            _ -> {
+            }
+        }
+    }
+    machine step_r(
+        cs: @mutable |cst|::CheckState,
+        k: u64
+    )
+        requires k < 64
+        terminates?
+    {
         let s: u64 = cs.tb_ur_slot[k] as u64;
         match s < 32 {
-            true -> match cs.tb_ur_kind[k] == 0 {
-                true -> {
-                    cs.rel_lhs[s] = cs.tb_ur_lhs[k] as u64;
-                    cs.rel_rhs[s] = cs.tb_ur_rhs[k] as u64;
+            true ->
+                match cs.tb_ur_kind[k] == 0 {
+                    true -> {
+                        cs.rel_lhs[s] = cs.tb_ur_lhs[k] as u64;
+                        cs.rel_rhs[s] = cs.tb_ur_rhs[k] as u64;
+                    },
+                    _ -> {
+                        cs.rel_le_lhs[s] = cs.tb_ur_lhs[k] as u64;
+                        cs.rel_le_rhs[s] = cs.tb_ur_rhs[k] as u64;
+                    }
                 },
-                _ -> {
-                    cs.rel_le_lhs[s] = cs.tb_ur_lhs[k] as u64;
-                    cs.rel_le_rhs[s] = cs.tb_ur_rhs[k] as u64;
-                }
-            },
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> rev_r(cs, k) }
+        transition {
+            _ -> rev_r(cs, k)
+        }
     }
 }
 
-public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
+public machine reset_check_state(
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
     cs.next_case_key = 0;
     let dp: u64 = cs.dirty_places;
     let dv: u64 = cs.dirty_vals;
@@ -223,8 +322,14 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
     cs.derived_crashes = 0;
     cs.derived_op_flags = 0;
     cs.must_done_flags = 0;
-    cs.entry_rank_val[0] = 0; cs.entry_rank_val[1] = 0; cs.entry_rank_val[2] = 0; cs.entry_rank_val[3] = 0;
-    cs.entry_rank_floor[0] = 0; cs.entry_rank_floor[1] = 0; cs.entry_rank_floor[2] = 0; cs.entry_rank_floor[3] = 0;
+    cs.entry_rank_val[0] = 0;
+    cs.entry_rank_val[1] = 0;
+    cs.entry_rank_val[2] = 0;
+    cs.entry_rank_val[3] = 0;
+    cs.entry_rank_floor[0] = 0;
+    cs.entry_rank_floor[1] = 0;
+    cs.entry_rank_floor[2] = 0;
+    cs.entry_rank_floor[3] = 0;
     cs.entry_rank_arity = 0;
     cs.term_edge_count = 0;
     cs.term_called_nonterm = 0;
@@ -283,7 +388,8 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
             cs.ap_state_cur = 0;
             cs.m18_dirty = 0;
         },
-        _ -> {}
+        _ -> {
+        }
     };
     match cs.m19_dirty != 0 {
         true -> {
@@ -293,7 +399,8 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
             cs.classicality_ok = 0;
             cs.m19_dirty = 0;
         },
-        _ -> {}
+        _ -> {
+        }
     };
     match cs.m28_dirty != 0 {
         true -> {
@@ -302,48 +409,107 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
             cs.cex_synthesized = 0;
             cs.m28_dirty = 0;
         },
-        _ -> {}
+        _ -> {
+        }
     };
-    match dp > 0 { true -> clear_places(cs, 1, dp), _ -> {} };
+    match dp > 0 {
+        true -> clear_places(cs, 1, dp),
+        _ -> {
+        }
+    };
     match dv > 0 {
-        true -> match had_extra_v {
-            true -> clear_vals(cs, 1, dv),
-            _ -> clear_vals_fast(cs, 1, dv)
-        },
-        _ -> {}
+        true ->
+            match had_extra_v {
+                true -> clear_vals(cs, 1, dv),
+                _ -> clear_vals_fast(cs, 1, dv)
+            },
+        _ -> {
+        }
     };
-    match dl > 0 { true -> clear_loans(cs, 1, dl), _ -> {} };
-    match doc > 0 { true -> clear_openings(cs, 1, doc), _ -> {} };
-    match dwc > 0 { true -> clear_wloans(cs, 1, dwc), _ -> {} };
-    match m17d != 0 { true -> clear_m17(cs, dp, ddev), _ -> {} };
-    match hpdw != 0 { true -> clear_param_dw(cs, 0), _ -> {} };
+    match dl > 0 {
+        true -> clear_loans(cs, 1, dl),
+        _ -> {
+        }
+    };
+    match doc > 0 {
+        true -> clear_openings(cs, 1, doc),
+        _ -> {
+        }
+    };
+    match dwc > 0 {
+        true -> clear_wloans(cs, 1, dwc),
+        _ -> {
+        }
+    };
+    match m17d != 0 {
+        true -> clear_m17(cs, dp, ddev),
+        _ -> {
+        }
+    };
+    match hpdw != 0 {
+        true -> clear_param_dw(cs, 0),
+        _ -> {
+        }
+    };
 
-    machine clear_param_dw(cs: @mutable |cst|::CheckState, i: u64) terminates? {
+    machine clear_param_dw(
+        cs: @mutable |cst|::CheckState,
+        i: u64
+    )
+        terminates?
+    {
         transition i < 32 {
             true -> step_pdw(cs, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_pdw(cs: @mutable |cst|::CheckState, i: u64)
-    requires i < 32 terminates? {
+    machine step_pdw(
+        cs: @mutable |cst|::CheckState,
+        i: u64
+    )
+        requires i < 32
+        terminates?
+    {
         cs.param_field_written[i] = 0;
         cs.param_write_pos[i] = 0;
-        transition { _ -> clear_param_dw(cs, i + 1) }
+        transition {
+            _ -> clear_param_dw(cs, i + 1)
+        }
     }
 
-    machine clear_m17(cs: @mutable |cst|::CheckState, dp: u64, ddev: u64) terminates? {
+    machine clear_m17(
+        cs: @mutable |cst|::CheckState,
+        dp: u64,
+        ddev: u64
+    )
+        terminates?
+    {
         clear_m17_p(cs, 1, dp);
         clear_m17_d(cs, 1, ddev);
         clear_m17_c(cs, 0);
     }
-    machine clear_m17_p(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
+    machine clear_m17_p(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition i <= lim && i < 128 {
             true -> step_mp(cs, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_mp(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 128 terminates? {
+    machine step_mp(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 128
+        terminates?
+    {
         cs.aux.run_count_val[i] = 0;
         cs.aux.run_stride[i] = 0;
         cs.aux.run_live_flags[i] = 0;
@@ -352,77 +518,258 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
         cs.aux.carrier_len_hi[i] = 0;
         cs.aux.place_write_ver[i] = 0;
         cs.aux.place_utf8_valid[i] = 0;
-        transition { _ -> clear_m17_p(cs, i + 1, lim) }
-    }
-    machine clear_m17_d(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 32 {
-            true -> step_md(cs, i, lim),
-            _ -> {}
+        transition {
+            _ -> clear_m17_p(cs, i + 1, lim)
         }
     }
-    machine step_md(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 32 terminates? {
+    machine clear_m17_d(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
+        transition i <= lim && i < 32 {
+            true -> step_md(cs, i, lim),
+            _ -> {
+            }
+        }
+    }
+    machine step_md(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 32
+        terminates?
+    {
         cs.aux.dev_loan_dir[i] = 0;
         cs.aux.dev_loan_place[i] = 0;
         cs.aux.dev_loan_pub_ver[i] = 0;
         cs.aux.dev_loan_role_mask[i] = 0;
-        transition { _ -> clear_m17_d(cs, i + 1, lim) }
+        transition {
+            _ -> clear_m17_d(cs, i + 1, lim)
+        }
     }
-    machine clear_m17_c(cs: @mutable |cst|::CheckState, i: u64) terminates? {
+    machine clear_m17_c(
+        cs: @mutable |cst|::CheckState,
+        i: u64
+    )
+        terminates?
+    {
         transition i < 16 {
             true -> step_mc(cs, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_mc(cs: @mutable |cst|::CheckState, i: u64)
-    requires i < 16 terminates? {
+    machine step_mc(
+        cs: @mutable |cst|::CheckState,
+        i: u64
+    )
+        requires i < 16
+        terminates?
+    {
         cs.aux.act_claim_place[i] = 0;
         cs.aux.act_claim_bound[i] = 0;
-        transition { _ -> clear_m17_c(cs, i + 1) }
-    }
-
-    machine clear_openings(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 32 {
-            true -> step_op(cs, i, lim),
-            _ -> {}
+        transition {
+            _ -> clear_m17_c(cs, i + 1)
         }
     }
-    machine step_op(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 32 terminates? {
+
+    machine clear_openings(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
+        transition i <= lim && i < 32 {
+            true -> step_op(cs, i, lim),
+            _ -> {
+            }
+        }
+    }
+    machine step_op(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 32
+        terminates?
+    {
         cs.opening_subject[i] = 0;
         cs.opening_ver[i] = 0;
         cs.opening_idx_val[i] = 0;
-        transition { _ -> clear_openings(cs, i + 1, lim) }
-    }
-    machine clear_wloans(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 32 {
-            true -> step_wl(cs, i, lim),
-            _ -> {}
+        transition {
+            _ -> clear_openings(cs, i + 1, lim)
         }
     }
-    machine step_wl(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 32 terminates? {
+    machine clear_wloans(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
+        transition i <= lim && i < 32 {
+            true -> step_wl(cs, i, lim),
+            _ -> {
+            }
+        }
+    }
+    machine step_wl(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 32
+        terminates?
+    {
         cs.witness_loan_place[i] = 0;
-        transition { _ -> clear_wloans(cs, i + 1, lim) }
+        transition {
+            _ -> clear_wloans(cs, i + 1, lim)
+        }
     }
 
-    machine clear_places(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
+    machine clear_places(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition {
             lim > 0 && i <= 124 && i + 3 <= lim -> do_p4(cs, i, lim),
             i <= lim && lim > 0 && i < 128 -> do_p(cs, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine do_p4(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i <= 124 terminates? {
-        cs.place_live[i] = 0; cs.place_val[i] = 0; cs.place_lo[i] = 0; cs.place_hi[i] = 0; cs.place_lo_neg[i] = 0; cs.place_hi_neg[i] = 0; cs.place_case[i] = |cst|::CaseValue { .. }; cs.place_state[i] = 0; cs.place_init_mask[i] = 0; cs.place_linear_mask[i] = 0; cs.place_rest_mask[i] = 0; cs.place_loan_id[i] = 0; cs.place_recast_uninit[i] = 0; cs.place_recast_dirty[i] = 0; cs.place_inv_open[i] = 0; cs.place_unest[i] = 0; cs.arr_est_mask[i] = 0; cs.place_bits_known[i] = 0; cs.place_bits_lo[i] = 0; cs.slice_len_val[i] = 0; cs.place_le_val[i] = 0; cs.place_ge_val[i] = 0; cs.place_subterm_of[i] = 0; cs.place_key[i] = 0; cs.place_agg_key[i] = 0; cs.work_scratch.dfr_seen_mask[i] = 0;
-        cs.place_live[i + 1] = 0; cs.place_val[i + 1] = 0; cs.place_lo[i + 1] = 0; cs.place_hi[i + 1] = 0; cs.place_lo_neg[i + 1] = 0; cs.place_hi_neg[i + 1] = 0; cs.place_case[i + 1] = |cst|::CaseValue { .. }; cs.place_state[i + 1] = 0; cs.place_init_mask[i + 1] = 0; cs.place_linear_mask[i + 1] = 0; cs.place_rest_mask[i + 1] = 0; cs.place_loan_id[i + 1] = 0; cs.place_recast_uninit[i + 1] = 0; cs.place_recast_dirty[i + 1] = 0; cs.place_inv_open[i + 1] = 0; cs.place_unest[i + 1] = 0; cs.arr_est_mask[i + 1] = 0; cs.place_bits_known[i + 1] = 0; cs.place_bits_lo[i + 1] = 0; cs.slice_len_val[i + 1] = 0; cs.place_le_val[i + 1] = 0; cs.place_ge_val[i + 1] = 0; cs.place_subterm_of[i + 1] = 0; cs.place_key[i + 1] = 0; cs.place_agg_key[i + 1] = 0; cs.work_scratch.dfr_seen_mask[i + 1] = 0;
-        cs.place_live[i + 2] = 0; cs.place_val[i + 2] = 0; cs.place_lo[i + 2] = 0; cs.place_hi[i + 2] = 0; cs.place_lo_neg[i + 2] = 0; cs.place_hi_neg[i + 2] = 0; cs.place_case[i + 2] = |cst|::CaseValue { .. }; cs.place_state[i + 2] = 0; cs.place_init_mask[i + 2] = 0; cs.place_linear_mask[i + 2] = 0; cs.place_rest_mask[i + 2] = 0; cs.place_loan_id[i + 2] = 0; cs.place_recast_uninit[i + 2] = 0; cs.place_recast_dirty[i + 2] = 0; cs.place_inv_open[i + 2] = 0; cs.place_unest[i + 2] = 0; cs.arr_est_mask[i + 2] = 0; cs.place_bits_known[i + 2] = 0; cs.place_bits_lo[i + 2] = 0; cs.slice_len_val[i + 2] = 0; cs.place_le_val[i + 2] = 0; cs.place_ge_val[i + 2] = 0; cs.place_subterm_of[i + 2] = 0; cs.place_key[i + 2] = 0; cs.place_agg_key[i + 2] = 0; cs.work_scratch.dfr_seen_mask[i + 2] = 0;
-        cs.place_live[i + 3] = 0; cs.place_val[i + 3] = 0; cs.place_lo[i + 3] = 0; cs.place_hi[i + 3] = 0; cs.place_lo_neg[i + 3] = 0; cs.place_hi_neg[i + 3] = 0; cs.place_case[i + 3] = |cst|::CaseValue { .. }; cs.place_state[i + 3] = 0; cs.place_init_mask[i + 3] = 0; cs.place_linear_mask[i + 3] = 0; cs.place_rest_mask[i + 3] = 0; cs.place_loan_id[i + 3] = 0; cs.place_recast_uninit[i + 3] = 0; cs.place_recast_dirty[i + 3] = 0; cs.place_inv_open[i + 3] = 0; cs.place_unest[i + 3] = 0; cs.arr_est_mask[i + 3] = 0; cs.place_bits_known[i + 3] = 0; cs.place_bits_lo[i + 3] = 0; cs.slice_len_val[i + 3] = 0; cs.place_le_val[i + 3] = 0; cs.place_ge_val[i + 3] = 0; cs.place_subterm_of[i + 3] = 0; cs.place_key[i + 3] = 0; cs.place_agg_key[i + 3] = 0; cs.work_scratch.dfr_seen_mask[i + 3] = 0;
-        transition { _ -> clear_places(cs, i + 4, lim) }
+    machine do_p4(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i <= 124
+        terminates?
+    {
+        cs.place_live[i] = 0;
+        cs.place_val[i] = 0;
+        cs.place_lo[i] = 0;
+        cs.place_hi[i] = 0;
+        cs.place_lo_neg[i] = 0;
+        cs.place_hi_neg[i] = 0;
+        cs.place_case[i] = |cst|::CaseValue { .. };
+        cs.place_state[i] = 0;
+        cs.place_init_mask[i] = 0;
+        cs.place_linear_mask[i] = 0;
+        cs.place_rest_mask[i] = 0;
+        cs.place_loan_id[i] = 0;
+        cs.place_recast_uninit[i] = 0;
+        cs.place_recast_dirty[i] = 0;
+        cs.place_inv_open[i] = 0;
+        cs.place_unest[i] = 0;
+        cs.arr_est_mask[i] = 0;
+        cs.place_bits_known[i] = 0;
+        cs.place_bits_lo[i] = 0;
+        cs.slice_len_val[i] = 0;
+        cs.place_le_val[i] = 0;
+        cs.place_ge_val[i] = 0;
+        cs.place_subterm_of[i] = 0;
+        cs.place_key[i] = 0;
+        cs.place_agg_key[i] = 0;
+        cs.work_scratch.dfr_seen_mask[i] = 0;
+        cs.place_live[i + 1] = 0;
+        cs.place_val[i + 1] = 0;
+        cs.place_lo[i + 1] = 0;
+        cs.place_hi[i + 1] = 0;
+        cs.place_lo_neg[i + 1] = 0;
+        cs.place_hi_neg[i + 1] = 0;
+        cs.place_case[i + 1] = |cst|::CaseValue { .. };
+        cs.place_state[i + 1] = 0;
+        cs.place_init_mask[i + 1] = 0;
+        cs.place_linear_mask[i + 1] = 0;
+        cs.place_rest_mask[i + 1] = 0;
+        cs.place_loan_id[i + 1] = 0;
+        cs.place_recast_uninit[i + 1] = 0;
+        cs.place_recast_dirty[i + 1] = 0;
+        cs.place_inv_open[i + 1] = 0;
+        cs.place_unest[i + 1] = 0;
+        cs.arr_est_mask[i + 1] = 0;
+        cs.place_bits_known[i + 1] = 0;
+        cs.place_bits_lo[i + 1] = 0;
+        cs.slice_len_val[i + 1] = 0;
+        cs.place_le_val[i + 1] = 0;
+        cs.place_ge_val[i + 1] = 0;
+        cs.place_subterm_of[i + 1] = 0;
+        cs.place_key[i + 1] = 0;
+        cs.place_agg_key[i + 1] = 0;
+        cs.work_scratch.dfr_seen_mask[i + 1] = 0;
+        cs.place_live[i + 2] = 0;
+        cs.place_val[i + 2] = 0;
+        cs.place_lo[i + 2] = 0;
+        cs.place_hi[i + 2] = 0;
+        cs.place_lo_neg[i + 2] = 0;
+        cs.place_hi_neg[i + 2] = 0;
+        cs.place_case[i + 2] = |cst|::CaseValue { .. };
+        cs.place_state[i + 2] = 0;
+        cs.place_init_mask[i + 2] = 0;
+        cs.place_linear_mask[i + 2] = 0;
+        cs.place_rest_mask[i + 2] = 0;
+        cs.place_loan_id[i + 2] = 0;
+        cs.place_recast_uninit[i + 2] = 0;
+        cs.place_recast_dirty[i + 2] = 0;
+        cs.place_inv_open[i + 2] = 0;
+        cs.place_unest[i + 2] = 0;
+        cs.arr_est_mask[i + 2] = 0;
+        cs.place_bits_known[i + 2] = 0;
+        cs.place_bits_lo[i + 2] = 0;
+        cs.slice_len_val[i + 2] = 0;
+        cs.place_le_val[i + 2] = 0;
+        cs.place_ge_val[i + 2] = 0;
+        cs.place_subterm_of[i + 2] = 0;
+        cs.place_key[i + 2] = 0;
+        cs.place_agg_key[i + 2] = 0;
+        cs.work_scratch.dfr_seen_mask[i + 2] = 0;
+        cs.place_live[i + 3] = 0;
+        cs.place_val[i + 3] = 0;
+        cs.place_lo[i + 3] = 0;
+        cs.place_hi[i + 3] = 0;
+        cs.place_lo_neg[i + 3] = 0;
+        cs.place_hi_neg[i + 3] = 0;
+        cs.place_case[i + 3] = |cst|::CaseValue { .. };
+        cs.place_state[i + 3] = 0;
+        cs.place_init_mask[i + 3] = 0;
+        cs.place_linear_mask[i + 3] = 0;
+        cs.place_rest_mask[i + 3] = 0;
+        cs.place_loan_id[i + 3] = 0;
+        cs.place_recast_uninit[i + 3] = 0;
+        cs.place_recast_dirty[i + 3] = 0;
+        cs.place_inv_open[i + 3] = 0;
+        cs.place_unest[i + 3] = 0;
+        cs.arr_est_mask[i + 3] = 0;
+        cs.place_bits_known[i + 3] = 0;
+        cs.place_bits_lo[i + 3] = 0;
+        cs.slice_len_val[i + 3] = 0;
+        cs.place_le_val[i + 3] = 0;
+        cs.place_ge_val[i + 3] = 0;
+        cs.place_subterm_of[i + 3] = 0;
+        cs.place_key[i + 3] = 0;
+        cs.place_agg_key[i + 3] = 0;
+        cs.work_scratch.dfr_seen_mask[i + 3] = 0;
+        transition {
+            _ -> clear_places(cs, i + 4, lim)
+        }
     }
-    machine do_p(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 128 terminates? {
+    machine do_p(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 128
+        terminates?
+    {
         cs.place_live[i] = 0;
         cs.place_val[i] = 0;
         cs.place_lo[i] = 0;
@@ -450,28 +797,88 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
         cs.place_key[i] = 0;
         cs.place_agg_key[i] = 0;
         cs.work_scratch.dfr_seen_mask[i] = 0;
-        transition { _ -> clear_places(cs, i + 1, lim) }
+        transition {
+            _ -> clear_places(cs, i + 1, lim)
+        }
     }
 
-    machine clear_vals_fast(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
+    machine clear_vals_fast(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition {
             lim > 0 && i <= 1020 && i + 3 <= lim -> do_vf4(cs, i, lim),
             i <= lim && lim > 0 && i < 1024 -> do_vf(cs, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine do_vf4(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i <= 1020 terminates? {
-        cs.val_known[i] = 0; cs.read_case[i] = |cst|::CaseValue { .. }; cs.val_tag_place[i] = 0; cs.val_flt_flags[i] = 0; cs.val_callable_decl[i] = 0; cs.val_alias[i] = 0; cs.val_key[i] = 0; cs.val_bobs_key[i] = 0; cs.val_bobs_root[i] = 0; cs.val_bobs_rver[i] = 0;
-        cs.val_known[i + 1] = 0; cs.read_case[i + 1] = |cst|::CaseValue { .. }; cs.val_tag_place[i + 1] = 0; cs.val_flt_flags[i + 1] = 0; cs.val_callable_decl[i + 1] = 0; cs.val_alias[i + 1] = 0; cs.val_key[i + 1] = 0; cs.val_bobs_key[i + 1] = 0; cs.val_bobs_root[i + 1] = 0; cs.val_bobs_rver[i + 1] = 0;
-        cs.val_known[i + 2] = 0; cs.read_case[i + 2] = |cst|::CaseValue { .. }; cs.val_tag_place[i + 2] = 0; cs.val_flt_flags[i + 2] = 0; cs.val_callable_decl[i + 2] = 0; cs.val_alias[i + 2] = 0; cs.val_key[i + 2] = 0; cs.val_bobs_key[i + 2] = 0; cs.val_bobs_root[i + 2] = 0; cs.val_bobs_rver[i + 2] = 0;
-        cs.val_known[i + 3] = 0; cs.read_case[i + 3] = |cst|::CaseValue { .. }; cs.val_tag_place[i + 3] = 0; cs.val_flt_flags[i + 3] = 0; cs.val_callable_decl[i + 3] = 0; cs.val_alias[i + 3] = 0; cs.val_key[i + 3] = 0; cs.val_bobs_key[i + 3] = 0; cs.val_bobs_root[i + 3] = 0; cs.val_bobs_rver[i + 3] = 0;
-        transition { _ -> clear_vals_fast(cs, i + 4, lim) }
-    }
-    machine do_vf(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 1024 terminates? {
+    machine do_vf4(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i <= 1020
+        terminates?
+    {
         cs.val_known[i] = 0;
-        cs.read_case[i] = |cst|::CaseValue { .. }; cs.val_tag_place[i] = 0;
+        cs.read_case[i] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i] = 0;
+        cs.val_flt_flags[i] = 0;
+        cs.val_callable_decl[i] = 0;
+        cs.val_alias[i] = 0;
+        cs.val_key[i] = 0;
+        cs.val_bobs_key[i] = 0;
+        cs.val_bobs_root[i] = 0;
+        cs.val_bobs_rver[i] = 0;
+        cs.val_known[i + 1] = 0;
+        cs.read_case[i + 1] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i + 1] = 0;
+        cs.val_flt_flags[i + 1] = 0;
+        cs.val_callable_decl[i + 1] = 0;
+        cs.val_alias[i + 1] = 0;
+        cs.val_key[i + 1] = 0;
+        cs.val_bobs_key[i + 1] = 0;
+        cs.val_bobs_root[i + 1] = 0;
+        cs.val_bobs_rver[i + 1] = 0;
+        cs.val_known[i + 2] = 0;
+        cs.read_case[i + 2] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i + 2] = 0;
+        cs.val_flt_flags[i + 2] = 0;
+        cs.val_callable_decl[i + 2] = 0;
+        cs.val_alias[i + 2] = 0;
+        cs.val_key[i + 2] = 0;
+        cs.val_bobs_key[i + 2] = 0;
+        cs.val_bobs_root[i + 2] = 0;
+        cs.val_bobs_rver[i + 2] = 0;
+        cs.val_known[i + 3] = 0;
+        cs.read_case[i + 3] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i + 3] = 0;
+        cs.val_flt_flags[i + 3] = 0;
+        cs.val_callable_decl[i + 3] = 0;
+        cs.val_alias[i + 3] = 0;
+        cs.val_key[i + 3] = 0;
+        cs.val_bobs_key[i + 3] = 0;
+        cs.val_bobs_root[i + 3] = 0;
+        cs.val_bobs_rver[i + 3] = 0;
+        transition {
+            _ -> clear_vals_fast(cs, i + 4, lim)
+        }
+    }
+    machine do_vf(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 1024
+        terminates?
+    {
+        cs.val_known[i] = 0;
+        cs.read_case[i] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i] = 0;
         cs.val_flt_flags[i] = 0;
         cs.val_callable_decl[i] = 0;
         cs.val_key[i] = 0;
@@ -479,28 +886,116 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
         cs.val_bobs_root[i] = 0;
         cs.val_bobs_rver[i] = 0;
         cs.val_alias[i] = 0;
-        transition { _ -> clear_vals_fast(cs, i + 1, lim) }
+        transition {
+            _ -> clear_vals_fast(cs, i + 1, lim)
+        }
     }
 
-    machine clear_vals(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
+    machine clear_vals(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition {
             lim > 0 && i <= 1020 && i + 3 <= lim -> do_v4(cs, i, lim),
             i <= lim && lim > 0 && i < 1024 -> do_v(cs, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine do_v4(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i <= 1020 terminates? {
-        cs.val_known[i] = 0; cs.read_case[i] = |cst|::CaseValue { .. }; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0; cs.val_recast_def[i] = 0; cs.val_recast_init_mask[i] = 0; cs.val_recast_lo[i] = 0; cs.val_recast_hi[i] = 0; cs.val_erased[i] = 0; cs.struct_subterm_of[i] = 0; cs.val_flt_flags[i] = 0; cs.val_callable_decl[i] = 0; cs.val_alias[i] = 0; cs.val_key[i] = 0; cs.val_bobs_key[i] = 0; cs.val_bobs_root[i] = 0; cs.val_bobs_rver[i] = 0;
-        cs.val_known[i + 1] = 0; cs.read_case[i + 1] = |cst|::CaseValue { .. }; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0; cs.val_recast_def[i + 1] = 0; cs.val_recast_init_mask[i + 1] = 0; cs.val_recast_lo[i + 1] = 0; cs.val_recast_hi[i + 1] = 0; cs.val_erased[i + 1] = 0; cs.struct_subterm_of[i + 1] = 0; cs.val_flt_flags[i + 1] = 0; cs.val_callable_decl[i + 1] = 0; cs.val_alias[i + 1] = 0; cs.val_key[i + 1] = 0; cs.val_bobs_key[i + 1] = 0; cs.val_bobs_root[i + 1] = 0; cs.val_bobs_rver[i + 1] = 0;
-        cs.val_known[i + 2] = 0; cs.read_case[i + 2] = |cst|::CaseValue { .. }; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0; cs.val_recast_def[i + 2] = 0; cs.val_recast_init_mask[i + 2] = 0; cs.val_recast_lo[i + 2] = 0; cs.val_recast_hi[i + 2] = 0; cs.val_erased[i + 2] = 0; cs.struct_subterm_of[i + 2] = 0; cs.val_flt_flags[i + 2] = 0; cs.val_callable_decl[i + 2] = 0; cs.val_alias[i + 2] = 0; cs.val_key[i + 2] = 0; cs.val_bobs_key[i + 2] = 0; cs.val_bobs_root[i + 2] = 0; cs.val_bobs_rver[i + 2] = 0;
-        cs.val_known[i + 3] = 0; cs.read_case[i + 3] = |cst|::CaseValue { .. }; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0; cs.val_recast_def[i + 3] = 0; cs.val_recast_init_mask[i + 3] = 0; cs.val_recast_lo[i + 3] = 0; cs.val_recast_hi[i + 3] = 0; cs.val_erased[i + 3] = 0; cs.struct_subterm_of[i + 3] = 0; cs.val_flt_flags[i + 3] = 0; cs.val_callable_decl[i + 3] = 0; cs.val_alias[i + 3] = 0; cs.val_key[i + 3] = 0; cs.val_bobs_key[i + 3] = 0; cs.val_bobs_root[i + 3] = 0; cs.val_bobs_rver[i + 3] = 0;
-        transition { _ -> clear_vals(cs, i + 4, lim) }
-    }
-    machine do_v(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 1024 terminates? {
+    machine do_v4(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i <= 1020
+        terminates?
+    {
         cs.val_known[i] = 0;
-        cs.read_case[i] = |cst|::CaseValue { .. }; cs.val_tag_place[i] = 0;
+        cs.read_case[i] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i] = 0;
+        cs.val_loan_id[i] = 0;
+        cs.val_recast_def[i] = 0;
+        cs.val_recast_init_mask[i] = 0;
+        cs.val_recast_lo[i] = 0;
+        cs.val_recast_hi[i] = 0;
+        cs.val_erased[i] = 0;
+        cs.struct_subterm_of[i] = 0;
+        cs.val_flt_flags[i] = 0;
+        cs.val_callable_decl[i] = 0;
+        cs.val_alias[i] = 0;
+        cs.val_key[i] = 0;
+        cs.val_bobs_key[i] = 0;
+        cs.val_bobs_root[i] = 0;
+        cs.val_bobs_rver[i] = 0;
+        cs.val_known[i + 1] = 0;
+        cs.read_case[i + 1] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i + 1] = 0;
+        cs.val_loan_id[i + 1] = 0;
+        cs.val_recast_def[i + 1] = 0;
+        cs.val_recast_init_mask[i + 1] = 0;
+        cs.val_recast_lo[i + 1] = 0;
+        cs.val_recast_hi[i + 1] = 0;
+        cs.val_erased[i + 1] = 0;
+        cs.struct_subterm_of[i + 1] = 0;
+        cs.val_flt_flags[i + 1] = 0;
+        cs.val_callable_decl[i + 1] = 0;
+        cs.val_alias[i + 1] = 0;
+        cs.val_key[i + 1] = 0;
+        cs.val_bobs_key[i + 1] = 0;
+        cs.val_bobs_root[i + 1] = 0;
+        cs.val_bobs_rver[i + 1] = 0;
+        cs.val_known[i + 2] = 0;
+        cs.read_case[i + 2] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i + 2] = 0;
+        cs.val_loan_id[i + 2] = 0;
+        cs.val_recast_def[i + 2] = 0;
+        cs.val_recast_init_mask[i + 2] = 0;
+        cs.val_recast_lo[i + 2] = 0;
+        cs.val_recast_hi[i + 2] = 0;
+        cs.val_erased[i + 2] = 0;
+        cs.struct_subterm_of[i + 2] = 0;
+        cs.val_flt_flags[i + 2] = 0;
+        cs.val_callable_decl[i + 2] = 0;
+        cs.val_alias[i + 2] = 0;
+        cs.val_key[i + 2] = 0;
+        cs.val_bobs_key[i + 2] = 0;
+        cs.val_bobs_root[i + 2] = 0;
+        cs.val_bobs_rver[i + 2] = 0;
+        cs.val_known[i + 3] = 0;
+        cs.read_case[i + 3] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i + 3] = 0;
+        cs.val_loan_id[i + 3] = 0;
+        cs.val_recast_def[i + 3] = 0;
+        cs.val_recast_init_mask[i + 3] = 0;
+        cs.val_recast_lo[i + 3] = 0;
+        cs.val_recast_hi[i + 3] = 0;
+        cs.val_erased[i + 3] = 0;
+        cs.struct_subterm_of[i + 3] = 0;
+        cs.val_flt_flags[i + 3] = 0;
+        cs.val_callable_decl[i + 3] = 0;
+        cs.val_alias[i + 3] = 0;
+        cs.val_key[i + 3] = 0;
+        cs.val_bobs_key[i + 3] = 0;
+        cs.val_bobs_root[i + 3] = 0;
+        cs.val_bobs_rver[i + 3] = 0;
+        transition {
+            _ -> clear_vals(cs, i + 4, lim)
+        }
+    }
+    machine do_v(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 1024
+        terminates?
+    {
+        cs.val_known[i] = 0;
+        cs.read_case[i] = |cst|::CaseValue { .. };
+        cs.val_tag_place[i] = 0;
         cs.val_loan_id[i] = 0;
         cs.val_recast_def[i] = 0;
         cs.val_recast_init_mask[i] = 0;
@@ -515,17 +1010,32 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
         cs.val_bobs_root[i] = 0;
         cs.val_bobs_rver[i] = 0;
         cs.val_alias[i] = 0;
-        transition { _ -> clear_vals(cs, i + 1, lim) }
-    }
-
-    machine clear_loans(cs: @mutable |cst|::CheckState, i: u64, lim: u64) terminates? {
-        transition i <= lim && lim > 0 && i < 32 {
-            true -> do_l(cs, i, lim),
-            _ -> {}
+        transition {
+            _ -> clear_vals(cs, i + 1, lim)
         }
     }
-    machine do_l(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
-    requires i < 32 terminates? {
+
+    machine clear_loans(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
+        transition i <= lim && lim > 0 && i < 32 {
+            true -> do_l(cs, i, lim),
+            _ -> {
+            }
+        }
+    }
+    machine do_l(
+        cs: @mutable |cst|::CheckState,
+        i: u64,
+        lim: u64
+    )
+        requires i < 32
+        terminates?
+    {
         cs.loan_active[i] = 0;
         cs.loan_kind[i] = 0;
         cs.loan_root[i] = 0;
@@ -543,119 +1053,244 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
         cs.loan_root_fty[i] = 0;
         cs.loan_root_is_recast[i] = 0;
         cs.loan_field_written[i] = 0;
-        transition { _ -> clear_loans(cs, i + 1, lim) }
+        transition {
+            _ -> clear_loans(cs, i + 1, lim)
+        }
     }
 }
 
 public const I64_MIN_MAG: u64 = 9223372036854775808;
 public const U64_MAX: u64 = 18446744073709551615;
 
-public machine has_sum_cases(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
-    let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ty));
+public machine has_sum_cases(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> bool
+    terminates?
+{
+    let did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> ((prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0),
         false -> false
     }
 }
 
-public machine possible_tags(mask: u64) -> u64 {
-    match mask == 0 { true -> U64_MAX, false -> mask }
+public machine possible_tags(
+    mask: u64
+) -> u64 {
+    match mask == 0 {
+        true -> U64_MAX,
+        false -> mask
+    }
 }
 
 // A tag observation belongs to the value read. Replacing its place leaves
 // the observation intact and gives the replacement an independent identity.
-public machine remember_case(pid: u64, vid: u64, cs: @mutable |cst|::CheckState)
-requires pid < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS terminates? {
+public machine remember_case(
+    pid: u64,
+    vid: u64,
+    cs: @mutable |cst|::CheckState
+)
+    requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
+    terminates?
+{
     match cs.place_case[pid].identity == 0 && cs.next_case_key < U64_MAX {
         true -> {
             cs.next_case_key = cs.next_case_key + 1;
             cs.place_case[pid].identity = cs.next_case_key;
         },
-        false -> {}
+        false -> {
+        }
     };
     cs.read_case[vid] = cs.place_case[pid];
 }
 
 // A write through a loan changes the root and can change the value seen
 // through an intermediate reborrow. Detached, by-value copies keep their tag.
-public machine forget_borrowed_cases(root: u64, cs: @mutable |cst|::CheckState) terminates? {
-    match root > 0 && root < 128 { true -> { cs.place_case[root] = |cst|::CaseValue { .. }; }, _ -> {} };
-    transition cs.next_case_key != 0 && cs.loan_count != 0 { true -> walk(root, 1, cs), _ -> {} }
-    machine walk(root: u64, i: u64, cs: @mutable |cst|::CheckState) terminates? {
-        transition i <= cs.dirty_places && i < 128 { true -> visit(root, i, cs), _ -> {} }
+public machine forget_borrowed_cases(
+    root: u64,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
+    match root > 0 && root < 128 {
+        true -> {
+            cs.place_case[root] = |cst|::CaseValue { .. };
+        },
+        _ -> {
+        }
+    };
+    transition cs.next_case_key != 0 && cs.loan_count != 0 {
+        true -> walk(root, 1, cs),
+        _ -> {
+        }
     }
-    machine visit(root: u64, i: u64, cs: @mutable |cst|::CheckState)
-    requires i < 128 terminates? {
+    machine walk(
+        root: u64,
+        i: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        transition i <= cs.dirty_places && i < 128 {
+            true -> visit(root, i, cs),
+            _ -> {
+            }
+        }
+    }
+    machine visit(
+        root: u64,
+        i: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires i < 128
+        terminates?
+    {
         let lid: u64 = cs.place_loan_id[i] as u64;
         match lid > 0 && lid < 32 && cs.loan_root[lid] as u64 == root {
-            true -> { cs.place_case[i] = |cst|::CaseValue { .. }; },
-            _ -> {}
+            true -> {
+                cs.place_case[i] = |cst|::CaseValue { .. };
+            },
+            _ -> {
+            }
         };
-        transition { _ -> walk(root, i + 1, cs) }
+        transition {
+            _ -> walk(root, i + 1, cs)
+        }
     }
 }
 
 // Calls may write even if their argument loan survives the call.
-public machine forget_call_argument_case(vid: u64, cs: @mutable |cst|::CheckState) terminates? {
-    transition vid > 0 && vid < |fir|::MAX_VALS {
+public machine forget_call_argument_case(
+    vid: u64,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
+    transition vid > 0 && vid < |psi|::MAX_VALS {
         true -> inspect(vid, cs),
-        _ -> {}
+        _ -> {
+        }
     }
-    machine inspect(vid: u64, cs: @mutable |cst|::CheckState) requires vid < |fir|::MAX_VALS terminates? {
+    machine inspect(
+        vid: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires vid < |psi|::MAX_VALS
+        terminates?
+    {
         let lid: u64 = cs.val_loan_id[vid] as u64;
-        match lid > 0 && lid < 32 && cs.loan_kind[lid] != (|fir|::ACCESS_SHARED as u8) {
-            true -> { let root: u64 = cs.loan_root[lid] as u64; forget_borrowed_cases(root, cs); },
-            _ -> {}
+        match lid > 0 && lid < 32 && cs.loan_kind[lid] != (|psi|::ACCESS_SHARED as u8) {
+            true -> {
+                let root: u64 = cs.loan_root[lid] as u64;
+                forget_borrowed_cases(root, cs);
+            },
+            _ -> {
+            }
         };
     }
 }
 
-public machine known_tags(cs: @|cst|::CheckState, value: |cst|::CaseValue, i: u64, mask: u64) -> u64 terminates? {
+public machine known_tags(
+    cs: @|cst|::CheckState,
+    value: |cst|::CaseValue,
+    i: u64,
+    mask: u64
+) -> u64
+    terminates?
+{
     transition {
         value.identity == 0 || i > cs.dirty_places || i >= 128 -> (mask),
         _ -> step(cs, value, i, mask)
     }
-    machine step(cs: @|cst|::CheckState, value: |cst|::CaseValue, i: u64, mask: u64) -> u64
-    requires i < 128 terminates? {
+    machine step(
+        cs: @|cst|::CheckState,
+        value: |cst|::CaseValue,
+        i: u64,
+        mask: u64
+    ) -> u64
+        requires i < 128
+        terminates?
+    {
         let other: |cst|::CaseValue = cs.place_case[i];
-        let kept: u64 = match other.identity == value.identity { true -> mask & possible_tags(other.mask), false -> mask };
-        transition { _ -> known_tags(cs, value, i + 1, kept) }
+        let kept: u64 = match other.identity == value.identity {
+            true -> mask & possible_tags(other.mask),
+            false -> mask
+        };
+        transition {
+            _ -> known_tags(cs, value, i + 1, kept)
+        }
     }
 }
 
-public machine narrow_observed_tag(vid: u64, allowed: u64, cs: @mutable |cst|::CheckState)
-requires vid < |fir|::MAX_VALS terminates? {
+public machine narrow_observed_tag(
+    vid: u64,
+    allowed: u64,
+    cs: @mutable |cst|::CheckState
+)
+    requires vid < |psi|::MAX_VALS
+    terminates?
+{
     let key: u64 = cs.read_case[vid].identity;
     let possible: u64 = possible_tags(cs.read_case[vid].mask) & allowed;
     transition {
         possible == 0 -> dead(cs),
         key != 0 -> walk(cs, key, possible, 1),
-        _ -> {}
-    }
-    machine dead(cs: @mutable |cst|::CheckState) { cs.blk_dead = 1; }
-    machine walk(cs: @mutable |cst|::CheckState, key: u64, possible: u64, i: u64) terminates? {
-        transition i <= cs.dirty_places && i < 128 {
-            true -> step(cs, key, possible, i),
-            false -> {}
+        _ -> {
         }
     }
-    machine step(cs: @mutable |cst|::CheckState, key: u64, possible: u64, i: u64) requires i < 128 terminates? {
+    machine dead(
+        cs: @mutable |cst|::CheckState
+    ) {
+        cs.blk_dead = 1;
+    }
+    machine walk(
+        cs: @mutable |cst|::CheckState,
+        key: u64,
+        possible: u64,
+        i: u64
+    )
+        terminates?
+    {
+        transition i <= cs.dirty_places && i < 128 {
+            true -> step(cs, key, possible, i),
+            false -> {
+            }
+        }
+    }
+    machine step(
+        cs: @mutable |cst|::CheckState,
+        key: u64,
+        possible: u64,
+        i: u64
+    )
+        requires i < 128
+        terminates?
+    {
         match cs.place_case[i].identity == key {
             true -> {
                 tb_log_place(cs, i);
                 let kept: u64 = possible_tags(cs.place_case[i].mask) & possible;
                 cs.place_case[i].mask = kept;
-                match kept == 0 { true -> { cs.blk_dead = 1; }, false -> {} };
+                match kept == 0 {
+                    true -> {
+                        cs.blk_dead = 1;
+                    },
+                    false -> {
+                    }
+                };
             },
-            false -> {}
+            false -> {
+            }
         };
-        transition { _ -> walk(cs, key, possible, i + 1) }
+        transition {
+            _ -> walk(cs, key, possible, i + 1)
+        }
     }
 }
 
-
 public data SmInt [copy] {
-    neg: u8;  // 0 = nonnegative, 1 = strictly negative (invariant: neg == 1 => mag > 0).
+    neg: u8; // 0 = nonnegative, 1 = strictly negative (invariant: neg == 1 => mag > 0).
     mag: u64;
 }
 
@@ -664,141 +1299,259 @@ public data SmOpt [copy] {
     val: SmInt;
 }
 
-public machine sm_make(neg: u8, mag: u64) -> SmInt terminates? {
+public machine sm_make(
+    neg: u8,
+    mag: u64
+) -> SmInt
+    terminates?
+{
     match mag == 0 {
         true -> SmInt { neg: 0, mag: 0 },
-        _ -> SmInt { neg: match neg != 0 { true -> 1, _ -> 0 }, mag: mag }
+        _ ->
+            SmInt {
+                neg: match neg != 0 {
+                    true -> 1,
+                    _ -> 0
+                },
+                mag: mag
+            }
     }
 }
 
-public machine sm_le(a: SmInt, b: SmInt) -> bool terminates? {
+public machine sm_le(
+    a: SmInt,
+    b: SmInt
+) -> bool
+    terminates?
+{
     transition {
         a.neg == 1 && b.neg == 0 -> true,
         a.neg == 0 && b.neg == 1 -> false,
         a.neg == 1 && b.neg == 1 -> (a.mag >= b.mag),
-        _                        -> (a.mag <= b.mag)
+        _ -> (a.mag <= b.mag)
     }
 }
 
-public machine sm_eq(a: SmInt, b: SmInt) -> bool terminates? {
+public machine sm_eq(
+    a: SmInt,
+    b: SmInt
+) -> bool
+    terminates?
+{
     a.neg == b.neg && a.mag == b.mag
 }
 
-public machine sm_lt(a: SmInt, b: SmInt) -> bool terminates? {
+public machine sm_lt(
+    a: SmInt,
+    b: SmInt
+) -> bool
+    terminates?
+{
     transition {
         a.neg == 1 && b.neg == 0 -> true,
         a.neg == 0 && b.neg == 1 -> false,
         a.neg == 1 && b.neg == 1 -> (a.mag > b.mag),
-        _                        -> (a.mag < b.mag)
+        _ -> (a.mag < b.mag)
     }
 }
 
-public machine sum_inhabited_mask(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
+public machine sum_inhabited_mask(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> u64
+    terminates?
+{
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> start_m(prog, did),
         _ -> 0
     }
-    machine start_m(prog: @|pops|::ProgramArena, did: u64) -> u64
-    requires did < |arena|::MAX_DECLS terminates? {
+    machine start_m(
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> u64
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_IS_SUM) != 0 && d.first_member < |arena|::MAX_VARIANTS && d.member_count <= 64 {
             true -> walk(prog, d.first_member, d.member_count, 0, 0),
             _ -> 0
         }
     }
-    machine walk(prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, mask: u64) -> u64
-    requires fv < |arena|::MAX_VARIANTS, vc <= 64 terminates? {
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        fv: u64,
+        vc: u64,
+        k: u64,
+        mask: u64
+    ) -> u64
+        requires fv < |arena|::MAX_VARIANTS, vc <= 64
+        terminates?
+    {
         transition k < vc && fv + k < |arena|::MAX_VARIANTS && k < 64 {
             true -> step(prog, fv, vc, k, fv + k, mask),
             _ -> mask
         }
     }
-    machine step(prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, slot: u64, mask: u64) -> u64
-    requires fv < |arena|::MAX_VARIANTS, vc <= 64, k < 64, slot < |arena|::MAX_VARIANTS terminates? {
-        let bit: u64 = match prog.variants[slot].uninhabited == 0 { true -> (1u64 << k), _ -> 0 };
+    machine step(
+        prog: @|pops|::ProgramArena,
+        fv: u64,
+        vc: u64,
+        k: u64,
+        slot: u64,
+        mask: u64
+    ) -> u64
+        requires fv < |arena|::MAX_VARIANTS, vc <= 64, k < 64, slot < |arena|::MAX_VARIANTS
+        terminates?
+    {
+        let bit: u64 = match prog.variants[slot].uninhabited == 0 {
+            true -> (1u64 << k),
+            _ -> 0
+        };
         walk(prog, fv, vc, k + 1, mask | bit)
     }
 }
 
-public machine sm_min(a: SmInt, b: SmInt) -> SmInt terminates? {
+public machine sm_min(
+    a: SmInt,
+    b: SmInt
+) -> SmInt
+    terminates?
+{
     transition {
         a.neg == 1 && b.neg == 0 -> a,
         a.neg == 0 && b.neg == 1 -> b,
-        a.neg == 1 && b.neg == 1 -> match a.mag >= b.mag { true -> a, _ -> b },
-        _                        -> match a.mag <= b.mag { true -> a, _ -> b }
+        a.neg == 1 && b.neg == 1 ->
+            match a.mag >= b.mag {
+                true -> a,
+                _ -> b
+            },
+        _ ->
+            match a.mag <= b.mag {
+                true -> a,
+                _ -> b
+            }
     }
 }
 
-public machine sm_max(a: SmInt, b: SmInt) -> SmInt terminates? {
+public machine sm_max(
+    a: SmInt,
+    b: SmInt
+) -> SmInt
+    terminates?
+{
     transition {
         a.neg == 1 && b.neg == 0 -> b,
         a.neg == 0 && b.neg == 1 -> a,
-        a.neg == 1 && b.neg == 1 -> match a.mag >= b.mag { true -> b, _ -> a },
-        _                        -> match a.mag <= b.mag { true -> b, _ -> a }
+        a.neg == 1 && b.neg == 1 ->
+            match a.mag >= b.mag {
+                true -> b,
+                _ -> a
+            },
+        _ ->
+            match a.mag <= b.mag {
+                true -> b,
+                _ -> a
+            }
     }
 }
 
-public machine sm_div_trunc(a: SmInt, b: SmInt) -> SmInt
-requires b.mag > 0 terminates? {
-    let rneg: u8 = match a.neg != b.neg { true -> 1, _ -> 0 };
+public machine sm_div_trunc(
+    a: SmInt,
+    b: SmInt
+) -> SmInt
+    requires b.mag > 0
+    terminates?
+{
+    let rneg: u8 = match a.neg != b.neg {
+        true -> 1,
+        _ -> 0
+    };
     sm_make(rneg, a.mag / b.mag)
 }
 
-public machine sm_add_checked(a: SmInt, b: SmInt) -> SmOpt terminates? {
+public machine sm_add_checked(
+    a: SmInt,
+    b: SmInt
+) -> SmOpt
+    terminates?
+{
     transition {
-        a.neg == 0 && b.neg == 0 && a.mag <= U64_MAX - b.mag
-            -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag + b.mag } },
-        a.neg == 1 && b.neg == 1 && a.mag <= I64_MIN_MAG && b.mag <= I64_MIN_MAG - a.mag && a.mag <= U64_MAX - b.mag
-            -> SmOpt { ok: true, val: SmInt { neg: 1, mag: a.mag + b.mag } },
-        a.neg == 0 && b.neg == 1 && a.mag >= b.mag
-            -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag - b.mag } },
-        a.neg == 0 && b.neg == 1 && b.mag > a.mag && b.mag - a.mag <= I64_MIN_MAG
-            -> SmOpt { ok: true, val: sm_make(1, b.mag - a.mag) },
-        a.neg == 1 && b.neg == 0 && b.mag >= a.mag
-            -> SmOpt { ok: true, val: SmInt { neg: 0, mag: b.mag - a.mag } },
-        a.neg == 1 && b.neg == 0 && a.mag > b.mag && a.mag - b.mag <= I64_MIN_MAG
-            -> SmOpt { ok: true, val: sm_make(1, a.mag - b.mag) },
+        a.neg == 0 && b.neg == 0 && a.mag <= U64_MAX - b.mag -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag + b.mag } },
+        a.neg == 1 && b.neg == 1 && a.mag <= I64_MIN_MAG && b.mag <= I64_MIN_MAG - a.mag && a.mag <= U64_MAX - b.mag ->
+            SmOpt { ok: true, val: SmInt { neg: 1, mag: a.mag + b.mag } },
+        a.neg == 0 && b.neg == 1 && a.mag >= b.mag -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag - b.mag } },
+        a.neg == 0 && b.neg == 1 && b.mag > a.mag && b.mag - a.mag <= I64_MIN_MAG -> SmOpt { ok: true, val: sm_make(1, b.mag - a.mag) },
+        a.neg == 1 && b.neg == 0 && b.mag >= a.mag -> SmOpt { ok: true, val: SmInt { neg: 0, mag: b.mag - a.mag } },
+        a.neg == 1 && b.neg == 0 && a.mag > b.mag && a.mag - b.mag <= I64_MIN_MAG -> SmOpt { ok: true, val: sm_make(1, a.mag - b.mag) },
         _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
     }
 }
 
-public machine sm_sub_checked(a: SmInt, b: SmInt) -> SmOpt terminates? {
+public machine sm_sub_checked(
+    a: SmInt,
+    b: SmInt
+) -> SmOpt
+    terminates?
+{
     transition {
-        a.neg == 0 && b.neg == 0 && a.mag >= b.mag
-            -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag - b.mag } },
-        a.neg == 0 && b.neg == 0 && b.mag > a.mag && b.mag - a.mag <= I64_MIN_MAG
-            -> SmOpt { ok: true, val: sm_make(1, b.mag - a.mag) },
+        a.neg == 0 && b.neg == 0 && a.mag >= b.mag -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag - b.mag } },
+        a.neg == 0 && b.neg == 0 && b.mag > a.mag && b.mag - a.mag <= I64_MIN_MAG -> SmOpt { ok: true, val: sm_make(1, b.mag - a.mag) },
         b.neg == 1 -> sm_add_checked(a, SmInt { neg: 0, mag: b.mag }),
         a.neg == 1 && b.neg == 0 && b.mag <= I64_MIN_MAG -> sm_add_checked(a, sm_make(1, b.mag)),
         _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
     }
 }
 
-public machine sm_mul_checked(a: SmInt, b: SmInt) -> SmOpt terminates? {
-    let rneg: u8 = match a.neg != b.neg { true -> 1, _ -> 0 };
-    let lim: u64 = match rneg == 1 { true -> I64_MIN_MAG, _ -> U64_MAX };
+public machine sm_mul_checked(
+    a: SmInt,
+    b: SmInt
+) -> SmOpt
+    terminates?
+{
+    let rneg: u8 = match a.neg != b.neg {
+        true -> 1,
+        _ -> 0
+    };
+    let lim: u64 = match rneg == 1 {
+        true -> I64_MIN_MAG,
+        _ -> U64_MAX
+    };
     transition {
         a.mag == 0 || b.mag == 0 -> SmOpt { ok: true, val: SmInt { neg: 0, mag: 0 } },
         a.mag <= lim && b.mag <= lim / a.mag -> do_mul(a.mag, b.mag, rneg),
         _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
     }
-    machine do_mul(am: u64, bm: u64, rneg: u8) -> SmOpt terminates? {
+    machine do_mul(
+        am: u64,
+        bm: u64,
+        rneg: u8
+    ) -> SmOpt
+        terminates?
+    {
         let wa: u64 in |numeric_policy|::Wrapping = am as + |numeric_policy|::Wrapping;
         let wb: u64 in |numeric_policy|::Wrapping = bm as + |numeric_policy|::Wrapping;
-        SmOpt { ok: true, val: sm_make(rneg, (wa * wb) as - |numeric_policy|::Wrapping) }
+        SmOpt {
+            ok: true,
+            val: sm_make(rneg, (wa * wb) as - |numeric_policy|::Wrapping)
+        }
     }
 }
 
-public machine carrier_max(ty: u16) -> u64 terminates? {
+public machine carrier_max(
+    ty: u16
+) -> u64
+    terminates?
+{
     transition ty {
-        2  -> 1,
-        3  -> 255,
-        7  -> 18446744073709551615, // TY_BORROW
-        8  -> 18446744073709551615, // TY_BORROW_MUT
-        9  -> 65535,
+        2 -> 1,
+        3 -> 255,
+        7 -> 18446744073709551615, // TY_BORROW
+        8 -> 18446744073709551615, // TY_BORROW_MUT
+        9 -> 65535,
         10 -> 18446744073709551615, // TY_SLICE
-        4  -> 4294967295,
-        5  -> 18446744073709551615,
+        4 -> 4294967295,
+        5 -> 18446744073709551615,
         11 -> 4294967295,
         12 -> 18446744073709551615,
         13 -> 127,
@@ -810,25 +1563,33 @@ public machine carrier_max(ty: u16) -> u64 terminates? {
         21 -> 18446744073709551615, // TY_NAT
         22 -> 18446744073709551615, // TY_RAT
         24 -> 18446744073709551615, // TY_ADDRESS
-        25 -> 4294967295,           // TY_F32
+        25 -> 4294967295, // TY_F32
         26 -> 18446744073709551615, // TY_F64
         27 -> 18446744073709551615, // TY_FIELD_INFO
         28 -> 18446744073709551615, // TY_CALLABLE_INFO
         29 -> 18446744073709551615, // TY_PARAM_INFO
         30 -> 18446744073709551615, // TY_TYPE_KEY
         31 -> 18446744073709551615, // TY_CODE_LAYOUT
-        _  -> width_carrier_max(ty)
+        _ -> width_carrier_max(ty)
     }
-    machine width_carrier_max(ty: u16) -> u64 terminates? {
+    machine width_carrier_max(
+        ty: u16
+    ) -> u64
+        terminates?
+    {
         transition {
-            |fir|::is_callable_type(ty) -> 18446744073709551615,
-            |fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) -> calc_wmax(ty),
+            |psi|::is_callable_type(ty) -> 18446744073709551615,
+            |psi|::is_uint_width(ty) || |psi|::is_sint_width(ty) -> calc_wmax(ty),
             _ -> 0
         }
     }
-    machine calc_wmax(ty: u16) -> u64 terminates? {
-        let w: u64 = |fir|::int_bit_width(ty);
-        let sig: bool = |fir|::is_signed_type(ty);
+    machine calc_wmax(
+        ty: u16
+    ) -> u64
+        terminates?
+    {
+        let w: u64 = |psi|::int_bit_width(ty);
+        let sig: bool = |psi|::is_signed_type(ty);
         transition {
             !sig && w == 64 -> 18446744073709551615,
             !sig && w >= 1 && w < 64 -> ((1u64 << w) - 1u64),
@@ -839,7 +1600,11 @@ public machine carrier_max(ty: u16) -> u64 terminates? {
     }
 }
 
-public machine carrier_min(ty: u16) -> SmInt terminates? {
+public machine carrier_min(
+    ty: u16
+) -> SmInt
+    terminates?
+{
     transition ty {
         13 -> SmInt { neg: 1, mag: 128 },
         14 -> SmInt { neg: 1, mag: 32768 },
@@ -847,16 +1612,24 @@ public machine carrier_min(ty: u16) -> SmInt terminates? {
         16 -> SmInt { neg: 1, mag: 9223372036854775808 },
         20 -> SmInt { neg: 1, mag: 9223372036854775808 }, // TY_INT
         22 -> SmInt { neg: 1, mag: 9223372036854775808 }, // TY_RAT
-        _  -> width_carrier_min(ty)
+        _ -> width_carrier_min(ty)
     }
-    machine width_carrier_min(ty: u16) -> SmInt terminates? {
-        transition |fir|::is_sint_width(ty) {
+    machine width_carrier_min(
+        ty: u16
+    ) -> SmInt
+        terminates?
+    {
+        transition |psi|::is_sint_width(ty) {
             true -> calc_wmin(ty),
             _ -> SmInt { neg: 0, mag: 0 }
         }
     }
-    machine calc_wmin(ty: u16) -> SmInt terminates? {
-        let w: u64 = |fir|::int_bit_width(ty);
+    machine calc_wmin(
+        ty: u16
+    ) -> SmInt
+        terminates?
+    {
+        let w: u64 = |psi|::int_bit_width(ty);
         transition w >= 1 && w <= 64 {
             true -> SmInt { neg: 1, mag: (1u64 << (w - 1)) },
             _ -> SmInt { neg: 0, mag: 0 }
@@ -864,20 +1637,28 @@ public machine carrier_min(ty: u16) -> SmInt terminates? {
     }
 }
 
-public machine carrier_max_sm(ty: u16) -> SmInt terminates? {
+public machine carrier_max_sm(
+    ty: u16
+) -> SmInt
+    terminates?
+{
     SmInt { neg: 0, mag: carrier_max(ty) }
 }
 
-machine carrier_bits(ty: u16) -> u64 terminates? {
+machine carrier_bits(
+    ty: u16
+) -> u64
+    terminates?
+{
     transition ty {
-        3  -> 8,
+        3 -> 8,
         13 -> 8,
-        9  -> 16,
+        9 -> 16,
         14 -> 16,
-        4  -> 32,
+        4 -> 32,
         11 -> 32,
         15 -> 32,
-        5  -> 64,
+        5 -> 64,
         12 -> 64,
         16 -> 64,
         24 -> 64,
@@ -886,42 +1667,67 @@ machine carrier_bits(ty: u16) -> u64 terminates? {
         29 -> 64,
         30 -> 64,
         31 -> 64,
-        _  -> bits_other(ty)
+        _ -> bits_other(ty)
     }
-    machine bits_other(ty: u16) -> u64 terminates? {
+    machine bits_other(
+        ty: u16
+    ) -> u64
+        terminates?
+    {
         transition {
-            |fir|::is_callable_type(ty) -> 64,
-            |fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) -> |fir|::int_bit_width(ty),
+            |psi|::is_callable_type(ty) -> 64,
+            |psi|::is_uint_width(ty) || |psi|::is_sint_width(ty) -> |psi|::int_bit_width(ty),
             _ -> 0
         }
     }
 }
 
-public machine carrier_min_p(prog: @|pops|::ProgramArena, ty: u16) -> SmInt terminates? {
-    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
-        true -> |fir|::strip_domains(prog, ty),
+public machine carrier_min_p(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> SmInt
+    terminates?
+{
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+        true -> |psi|::strip_domains(prog, ty),
         _ -> ty
     };
     carrier_min(bty)
 }
 
-public machine carrier_max_sm_p(prog: @|pops|::ProgramArena, ty: u16) -> SmInt terminates? {
-    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
-        true -> |fir|::strip_domains(prog, ty),
+public machine carrier_max_sm_p(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> SmInt
+    terminates?
+{
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+        true -> |psi|::strip_domains(prog, ty),
         _ -> ty
     };
     carrier_max_sm(bty)
 }
 
-public machine carrier_bits_p(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
-    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
-        true -> |fir|::strip_domains(prog, ty),
+public machine carrier_bits_p(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> u64
+    terminates?
+{
+    let bty: u16 = match ty > |psi|::TY_QUAL_BASE || ty == |psi|::TY_U32_WRAP || ty == |psi|::TY_U64_WRAP {
+        true -> |psi|::strip_domains(prog, ty),
         _ -> ty
     };
     carrier_bits(bty)
 }
 
-public machine sm_clamp(v: SmInt, lo: SmInt, hi: SmInt) -> SmInt terminates? {
+public machine sm_clamp(
+    v: SmInt,
+    lo: SmInt,
+    hi: SmInt
+) -> SmInt
+    terminates?
+{
     transition {
         sm_lt(v, lo) -> lo,
         sm_lt(hi, v) -> hi,
@@ -930,7 +1736,13 @@ public machine sm_clamp(v: SmInt, lo: SmInt, hi: SmInt) -> SmInt terminates? {
 }
 
 // Check M8 CRASH_TRAP ceiling for a reachable `Trapping` arithmetic/shift/negation op.
-public machine check_trap_effect(idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
+public machine check_trap_effect(
+    idx: u64,
+    pos: u64,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
     let is_cln: bool = (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0;
     let bad_c: bool = (cs.infer_flags & 2) == 0 && (|arena|::CRASH_TRAP & (~cs.ceil_crashes)) != 0;
     transition {
@@ -938,14 +1750,25 @@ public machine check_trap_effect(idx: u64, pos: u64, cs: @mutable |cst|::CheckSt
         bad_c -> reject(cs, |cst|::CHK_EFFECT_CRASHES, idx, pos),
         _ -> commit_t(cs)
     }
-    machine commit_t(cs: @mutable |cst|::CheckState) -> bool terminates? {
+    machine commit_t(
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        terminates?
+    {
         cs.derived_crashes = cs.derived_crashes | |arena|::CRASH_TRAP;
         true
     }
 }
 
-public machine set_val_bounds(dst: u64, lo: SmInt, hi: SmInt, cs: @mutable |cst|::CheckState) -> bool
-requires dst < |fir|::MAX_VALS terminates? {
+public machine set_val_bounds(
+    dst: u64,
+    lo: SmInt,
+    hi: SmInt,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    requires dst < |psi|::MAX_VALS
+    terminates?
+{
     tb_log_val(cs, dst);
     cs.val_lo_neg[dst] = lo.neg;
     cs.val_lo[dst] = lo.mag;
@@ -955,8 +1778,15 @@ requires dst < |fir|::MAX_VALS terminates? {
     true
 }
 
-public machine set_place_bounds(slot: u64, lo: SmInt, hi: SmInt, cs: @mutable |cst|::CheckState)
-requires slot < |fir|::MAX_PLACES terminates? {
+public machine set_place_bounds(
+    slot: u64,
+    lo: SmInt,
+    hi: SmInt,
+    cs: @mutable |cst|::CheckState
+)
+    requires slot < |psi|::MAX_PLACES
+    terminates?
+{
     tb_log_place(cs, slot);
     cs.place_lo_neg[slot] = lo.neg;
     cs.place_lo[slot] = lo.mag;
@@ -964,7 +1794,14 @@ requires slot < |fir|::MAX_PLACES terminates? {
     cs.place_hi[slot] = hi.mag;
 }
 
-public machine reject(cs: @mutable |cst|::CheckState, kind: u8, inst_id: u64, pos: u64) -> bool terminates? {
+public machine reject(
+    cs: @mutable |cst|::CheckState,
+    kind: u8,
+    inst_id: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
     cs.ok = false;
     cs.err_kind = kind;
     cs.err_inst = inst_id;
@@ -972,21 +1809,45 @@ public machine reject(cs: @mutable |cst|::CheckState, kind: u8, inst_id: u64, po
     false
 }
 
-public machine seed_agg_param_fields(base: u64, fc: u64, ty: u16, cs: @mutable |cst|::CheckState)
-requires base < 128 terminates? {
-    transition |fir|::is_data_type(ty) && fc > 1 && fc <= 16 {
+public machine seed_agg_param_fields(
+    base: u64,
+    fc: u64,
+    ty: u16,
+    cs: @mutable |cst|::CheckState
+)
+    requires base < 128
+    terminates?
+{
+    transition |psi|::is_data_type(ty) && fc > 1 && fc <= 16 {
         true -> walk_af(base, fc, 1, cs),
-        _ -> {}
-    }
-    machine walk_af(base: u64, fc: u64, k: u64, cs: @mutable |cst|::CheckState)
-    requires base < 128 terminates? {
-        transition k < fc && k < 128 && base + k < 128 {
-            true -> step_af(base, fc, k, base + k, cs),
-            _ -> {}
+        _ -> {
         }
     }
-    machine step_af(base: u64, fc: u64, k: u64, s: u64, cs: @mutable |cst|::CheckState)
-    requires base < 128, k < 128, s < 128 terminates? {
+    machine walk_af(
+        base: u64,
+        fc: u64,
+        k: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires base < 128
+        terminates?
+    {
+        transition k < fc && k < 128 && base + k < 128 {
+            true -> step_af(base, fc, k, base + k, cs),
+            _ -> {
+            }
+        }
+    }
+    machine step_af(
+        base: u64,
+        fc: u64,
+        k: u64,
+        s: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires base < 128, k < 128, s < 128
+        terminates?
+    {
         cs.place_live[s] = 1;
         cs.place_val[s] = 0;
         cs.place_lo[s] = 9223372036854775808;
@@ -994,110 +1855,226 @@ requires base < 128 terminates? {
         cs.place_lo_neg[s] = 1;
         cs.place_hi_neg[s] = 0;
         cs.place_key[s] = s as u16;
-        transition { _ -> walk_af(base, fc, k + 1, cs) }
+        transition {
+            _ -> walk_af(base, fc, k + 1, cs)
+        }
     }
 }
 
 // --- M5 Ownership, Per-Field NLL Loans, Reborrow Lineage & Last-Use Helpers ---
 
 // Helper: resolve 1-based check slot index for a Place (falls back to pid if check_slot == 0).
-public machine place_slot(ir: @|fir|::FlatIR, pid: u64) -> u64
-requires pid < |fir|::MAX_PLACES terminates? {
+public machine place_slot(
+    ir: @|psi|::TerminalMachine,
+    pid: u64
+) -> u64
+    requires pid < |psi|::MAX_PLACES
+    terminates?
+{
     let off: u64 = ir.places[pid].check_slot;
-    match off == 0 { true -> pid, _ -> off }
-}
-
-// Canonical value identity key for a place matching check_read_inst.
-public machine place_val_key(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, pid: u64) -> u16
-requires pid < |fir|::MAX_PLACES terminates? {
-    let off: u64 = ir.places[pid].check_slot;
-    let slot: u64 = match off == 0 { true -> pid, _ -> off };
-    let is_multi: bool = ir.places[pid].field_count > 1 || ir.places[pid].type_id == |fir|::TY_ARRAY;
-    match is_multi {
-        true -> cs.place_agg_key[pid],
-        _ -> match slot < 128 { true -> cs.place_key[slot], _ -> 0 }
+    match off == 0 {
+        true -> pid,
+        _ -> off
     }
 }
 
-public machine trace_val_open_some(ir: @|fir|::FlatIR, vid: u64, cs: @|cst|::CheckState) -> u64 terminates? {
+// Canonical value identity key for a place matching check_read_inst.
+public machine place_val_key(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    pid: u64
+) -> u16
+    requires pid < |psi|::MAX_PLACES
+    terminates?
+{
+    let off: u64 = ir.places[pid].check_slot;
+    let slot: u64 = match off == 0 {
+        true -> pid,
+        _ -> off
+    };
+    let is_multi: bool = ir.places[pid].field_count > 1 || ir.places[pid].type_id == |psi|::TY_ARRAY;
+    match is_multi {
+        true -> cs.place_agg_key[pid],
+        _ ->
+            match slot < 128 {
+                true -> cs.place_key[slot],
+                _ -> 0
+            }
+    }
+}
+
+public machine trace_val_open_some(
+    ir: @|psi|::TerminalMachine,
+    vid: u64,
+    cs: @|cst|::CheckState
+) -> u64
+    terminates?
+{
     walk(ir, vid, cs, 0)
-    machine walk(ir: @|fir|::FlatIR, v: u64, cs: @|cst|::CheckState, depth: u64) -> u64 terminates? {
-        transition depth < 8 && v > 0 && v < |fir|::MAX_VALS {
+    machine walk(
+        ir: @|psi|::TerminalMachine,
+        v: u64,
+        cs: @|cst|::CheckState,
+        depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition depth < 8 && v > 0 && v < |psi|::MAX_VALS {
             true -> step(ir, v, cs, depth),
             _ -> 0
         }
     }
-    machine step(ir: @|fir|::FlatIR, v: u64, cs: @|cst|::CheckState, depth: u64) -> u64
-    requires v < |fir|::MAX_VALS, depth < 16 terminates? {
+    machine step(
+        ir: @|psi|::TerminalMachine,
+        v: u64,
+        cs: @|cst|::CheckState,
+        depth: u64
+    ) -> u64
+        requires v < |psi|::MAX_VALS, depth < 16
+        terminates?
+    {
         let di: u64 = ir.vals[v].def_inst;
-        let fallback: u64 = match |fir|::is_witness_type(ir.vals[v].type_id) {
-            true -> |fir|::witness_open_id(ir.vals[v].type_id),
+        let fallback: u64 = match |psi|::is_witness_type(ir.vals[v].type_id) {
+            true -> |psi|::witness_open_id(ir.vals[v].type_id),
             _ -> 0
         };
-        transition di > 0 && di < |fir|::MAX_INSTS {
+        transition di > 0 && di < |psi|::MAX_INSTS {
             true -> inspect(ir, v, di, fallback, cs, depth),
             _ -> fallback
         }
     }
-    machine inspect(ir: @|fir|::FlatIR, v: u64, di: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64) -> u64
-    requires v < |fir|::MAX_VALS, di < |fir|::MAX_INSTS, depth < 16 terminates? {
-        let ins: |fir|::Inst = ir.insts[di];
+    machine inspect(
+        ir: @|psi|::TerminalMachine,
+        v: u64,
+        di: u64,
+        fallback: u64,
+        cs: @|cst|::CheckState,
+        depth: u64
+    ) -> u64
+        requires v < |psi|::MAX_VALS, di < |psi|::MAX_INSTS, depth < 16
+        terminates?
+    {
+        let ins: |psi|::Inst = ir.insts[di];
         transition {
-            ins.op == |fir|::OP_OPEN_SOME -> read_open_oid(v, cs),
-            ins.op == |fir|::OP_FIELD_READ || ins.op == |fir|::OP_DEREF_FIELD_READ -> check_field_open(ir, di, fallback, cs),
-            ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_REBORROW || ins.op == |fir|::OP_BORROW
-                -> follow_place(ir, v, ins.arg0, di, fallback, cs, depth),
-            ins.op == |fir|::OP_PACK_SOME -> 0,
+            ins.op == |psi|::OP_OPEN_SOME -> read_open_oid(v, cs),
+            ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ -> check_field_open(ir, di, fallback, cs),
+            ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_REBORROW || ins.op == |psi|::OP_BORROW ->
+                follow_place(ir, v, ins.arg0, di, fallback, cs, depth),
+            ins.op == |psi|::OP_PACK_SOME -> 0,
             _ -> fallback
         }
     }
-    machine read_open_oid(ov: u64, cs: @|cst|::CheckState) -> u64 terminates? {
-        transition ov > 0 && ov < |fir|::MAX_VALS && cs.val_known[ov] == 1 && cs.val_lo[ov] > 0 && cs.val_lo[ov] < 32 {
+    machine read_open_oid(
+        ov: u64,
+        cs: @|cst|::CheckState
+    ) -> u64
+        terminates?
+    {
+        transition ov > 0 && ov < |psi|::MAX_VALS && cs.val_known[ov] == 1 && cs.val_lo[ov] > 0 && cs.val_lo[ov] < 32 {
             true -> cs.val_lo[ov],
             _ -> 0
         }
     }
-    machine check_field_open(ir: @|fir|::FlatIR, di: u64, fallback: u64, cs: @|cst|::CheckState) -> u64
-    requires di < |fir|::MAX_INSTS terminates? {
-        let prev1: u64 = match di >= 2 && ir.insts[di - 1].op == |fir|::OP_OPEN_SOME {
+    machine check_field_open(
+        ir: @|psi|::TerminalMachine,
+        di: u64,
+        fallback: u64,
+        cs: @|cst|::CheckState
+    ) -> u64
+        requires di < |psi|::MAX_INSTS
+        terminates?
+    {
+        let prev1: u64 = match di >= 2 && ir.insts[di - 1].op == |psi|::OP_OPEN_SOME {
             true -> read_open_oid(ir.insts[di - 1].dst, cs),
             _ -> 0
         };
-        let prev2: u64 = match prev1 == 0 && di >= 3 && ir.insts[di - 1].op == |fir|::OP_WITNESS_LOAN && ir.insts[di - 2].op == |fir|::OP_OPEN_SOME {
+        let prev2: u64 = match prev1 == 0 && di >= 3 && ir.insts[di - 1].op == |psi|::OP_WITNESS_LOAN && ir.insts[di - 2].op == |psi|::OP_OPEN_SOME {
             true -> read_open_oid(ir.insts[di - 2].dst, cs),
             _ -> 0
         };
-        match prev1 > 0 { true -> prev1, _ -> match prev2 > 0 { true -> prev2, _ -> fallback } }
+        match prev1 > 0 {
+            true -> prev1,
+            _ ->
+                match prev2 > 0 {
+                    true -> prev2,
+                    _ -> fallback
+                }
+        }
     }
-    machine follow_place(ir: @|fir|::FlatIR, cur_v: u64, pid: u64, di: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64) -> u64
-    requires di < |fir|::MAX_INSTS, depth < 16 terminates? {
-        let sl: u64 = match pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES { true -> place_slot(ir, pid), _ -> 0 };
-        let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
-        transition pv > 0 && pv < |fir|::MAX_VALS && pv != cur_v && depth < 15 {
+    machine follow_place(
+        ir: @|psi|::TerminalMachine,
+        cur_v: u64,
+        pid: u64,
+        di: u64,
+        fallback: u64,
+        cs: @|cst|::CheckState,
+        depth: u64
+    ) -> u64
+        requires di < |psi|::MAX_INSTS, depth < 16
+        terminates?
+    {
+        let sl: u64 = match pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
+            true -> place_slot(ir, pid),
+            _ -> 0
+        };
+        let pv: u64 = match sl > 0 && sl < |psi|::MAX_PLACES {
+            true -> cs.place_val[sl],
+            _ -> 0
+        };
+        transition pv > 0 && pv < |psi|::MAX_VALS && pv != cur_v && depth < 15 {
             true -> walk(ir, pv, cs, depth + 1),
             _ -> scan_store(ir, di, pid, fallback, cs, depth)
         }
     }
-    machine scan_store(ir: @|fir|::FlatIR, di: u64, pid: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64) -> u64
-    requires di < |fir|::MAX_INSTS, depth < 16 terminates? {
+    machine scan_store(
+        ir: @|psi|::TerminalMachine,
+        di: u64,
+        pid: u64,
+        fallback: u64,
+        cs: @|cst|::CheckState,
+        depth: u64
+    ) -> u64
+        requires di < |psi|::MAX_INSTS, depth < 16
+        terminates?
+    {
         transition di > 1 && pid > 0 {
             true -> scan_back(ir, di - 1, pid, fallback, cs, depth, 0),
             _ -> fallback
         }
     }
-    machine scan_back(ir: @|fir|::FlatIR, k: u64, pid: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64, steps: u64) -> u64
-    requires depth < 16 terminates? {
-        transition k >= 1 && k < |fir|::MAX_INSTS && steps < 64 {
+    machine scan_back(
+        ir: @|psi|::TerminalMachine,
+        k: u64,
+        pid: u64,
+        fallback: u64,
+        cs: @|cst|::CheckState,
+        depth: u64,
+        steps: u64
+    ) -> u64
+        requires depth < 16
+        terminates?
+    {
+        transition k >= 1 && k < |psi|::MAX_INSTS && steps < 64 {
             true -> step_back(ir, k, pid, fallback, cs, depth, steps),
             _ -> fallback
         }
     }
-    machine step_back(ir: @|fir|::FlatIR, k: u64, pid: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64, steps: u64) -> u64
-    requires k < |fir|::MAX_INSTS, depth < 16, steps < 64 terminates? {
-        let s_ins: |fir|::Inst = ir.insts[k];
+    machine step_back(
+        ir: @|psi|::TerminalMachine,
+        k: u64,
+        pid: u64,
+        fallback: u64,
+        cs: @|cst|::CheckState,
+        depth: u64,
+        steps: u64
+    ) -> u64
+        requires k < |psi|::MAX_INSTS, depth < 16, steps < 64
+        terminates?
+    {
+        let s_ins: |psi|::Inst = ir.insts[k];
         transition {
-            s_ins.op == |fir|::OP_STORE && s_ins.dst == pid && s_ins.arg0 > 0 && s_ins.arg0 < |fir|::MAX_VALS && depth < 15
-                -> walk(ir, s_ins.arg0, cs, depth + 1),
+            s_ins.op == |psi|::OP_STORE && s_ins.dst == pid && s_ins.arg0 > 0 && s_ins.arg0 < |psi|::MAX_VALS && depth < 15 ->
+                walk(ir, s_ins.arg0, cs, depth + 1),
             k > 1 -> scan_back(ir, k - 1, pid, fallback, cs, depth, steps + 1),
             _ -> fallback
         }
@@ -1107,93 +2084,75 @@ public machine trace_val_open_some(ir: @|fir|::FlatIR, vid: u64, cs: @|cst|::Che
 // --- M12 Domain `access` policy enforcement helpers (O(1) skip when dirty == 0) ---
 
 // Standalone acyclic helpers for check_call_inst (keeps loops 2-state).
-public machine val_src_recast_uninit(ir: @|fir|::FlatIR, vid: u64, cs: @|cst|::CheckState) -> bool terminates? {
+public machine val_src_recast_uninit(
+    ir: @|psi|::TerminalMachine,
+    vid: u64,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
     transition vid > 0 && vid < 1024 {
         true -> chk_def(ir, ir.vals[vid].def_inst, cs),
         _ -> false
     }
-    machine chk_def(ir: @|fir|::FlatIR, di: u64, cs: @|cst|::CheckState) -> bool terminates? {
+    machine chk_def(
+        ir: @|psi|::TerminalMachine,
+        di: u64,
+        cs: @|cst|::CheckState
+    ) -> bool
+        terminates?
+    {
         transition di > 0 && di < 1024 {
             true -> chk_ins(ir.insts[di], cs),
             _ -> false
         }
     }
-    machine chk_ins(ins: |fir|::Inst, cs: @|cst|::CheckState) -> bool terminates? {
+    machine chk_ins(
+        ins: |psi|::Inst,
+        cs: @|cst|::CheckState
+    ) -> bool
+        terminates?
+    {
         let pid: u64 = ins.arg0;
-        (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_REBORROW)
-            && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0
+        (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE || ins.op == |psi|::OP_REBORROW) && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0
     }
 }
 
-public machine is_non_mutating_for_place(ir: @|fir|::FlatIR, ins: |fir|::Inst, pid: u64) -> bool terminates? {
+public machine is_non_mutating_for_place(
+    ir: @|psi|::TerminalMachine,
+    ins: |psi|::Inst,
+    pid: u64
+) -> bool
+    terminates?
+{
     let op: u8 = ins.op;
-    let imm_val_place: bool = pid > 0 && pid < |fir|::MAX_PLACES
-        && ((ir.places[pid].mutable_flag == 0 && !|fir|::is_borrow_type(ir.places[pid].type_id))
-            || ir.places[pid].type_id == |fir|::TY_BORROW);
-    op == |fir|::OP_NOP
-        || op == |fir|::OP_CONST_INT
-        || op == |fir|::OP_READ
-        || op == |fir|::OP_ADD_TRAP
-        || op == |fir|::OP_SUB_TRAP
-        || op == |fir|::OP_MUL_TRAP
-        || op == |fir|::OP_DIV_TRAP
-        || op == |fir|::OP_MOD_TRAP
-        || op == |fir|::OP_ADD_WRAP
-        || op == |fir|::OP_SUB_WRAP
-        || op == |fir|::OP_NEG_TRAP
-        || op == |fir|::OP_BIT_AND
-        || op == |fir|::OP_BIT_OR
-        || op == |fir|::OP_BIT_XOR
-        || op == |fir|::OP_BIT_NOT
-        || op == |fir|::OP_SHL
-        || op == |fir|::OP_SHR
-        || op == |fir|::OP_CAST
-        || op == |fir|::OP_SELECT
-        || op == |fir|::OP_CMP_LT
-        || op == |fir|::OP_CMP_LE
-        || op == |fir|::OP_CMP_EQ
-        || op == |fir|::OP_CMP_NEQ
-        || op == |fir|::OP_LOG_AND
-        || op == |fir|::OP_LOG_OR
-        || op == |fir|::OP_LOG_NOT
-        || op == |fir|::OP_FIELD_READ
-        || op == |fir|::OP_DEREF_FIELD_READ
-        || op == |fir|::OP_INDEX_READ
-        || op == |fir|::OP_SLICE_LEN
-        || op == |fir|::OP_SLICE_READ
-        || op == |fir|::OP_MAKE_SLICE
-        || op == |fir|::OP_MAKE_SUBSLICE
-        || op == |fir|::OP_GET_TAG
-        || op == |fir|::OP_CASE_PAYLOAD
-        || op == |fir|::OP_BRANCH
-        || op == |fir|::OP_JUMP
-        || op == |fir|::OP_UNREACHABLE
-        || op == |fir|::OP_RETURN
-        || op == |fir|::OP_ASSUME
-        || op == |fir|::OP_ASSERT_REQ
-        || op == |fir|::OP_ASSERT_ENS
-        || op == |fir|::OP_BORROW
-        || op == |fir|::OP_BORROW_FIELD
-        || op == |fir|::OP_REBORROW
-        || op == |fir|::OP_DEREF_READ
-        || (op == |fir|::OP_MOVE && ins.arg0 != pid)
-        || (op == |fir|::OP_STORE && ins.dst != pid)
-        || (op == |fir|::OP_FIELD_WRITE && ins.dst != pid)
-        || (op == |fir|::OP_DEREF_FIELD_WRITE && ins.dst != pid)
-        || (op == |fir|::OP_DEREF_WRITE && ins.dst != pid)
-        || (op == |fir|::OP_INDEX_WRITE && ins.dst != pid)
-        || (op == |fir|::OP_SLICE_WRITE && ins.dst != pid)
-        || (op == |fir|::OP_MAKE_CASE && ins.dst != pid)
-        || (op == |fir|::OP_CALL && imm_val_place)
+    let imm_val_place: bool = pid > 0 && pid < |psi|::MAX_PLACES && ((ir.places[pid].mutable_flag == 0 && !|psi|::is_borrow_type(ir.places[pid].type_id))
+        || ir.places[pid].type_id == |psi|::TY_BORROW);
+    op == |psi|::OP_NOP || op == |psi|::OP_CONST_INT || op == |psi|::OP_READ || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP
+        || op == |psi|::OP_DIV_TRAP || op == |psi|::OP_MOD_TRAP || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP || op == |psi|::OP_NEG_TRAP
+        || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR || op == |psi|::OP_BIT_NOT || op == |psi|::OP_SHL || op == |psi|::OP_SHR
+        || op == |psi|::OP_CAST || op == |psi|::OP_SELECT || op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ
+        || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR || op == |psi|::OP_LOG_NOT || op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ
+        || op == |psi|::OP_INDEX_READ || op == |psi|::OP_SLICE_LEN || op == |psi|::OP_SLICE_READ || op == |psi|::OP_MAKE_SLICE || op == |psi|::OP_MAKE_SUBSLICE
+        || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD || op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP || op == |psi|::OP_UNREACHABLE
+        || op == |psi|::OP_RETURN || op == |psi|::OP_ASSUME || op == |psi|::OP_ASSERT_REQ || op == |psi|::OP_ASSERT_ENS || op == |psi|::OP_BORROW
+        || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW || op == |psi|::OP_DEREF_READ || (op == |psi|::OP_MOVE && ins.arg0 != pid)
+        || (op == |psi|::OP_STORE && ins.dst != pid) || (op == |psi|::OP_FIELD_WRITE && ins.dst != pid) || (op == |psi|::OP_DEREF_FIELD_WRITE && ins.dst != pid)
+        || (op == |psi|::OP_DEREF_WRITE && ins.dst != pid) || (op == |psi|::OP_INDEX_WRITE && ins.dst != pid) || (op == |psi|::OP_SLICE_WRITE && ins.dst != pid)
+        || (op == |psi|::OP_MAKE_CASE && ins.dst != pid) || (op == |psi|::OP_CALL && imm_val_place)
 }
 
-public machine is_interval_int_ty(ty: u16) -> bool terminates? {
+public machine is_interval_int_ty(
+    ty: u16
+) -> bool
+    terminates?
+{
     transition ty {
-        2 -> true,  // TY_BOOL
-        3 -> true,  // TY_U8
-        4 -> true,  // TY_U32
-        5 -> true,  // TY_U64
-        9 -> true,  // TY_U16
+        2 -> true, // TY_BOOL
+        3 -> true, // TY_U8
+        4 -> true, // TY_U32
+        5 -> true, // TY_U64
+        9 -> true, // TY_U16
         11 -> true, // TY_U32_WRAP
         12 -> true, // TY_U64_WRAP
         13 -> true, // TY_I8
@@ -1203,138 +2162,294 @@ public machine is_interval_int_ty(ty: u16) -> bool terminates? {
         20 -> true, // TY_INT
         21 -> true, // TY_NAT
         24 -> true, // TY_ADDRESS
-        _ -> (|fir|::is_uint_width(ty) || |fir|::is_sint_width(ty))
+        _ -> (|psi|::is_uint_width(ty) || |psi|::is_sint_width(ty))
     }
 }
 
-public machine is_const_int_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> bool terminates? {
-    transition v > 0 && v < |fir|::MAX_VALS {
+public machine is_const_int_val(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    v: u64
+) -> bool
+    terminates?
+{
+    transition v > 0 && v < |psi|::MAX_VALS {
         true -> chk(ir, cs, v),
         _ -> false
     }
-    machine chk(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> bool
-    requires v < |fir|::MAX_VALS terminates? {
+    machine chk(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        v: u64
+    ) -> bool
+        requires v < |psi|::MAX_VALS
+        terminates?
+    {
         let di: u64 = ir.vals[v].def_inst;
-        let is_ci: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_CONST_INT;
-        cs.val_known[v] == 1
-            && (is_interval_int_ty(ir.vals[v].type_id) || is_ci)
-            && cs.val_lo_neg[v] == cs.val_hi_neg[v] && cs.val_lo[v] == cs.val_hi[v]
+        let is_ci: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_CONST_INT;
+        cs.val_known[v] == 1 && (is_interval_int_ty(ir.vals[v].type_id) || is_ci) && cs.val_lo_neg[v] == cs.val_hi_neg[v] && cs.val_lo[v] == cs.val_hi[v]
     }
 }
 
-public machine val_lo_ge(cs: @|cst|::CheckState, v: u64, k: u64) -> bool terminates? {
-    transition v > 0 && v < |fir|::MAX_VALS {
+public machine val_lo_ge(
+    cs: @|cst|::CheckState,
+    v: u64,
+    k: u64
+) -> bool
+    terminates?
+{
+    transition v > 0 && v < |psi|::MAX_VALS {
         true -> chk(cs, v, k),
         _ -> false
     }
-    machine chk(cs: @|cst|::CheckState, v: u64, k: u64) -> bool
-    requires v < |fir|::MAX_VALS terminates? {
+    machine chk(
+        cs: @|cst|::CheckState,
+        v: u64,
+        k: u64
+    ) -> bool
+        requires v < |psi|::MAX_VALS
+        terminates?
+    {
         cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_lo[v] >= k
     }
 }
 
-public machine val_read_place(ir: @|fir|::FlatIR, vid: u64) -> u64 terminates? {
-    transition vid > 0 && vid < |fir|::MAX_VALS {
+public machine val_read_place(
+    ir: @|psi|::TerminalMachine,
+    vid: u64
+) -> u64
+    terminates?
+{
+    transition vid > 0 && vid < |psi|::MAX_VALS {
         true -> chk_def(ir, ir.vals[vid].def_inst),
         _ -> 0
     }
-    machine chk_def(ir: @|fir|::FlatIR, di: u64) -> u64 terminates? {
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+    machine chk_def(
+        ir: @|psi|::TerminalMachine,
+        di: u64
+    ) -> u64
+        terminates?
+    {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> read_arg(ir, di),
             _ -> 0
         }
     }
-    machine read_arg(ir: @|fir|::FlatIR, di: u64) -> u64
-    requires di < |fir|::MAX_INSTS terminates? {
-        let ins: |fir|::Inst = ir.insts[di];
+    machine read_arg(
+        ir: @|psi|::TerminalMachine,
+        di: u64
+    ) -> u64
+        requires di < |psi|::MAX_INSTS
+        terminates?
+    {
+        let ins: |psi|::Inst = ir.insts[di];
         transition {
-            ins.op == |fir|::OP_READ -> ins.arg0,
-            ins.op == |fir|::OP_CAST && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> read_cast_arg(ir, ins.arg0),
+            ins.op == |psi|::OP_READ -> ins.arg0,
+            ins.op == |psi|::OP_CAST && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> read_cast_arg(ir, ins.arg0),
             _ -> 0
         }
     }
-    machine read_cast_arg(ir: @|fir|::FlatIR, vid: u64) -> u64
-    requires vid < |fir|::MAX_VALS terminates? {
+    machine read_cast_arg(
+        ir: @|psi|::TerminalMachine,
+        vid: u64
+    ) -> u64
+        requires vid < |psi|::MAX_VALS
+        terminates?
+    {
         let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
-            true -> match ir.insts[di].op == |fir|::OP_READ { true -> ir.insts[di].arg0, _ -> 0 },
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
+            true ->
+                match ir.insts[di].op == |psi|::OP_READ {
+                    true -> ir.insts[di].arg0,
+                    _ -> 0
+                },
             _ -> 0
         }
     }
 }
 
-public machine ir_max_p(ir: @|fir|::FlatIR) -> u64 terminates? {
-    match ir.check_slots > ir.place_count { true -> ir.check_slots, _ -> ir.place_count }
+public machine ir_max_p(
+    ir: @|psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    match ir.check_slots > ir.place_count {
+        true -> ir.check_slots,
+        _ -> ir.place_count
+    }
 }
 
 // Pure-integer IEEE 754 float bit ordering helpers (sound with NaN and -0.0 == +0.0).
-public machine flt_is_nan(bits: u64, is_f64: bool) -> bool terminates? {
-    let exp_raw: u64 = match is_f64 { true -> ((bits >> 52) & 2047), _ -> ((bits >> 23) & 255) };
-    let exp_max: u64 = match is_f64 { true -> 2047, _ -> 255 };
-    let frac: u64 = match is_f64 { true -> (bits & 4503599627370495u64), _ -> (bits & 8388607u64) };
+public machine flt_is_nan(
+    bits: u64,
+    is_f64: bool
+) -> bool
+    terminates?
+{
+    let exp_raw: u64 = match is_f64 {
+        true -> ((bits >> 52) & 2047),
+        _ -> ((bits >> 23) & 255)
+    };
+    let exp_max: u64 = match is_f64 {
+        true -> 2047,
+        _ -> 255
+    };
+    let frac: u64 = match is_f64 {
+        true -> (bits & 4503599627370495u64),
+        _ -> (bits & 8388607u64)
+    };
     exp_raw == exp_max && frac != 0
 }
 
-public machine flt_is_finite(bits: u64, is_f64: bool) -> bool terminates? {
-    let exp_raw: u64 = match is_f64 { true -> ((bits >> 52) & 2047), _ -> ((bits >> 23) & 255) };
-    let exp_max: u64 = match is_f64 { true -> 2047, _ -> 255 };
+public machine flt_is_finite(
+    bits: u64,
+    is_f64: bool
+) -> bool
+    terminates?
+{
+    let exp_raw: u64 = match is_f64 {
+        true -> ((bits >> 52) & 2047),
+        _ -> ((bits >> 23) & 255)
+    };
+    let exp_max: u64 = match is_f64 {
+        true -> 2047,
+        _ -> 255
+    };
     exp_raw < exp_max
 }
 
-public machine flt_is_zero(bits: u64, is_f64: bool) -> bool terminates? {
-    match is_f64 { true -> ((bits & 9223372036854775807u64) == 0), _ -> ((bits & 2147483647u64) == 0) }
+public machine flt_is_zero(
+    bits: u64,
+    is_f64: bool
+) -> bool
+    terminates?
+{
+    match is_f64 {
+        true -> ((bits & 9223372036854775807u64) == 0),
+        _ -> ((bits & 2147483647u64) == 0)
+    }
 }
 
-public machine flt_ord_key(bits: u64, is_f64: bool) -> u64 terminates? {
-    let b: u64 = match flt_is_zero(bits, is_f64) { true -> 0u64, _ -> bits };
+public machine flt_ord_key(
+    bits: u64,
+    is_f64: bool
+) -> u64
+    terminates?
+{
+    let b: u64 = match flt_is_zero(bits, is_f64) {
+        true -> 0u64,
+        _ -> bits
+    };
     transition is_f64 {
-        true -> match (b >> 63) != 0 { true -> (~b), _ -> (b | 9223372036854775808u64) },
+        true ->
+            match (b >> 63) != 0 {
+                true -> (~b),
+                _ -> (b | 9223372036854775808u64)
+            },
         _ -> {
             let b32: u64 = b & 4294967295u64;
-            match (b32 >> 31) != 0 { true -> ((~b32) & 4294967295u64), _ -> (b32 | 2147483648u64) }
+            match (b32 >> 31) != 0 {
+                true -> ((~b32) & 4294967295u64),
+                _ -> (b32 | 2147483648u64)
+            }
         }
     }
 }
 
-public machine flt_bits_lt(a: u64, b: u64, is_f64: bool) -> bool terminates? {
+public machine flt_bits_lt(
+    a: u64,
+    b: u64,
+    is_f64: bool
+) -> bool
+    terminates?
+{
     !flt_is_nan(a, is_f64) && !flt_is_nan(b, is_f64) && flt_ord_key(a, is_f64) < flt_ord_key(b, is_f64)
 }
 
-public machine flt_bits_le(a: u64, b: u64, is_f64: bool) -> bool terminates? {
+public machine flt_bits_le(
+    a: u64,
+    b: u64,
+    is_f64: bool
+) -> bool
+    terminates?
+{
     !flt_is_nan(a, is_f64) && !flt_is_nan(b, is_f64) && flt_ord_key(a, is_f64) <= flt_ord_key(b, is_f64)
 }
 
-public machine flt_bits_eq(a: u64, b: u64, is_f64: bool) -> bool terminates? {
+public machine flt_bits_eq(
+    a: u64,
+    b: u64,
+    is_f64: bool
+) -> bool
+    terminates?
+{
     !flt_is_nan(a, is_f64) && !flt_is_nan(b, is_f64) && flt_ord_key(a, is_f64) == flt_ord_key(b, is_f64)
 }
 
-public machine flt_bits_min(a: u64, b: u64, is_f64: bool) -> u64 terminates? {
-    match flt_ord_key(a, is_f64) <= flt_ord_key(b, is_f64) { true -> a, _ -> b }
+public machine flt_bits_min(
+    a: u64,
+    b: u64,
+    is_f64: bool
+) -> u64
+    terminates?
+{
+    match flt_ord_key(a, is_f64) <= flt_ord_key(b, is_f64) {
+        true -> a,
+        _ -> b
+    }
 }
 
-public machine flt_bits_max(a: u64, b: u64, is_f64: bool) -> u64 terminates? {
-    match flt_ord_key(a, is_f64) >= flt_ord_key(b, is_f64) { true -> a, _ -> b }
+public machine flt_bits_max(
+    a: u64,
+    b: u64,
+    is_f64: bool
+) -> u64
+    terminates?
+{
+    match flt_ord_key(a, is_f64) >= flt_ord_key(b, is_f64) {
+        true -> a,
+        _ -> b
+    }
 }
 
-public machine val_has_flt_lo(cs: @|cst|::CheckState, v: u64) -> bool terminates? {
-    transition v > 0 && v < |fir|::MAX_VALS {
+public machine val_has_flt_lo(
+    cs: @|cst|::CheckState,
+    v: u64
+) -> bool
+    terminates?
+{
+    transition v > 0 && v < |psi|::MAX_VALS {
         true -> chk(cs, v),
         _ -> false
     }
-    machine chk(cs: @|cst|::CheckState, v: u64) -> bool
-    requires v < |fir|::MAX_VALS terminates? {
+    machine chk(
+        cs: @|cst|::CheckState,
+        v: u64
+    ) -> bool
+        requires v < |psi|::MAX_VALS
+        terminates?
+    {
         cs.val_known[v] == 1 && (cs.val_lo_neg[v] == 1 || ((cs.val_flt_flags[v] & |cst|::FLT_KNOWN_CONST) != 0 && (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_NAN) == 0))
     }
 }
 
-public machine val_has_flt_hi(cs: @|cst|::CheckState, v: u64) -> bool terminates? {
-    transition v > 0 && v < |fir|::MAX_VALS {
+public machine val_has_flt_hi(
+    cs: @|cst|::CheckState,
+    v: u64
+) -> bool
+    terminates?
+{
+    transition v > 0 && v < |psi|::MAX_VALS {
         true -> chk(cs, v),
         _ -> false
     }
-    machine chk(cs: @|cst|::CheckState, v: u64) -> bool
-    requires v < |fir|::MAX_VALS terminates? {
+    machine chk(
+        cs: @|cst|::CheckState,
+        v: u64
+    ) -> bool
+        requires v < |psi|::MAX_VALS
+        terminates?
+    {
         cs.val_known[v] == 1 && (cs.val_hi_neg[v] == 1 || ((cs.val_flt_flags[v] & |cst|::FLT_KNOWN_CONST) != 0 && (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_NAN) == 0))
     }
 }
-

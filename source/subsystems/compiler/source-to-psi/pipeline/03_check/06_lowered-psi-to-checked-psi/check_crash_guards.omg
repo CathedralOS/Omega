@@ -1,7 +1,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 
@@ -50,7 +50,7 @@ machine checked_causes(
 
 public machine invocation_crashes(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     callee: u64,
     contract: u64,
     first_arg: u64,
@@ -79,7 +79,7 @@ public machine invocation_crashes(
 
 machine call_proves_false(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     first_arg: u64,
     argc: u64,
     guard: |ptab|::CrashGuardSpan,
@@ -90,7 +90,7 @@ machine call_proves_false(
     let p: u64 = guard.parameter as u64;
     transition {
         guard.operation == |ptab|::CRASH_GUARD_NEVER && p == 0 -> true,
-        p > 0 && p <= argc && first_arg > 0 && first_arg < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) <= ir.call_arg_count ->
+        p > 0 && p <= argc && first_arg > 0 && first_arg < |psi|::MAX_CALL_ARGS && first_arg + (p - 1) < |psi|::MAX_CALL_ARGS && first_arg + (p - 1) <= ir.call_arg_count ->
             value_proves_false(prog, ir, ir.call_args[first_arg + (p - 1)], guard, cs),
         _ -> false
     }
@@ -98,16 +98,16 @@ machine call_proves_false(
 
 machine value_proves_false(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     v: u64,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
 ) -> bool
     terminates?
 {
-    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && |fir|::strip_domains(prog, ir.vals[v].type_id) == guard.carrier {
+    transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && |psi|::strip_domains(prog, ir.vals[v].type_id) == guard.carrier {
         true ->
-            match |fir|::is_float_type(guard.carrier) {
+            match |psi|::is_float_type(guard.carrier) {
                 true -> float_proves(guard, v, false, false, cs),
                 _ -> range_proves(guard, |cint|::sm_make(cs.val_lo_neg[v], cs.val_lo[v]), |cint|::sm_make(cs.val_hi_neg[v], cs.val_hi[v]), false)
             },
@@ -117,7 +117,7 @@ machine value_proves_false(
 
 public machine covered_causes(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     guarded: u8,
     cs: @|cst|::CheckState
 ) -> u8
@@ -132,7 +132,7 @@ public machine covered_causes(
 
 machine cover(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     did: u64,
     guarded: u8,
     cs: @|cst|::CheckState
@@ -155,7 +155,7 @@ machine cover(
 
 machine entry_proves_true(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     d: |ptab|::Decl,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
@@ -163,28 +163,28 @@ machine entry_proves_true(
     terminates?
 {
     let pid: u64 = guard.parameter as u64;
-    transition pid > 0 && pid <= d.param_count && pid <= ir.place_count && pid < |fir|::MAX_PLACES && d.first_param < |arena|::MAX_PARAMS && d.first_param + (pid - 1) < |arena|::MAX_PARAMS {
+    transition pid > 0 && pid <= d.param_count && pid <= ir.place_count && pid < |psi|::MAX_PLACES && d.first_param < |arena|::MAX_PARAMS && d.first_param + (pid - 1) < |arena|::MAX_PARAMS {
         true -> entry_place_proves_true(ir, pid, prog.params[d.first_param + (pid - 1)], guard, cs),
         _ -> false
     }
 }
 
 machine entry_place_proves_true(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     pid: u64,
     formal: |ptab|::Param,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
 ) -> bool
-    requires pid < |fir|::MAX_PLACES
+    requires pid < |psi|::MAX_PLACES
     terminates?
 {
-    let place: |fir|::Place = ir.places[pid];
+    let place: |psi|::Place = ir.places[pid];
     let s: u64 = |cint|::place_slot(ir, pid);
-    transition place.kind == |fir|::PLACE_PARAM && place.mutable_flag == 0 && cs.place_ver[pid] == 0 && place.type_id == guard.carrier && place.name_start == formal.name_start
-            && place.name_len == formal.name_len && s > 0 && s < |fir|::MAX_PLACES && cs.place_live[s] == 1 {
+    transition place.kind == |psi|::PLACE_PARAM && place.mutable_flag == 0 && cs.place_ver[pid] == 0 && place.type_id == guard.carrier && place.name_start == formal.name_start
+            && place.name_len == formal.name_len && s > 0 && s < |psi|::MAX_PLACES && cs.place_live[s] == 1 {
         true ->
-            match |fir|::is_float_type(guard.carrier) {
+            match |psi|::is_float_type(guard.carrier) {
                 true -> float_entry_proves(ir, pid, cs.place_val[s], guard, cs),
                 _ -> range_proves(guard, |cint|::sm_make(cs.place_lo_neg[s], cs.place_lo[s]), |cint|::sm_make(cs.place_hi_neg[s], cs.place_hi[s]), true)
             },
@@ -193,7 +193,7 @@ machine entry_place_proves_true(
 }
 
 machine float_entry_proves(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     pid: u64,
     v: u64,
     guard: |ptab|::CrashGuardSpan,
@@ -201,7 +201,7 @@ machine float_entry_proves(
 ) -> bool
     terminates?
 {
-    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && ir.vals[v].type_id == guard.carrier && direct_read_place(ir, v) == pid {
+    transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && ir.vals[v].type_id == guard.carrier && direct_read_place(ir, v) == pid {
         true -> float_proves(guard, v, true, true, cs),
         _ -> false
     }
@@ -214,11 +214,11 @@ machine float_proves(
     entry: bool,
     cs: @|cst|::CheckState
 ) -> bool
-    requires v < |fir|::MAX_VALS
+    requires v < |psi|::MAX_VALS
     terminates?
 {
     let flags: u8 = cs.val_flt_flags[v];
-    let is_f64: bool = guard.carrier == |fir|::TY_F64;
+    let is_f64: bool = guard.carrier == |psi|::TY_F64;
     let has_lo: bool = |cint|::val_has_flt_lo(cs, v);
     let has_hi: bool = |cint|::val_has_flt_hi(cs, v);
     let nan: bool = (flags & |cst|::FLT_KNOWN_NAN) != 0;
@@ -238,7 +238,7 @@ machine float_proves(
 }
 
 public machine record_float_branch(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     op: u64,
     a: u64,
     b: u64,
@@ -247,8 +247,8 @@ public machine record_float_branch(
 )
     terminates?
 {
-    let equal: bool = (op == |fir|::FCMP_EQ && truth) || (op == |fir|::FCMP_NEQ && !truth);
-    let unequal: bool = (op == |fir|::FCMP_NEQ && truth) || (op == |fir|::FCMP_EQ && !truth);
+    let equal: bool = (op == |psi|::FCMP_EQ && truth) || (op == |psi|::FCMP_NEQ && !truth);
+    let unequal: bool = (op == |psi|::FCMP_NEQ && truth) || (op == |psi|::FCMP_EQ && !truth);
     match {
         equal -> {
             let a_zero: bool = known_float_zero(ir, a, cs);
@@ -287,13 +287,13 @@ machine equality_flags(
 }
 
 machine known_float_zero(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     v: u64,
     cs: @|cst|::CheckState
 ) -> bool
     terminates?
 {
-    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && |fir|::is_float_type(ir.vals[v].type_id) {
+    transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && |psi|::is_float_type(ir.vals[v].type_id) {
         true -> zero_bounds(ir.vals[v].type_id, v, cs),
         _ -> false
     }
@@ -302,33 +302,33 @@ machine known_float_zero(
         v: u64,
         cs: @|cst|::CheckState
     ) -> bool
-        requires v < |fir|::MAX_VALS
+        requires v < |psi|::MAX_VALS
         terminates?
     {
-        let is_f64: bool = ty == |fir|::TY_F64;
+        let is_f64: bool = ty == |psi|::TY_F64;
         (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_NAN) == 0 && ((cs.val_flt_flags[v] & |cst|::FLT_KNOWN_ZERO) != 0 || (|cint|::val_has_flt_lo(cs, v)
             && |cint|::val_has_flt_hi(cs, v) && |cint|::flt_is_zero(cs.val_lo[v], is_f64) && |cint|::flt_is_zero(cs.val_hi[v], is_f64)))
     }
 }
 
 machine direct_read_place(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     v: u64
 ) -> u64
     terminates?
 {
-    let i: u64 = match v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS {
+    let i: u64 = match v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS {
         true -> ir.vals[v].def_inst,
         _ -> 0
     };
-    transition i > 0 && i <= ir.inst_count && i < |fir|::MAX_INSTS && ir.insts[i].op == |fir|::OP_READ {
+    transition i > 0 && i <= ir.inst_count && i < |psi|::MAX_INSTS && ir.insts[i].op == |psi|::OP_READ {
         true -> ir.insts[i].arg0,
         _ -> 0
     }
 }
 
 machine mark_float_entry(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     v: u64,
     flag: u8,
     cs: @mutable |cst|::CheckState
@@ -336,8 +336,8 @@ machine mark_float_entry(
     terminates?
 {
     let pid: u64 = direct_read_place(ir, v);
-    transition pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && ir.places[pid].kind == |fir|::PLACE_PARAM
-            && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[v].type_id && |fir|::is_float_type(ir.vals[v].type_id)
+    transition pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && ir.places[pid].kind == |psi|::PLACE_PARAM
+            && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[v].type_id && |psi|::is_float_type(ir.vals[v].type_id)
             && cs.val_known[v] == 1 {
         true -> mark_float_entry_slot(ir, v, pid, flag, cs),
         _ -> {
@@ -346,25 +346,25 @@ machine mark_float_entry(
 }
 
 machine mark_float_entry_slot(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     v: u64,
     pid: u64,
     flag: u8,
     cs: @mutable |cst|::CheckState
 )
-    requires pid < |fir|::MAX_PLACES, v < |fir|::MAX_VALS
+    requires pid < |psi|::MAX_PLACES, v < |psi|::MAX_VALS
     terminates?
 {
     let s: u64 = |cint|::place_slot(ir, pid);
-    match s > 0 && s < |fir|::MAX_PLACES && cs.place_live[s] == 1 {
+    match s > 0 && s < |psi|::MAX_PLACES && cs.place_live[s] == 1 {
         true -> {
             let prior: u64 = cs.place_val[s];
-            let dst: u64 = match prior > 0 && prior < |fir|::MAX_VALS && ir.vals[prior].type_id == ir.vals[v].type_id && direct_read_place(ir, prior) == pid
+            let dst: u64 = match prior > 0 && prior < |psi|::MAX_VALS && ir.vals[prior].type_id == ir.vals[v].type_id && direct_read_place(ir, prior) == pid
                     && cs.val_known[prior] == 1 {
                 true -> prior,
                 _ -> v
             };
-            match dst < |fir|::MAX_VALS {
+            match dst < |psi|::MAX_VALS {
                 true -> {
                     |cint|::tb_log_place(cs, s);
                     |cint|::tb_log_val(cs, dst);

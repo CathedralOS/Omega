@@ -1,7 +1,7 @@
 // Loop-local MIN distance at an instruction that needs a register.
 // Distances count loop exits before instruction points. A simple path can
 // visit at most 511 blocks of at most 1024 points apiece.
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_cold_call.omg as cfg;
 
@@ -10,7 +10,7 @@ const EXIT_COST: u64 = 1048576u64;
 const REDEFINED: u64 = 1025u64;
 
 public machine distance(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     exits: @|cfg|::LoopExits,
     val: u64,
     block_id: u64,
@@ -26,7 +26,7 @@ public machine distance(
 }
 
 machine compute(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     exits: @|cfg|::LoopExits,
     val: u64,
     block_id: u64,
@@ -47,7 +47,7 @@ machine compute(
 }
 
 machine block_end(
-    block_id: |fir|::Block
+    block_id: |psi|::Block
 ) -> u64
     ensures result <= 1024
 {
@@ -58,7 +58,7 @@ machine block_end(
 }
 
 machine first_access(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     val: u64,
     at: u64,
     end: u64,
@@ -73,7 +73,7 @@ machine first_access(
 }
 
 machine inspect_access(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     val: u64,
     at: u64,
     end: u64,
@@ -82,8 +82,8 @@ machine inspect_access(
     requires at < 1024
     terminates?
 {
-    let ins: |fir|::Inst = ir.insts[at];
-    let live: bool = (ir.inst_flags[at] & |fir|::INST_ERASED) == 0;
+    let ins: |psi|::Inst = ir.insts[at];
+    let live: bool = (ir.inst_flags[at] & |psi|::INST_ERASED) == 0;
     let operands: |intr|::InstOperands = |intr|::extract_operands(ins);
     transition {
         live && reads(ir, operands, val) -> at,
@@ -93,7 +93,7 @@ machine inspect_access(
 }
 
 machine reads(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     operands: |intr|::InstOperands,
     val: u64
 ) -> bool
@@ -109,7 +109,7 @@ machine reads(
 }
 
 machine reads_argument(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     val: u64,
     at: u64,
     remaining: u64
@@ -130,7 +130,7 @@ machine reads_argument(
 // The initial partial block is processed separately. A back edge can still
 // reach a use before the pressure point on a subsequent block entry.
 machine search(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     exits: @|cfg|::LoopExits,
     val: u64,
     block_id: u64,
@@ -147,7 +147,7 @@ machine search(
 
 machine enqueue(
     exits: @|cfg|::LoopExits,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     block_id: u64,
     count: u64,
     cost: u64,
@@ -177,7 +177,7 @@ machine offer_entry(
 // Bounded dense Dijkstra on block entries. Close each block once and stop
 // when no unsettled entry can improve the nearest read.
 machine visit(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     exits: @|cfg|::LoopExits,
     val: u64,
     count: u64,
@@ -217,7 +217,7 @@ machine nearest(
 }
 
 machine visit_block(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     exits: @|cfg|::LoopExits,
     val: u64,
     count: u64,

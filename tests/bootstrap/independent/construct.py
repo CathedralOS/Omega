@@ -29,6 +29,7 @@ CLI_PACKAGES = (
     ('omega', 'source/application', 0),
     ('omega_source', 'source/subsystems/source', 0),
     ('compiler_foundation', 'source/subsystems/compiler/foundation', 0),
+    ('compiler_psi', 'source/subsystems/compiler/psi', 0),
     ('compiler_source_to_psi', 'source/subsystems/compiler/source-to-psi', 0),
     ('compiler_psi_to_native', 'source/subsystems/compiler/psi-to-native', 0),
     ('omega_interpreter', 'source/subsystems/interpreter', 0),
@@ -40,14 +41,15 @@ CLI_PACKAGES = (
     ('omega_language_core', 'source/library/core', 1),
 )
 CLI_DEPENDENCIES = {
-    'omega': ('omega_source', 'compiler_foundation', 'compiler_source_to_psi',
+    'omega': ('omega_source', 'compiler_foundation', 'compiler_psi', 'compiler_source_to_psi',
               'compiler_psi_to_native', 'omega_interpreter', 'omega_package_manager',
               'compiler_math_kernel', 'omega_bignum', 'system'),
     'compiler_foundation': ('wire',),
-    'compiler_source_to_psi': ('omega_source', 'compiler_foundation', 'compiler_math_kernel',
+    'compiler_psi': ('compiler_foundation', 'wire'),
+    'compiler_source_to_psi': ('omega_source', 'compiler_foundation', 'compiler_psi', 'compiler_math_kernel',
                                'omega_bignum', 'system'),
-    'compiler_psi_to_native': ('compiler_foundation',),
-    'omega_interpreter': ('compiler_foundation',),
+    'compiler_psi_to_native': ('compiler_foundation', 'compiler_psi'),
+    'omega_interpreter': ('compiler_foundation', 'compiler_psi'),
 }
 CONSTRUCTION_PACKAGES = (
     ('omega_construction', 'source/application/construction', 0),

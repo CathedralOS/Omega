@@ -8,7 +8,7 @@ module cohesive and within the 3,000-line cap.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 
 public const REG_NONE: u8 = 255;
 public const ARCH_X64_WIN: u8 = 1;
@@ -139,7 +139,7 @@ public machine is_scalar_gpr_type(
         16 -> true,
         18 -> true,
         24 -> true,
-        _ -> (|fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) || |fir|::is_callable_type(ty) || |fir|::is_ptr_type(ty))
+        _ -> (|psi|::is_uint_width(ty) || |psi|::is_sint_width(ty) || |psi|::is_callable_type(ty) || |psi|::is_ptr_type(ty))
     }
 }
 
@@ -148,7 +148,7 @@ public machine is_scalar_float_type(
 ) -> bool
     terminates?
 {
-    ty == |fir|::TY_F32 || ty == |fir|::TY_F64
+    ty == |psi|::TY_F32 || ty == |psi|::TY_F64
 }
 
 public machine is_fp_or_vec_type(
@@ -158,7 +158,7 @@ public machine is_fp_or_vec_type(
     terminates?
 {
     let _a: u8 = arch;
-    is_scalar_float_type(ty) || |fir|::is_simd_type(ty)
+    is_scalar_float_type(ty) || |psi|::is_simd_type(ty)
 }
 
 public machine abi_arg_reg(
@@ -422,7 +422,7 @@ public machine fp_callee_pool_reg(
 }
 
 public machine const_signed_bits(
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
@@ -497,7 +497,7 @@ public machine pow2_log2_u64(
 
 public machine inst_clobber_gpr_mask(
     arch: u8,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u32
     terminates?
 {
@@ -597,7 +597,7 @@ public machine inst_clobber_gpr_mask(
 
 public machine op_is_reg_aware(
     arch: u8,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> bool
     terminates?
 {
@@ -659,7 +659,7 @@ public machine op_is_reg_aware(
                 103 -> true,
                 104 -> true,
                 105 -> true,
-                179 -> |fir|::is_valid_int_bit_op(ins.type_id, ins.imm),
+                179 -> |psi|::is_valid_int_bit_op(ins.type_id, ins.imm),
                 _ -> false
             },
         _ ->
@@ -718,7 +718,7 @@ public machine op_is_reg_aware(
                 103 -> true,
                 104 -> true,
                 105 -> ((ins.imm & 255) == 59 || (ins.imm & 255) == 149 || (ins.imm & 255) == 150),
-                179 -> |fir|::is_valid_int_bit_op(ins.type_id, ins.imm),
+                179 -> |psi|::is_valid_int_bit_op(ins.type_id, ins.imm),
                 _ -> false
             }
     }
@@ -726,7 +726,7 @@ public machine op_is_reg_aware(
 
 public machine is_self_tail_at(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     idx: u64,
     end_idx: u64,
     arch: u8,
@@ -740,21 +740,21 @@ public machine is_self_tail_at(
     }
     machine chk(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         idx: u64,
         arch: u8
     ) -> bool
         requires idx < 511
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[idx];
-        let nxt: |fir|::Inst = ir.insts[idx + 1];
-        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[idx];
+        let nxt: |psi|::Inst = ir.insts[idx + 1];
+        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let max_a: u64 = abi_max_reg_args(arch);
-        let bty: u16 = |fir|::strip_domains(prog, ir.ret_type);
-        let ok_ret: bool = !|fir|::is_data_type(bty) && !|fir|::is_layout_storage_type(bty) && bty != |fir|::TY_SLICE && bty != |fir|::TY_ARRAY;
-        let ok_basic: bool = !erased && ins.op == |fir|::OP_CALL && ins.arg0 == ir.decl_id && nxt.op == |fir|::OP_RETURN && (nxt.arg0 == ins.dst
-            || ir.ret_type == |fir|::TY_UNIT) && ok_ret && ins.imm <= max_a && ins.imm <= 8 && ins.arg1 <= 512;
+        let bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
+        let ok_ret: bool = !|psi|::is_data_type(bty) && !|psi|::is_layout_storage_type(bty) && bty != |psi|::TY_SLICE && bty != |psi|::TY_ARRAY;
+        let ok_basic: bool = !erased && ins.op == |psi|::OP_CALL && ins.arg0 == ir.decl_id && nxt.op == |psi|::OP_RETURN && (nxt.arg0 == ins.dst
+            || ir.ret_type == |psi|::TY_UNIT) && ok_ret && ins.imm <= max_a && ins.imm <= 8 && ins.arg1 <= 512;
         transition ok_basic {
             true -> chk_sum(prog, ir, ins.arg1, ins.imm),
             _ -> false
@@ -762,7 +762,7 @@ public machine is_self_tail_at(
     }
     machine chk_sum(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         argc: u64
     ) -> bool
@@ -776,7 +776,7 @@ public machine is_self_tail_at(
     }
     machine chk_args(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         k: u64,
         argc: u64
@@ -791,7 +791,7 @@ public machine is_self_tail_at(
     }
     machine step_a(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         k: u64,
         slot: u64,
@@ -808,7 +808,7 @@ public machine is_self_tail_at(
     }
     machine chk_v(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first_a: u64,
         k: u64,
         argc: u64,
@@ -817,8 +817,8 @@ public machine is_self_tail_at(
         requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < argc, vid < 1024
         terminates?
     {
-        let ty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
-        transition is_scalar_gpr_type(ty) || is_scalar_float_type(ty) || |fir|::is_erased_type(prog, ty) {
+        let ty: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
+        transition is_scalar_gpr_type(ty) || is_scalar_float_type(ty) || |psi|::is_erased_type(prog, ty) {
             true -> chk_args(prog, ir, first_a, k + 1, argc),
             _ -> false
         }
@@ -826,97 +826,97 @@ public machine is_self_tail_at(
 }
 
 public machine leaf_return_trampoline_inst(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     is_leaf_frameless: u8,
     target_blk: u64
 ) -> u64
     terminates?
 {
-    transition is_leaf_frameless != 0 && target_blk > 0 && target_blk <= ir.block_count && target_blk < |fir|::MAX_BLOCKS {
+    transition is_leaf_frameless != 0 && target_blk > 0 && target_blk <= ir.block_count && target_blk < |psi|::MAX_BLOCKS {
         true -> chk_blk(ir, target_blk),
         _ -> 0
     }
     machine chk_blk(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         target_blk: u64
     ) -> u64
-        requires target_blk < |fir|::MAX_BLOCKS
+        requires target_blk < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[target_blk];
-        let ok_rng: bool = blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst <= |fir|::MAX_INSTS - blk.inst_count;
+        let blk: |psi|::Block = ir.blocks[target_blk];
+        let ok_rng: bool = blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst <= |psi|::MAX_INSTS - blk.inst_count;
         transition ok_rng {
             true -> chk_term(ir, blk.first_inst, blk.first_inst + blk.inst_count, blk.term_inst),
             _ -> 0
         }
     }
     machine chk_term(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         start_i: u64,
         end_i: u64,
         term_i: u64
     ) -> u64
-        requires end_i <= |fir|::MAX_INSTS
+        requires end_i <= |psi|::MAX_INSTS
         terminates?
     {
-        transition term_i >= start_i && term_i < end_i && term_i < |fir|::MAX_INSTS {
+        transition term_i >= start_i && term_i < end_i && term_i < |psi|::MAX_INSTS {
             true -> chk_ret_op(ir, start_i, end_i, term_i),
             _ -> 0
         }
     }
     machine chk_ret_op(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         start_i: u64,
         end_i: u64,
         term_i: u64
     ) -> u64
-        requires end_i <= |fir|::MAX_INSTS, term_i < |fir|::MAX_INSTS
+        requires end_i <= |psi|::MAX_INSTS, term_i < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[term_i];
+        let ins: |psi|::Inst = ir.insts[term_i];
         let ret_v: u64 = ins.arg0;
-        let ret_ok: bool = ins.op == |fir|::OP_RETURN && (ret_v == 0 || (ret_v < |fir|::MAX_VALS && chk_ret_def(ir, ret_v, start_i, end_i)));
+        let ret_ok: bool = ins.op == |psi|::OP_RETURN && (ret_v == 0 || (ret_v < |psi|::MAX_VALS && chk_ret_def(ir, ret_v, start_i, end_i)));
         transition ret_ok && all_nonterm_empty(ir, start_i, end_i, term_i) {
             true -> term_i,
             _ -> 0
         }
     }
     machine chk_ret_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         ret_v: u64,
         start_i: u64,
         end_i: u64
     ) -> bool
-        requires ret_v < |fir|::MAX_VALS
+        requires ret_v < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[ret_v].def_inst;
         di < start_i || di >= end_i
     }
     machine all_nonterm_empty(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cur: u64,
         end_i: u64,
         term_i: u64
     ) -> bool
-        requires end_i <= |fir|::MAX_INSTS
+        requires end_i <= |psi|::MAX_INSTS
         terminates?
     {
-        transition cur < end_i && cur < |fir|::MAX_INSTS {
+        transition cur < end_i && cur < |psi|::MAX_INSTS {
             true -> step_ne(ir, cur, end_i, term_i),
             _ -> true
         }
     }
     machine step_ne(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cur: u64,
         end_i: u64,
         term_i: u64
     ) -> bool
-        requires end_i <= |fir|::MAX_INSTS, cur < |fir|::MAX_INSTS
+        requires end_i <= |psi|::MAX_INSTS, cur < |psi|::MAX_INSTS
         terminates?
     {
-        let is_empty: bool = cur == term_i || ir.insts[cur].op == |fir|::OP_NOP || (ir.inst_flags[cur] & |fir|::INST_ERASED) != 0;
+        let is_empty: bool = cur == term_i || ir.insts[cur].op == |psi|::OP_NOP || (ir.inst_flags[cur] & |psi|::INST_ERASED) != 0;
         transition is_empty {
             true -> all_nonterm_empty(ir, cur + 1, end_i, term_i),
             _ -> false
@@ -926,7 +926,7 @@ public machine leaf_return_trampoline_inst(
 
 // Pass 4: Fused `cmp + branch` detection (`VF_FUSED_CMP`).
 public machine detect_fused_cmps(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     val_use_count: @[u16; 1024],
     val_flags: @mutable [u8; 1024]
@@ -939,7 +939,7 @@ public machine detect_fused_cmps(
         }
     }
     machine walk_fc(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         bi: u64,
         val_use_count: @[u16; 1024],
@@ -954,7 +954,7 @@ public machine detect_fused_cmps(
         }
     }
     machine step_fc(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         bi: u64,
         val_use_count: @[u16; 1024],
@@ -963,7 +963,7 @@ public machine detect_fused_cmps(
         requires bi < 512
         terminates?
     {
-        let b: |fir|::Block = ir.blocks[bi];
+        let b: |psi|::Block = ir.blocks[bi];
         let fi: u64 = b.first_inst;
         let ic: u64 = b.inst_count;
         let _ok: bool = match fi <= 1024 && ic >= 2 && ic <= 1024 {
@@ -975,7 +975,7 @@ public machine detect_fused_cmps(
         }
     }
     machine chk_fc_end(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         fi: u64,
         ic: u64,
@@ -992,7 +992,7 @@ public machine detect_fused_cmps(
         }
     }
     machine find_prev_and_fuse(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         fi: u64,
         cur: u64,
@@ -1008,7 +1008,7 @@ public machine detect_fused_cmps(
         }
     }
     machine step_prev_fuse(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         fi: u64,
         cur: u64,
@@ -1020,8 +1020,8 @@ public machine detect_fused_cmps(
         terminates?
     {
         let op: u8 = ir.insts[cur].op;
-        let er: bool = (ir.inst_flags[cur] & |fir|::INST_ERASED) != 0;
-        let zero_byte: bool = er || op == |fir|::OP_NOP || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS;
+        let er: bool = (ir.inst_flags[cur] & |psi|::INST_ERASED) != 0;
+        let zero_byte: bool = er || op == |psi|::OP_NOP || op == |psi|::OP_ASSUME || op == |psi|::OP_ASSERT_REQ || op == |psi|::OP_ASSERT_ENS;
         transition zero_byte {
             true ->
                 match cur > fi {
@@ -1032,7 +1032,7 @@ public machine detect_fused_cmps(
         }
     }
     machine try_fuse(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         prev: u64,
         last: u64,
@@ -1042,15 +1042,15 @@ public machine detect_fused_cmps(
         requires prev < 1024, last < 1024
         terminates?
     {
-        let ip: |fir|::Inst = ir.insts[prev];
-        let il: |fir|::Inst = ir.insts[last];
-        let is_int_cmp: bool = ip.op == |fir|::OP_CMP_LT || ip.op == |fir|::OP_CMP_LE || ip.op == |fir|::OP_CMP_EQ || ip.op == |fir|::OP_CMP_NEQ;
-        let is_fp_cmp: bool = arch == ARCH_A64 && ip.op == |fir|::OP_FCMP;
-        let is_log_not: bool = ip.op == |fir|::OP_LOG_NOT && ip.arg0 > 0 && ip.arg0 < 1024;
+        let ip: |psi|::Inst = ir.insts[prev];
+        let il: |psi|::Inst = ir.insts[last];
+        let is_int_cmp: bool = ip.op == |psi|::OP_CMP_LT || ip.op == |psi|::OP_CMP_LE || ip.op == |psi|::OP_CMP_EQ || ip.op == |psi|::OP_CMP_NEQ;
+        let is_fp_cmp: bool = arch == ARCH_A64 && ip.op == |psi|::OP_FCMP;
+        let is_log_not: bool = ip.op == |psi|::OP_LOG_NOT && ip.arg0 > 0 && ip.arg0 < 1024;
         let is_fusible: bool = is_int_cmp || is_fp_cmp || is_log_not;
-        let er_p: bool = (ir.inst_flags[prev] & |fir|::INST_ERASED) != 0;
-        let er_l: bool = (ir.inst_flags[last] & |fir|::INST_ERASED) != 0;
-        transition !er_p && !er_l && is_fusible && il.op == |fir|::OP_BRANCH && il.arg0 == ip.dst && ip.dst > 0 && ip.dst < 1024 {
+        let er_p: bool = (ir.inst_flags[prev] & |psi|::INST_ERASED) != 0;
+        let er_l: bool = (ir.inst_flags[last] & |psi|::INST_ERASED) != 0;
+        transition !er_p && !er_l && is_fusible && il.op == |psi|::OP_BRANCH && il.arg0 == ip.dst && ip.dst > 0 && ip.dst < 1024 {
             true -> mark_fused(ip.dst, val_use_count, val_flags),
             _ -> true
         }
@@ -1082,7 +1082,7 @@ public machine detect_fused_cmps(
 
 // Pass 5: Foldable immediate detection (`VF_CONST_IMM` / `VF_FOLDED_ALL`).
 public machine detect_foldable_consts(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     val_def: @[u16; 1024],
     val_use_count: @[u16; 1024],
@@ -1097,7 +1097,7 @@ public machine detect_foldable_consts(
         }
     }
     machine do_fold_pass(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         val_def: @[u16; 1024],
         val_use_count: @[u16; 1024],
@@ -1137,7 +1137,7 @@ public machine detect_foldable_consts(
         }
     }
     machine mark_const_imms(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         any_c: bool,
@@ -1152,7 +1152,7 @@ public machine detect_foldable_consts(
         }
     }
     machine step_mci(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         any_c: bool,
@@ -1172,7 +1172,7 @@ public machine detect_foldable_consts(
         }
     }
     machine chk_mci(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         d: u64,
@@ -1181,9 +1181,9 @@ public machine detect_foldable_consts(
         requires v < 1024, d < 1024
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[d];
+        let ins: |psi|::Inst = ir.insts[d];
         let bits: u64 = const_signed_bits(ins);
-        let fits: bool = ins.op == |fir|::OP_CONST_INT && (val_flags[v] & VF_PIN_STACK) == 0 && match arch == ARCH_A64 {
+        let fits: bool = ins.op == |psi|::OP_CONST_INT && (val_flags[v] & VF_PIN_STACK) == 0 && match arch == ARCH_A64 {
             true -> fits_a64_uimm12(bits),
             _ -> fits_simm32(bits)
         };
@@ -1205,7 +1205,7 @@ public machine detect_foldable_consts(
         }
     }
     machine val_cb(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         val_def: @[u16; 1024],
         vid: u64
     ) -> u64
@@ -1217,7 +1217,7 @@ public machine detect_foldable_consts(
         }
     }
     machine rd_cb(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         val_def: @[u16; 1024],
         vid: u64
     ) -> u64
@@ -1231,7 +1231,7 @@ public machine detect_foldable_consts(
         }
     }
     machine count_fold_uses(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         idx: u64,
         val_def: @[u16; 1024],
@@ -1247,7 +1247,7 @@ public machine detect_foldable_consts(
         }
     }
     machine step_cfu(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         idx: u64,
         val_def: @[u16; 1024],
@@ -1257,8 +1257,8 @@ public machine detect_foldable_consts(
         requires idx < 1024
         terminates?
     {
-        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[idx];
+        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[idx];
         let _u: bool = match !erased {
             true -> chk_fold_op(ir, arch, ins, val_def, val_flags, fold_uses),
             _ -> true
@@ -1268,9 +1268,9 @@ public machine detect_foldable_consts(
         }
     }
     machine chk_fold_op(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         val_def: @[u16; 1024],
         val_flags: @[u8; 1024],
         fold_uses: @mutable [u16; 1024]
@@ -1283,11 +1283,11 @@ public machine detect_foldable_consts(
         let is_rhs_foldable: bool = match arch == ARCH_A64 {
             true -> (op == 4 || op == 5 || op == 33 || op == 34 || (op >= 7 && op <= 10)),
             _ ->
-                ((op == 4 && ins.imm == 0) || (op == 5 && ins.imm == 0) || (op == 33 && ins.type_id != |fir|::TY_U32_WRAP) || (op == 34 && ins.type_id != |fir|::TY_U32_WRAP)
+                ((op == 4 && ins.imm == 0) || (op == 5 && ins.imm == 0) || (op == 33 && ins.type_id != |psi|::TY_U32_WRAP) || (op == 34 && ins.type_id != |psi|::TY_U32_WRAP)
                     || op == 22 || op == 23 || op == 41 || op == 28 || op == 29 || (op >= 7 && op <= 10))
         };
         let is_shift_foldable: bool = (op == 26 || op == 27) && ins.imm == 0 && is_ci_flag(val_flags, a1) && val_cb(ir, val_def, a1) < 64;
-        let is_pow2_divmod: bool = (op == 20 || op == 21) && ins.imm == 0 && !|fir|::is_signed_type(ins.type_id) && is_ci_flag(val_flags, a1)
+        let is_pow2_divmod: bool = (op == 20 || op == 21) && ins.imm == 0 && !|psi|::is_signed_type(ins.type_id) && is_ci_flag(val_flags, a1)
             && is_pow2_u64(val_cb(ir, val_def, a1));
         let rhs_hits: bool = (is_rhs_foldable && is_ci_flag(val_flags, a1)) || is_shift_foldable || is_pow2_divmod;
         let lhs_cmp_hits: bool = !rhs_hits && (op >= 7 && op <= 10) && is_ci_flag(val_flags, a0);
@@ -1323,7 +1323,7 @@ public machine detect_foldable_consts(
         true
     }
     machine finalize_folded(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64,
         val_use_count: @[u16; 1024],
         fold_uses: @[u16; 1024],
@@ -1338,7 +1338,7 @@ public machine detect_foldable_consts(
         }
     }
     machine step_ff(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64,
         val_use_count: @[u16; 1024],
         fold_uses: @[u16; 1024],
@@ -1361,7 +1361,7 @@ public machine detect_foldable_consts(
 
 // Pass 3: Backedge live-interval extension for Vals and Places.
 public machine extend_backedges(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     backedge_count: u8,
     backedge_src: @[u16; 8],
     backedge_dst: @[u16; 8],
@@ -1375,7 +1375,7 @@ public machine extend_backedges(
     walk_be(ir, 0, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use);
 
     machine walk_be(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         k: u64,
         backedge_count: u8,
         backedge_src: @[u16; 8],
@@ -1394,7 +1394,7 @@ public machine extend_backedges(
         }
     }
     machine step_be(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         k: u64,
         backedge_count: u8,
         backedge_src: @[u16; 8],
@@ -1416,7 +1416,7 @@ public machine extend_backedges(
         }
     }
     machine ext_vals(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64,
         src_i: u16,
         dst_i: u16,
@@ -1432,7 +1432,7 @@ public machine extend_backedges(
         }
     }
     machine do_ev(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64,
         src_i: u16,
         dst_i: u16,
@@ -1453,7 +1453,7 @@ public machine extend_backedges(
         }
     }
     machine ext_places(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         p: u64,
         src_i: u16,
         dst_i: u16,
@@ -1469,7 +1469,7 @@ public machine extend_backedges(
         }
     }
     machine do_ep(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         p: u64,
         src_i: u16,
         dst_i: u16,
@@ -1493,7 +1493,7 @@ public machine extend_backedges(
 
 // x86-64 two-address GPR preference: reuse expiring arg0 (or commutative arg1) register.
 public machine pref_gpr_reg(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     start: u16,
     busy: u32,
@@ -1508,7 +1508,7 @@ public machine pref_gpr_reg(
         _ -> REG_NONE
     }
     machine chk_pg(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         busy: u32,
         val_reg: @[u8; 1024],
         val_flags: @[u8; 1024]
@@ -1561,7 +1561,7 @@ public machine pref_gpr_reg(
 
 // FP/NEON register preference for AArch64 FMA/NEON accumulators and x86-64 two-address ops.
 public machine pref_fp_reg(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     start: u16,
     want_cs: bool,
@@ -1577,7 +1577,7 @@ public machine pref_fp_reg(
         _ -> REG_NONE
     }
     machine chk_pf(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         arch: u8,
         want_cs: bool,
         busy: u32,
@@ -1604,7 +1604,7 @@ public machine pref_fp_reg(
         }
     }
     machine try_bsl_fp(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         arch: u8,
         want_cs: bool,
         busy: u32,
@@ -1624,7 +1624,7 @@ public machine pref_fp_reg(
         }
     }
     machine try_x64_fp(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         arch: u8,
         want_cs: bool,
         busy: u32,
@@ -1680,7 +1680,7 @@ public machine pref_fp_reg(
 // Pass 7b: Compact Val spill slot assignment.
 public machine assign_val_spill_slots(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
     val_def: @[u16; 1024],
     val_reg: @[u8; 1024],
@@ -1694,7 +1694,7 @@ public machine assign_val_spill_slots(
 
     machine walk_ss(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         slot: u64,
@@ -1716,7 +1716,7 @@ public machine assign_val_spill_slots(
     }
     machine step_ss(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         slot: u64,
@@ -1731,10 +1731,10 @@ public machine assign_val_spill_slots(
     {
         let f: u8 = val_flags[v];
         let needs: bool = val_def[v] > 0 && (val_reg[v] == REG_NONE || (f & VF_COLD_SPLIT) != 0) && (f & (VF_FUSED_CMP | VF_FOLDED_ALL | VF_REMAT_PACKED_ZERO)) == 0;
-        let bty: u16 = |fir|::strip_domains(prog, ir.vals[v].type_id);
+        let bty: u16 = |psi|::strip_domains(prog, ir.vals[v].type_id);
         let di: u64 = ir.vals[v].def_inst;
-        let is_pk_v: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_SIMD_PACKED && (ir.insts[di].imm & 255) != 59;
-        let is_2slot: bool = |fir|::is_simd_type(bty) || is_pk_v;
+        let is_pk_v: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_SIMD_PACKED && (ir.insts[di].imm & 255) != 59;
+        let is_2slot: bool = |psi|::is_simd_type(bty) || is_pk_v;
         let step_n: u64 = match is_2slot {
             true -> 2,
             _ -> 1
@@ -1750,7 +1750,7 @@ public machine assign_val_spill_slots(
     }
     machine rec_ss(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         v: u64,
         next_slot: u64,
@@ -1777,7 +1777,7 @@ public machine assign_val_spill_slots(
 
 public machine plan_needs_sret(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8
 ) -> bool
     terminates?
@@ -1795,12 +1795,12 @@ public machine plan_needs_sret(
     ) -> u64
         terminates?
     {
-        let carrier: u16 = |fir|::strip_domains(prog, ty);
+        let carrier: u16 = |psi|::strip_domains(prog, ty);
         transition {
-            carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
-            |fir|::is_data_type(carrier) -> read_data_sz(prog, |fir|::data_decl_id(carrier)),
-            |fir|::is_layout_storage_type(carrier) -> read_ls_sz(prog, |fir|::layout_storage_tid(carrier)),
-            carrier == |fir|::TY_SLICE -> 16,
+            carrier == |psi|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
+            |psi|::is_data_type(carrier) -> read_data_sz(prog, |psi|::data_decl_id(carrier)),
+            |psi|::is_layout_storage_type(carrier) -> read_ls_sz(prog, |psi|::layout_storage_tid(carrier)),
+            carrier == |psi|::TY_SLICE -> 16,
             _ -> 0
         }
     }
@@ -1857,19 +1857,19 @@ public machine plan_needs_sret(
 
 public machine call_arg_clobber_gpr(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u32
     terminates?
 {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
-    let ret_bty: u16 = |fir|::strip_domains(prog, ins.type_id);
-    let ret_m: u32 = match |fir|::is_erased_type(prog, ins.type_id) || ret_bty == |fir|::TY_UNIT || is_fp_or_vec_type(arch, ret_bty) {
+    let ret_bty: u16 = |psi|::strip_domains(prog, ins.type_id);
+    let ret_m: u32 = match |psi|::is_erased_type(prog, ins.type_id) || ret_bty == |psi|::TY_UNIT || is_fp_or_vec_type(arch, ret_bty) {
         true -> 0u32,
         _ ->
-            match ret_bty == |fir|::TY_SLICE {
+            match ret_bty == |psi|::TY_SLICE {
                 true ->
                     match arch == ARCH_A64 {
                         true -> 3u32,
@@ -1881,7 +1881,7 @@ public machine call_arg_clobber_gpr(
     walk_cag(prog, ir, arch, first_a, argc, 0, 0, ret_m)
     machine walk_cag(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         first_a: u64,
         argc: u64,
@@ -1898,7 +1898,7 @@ public machine call_arg_clobber_gpr(
     }
     machine step_cag(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         first_a: u64,
         argc: u64,
@@ -1912,10 +1912,10 @@ public machine call_arg_clobber_gpr(
     {
         let vid: u64 = ir.call_args[slot];
         let bty: u16 = match vid > 0 && vid < 1024 {
-            true -> |fir|::strip_domains(prog, ir.vals[vid].type_id),
-            _ -> |fir|::TY_U64
+            true -> |psi|::strip_domains(prog, ir.vals[vid].type_id),
+            _ -> |psi|::TY_U64
         };
-        let is_er: bool = vid > 0 && vid < 1024 && |fir|::is_erased_type(prog, ir.vals[vid].type_id);
+        let is_er: bool = vid > 0 && vid < 1024 && |psi|::is_erased_type(prog, ir.vals[vid].type_id);
         let is_fp: bool = is_fp_or_vec_type(arch, bty);
         let r: u8 = match !is_er && !is_fp {
             true -> abi_arg_reg(arch, reg_k),
@@ -1937,15 +1937,15 @@ public machine call_arg_clobber_gpr(
 
 public machine call_arg_clobber_fp(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     arch: u8,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u32
     terminates?
 {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
-    let ret_bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+    let ret_bty: u16 = |psi|::strip_domains(prog, ins.type_id);
     let ret_m: u32 = match is_fp_or_vec_type(arch, ret_bty) {
         true -> 1u32,
         _ -> 0u32
@@ -1953,7 +1953,7 @@ public machine call_arg_clobber_fp(
     walk_caf(prog, ir, arch, first_a, argc, 0, 0, ret_m)
     machine walk_caf(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         first_a: u64,
         argc: u64,
@@ -1970,7 +1970,7 @@ public machine call_arg_clobber_fp(
     }
     machine step_caf(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8,
         first_a: u64,
         argc: u64,
@@ -1984,8 +1984,8 @@ public machine call_arg_clobber_fp(
     {
         let vid: u64 = ir.call_args[slot];
         let bty: u16 = match vid > 0 && vid < 1024 {
-            true -> |fir|::strip_domains(prog, ir.vals[vid].type_id),
-            _ -> |fir|::TY_U64
+            true -> |psi|::strip_domains(prog, ir.vals[vid].type_id),
+            _ -> |psi|::TY_U64
         };
         let is_fp: bool = vid > 0 && vid < 1024 && is_fp_or_vec_type(arch, bty);
         let max_fp: u64 = match arch == ARCH_X64_WIN {

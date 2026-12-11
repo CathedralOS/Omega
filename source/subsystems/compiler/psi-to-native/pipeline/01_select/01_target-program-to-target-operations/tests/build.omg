@@ -7,6 +7,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_to_native_scoped_ranges_tests" };
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi" }));
     let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../.." }));
     _ = builder.tests.group::<|sr_test|::ScopedRangesTests::run, |sr_test|::with_scoped_arenas>();
     _ = builder.tests.group::<|av_test|::AutoVecTests::run, |av_test|::with_autovec_arena>();

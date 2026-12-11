@@ -20,7 +20,7 @@ Pure proof-checked Omega (zero `Unsafe`, zero heap allocations):
      ranges guarantee all operands and results stay inside `[-32768, 32767]`.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/operation-evidence/value_ranges.omg as vr;
 use pipeline/01_select/02_target-operations-to-target-operations/aegraph_cost.omg as aec;
@@ -34,8 +34,8 @@ public data AeNode [copy] {
     rhs: u16; // 2nd child EClassId (or 0)
     aux: u16; // 3rd child EClassId (madd/msub/select/mla/mls/fma) (or 0)
     imm: u64; // constant / shift count / lea displacement / SIMD_PK_* payload
-    orig_val: u16; // original FlatIR ValId (for opaque / rewrite target)
-    orig_inst: u16; // original FlatIR InstId (or 0 if synthetic)
+    orig_val: u16; // original TerminalMachine ValId (for opaque / rewrite target)
+    orig_inst: u16; // original TerminalMachine InstId (or 0 if synthetic)
 }
 
 public data AeEClass [copy] {
@@ -756,7 +756,7 @@ public machine sethi_ullman_solve_with_model(
 // Backward-compatible entry point (without explicit `MachineValueRanges`).
 // Still seeds `SIMD_PK_VPMOVZXBW` `[0, 255]` and `OP_SIMD_SPLAT` ranges automatically.
 public machine optimize_aegraph_dp(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     caps: |tp|::SelectTargetCaps,
     g: @mutable AeGraph,
     disable_opt: bool
@@ -770,29 +770,29 @@ public machine optimize_aegraph_dp(
         select_folded: 0u32,
         lea_folded: 0u32
     };
-    transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |fir|::MAX_BLOCKS || ir.inst_count >= |fir|::MAX_INSTS {
+    transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS || ir.inst_count >= |psi|::MAX_INSTS {
         true -> zero_r,
         _ -> walk_blocks_no_vr(ir, caps, g, 1, zero_r)
     }
 
     machine walk_blocks_no_vr(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         bi: u64,
         acc: AeDpResult
     ) -> AeDpResult
-        requires bi <= |fir|::MAX_BLOCKS
-        terminates by (|fir|::MAX_BLOCKS - bi)
+        requires bi <= |psi|::MAX_BLOCKS
+        terminates by (|psi|::MAX_BLOCKS - bi)
     {
-        transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
+        transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
             true -> {
-                let b: |fir|::Block = ir.blocks[bi];
-                let end_excl: u64 = match b.first_inst <= |fir|::MAX_INSTS && b.inst_count <= |fir|::MAX_INSTS && b.first_inst + b.inst_count <= |fir|::MAX_INSTS {
+                let b: |psi|::Block = ir.blocks[bi];
+                let end_excl: u64 = match b.first_inst <= |psi|::MAX_INSTS && b.inst_count <= |psi|::MAX_INSTS && b.first_inst + b.inst_count <= |psi|::MAX_INSTS {
                     true -> b.first_inst + b.inst_count,
                     _ -> 0
                 };
-                let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |fir|::MAX_INSTS && end_excl > b.first_inst {
+                let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |psi|::MAX_INSTS && end_excl > b.first_inst {
                     true -> {
                         ae_init(g);
                         seed_ir_only(ir, g, 1);
@@ -807,17 +807,17 @@ public machine optimize_aegraph_dp(
     }
 
     machine seed_ir_only(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         g: @mutable AeGraph,
         i: u64
     )
-        requires i <= |fir|::MAX_INSTS
-        terminates by (|fir|::MAX_INSTS - i)
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
     {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> {
-                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-                let ins: |fir|::Inst = ir.insts[i];
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
                 match !erased && ins.dst > 0 && ins.dst < 1024 {
                     true ->
                         match ins.op {
@@ -830,7 +830,7 @@ public machine optimize_aegraph_dp(
                                 };
                             },
                             105u8 ->
-                                match (ins.imm & 255u64) == |fir|::SIMD_PK_VPMOVZXBW {
+                                match (ins.imm & 255u64) == |psi|::SIMD_PK_VPMOVZXBW {
                                     true -> ae_set_val_range(g, ins.dst, |aer|::ae_range_u8_widen()),
                                     _ -> {
                                     }
@@ -852,7 +852,7 @@ public machine optimize_aegraph_dp(
 // Full Greenfield v2-A + Wave 6 entry point with `MachineValueRanges` propagation
 // and range-proven SIMD width narrowing (`i32x4 -> i16x8`).
 public machine optimize_aegraph_dp_with_ranges(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     caps: |tp|::SelectTargetCaps,
     ranges: @|vr|::MachineValueRanges,
     g: @mutable AeGraph,
@@ -867,30 +867,30 @@ public machine optimize_aegraph_dp_with_ranges(
         select_folded: 0u32,
         lea_folded: 0u32
     };
-    transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |fir|::MAX_BLOCKS || ir.inst_count >= |fir|::MAX_INSTS {
+    transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS || ir.inst_count >= |psi|::MAX_INSTS {
         true -> zero_r,
         _ -> walk_blocks(ir, caps, ranges, g, 1, zero_r)
     }
 
     machine walk_blocks(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         caps: |tp|::SelectTargetCaps,
         ranges: @|vr|::MachineValueRanges,
         g: @mutable AeGraph,
         bi: u64,
         acc: AeDpResult
     ) -> AeDpResult
-        requires bi <= |fir|::MAX_BLOCKS
-        terminates by (|fir|::MAX_BLOCKS - bi)
+        requires bi <= |psi|::MAX_BLOCKS
+        terminates by (|psi|::MAX_BLOCKS - bi)
     {
-        transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
+        transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
             true -> {
-                let b: |fir|::Block = ir.blocks[bi];
-                let end_excl: u64 = match b.first_inst <= |fir|::MAX_INSTS && b.inst_count <= |fir|::MAX_INSTS && b.first_inst + b.inst_count <= |fir|::MAX_INSTS {
+                let b: |psi|::Block = ir.blocks[bi];
+                let end_excl: u64 = match b.first_inst <= |psi|::MAX_INSTS && b.inst_count <= |psi|::MAX_INSTS && b.first_inst + b.inst_count <= |psi|::MAX_INSTS {
                     true -> b.first_inst + b.inst_count,
                     _ -> 0
                 };
-                let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |fir|::MAX_INSTS && end_excl > b.first_inst {
+                let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |psi|::MAX_INSTS && end_excl > b.first_inst {
                     true -> {
                         ae_init(g);
                         seed_ranges_from_ir(ir, ranges, g, 1);
@@ -908,18 +908,18 @@ public machine optimize_aegraph_dp_with_ranges(
     // `OP_SIMD_SPLAT` (scalar -> vec), and `SIMD_PK_VPMOVZXBW` (u8x8 -> i16x8 [0, 255])
     // so cross-barrier / cross-block SSA definitions preserve proved intervals.
     machine seed_ranges_from_ir(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         g: @mutable AeGraph,
         i: u64
     )
-        requires i <= |fir|::MAX_INSTS
-        terminates by (|fir|::MAX_INSTS - i)
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
     {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> {
-                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-                let ins: |fir|::Inst = ir.insts[i];
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
                 match !erased && ins.dst > 0 && ins.dst < 1024 {
                     true -> {
                         let direct: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.dst);
@@ -947,7 +947,7 @@ public machine optimize_aegraph_dp_with_ranges(
                             },
                             105u8 -> {
                                 let sub: u64 = ins.imm & 255u64;
-                                match sub == |fir|::SIMD_PK_VPMOVZXBW {
+                                match sub == |psi|::SIMD_PK_VPMOVZXBW {
                                     true -> ae_set_val_range(g, ins.dst, |aer|::ae_range_u8_widen()),
                                     _ -> {
                                     }
@@ -970,14 +970,14 @@ public machine optimize_aegraph_dp_with_ranges(
 
 // Core per-block AeGraph ingest + saturate + dual GPR/Vec128 Sethi-Ullman DP + materialize + reorder.
 machine ae_opt_block_core(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     caps: |tp|::SelectTargetCaps,
     g: @mutable AeGraph,
     start_i: u64,
     end_excl: u64,
     acc: AeDpResult
 ) -> AeDpResult
-    requires start_i <= |fir|::MAX_INSTS
+    requires start_i <= |psi|::MAX_INSTS
 {
     ingest_block(ir, caps, g, start_i, end_excl);
     sethi_ullman_solve(g, caps);
@@ -986,19 +986,19 @@ machine ae_opt_block_core(
 
     // Ingest pure scalar, select, and 128-bit SIMD ops of one block into `AeGraph`.
     machine ingest_block(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         i: u64,
         end_excl: u64
     )
-        requires i <= |fir|::MAX_INSTS
-        terminates by (|fir|::MAX_INSTS - i)
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
     {
-        transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> {
-                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-                let ins: |fir|::Inst = ir.insts[i];
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
                 match !erased && ins.dst > 0 && ins.dst < 1024 {
                     true ->
                         match ins.op {
@@ -1020,9 +1020,9 @@ machine ae_opt_block_core(
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         i: u64,
-        ins: |fir|::Inst
+        ins: |psi|::Inst
     )
-        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+        requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
     {
         let dv: u16 = ins.dst as u16;
         let di: u16 = i as u16;
@@ -1090,16 +1090,16 @@ machine ae_opt_block_core(
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         i: u64,
-        ins: |fir|::Inst
+        ins: |psi|::Inst
     )
-        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+        requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
     {
         let dv: u16 = ins.dst as u16;
         let di: u16 = i as u16;
         let kind: u8 = |aec|::scalar_op_to_ae_kind(ins.op);
-        let pol_ok: bool = match ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_SUB_TRAP || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_SHL
-                || ins.op == |fir|::OP_SHR {
-            true -> ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP,
+        let pol_ok: bool = match ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_SHL
+                || ins.op == |psi|::OP_SHR {
+            true -> ins.imm == |psi|::ARITH_EXACT || ins.imm == |psi|::ARITH_WRAP,
             _ -> true
         };
         transition kind != |tp|::AE_NONE && pol_ok {
@@ -1175,7 +1175,7 @@ machine ae_opt_block_core(
                                 let lec: u16 = ae_get_or_opaque(g, ins.arg0);
                                 let rec: u16 = ae_get_or_opaque(g, ins.arg1);
                                 let ec: u16 = ae_new_eclass(g, dv, di);
-                                let flags: u8 = match ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_SUB_WRAP || ins.imm == |fir|::ARITH_WRAP {
+                                let flags: u8 = match ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP || ins.imm == |psi|::ARITH_WRAP {
                                     true -> 1u8,
                                     _ -> 0u8
                                 };
@@ -1214,9 +1214,9 @@ machine ae_opt_block_core(
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         i: u64,
-        ins: |fir|::Inst
+        ins: |psi|::Inst
     )
-        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+        requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
     {
         let dv: u16 = ins.dst as u16;
         let di: u16 = i as u16;
@@ -1238,7 +1238,7 @@ machine ae_opt_block_core(
         kind: u8,
         sub: u64,
         aux_imm: u64,
-        ins: |fir|::Inst
+        ins: |psi|::Inst
     ) {
         let is_ternary: bool = kind == |aec|::AE_VEC_MLA_I32X4 || kind == |aec|::AE_VEC_MLA_I16X8 || kind == |aec|::AE_VEC_MLS_I16X8 || kind == |aec|::AE_VEC_FP_FMA;
         let is_unary: bool = kind == |aec|::AE_VEC_WIDEN_U8_I16 || kind == |aec|::AE_VEC_WIDEN_LOW_I16_I32 || kind == |aec|::AE_VEC_WIDEN_HIGH_I16_I32
@@ -1254,7 +1254,7 @@ machine ae_opt_block_core(
             _ -> 0u16
         };
         let ec: u16 = ae_new_eclass(g, dv, di);
-        let flags: u8 = match sub == |fir|::SIMD_PK_VPXOR_U32X4 {
+        let flags: u8 = match sub == |psi|::SIMD_PK_VPXOR_U32X4 {
             true -> 4u8,
             _ -> 0u8
         };
@@ -2537,21 +2537,21 @@ machine ae_opt_block_core(
         }
     }
 
-    // Materialize winning DP choices back onto `FlatIR` instructions in `[start_i .. end_excl)`.
+    // Materialize winning DP choices back onto `TerminalMachine` instructions in `[start_i .. end_excl)`.
     machine apply_extracted(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
         end_excl: u64,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i <= |fir|::MAX_INSTS
-        terminates by (|fir|::MAX_INSTS - i)
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
     {
-        transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> {
-                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-                let ins: |fir|::Inst = ir.insts[i];
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
                 let next_acc: AeDpResult = match !erased && ins.dst > 0 && ins.dst < 1024 {
                     true -> apply_one(ir, g, i, ins, acc),
                     _ -> acc
@@ -2563,13 +2563,13 @@ machine ae_opt_block_core(
     }
 
     machine apply_one(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+        requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
     {
         let ec: u64 = g.val_to_ec[ins.dst] as u64;
         transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
@@ -2579,14 +2579,14 @@ machine ae_opt_block_core(
     }
 
     machine chk_best(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         ec: u64,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS, ec < |tp|::AE_MAX_ECLASSES
+        requires i < |psi|::MAX_INSTS, ec < |tp|::AE_MAX_ECLASSES
     {
         let bn: u64 = g.eclasses[ec].best_node as u64;
         transition bn > 0 && bn <= g.node_count && bn < |tp|::AE_MAX_NODES {
@@ -2602,14 +2602,14 @@ machine ae_opt_block_core(
     }
 
     machine materialize_best(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         best: AeNode,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
     {
         transition best.kind >= |aec|::AE_VEC_ZERO {
             true -> materialize_vec_best(ir, g, i, ins, best, acc),
@@ -2618,23 +2618,23 @@ machine ae_opt_block_core(
     }
 
     machine materialize_scalar_best(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         best: AeNode,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
     {
         let nr: u32 = inc_u32(acc.rewrites);
         let sub: u64 = ins.imm & 255u64;
-        let is_pack_i32_to_i16: bool = ins.op == |fir|::OP_SIMD_PACKED && sub == |fir|::SIMD_PK_VPACKSSDW_I16X8;
+        let is_pack_i32_to_i16: bool = ins.op == |psi|::OP_SIMD_PACKED && sub == |psi|::SIMD_PK_VPACKSSDW_I16X8;
         transition {
-            (best.kind == |tp|::AE_OPAQUE || best.kind == |aec|::AE_VEC_OPAQUE) && best.orig_val > 0u16 && (best.orig_val as u64) != ins.dst && ins.op != |fir|::OP_CAST -> {
-                let was_sel: bool = ins.op == |fir|::OP_SELECT;
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_CAST,
+            (best.kind == |tp|::AE_OPAQUE || best.kind == |aec|::AE_VEC_OPAQUE) && best.orig_val > 0u16 && (best.orig_val as u64) != ins.dst && ins.op != |psi|::OP_CAST -> {
+                let was_sel: bool = ins.op == |psi|::OP_SELECT;
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_CAST,
                     type_id: ins.type_id,
                     dst: ins.dst,
                     arg0: best.orig_val as u64,
@@ -2658,9 +2658,9 @@ machine ae_opt_block_core(
                     lea_folded: acc.lea_folded
                 }
             },
-            best.kind == |tp|::AE_CONST && ins.op != |fir|::OP_CONST_INT -> {
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_CONST_INT,
+            best.kind == |tp|::AE_CONST && ins.op != |psi|::OP_CONST_INT -> {
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_CONST_INT,
                     type_id: ins.type_id,
                     dst: ins.dst,
                     arg0: 0,
@@ -2678,7 +2678,7 @@ machine ae_opt_block_core(
                     lea_folded: acc.lea_folded
                 }
             },
-            best.kind == |tp|::AE_SHL && ins.op == |fir|::OP_MUL_TRAP && best.imm >= 1 && best.imm < 64 && best.orig_val > 0u16 ->
+            best.kind == |tp|::AE_SHL && ins.op == |psi|::OP_MUL_TRAP && best.imm >= 1 && best.imm < 64 && best.orig_val > 0u16 ->
                 rewrite_mul_to_shl(ir, i, ins, best.orig_val as u64, best.imm, acc),
             best.kind == |tp|::AE_MADD || best.kind == |tp|::AE_MSUB ->
                 AeDpResult {
@@ -2705,36 +2705,36 @@ machine ae_opt_block_core(
     }
 
     machine materialize_vec_best(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         best: AeNode,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
     {
         let nr: u32 = inc_u32(acc.rewrites);
         let sub: u64 = ins.imm & 255u64;
-        let is_pack_i32_to_i16: bool = ins.op == |fir|::OP_SIMD_PACKED && sub == |fir|::SIMD_PK_VPACKSSDW_I16X8;
+        let is_pack_i32_to_i16: bool = ins.op == |psi|::OP_SIMD_PACKED && sub == |psi|::SIMD_PK_VPACKSSDW_I16X8;
         transition {
-            best.kind == |aec|::AE_VEC_ADD_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPADDW ->
-                materialize_vec_bin(ir, g, i, ins, best, |fir|::SIMD_PK_VPADDW, is_pack_i32_to_i16, acc),
-            best.kind == |aec|::AE_VEC_SUB_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPSUBW ->
-                materialize_vec_bin(ir, g, i, ins, best, |fir|::SIMD_PK_VPSUBW, is_pack_i32_to_i16, acc),
-            best.kind == |aec|::AE_VEC_MUL_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPMULLW ->
-                materialize_vec_bin(ir, g, i, ins, best, |fir|::SIMD_PK_VPMULLW, is_pack_i32_to_i16, acc),
-            best.kind == |aec|::AE_VEC_SRA_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPSRAW && best.imm <= 15u64 -> {
+            best.kind == |aec|::AE_VEC_ADD_I16X8 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_VPADDW ->
+                materialize_vec_bin(ir, g, i, ins, best, |psi|::SIMD_PK_VPADDW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_SUB_I16X8 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_VPSUBW ->
+                materialize_vec_bin(ir, g, i, ins, best, |psi|::SIMD_PK_VPSUBW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_MUL_I16X8 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_VPMULLW ->
+                materialize_vec_bin(ir, g, i, ins, best, |psi|::SIMD_PK_VPMULLW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_SRA_I16X8 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_VPSRAW && best.imm <= 15u64 -> {
                 let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
                 match lv > 0 {
                     true -> {
-                        ir.insts[i] = |fir|::Inst {
-                            op: |fir|::OP_SIMD_PACKED,
+                        ir.insts[i] = |psi|::Inst {
+                            op: |psi|::OP_SIMD_PACKED,
                             type_id: ins.type_id,
                             dst: ins.dst,
                             arg0: lv,
                             arg1: 0,
-                            imm: (best.imm << 8u64) | |fir|::SIMD_PK_VPSRAW,
+                            imm: (best.imm << 8u64) | |psi|::SIMD_PK_VPSRAW,
                             src_tok: ins.src_tok
                         };
                         AeDpResult {
@@ -2750,23 +2750,23 @@ machine ae_opt_block_core(
                     _ -> acc
                 }
             },
-            best.kind == |aec|::AE_VEC_MLA_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPMULADDW ->
-                materialize_vec_tern(ir, g, i, ins, best, |fir|::SIMD_PK_VPMULADDW, is_pack_i32_to_i16, acc),
-            best.kind == |aec|::AE_VEC_MLS_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPMULSUBW ->
-                materialize_vec_tern(ir, g, i, ins, best, |fir|::SIMD_PK_VPMULSUBW, false, acc),
-            best.kind == |aec|::AE_VEC_MLA_I32X4 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_MLA_I32 ->
-                materialize_vec_tern(ir, g, i, ins, best, |fir|::SIMD_PK_MLA_I32, false, acc),
-            best.kind == |aec|::AE_VEC_SQSHRUN_I16_U8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_SQSHRUN_LOW8 && best.imm <= 8u64 -> {
+            best.kind == |aec|::AE_VEC_MLA_I16X8 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_VPMULADDW ->
+                materialize_vec_tern(ir, g, i, ins, best, |psi|::SIMD_PK_VPMULADDW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_MLS_I16X8 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_VPMULSUBW ->
+                materialize_vec_tern(ir, g, i, ins, best, |psi|::SIMD_PK_VPMULSUBW, false, acc),
+            best.kind == |aec|::AE_VEC_MLA_I32X4 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_MLA_I32 ->
+                materialize_vec_tern(ir, g, i, ins, best, |psi|::SIMD_PK_MLA_I32, false, acc),
+            best.kind == |aec|::AE_VEC_SQSHRUN_I16_U8 && ins.op == |psi|::OP_SIMD_PACKED && sub != |psi|::SIMD_PK_SQSHRUN_LOW8 && best.imm <= 8u64 -> {
                 let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
                 match lv > 0 {
                     true -> {
-                        ir.insts[i] = |fir|::Inst {
-                            op: |fir|::OP_SIMD_PACKED,
+                        ir.insts[i] = |psi|::Inst {
+                            op: |psi|::OP_SIMD_PACKED,
                             type_id: ins.type_id,
                             dst: ins.dst,
                             arg0: lv,
                             arg1: 0,
-                            imm: (best.imm << 8u64) | |fir|::SIMD_PK_SQSHRUN_LOW8,
+                            imm: (best.imm << 8u64) | |psi|::SIMD_PK_SQSHRUN_LOW8,
                             src_tok: ins.src_tok
                         };
                         AeDpResult {
@@ -2782,7 +2782,7 @@ machine ae_opt_block_core(
                     _ -> acc
                 }
             },
-            best.kind == |aec|::AE_VEC_ZERO && ins.op == |fir|::OP_SIMD_PACKED ->
+            best.kind == |aec|::AE_VEC_ZERO && ins.op == |psi|::OP_SIMD_PACKED ->
                 AeDpResult {
                     rewrites: nr,
                     reordered: acc.reordered,
@@ -2797,23 +2797,23 @@ machine ae_opt_block_core(
     }
 
     machine materialize_vec_bin(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         best: AeNode,
         pk_op: u64,
         is_narrow: bool,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
     {
         let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
         let rv: u64 = ae_ec_orig_val(g, best.rhs) as u64;
         transition lv > 0 && rv > 0 {
             true -> {
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_SIMD_PACKED,
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_SIMD_PACKED,
                     type_id: ins.type_id,
                     dst: ins.dst,
                     arg0: lv,
@@ -2842,24 +2842,24 @@ machine ae_opt_block_core(
     }
 
     machine materialize_vec_tern(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         best: AeNode,
         pk_op: u64,
         is_narrow: bool,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
     {
         let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
         let rv: u64 = ae_ec_orig_val(g, best.rhs) as u64;
         let av: u64 = ae_ec_orig_val(g, best.aux) as u64;
         transition lv > 0 && rv > 0 && av > 0 {
             true -> {
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_SIMD_PACKED,
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_SIMD_PACKED,
                     type_id: ins.type_id,
                     dst: ins.dst,
                     arg0: lv,
@@ -2885,14 +2885,14 @@ machine ae_opt_block_core(
     }
 
     machine rewrite_mul_to_shl(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         x_val: u64,
         k: u64,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
     {
         transition |aeir|::ae_rewrite_mul_to_shl(ir, i, ins, x_val, k) {
             true ->
@@ -2911,24 +2911,24 @@ machine ae_opt_block_core(
 
     // Sethi-Ullman register-pressure-aware ordering in the parent's register file class.
     machine reorder_block_su(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
         end_excl: u64,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i <= |fir|::MAX_INSTS
-        terminates by (|fir|::MAX_INSTS - i)
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
     {
-        transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> {
-                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-                let ins: |fir|::Inst = ir.insts[i];
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
                 let sub: u64 = ins.imm & 255u64;
-                let is_comm_gpr: bool = ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_BIT_AND
-                    || ins.op == |fir|::OP_BIT_OR || ins.op == |fir|::OP_BIT_XOR;
-                let is_comm_vec: bool = ins.op == |fir|::OP_SIMD_PACKED && (sub == |fir|::SIMD_PK_VPADDW || sub == |fir|::SIMD_PK_VPMULLW || sub == |fir|::SIMD_PK_VPADDD_I32
-                    || sub == |fir|::SIMD_PK_VPMULLD || sub == |fir|::SIMD_PK_VPXOR || sub == |fir|::SIMD_PK_VPAND || sub == |fir|::SIMD_PK_VPOR);
+                let is_comm_gpr: bool = ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_BIT_AND
+                    || ins.op == |psi|::OP_BIT_OR || ins.op == |psi|::OP_BIT_XOR;
+                let is_comm_vec: bool = ins.op == |psi|::OP_SIMD_PACKED && (sub == |psi|::SIMD_PK_VPADDW || sub == |psi|::SIMD_PK_VPMULLW || sub == |psi|::SIMD_PK_VPADDD_I32
+                    || sub == |psi|::SIMD_PK_VPMULLD || sub == |psi|::SIMD_PK_VPXOR || sub == |psi|::SIMD_PK_VPAND || sub == |psi|::SIMD_PK_VPOR);
                 let next_acc: AeDpResult = match !erased && (is_comm_gpr || is_comm_vec) && ins.arg0 > 0 && ins.arg0 < 1024 && ins.arg1 > 0 && ins.arg1 < 1024 {
                     true -> try_swap_comm(ir, g, i, ins, is_comm_vec, acc),
                     _ -> acc
@@ -2940,14 +2940,14 @@ machine ae_opt_block_core(
     }
 
     machine try_swap_comm(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         g: @AeGraph,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         use_vec: bool,
         acc: AeDpResult
     ) -> AeDpResult
-        requires i < |fir|::MAX_INSTS, ins.arg0 < 1024, ins.arg1 < 1024
+        requires i < |psi|::MAX_INSTS, ins.arg0 < 1024, ins.arg1 < 1024
     {
         let lec: u64 = g.val_to_ec[ins.arg0] as u64;
         let rec: u64 = g.val_to_ec[ins.arg1] as u64;
@@ -2969,7 +2969,7 @@ machine ae_opt_block_core(
         };
         transition rr > rl {
             true -> {
-                ir.insts[i] = |fir|::Inst {
+                ir.insts[i] = |psi|::Inst {
                     op: ins.op,
                     type_id: ins.type_id,
                     dst: ins.dst,

@@ -3,7 +3,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
@@ -44,38 +44,38 @@ public machine lower_shared_slice_field_arg(
     i: u64,
     param: |lcor|::ParamTypeInfo,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4093
     terminates?
 {
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
-    let rec_ty: u16 = match pid > 0 && pid < |fir|::MAX_PLACES {
+    let rec_ty: u16 = match pid > 0 && pid < |psi|::MAX_PLACES {
         true -> {
-            let place: |fir|::Place = ir.places[pid];
-            match |fir|::is_borrow_type(|fir|::strip_domains(prog, place.type_id)) {
+            let place: |psi|::Place = ir.places[pid];
+            match |psi|::is_borrow_type(|psi|::strip_domains(prog, place.type_id)) {
                 true -> place.elem_type,
                 _ -> place.type_id
             }
         },
-        _ -> |fir|::TY_NONE
+        _ -> |psi|::TY_NONE
     };
-    let field: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, i + 1, |fir|::strip_domains(prog, rec_ty), base);
+    let field: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, i + 1, |psi|::strip_domains(prog, rec_ty), base);
     let field_type: |lcor|::ParamTypeInfo = match field.ok && field.owner_did > 0 && field.owner_did < |arena|::MAX_DECLS && field.member_slot > 0
             && field.member_slot < |arena|::MAX_MEMBERS {
         true -> resolve_declared_field_type(src, prog, mono, field.owner_did, field.member_slot),
         _ -> |lcor|::ParamTypeInfo {
-                type_id: |fir|::TY_NONE,
-                elem_type: |fir|::TY_NONE,
+                type_id: |psi|::TY_NONE,
+                elem_type: |psi|::TY_NONE,
                 is_mut: 0
             }
     };
-    transition |fir|::strip_domains(prog, param.type_id) == |fir|::TY_SLICE && field_type.type_id == param.type_id && field_type.is_mut == 0 && param.is_mut == 0
-            && param.elem_type != |fir|::TY_NONE && field_type.elem_type == param.elem_type {
+    transition |psi|::strip_domains(prog, param.type_id) == |psi|::TY_SLICE && field_type.type_id == param.type_id && field_type.is_mut == 0 && param.is_mut == 0
+            && param.elem_type != |psi|::TY_NONE && field_type.elem_type == param.elem_type {
         true -> {
             let value: |lcor|::ExprResult = lower_field_read_ex_mono(src, prog, mono, ts, i, base, param.type_id, false, ir);
-            match value.val_id > 0 && value.val_id < |fir|::MAX_VALS {
+            match value.val_id > 0 && value.val_id < |psi|::MAX_VALS {
                 true -> {
                     ir.val_elem_types[value.val_id] = field_type.elem_type;
                 },
@@ -96,7 +96,7 @@ machine lower_slice_call_arg(
     i: u64,
     param: |lcor|::ParamTypeInfo,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -116,7 +116,7 @@ machine lower_acyclic_leaf_or_const(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -147,7 +147,7 @@ machine lower_acyclic_leaf_or_const(
         i: u64,
         base: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -166,7 +166,7 @@ machine lower_acyclic_leaf_or_const(
         };
         transition cid > 0 && cid < |arena|::MAX_DECLS && i < |lex|::TOK_LAST {
             true -> emit_ac(src, prog, i + 1, pos, cid, expected_ty, ir),
-            _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+            _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
         }
     }
     machine lookup_specialized_const(
@@ -199,7 +199,7 @@ machine lower_acyclic_leaf_or_const(
         pos: u64,
         cid: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cid < |arena|::MAX_DECLS
         terminates?
@@ -210,7 +210,7 @@ machine lower_acyclic_leaf_or_const(
             _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
         };
         let cur_ic: u64 = ir.inst_count;
-        transition cty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
+        transition cty != |psi|::TY_NONE && (expected_ty == |psi|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
             true -> write_ac(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
             _ -> |lcor|::err_expr_d(ir, 129, pos)
         }
@@ -221,18 +221,18 @@ machine lower_acyclic_leaf_or_const(
         next_inst_id: u64,
         cv: u64,
         ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
+        let vid: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
         let iid: u64 = match vid > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
             _ -> 0
         };
         transition iid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
-            _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+            _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
         }
     }
 }
@@ -245,7 +245,7 @@ machine lower_acyclic_embed(
     i: u64,
     pos: u64,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4094
     terminates?
@@ -256,16 +256,16 @@ machine lower_acyclic_embed(
     ));
     let name: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_RPAREN;
     let arg: |lcor|::ExprResult = match {
-        field -> |lcst|::lower_field_read(src, prog, ts, i, base, |fir|::TY_NONE, ir),
-        name -> lower_acyclic_leaf_or_const(src, prog, ts, i, base, |fir|::TY_NONE, ir),
-        _ -> |llfp|::lower_arg_expr(src, ts, i, base, |fir|::TY_NONE, ir)
+        field -> |lcst|::lower_field_read(src, prog, ts, i, base, |psi|::TY_NONE, ir),
+        name -> lower_acyclic_leaf_or_const(src, prog, ts, i, base, |psi|::TY_NONE, ir),
+        _ -> |llfp|::lower_arg_expr(src, ts, i, base, |psi|::TY_NONE, ir)
     };
     transition arg.val_id > 0 && arg.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN {
         true -> {
-            let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_EMBED, |fir|::TY_INT, arg.val_id, 0, 0, pos, ir);
+            let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, arg.val_id, 0, 0, pos, ir);
             |lcor|::ExprResult {
                 val_id: value,
-                type_id: |fir|::TY_INT,
+                type_id: |psi|::TY_INT,
                 next_tok: arg.next_tok + 1
             }
         },
@@ -280,7 +280,7 @@ machine lower_tiny_leaf_call(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4092
     terminates?
@@ -327,7 +327,7 @@ machine lower_tiny_leaf_call(
         pos: u64,
         base: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cid < |arena|::MAX_DECLS
         terminates?
@@ -338,16 +338,16 @@ machine lower_tiny_leaf_call(
             _ ->
                 match d.ret_type_len > 0 {
                     true -> |llfp|::resolve_type_in_file(src, prog, d.file_id, d.ret_type_start, d.ret_type_len),
-                    _ -> |fir|::TY_UNIT
+                    _ -> |psi|::TY_UNIT
                 }
         };
-        let rty_b: u16 = match rty > |fir|::TY_QUAL_BASE {
-            true -> |fir|::strip_domains(prog, rty),
+        let rty_b: u16 = match rty > |psi|::TY_QUAL_BASE {
+            true -> |psi|::strip_domains(prog, rty),
             _ -> rty
         };
-        let r_elem: u16 = match d.ret_type_len > 0 && |fir|::is_borrow_type(rty_b) {
+        let r_elem: u16 = match d.ret_type_len > 0 && |psi|::is_borrow_type(rty_b) {
             true -> |llfp|::resolve_borrow_pointee_in_file(src, prog, d.file_id, d.ret_type_start, d.ret_type_len),
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
         mutable vals: [u64; 32];
         transition |lcor|::ret_ty_compat(prog, rty, expected_ty) && d.param_count <= 32 {
@@ -370,7 +370,7 @@ machine lower_tiny_leaf_call(
         r_elem: u16,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32
         terminates?
@@ -397,38 +397,38 @@ machine lower_tiny_leaf_call(
         r_elem: u16,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32, k < 32, cur < 4094
         terminates?
     {
         let pty: u16 = match fp > 0 && fp < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
             true ->
-                match prog.params[fp + k].type_len == 0 && prog.params[fp + k].type_id != |fir|::TY_NONE {
+                match prog.params[fp + k].type_len == 0 && prog.params[fp + k].type_id != |psi|::TY_NONE {
                     true ->
                         match prog.params[fp + k].type_id {
-                            99 -> |fir|::TY_SLICE,
-                            100 -> |fir|::TY_DATA_BASE,
+                            99 -> |psi|::TY_SLICE,
+                            100 -> |psi|::TY_DATA_BASE,
                             _ -> prog.params[fp + k].type_id
                         },
                     _ -> |llfp|::resolve_type_in_file(src, prog, cfid, prog.params[fp + k].type_start, prog.params[fp + k].type_len)
                 },
             _ -> |llfp|::stub_arg_pti(ts, cur).type_id
         };
-        let p_elem: u16 = match fp > 0 && fp < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS && |fir|::is_borrow_type(|fir|::strip_domains(prog, pty))
+        let p_elem: u16 = match fp > 0 && fp < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS && |psi|::is_borrow_type(|psi|::strip_domains(prog, pty))
                 && prog.params[fp + k].type_len > 0 {
             true -> |llfp|::resolve_borrow_pointee_in_file(src, prog, cfid, prog.params[fp + k].type_start, prog.params[fp + k].type_len),
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
-        let bpty: u16 = |fir|::strip_domains(prog, pty);
-        let p_edm: u64 = |fir|::type_domain_mask(prog, p_elem);
+        let bpty: u16 = |psi|::strip_domains(prog, pty);
+        let p_edm: u64 = |psi|::type_domain_mask(prog, p_elem);
         let p_ecln: u64 = match p_edm != 0 {
-            true -> |fir|::resolve_mask_cleanup(prog, bpty, p_edm),
+            true -> |psi|::resolve_mask_cleanup(prog, bpty, p_edm),
             _ -> 0
         };
-        let eff_pty: u16 = match |fir|::is_borrow_type(bpty) && |fir|::strip_domains(prog, p_elem) == |fir|::TY_ARRAY && |fir|::type_domain_mask(prog, pty) == 0
+        let eff_pty: u16 = match |psi|::is_borrow_type(bpty) && |psi|::strip_domains(prog, p_elem) == |psi|::TY_ARRAY && |psi|::type_domain_mask(prog, pty) == 0
                 && p_edm != 0 {
-            true -> |fir|::intern_qual_type(prog, bpty, p_edm, p_ecln),
+            true -> |psi|::intern_qual_type(prog, bpty, p_edm, p_ecln),
             _ -> pty
         };
         let k0: u16 = |lcor|::tok_kind(ts, cur);
@@ -440,27 +440,27 @@ machine lower_tiny_leaf_call(
         let is_idx: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA) && cur < 4093 && k1 == |lex|::TOK_LBRACKET;
         let is_at_fp: bool = cur < 4090 && k0 == |lex|::TOK_AT && (k1 == |lex|::TOK_LPAREN || (k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_DOT)
             || (k1 == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_DOT));
-        let ar_inf: |lcor|::ExprResult = match bpty == |fir|::TY_SLICE {
+        let ar_inf: |lcor|::ExprResult = match bpty == |psi|::TY_SLICE {
             true ->
                 match is_at_fp {
-                    true -> |lcst|::lower_borrow_expr(src, prog, ts, cur, base, |fir|::TY_SLICE, ir),
-                    _ -> |lidx|::lower_slice_arg(src, prog, ts, cur, |fir|::TY_U8, false, base, ir)
+                    true -> |lcst|::lower_borrow_expr(src, prog, ts, cur, base, |psi|::TY_SLICE, ir),
+                    _ -> |lidx|::lower_slice_arg(src, prog, ts, cur, |psi|::TY_U8, false, base, ir)
                 },
             _ ->
-                match |fir|::is_borrow_type(bpty) {
+                match |psi|::is_borrow_type(bpty) {
                     true -> |lcst|::lower_borrow_arg(src, prog, ts, cur, eff_pty, base, ir),
                     _ ->
                         match is_fld {
-                            true -> |lcst|::lower_field_read(src, prog, ts, cur, base, |fir|::TY_NONE, ir),
+                            true -> |lcst|::lower_field_read(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
                             _ ->
                                 match is_idx {
-                                    true -> |lidx|::lower_index_read(src, prog, ts, cur, base, |fir|::TY_NONE, ir),
+                                    true -> |lidx|::lower_index_read(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
                                     _ -> |llfp|::lower_leaf(src, ts, cur, base, pty, ir)
                                 }
                         }
                 }
         };
-        let ar: |lcor|::ExprResult = match (bpty == |fir|::TY_SLICE || |fir|::is_borrow_type(bpty)) && ar_inf.val_id > 0 && ar_inf.next_tok < 4093
+        let ar: |lcor|::ExprResult = match (bpty == |psi|::TY_SLICE || |psi|::is_borrow_type(bpty)) && ar_inf.val_id > 0 && ar_inf.next_tok < 4093
                 && |lcor|::tok_kind(ts, ar_inf.next_tok) == |lex|::TOK_AS {
             true -> |lcst|::apply_cast(src, prog, ts, ar_inf, eff_pty, base, ir),
             _ -> ar_inf
@@ -486,8 +486,8 @@ machine lower_tiny_leaf_call(
             _ ->
                 match ar.val_id > 0 && !dom_ok {
                     true -> {
-                        _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
-                        |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                        _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                        |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
                     },
                     _ -> |lcor|::err_expr_d(ir, 128, pos)
                 }
@@ -517,7 +517,7 @@ public machine resolve_overload_by_args(
     cur_fid: u64,
     is_qual: bool,
     base: u64,
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
@@ -536,7 +536,7 @@ public machine resolve_overload_by_args(
         cur_fid: u64,
         is_qual: bool,
         base: u64,
-        ir: @|fir|::FlatIR
+        ir: @|psi|::TerminalMachine
     ) -> u64
         requires first_cid < |arena|::MAX_DECLS
         terminates?
@@ -732,7 +732,7 @@ public machine resolve_overload_by_args(
         arg_i: u64,
         cur_fid: u64,
         base: u64,
-        ir: @|fir|::FlatIR
+        ir: @|psi|::TerminalMachine
     ) -> u64
         terminates?
     {
@@ -747,7 +747,7 @@ public machine resolve_overload_by_args(
             args: CallArgSpans,
             cur_fid: u64,
             base: u64,
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             ci: u64,
             best_id: u64,
             best_score: u64
@@ -768,7 +768,7 @@ public machine resolve_overload_by_args(
             args: CallArgSpans,
             cur_fid: u64,
             base: u64,
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             ci: u64,
             cid: u64,
             best_id: u64,
@@ -802,7 +802,7 @@ public machine resolve_overload_by_args(
         args: CallArgSpans,
         cur_fid: u64,
         base: u64,
-        ir: @|fir|::FlatIR
+        ir: @|psi|::TerminalMachine
     ) -> u64
         requires cid < |arena|::MAX_DECLS
         terminates?
@@ -821,7 +821,7 @@ public machine resolve_overload_by_args(
             args: CallArgSpans,
             cur_fid: u64,
             base: u64,
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             k: u64,
             acc: u64
         ) -> u64
@@ -842,7 +842,7 @@ public machine resolve_overload_by_args(
             args: CallArgSpans,
             cur_fid: u64,
             base: u64,
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             k: u64,
             acc: u64
         ) -> u64
@@ -866,8 +866,8 @@ public machine resolve_overload_by_args(
             };
             let pti: |lcor|::ParamTypeInfo = match d.first_param == 0 {
                 true -> |lcor|::ParamTypeInfo {
-                        type_id: |fir|::TY_NONE,
-                        elem_type: |fir|::TY_NONE,
+                        type_id: |psi|::TY_NONE,
+                        elem_type: |psi|::TY_NONE,
                         is_mut: 0
                     },
                 _ -> |llfp|::resolve_param_type_info(src, prog, mono, d.first_param, k, @empty_s)
@@ -905,13 +905,13 @@ public machine resolve_overload_by_args(
         e: u64,
         cur_fid: u64,
         base: u64,
-        ir: @|fir|::FlatIR
+        ir: @|psi|::TerminalMachine
     ) -> |lcor|::ParamTypeInfo
         terminates?
     {
         let unk: |lcor|::ParamTypeInfo = |lcor|::ParamTypeInfo {
-            type_id: |fir|::TY_NONE,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_NONE,
+            elem_type: |psi|::TY_NONE,
             is_mut: 0
         };
         transition s < e && e <= |lex|::TOK_LAST {
@@ -927,7 +927,7 @@ public machine resolve_overload_by_args(
             e: u64,
             cur_fid: u64,
             base: u64,
-            ir: @|fir|::FlatIR
+            ir: @|psi|::TerminalMachine
         ) -> |lcor|::ParamTypeInfo
             requires s < e, e <= |lex|::TOK_LAST
             terminates?
@@ -948,8 +948,8 @@ public machine resolve_overload_by_args(
             let inner: |lcor|::ParamTypeInfo = match eff_s < e {
                 true -> peek_value_type(src, prog, mono, ts, eff_s, e, cur_fid, base, ir),
                 _ -> |lcor|::ParamTypeInfo {
-                        type_id: |fir|::TY_NONE,
-                        elem_type: |fir|::TY_NONE,
+                        type_id: |psi|::TY_NONE,
+                        elem_type: |psi|::TY_NONE,
                         is_mut: 0
                     }
             };
@@ -966,12 +966,12 @@ public machine resolve_overload_by_args(
             transition wrap_b {
                 true -> {
                     let bty: u16 = match wrap_m == 1 {
-                        true -> |fir|::TY_BORROW_MUT,
-                        _ -> |fir|::TY_BORROW
+                        true -> |psi|::TY_BORROW_MUT,
+                        _ -> |psi|::TY_BORROW
                     };
-                    let inner_b: u16 = |fir|::strip_domains(prog, inner.type_id);
-                    let ety: u16 = match |fir|::is_borrow_type(inner_b) {
-                        true -> |fir|::strip_domains(prog, inner.elem_type),
+                    let inner_b: u16 = |psi|::strip_domains(prog, inner.type_id);
+                    let ety: u16 = match |psi|::is_borrow_type(inner_b) {
+                        true -> |psi|::strip_domains(prog, inner.elem_type),
                         _ -> inner_b
                     };
                     |lcor|::ParamTypeInfo { type_id: bty, elem_type: ety, is_mut: wrap_m }
@@ -988,7 +988,7 @@ public machine resolve_overload_by_args(
             e: u64,
             cur_fid: u64,
             base: u64,
-            ir: @|fir|::FlatIR
+            ir: @|psi|::TerminalMachine
         ) -> |lcor|::ParamTypeInfo
             requires s < e, e <= |lex|::TOK_LAST
             terminates?
@@ -997,18 +997,18 @@ public machine resolve_overload_by_args(
             transition {
                 k0 == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, e - 1) == |lex|::TOK_RBRACKET ->
                     |lcor|::ParamTypeInfo {
-                        type_id: |fir|::TY_SLICE,
-                        elem_type: |fir|::TY_NONE,
+                        type_id: |psi|::TY_SLICE,
+                        elem_type: |psi|::TY_NONE,
                         is_mut: 0
                     },
-                k0 == |lex|::TOK_STRING && s + 1 == e -> |lcor|::ParamTypeInfo { type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, is_mut: 0 },
+                k0 == |lex|::TOK_STRING && s + 1 == e -> |lcor|::ParamTypeInfo { type_id: |psi|::TY_SLICE, elem_type: |psi|::TY_U8, is_mut: 0 },
                 (k0 == |lex|::TOK_TRUE || k0 == |lex|::TOK_FALSE) && s + 1 == e ->
                     |lcor|::ParamTypeInfo {
-                        type_id: |fir|::TY_BOOL,
-                        elem_type: |fir|::TY_NONE,
+                        type_id: |psi|::TY_BOOL,
+                        elem_type: |psi|::TY_NONE,
                         is_mut: 0
                     },
-                k0 == |lex|::TOK_INT && s + 1 == e -> |lcor|::ParamTypeInfo { type_id: |fir|::TY_U64, elem_type: |fir|::TY_NONE, is_mut: 0 },
+                k0 == |lex|::TOK_INT && s + 1 == e -> |lcor|::ParamTypeInfo { type_id: |psi|::TY_U64, elem_type: |psi|::TY_NONE, is_mut: 0 },
                 k0 == |lex|::TOK_IDENT && s + 1 == e -> peek_ident(src, prog, ts, s, base, ir),
                 k0 == |lex|::TOK_IDENT && s + 2 < e && |lcor|::tok_kind(ts, s + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, s + 2) == |lex|::TOK_IDENT -> {
                     let base_pti: |lcor|::ParamTypeInfo = peek_ident(src, prog, ts, s, base, ir);
@@ -1023,8 +1023,8 @@ public machine resolve_overload_by_args(
                 k0 == |lex|::TOK_IDENT && s + 3 <= e && |lcor|::tok_kind(ts, s + 1) == |lex|::TOK_LPAREN && |lcor|::tok_kind(ts, e - 1) == |lex|::TOK_RPAREN ->
                     peek_u_call_ret(src, prog, mono, ts, s, base, ir),
                 _ -> |lcor|::ParamTypeInfo {
-                        type_id: |fir|::TY_NONE,
-                        elem_type: |fir|::TY_NONE,
+                        type_id: |psi|::TY_NONE,
+                        elem_type: |psi|::TY_NONE,
                         is_mut: 0
                     }
             }
@@ -1035,30 +1035,30 @@ public machine resolve_overload_by_args(
             ts: @|lex|::TokenStream,
             s: u64,
             base: u64,
-            ir: @|fir|::FlatIR
+            ir: @|psi|::TerminalMachine
         ) -> |lcor|::ParamTypeInfo
             terminates?
         {
             let pid: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, s, base), |lcor|::tok_len(ts, s));
-            transition pid > 0 && pid < |fir|::MAX_PLACES {
+            transition pid > 0 && pid < |psi|::MAX_PLACES {
                 true -> read_place_pti(prog, ir, pid),
                 _ -> |lcor|::ParamTypeInfo {
-                        type_id: |fir|::TY_NONE,
-                        elem_type: |fir|::TY_NONE,
+                        type_id: |psi|::TY_NONE,
+                        elem_type: |psi|::TY_NONE,
                         is_mut: 0
                     }
             }
             machine read_place_pti(
                 prog: @|pops|::ProgramArena,
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 pid: u64
             ) -> |lcor|::ParamTypeInfo
-                requires pid < |fir|::MAX_PLACES
+                requires pid < |psi|::MAX_PLACES
                 terminates?
             {
-                let p: |fir|::Place = ir.places[pid];
-                let bt: u16 = |fir|::strip_domains(prog, p.type_id);
-                let im: u8 = match bt == |fir|::TY_BORROW_MUT || bt == |fir|::TY_BORROW_WRITE || p.mutable_flag == 1 {
+                let p: |psi|::Place = ir.places[pid];
+                let bt: u16 = |psi|::strip_domains(prog, p.type_id);
+                let im: u8 = match bt == |psi|::TY_BORROW_MUT || bt == |psi|::TY_BORROW_WRITE || p.mutable_flag == 1 {
                     true -> 1,
                     _ -> 0
                 };
@@ -1083,8 +1083,8 @@ public machine resolve_overload_by_args(
                     match cur + 1 < e && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT {
                         true -> step_field(src, prog, ts, cur, e, base, cur_pti),
                         _ -> |lcor|::ParamTypeInfo {
-                                type_id: |fir|::TY_NONE,
-                                elem_type: |fir|::TY_NONE,
+                                type_id: |psi|::TY_NONE,
+                                elem_type: |psi|::TY_NONE,
                                 is_mut: 0
                             }
                     }
@@ -1101,18 +1101,18 @@ public machine resolve_overload_by_args(
                 requires cur < e, cur + 1 < e, e <= |lex|::TOK_LAST
                 terminates?
             {
-                let bb: u16 = |fir|::strip_domains(prog, cur_pti.type_id);
-                let raw_rec: u16 = match |fir|::is_borrow_type(bb) {
+                let bb: u16 = |psi|::strip_domains(prog, cur_pti.type_id);
+                let raw_rec: u16 = match |psi|::is_borrow_type(bb) {
                     true -> cur_pti.elem_type,
                     _ -> cur_pti.type_id
                 };
-                let rec_ty: u16 = |fir|::strip_domains(prog, raw_rec);
-                transition |fir|::is_data_type(rec_ty) {
+                let rec_ty: u16 = |psi|::strip_domains(prog, raw_rec);
+                transition |psi|::is_data_type(rec_ty) {
                     true -> {
                         let fi: |lcor|::FieldInfo = |llfp|::find_data_field(
                             src,
                             prog,
-                            |fir|::data_decl_id(rec_ty),
+                            |psi|::data_decl_id(rec_ty),
                             |lcor|::tok_abs_start(ts, cur + 1, base),
                             |lcor|::tok_len(ts, cur + 1)
                         );
@@ -1127,20 +1127,20 @@ public machine resolve_overload_by_args(
                                     base,
                                     |lcor|::ParamTypeInfo {
                                         type_id: fi.type_id,
-                                        elem_type: |fir|::TY_NONE,
+                                        elem_type: |psi|::TY_NONE,
                                         is_mut: cur_pti.is_mut
                                     }
                                 ),
                             _ -> |lcor|::ParamTypeInfo {
-                                    type_id: |fir|::TY_NONE,
-                                    elem_type: |fir|::TY_NONE,
+                                    type_id: |psi|::TY_NONE,
+                                    elem_type: |psi|::TY_NONE,
                                     is_mut: 0
                                 }
                         }
                     },
                     _ -> |lcor|::ParamTypeInfo {
-                            type_id: |fir|::TY_NONE,
-                            elem_type: |fir|::TY_NONE,
+                            type_id: |psi|::TY_NONE,
+                            elem_type: |psi|::TY_NONE,
                             is_mut: 0
                         }
                 }
@@ -1177,7 +1177,7 @@ public machine resolve_overload_by_args(
             terminates?
         {
             let ty: u16 = |llfp|::resolve_type_in_file(src, prog, cur_fid, ns, nl);
-            |lcor|::ParamTypeInfo { type_id: ty, elem_type: |fir|::TY_NONE, is_mut: 0 }
+            |lcor|::ParamTypeInfo { type_id: ty, elem_type: |psi|::TY_NONE, is_mut: 0 }
         }
         machine peek_q_call_ret(
             src: @[u8],
@@ -1210,7 +1210,7 @@ public machine resolve_overload_by_args(
             ts: @|lex|::TokenStream,
             s: u64,
             base: u64,
-            ir: @|fir|::FlatIR
+            ir: @|psi|::TerminalMachine
         ) -> |lcor|::ParamTypeInfo
             terminates?
         {
@@ -1228,8 +1228,8 @@ public machine resolve_overload_by_args(
             transition cid > 0 && cid < |arena|::MAX_DECLS {
                 true -> resolve_ret(src, prog, mono, cid),
                 _ -> |lcor|::ParamTypeInfo {
-                        type_id: |fir|::TY_NONE,
-                        elem_type: |fir|::TY_NONE,
+                        type_id: |psi|::TY_NONE,
+                        elem_type: |psi|::TY_NONE,
                         is_mut: 0
                     }
             }
@@ -1271,8 +1271,8 @@ public machine resolve_overload_by_args(
                         r
                     },
                     _ -> |lcor|::ParamTypeInfo {
-                            type_id: |fir|::TY_NONE,
-                            elem_type: |fir|::TY_NONE,
+                            type_id: |psi|::TY_NONE,
+                            elem_type: |psi|::TY_NONE,
                             is_mut: 0
                         }
                 }
@@ -1287,17 +1287,17 @@ public machine resolve_overload_by_args(
     ) -> u64
         terminates?
     {
-        let ab: u16 = |fir|::strip_domains(prog, arg.type_id);
-        let pb: u16 = |fir|::strip_domains(prog, param.type_id);
-        let aeb: u16 = |fir|::strip_domains(prog, arg.elem_type);
-        let peb: u16 = |fir|::strip_domains(prog, param.elem_type);
+        let ab: u16 = |psi|::strip_domains(prog, arg.type_id);
+        let pb: u16 = |psi|::strip_domains(prog, param.type_id);
+        let aeb: u16 = |psi|::strip_domains(prog, arg.elem_type);
+        let peb: u16 = |psi|::strip_domains(prog, param.elem_type);
         transition {
-            ab == |fir|::TY_NONE || pb == |fir|::TY_NONE -> 1,
-            |fir|::is_borrow_type(ab) && |fir|::is_borrow_type(pb) -> {
+            ab == |psi|::TY_NONE || pb == |psi|::TY_NONE -> 1,
+            |psi|::is_borrow_type(ab) && |psi|::is_borrow_type(pb) -> {
                 match param.is_mut == 1 && arg.is_mut == 0 {
                     true -> 0,
                     _ ->
-                        match aeb != |fir|::TY_NONE && peb != |fir|::TY_NONE {
+                        match aeb != |psi|::TY_NONE && peb != |psi|::TY_NONE {
                             true ->
                                 match aeb == peb {
                                     true ->
@@ -1311,8 +1311,8 @@ public machine resolve_overload_by_args(
                         }
                 }
             },
-            ab == |fir|::TY_SLICE && pb == |fir|::TY_SLICE -> {
-                match aeb != |fir|::TY_NONE && peb != |fir|::TY_NONE {
+            ab == |psi|::TY_SLICE && pb == |psi|::TY_SLICE -> {
+                match aeb != |psi|::TY_NONE && peb != |psi|::TY_NONE {
                     true ->
                         match aeb == peb {
                             true -> 12,
@@ -1335,11 +1335,11 @@ public machine lower_acyclic_val_expr(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
-    lower_acyclic_pratt_from(src, prog, ts, |lcor|::PrattState { mode: 0, tok: i, val_id: 0, type_id: |fir|::TY_NONE }, expected_ty, base, ir)
+    lower_acyclic_pratt_from(src, prog, ts, |lcor|::PrattState { mode: 0, tok: i, val_id: 0, type_id: |psi|::TY_NONE }, expected_ty, base, ir)
 }
 
 public machine lower_acyclic_pratt_from(
@@ -1349,7 +1349,7 @@ public machine lower_acyclic_pratt_from(
     init_st: |lcor|::PrattState,
     expected_ty: u16,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -1365,14 +1365,14 @@ public machine lower_acyclic_pratt_from(
         outer_exp: u16,
         base: u64,
         stk: @mutable |lcor|::ExprStack,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         steps: u64
     ) -> |lcor|::ExprResult
         terminates?
     {
         transition {
             st.mode == 2 -> |lcor|::ExprResult { val_id: st.val_id, type_id: st.type_id, next_tok: st.tok },
-            st.mode == 3 || steps >= 128 -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 },
+            st.mode == 3 || steps >= 128 -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
             st.mode == 0 -> do_expect(src, prog, ts, st, outer_exp, base, stk, ir, steps),
             _ -> do_after(src, prog, ts, st, outer_exp, base, stk, ir, steps)
         }
@@ -1386,7 +1386,7 @@ public machine lower_acyclic_pratt_from(
         outer_exp: u16,
         base: u64,
         stk: @mutable |lcor|::ExprStack,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         steps: u64
     ) -> |lcor|::ExprResult
         requires steps < 128
@@ -1406,7 +1406,7 @@ public machine lower_acyclic_pratt_from(
         outer_exp: u16,
         base: u64,
         stk: @mutable |lcor|::ExprStack,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         steps: u64
     ) -> |lcor|::ExprResult
         requires steps < 128
@@ -1419,13 +1419,13 @@ public machine lower_acyclic_pratt_from(
     }
 
     machine fail_st(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         pos: u64
     ) -> |lcor|::PrattState
         terminates?
     {
-        _ = |fir|::fail_ir_diag(ir, 129, pos);
-        |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
+        _ = |psi|::fail_machine_diagnostic(ir, 129, pos);
+        |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
     }
 
     machine expect_atom(
@@ -1436,7 +1436,7 @@ public machine lower_acyclic_pratt_from(
         outer_exp: u16,
         base: u64,
         stk: @mutable |lcor|::ExprStack,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::PrattState
         terminates?
     {
@@ -1444,12 +1444,12 @@ public machine lower_acyclic_pratt_from(
         let pos: u64 = |lcor|::tok_abs_start(ts, st.tok, base);
         let u_exp: u16 = match k == 62 || k == 53 {
             true -> |llfp|::current_expected_ty(prog, stk, outer_exp),
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
         transition k {
             60 ->
                 match st.tok < 4094 {
-                    true -> push_u(|lcor|::FRM_NOT, 10, |fir|::TY_BOOL, st.tok, pos, stk, ir),
+                    true -> push_u(|lcor|::FRM_NOT, 10, |psi|::TY_BOOL, st.tok, pos, stk, ir),
                     _ -> parse_atom(src, prog, ts, st.tok, outer_exp, pos, base, stk, ir)
                 },
             62 ->
@@ -1478,13 +1478,13 @@ public machine lower_acyclic_pratt_from(
         i: u64,
         pos: u64,
         stk: @mutable |lcor|::ExprStack,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::PrattState
         requires i < 4094
         terminates?
     {
         transition |llfp|::push_frame(stk, |lcor|::ExprFrame { kind: kind, op: 0, bp: bp, ty: ty, val_id: 0, extra: 0, pos: pos }) {
-            true -> |lcor|::PrattState { mode: 0, tok: i + 1, val_id: 0, type_id: |fir|::TY_NONE },
+            true -> |lcor|::PrattState { mode: 0, tok: i + 1, val_id: 0, type_id: |psi|::TY_NONE },
             _ -> fail_st(ir, pos)
         }
     }
@@ -1496,17 +1496,17 @@ public machine lower_acyclic_pratt_from(
         outer_exp: u16,
         pos: u64,
         stk: @mutable |lcor|::ExprStack,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::PrattState
         requires i < 4094
         terminates?
     {
         let p_exp: u16 = match |llfp|::paren_followed_by_as(ts, i) {
-            true -> |fir|::TY_NONE,
+            true -> |psi|::TY_NONE,
             _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
         };
         transition |llfp|::push_frame(stk, |lcor|::ExprFrame { kind: |lcor|::FRM_PAREN, op: 0, bp: 0, ty: p_exp, val_id: 0, extra: 0, pos: pos }) {
-            true -> |lcor|::PrattState { mode: 0, tok: i + 1, val_id: 0, type_id: |fir|::TY_NONE },
+            true -> |lcor|::PrattState { mode: 0, tok: i + 1, val_id: 0, type_id: |psi|::TY_NONE },
             _ -> fail_st(ir, pos)
         }
     }
@@ -1520,7 +1520,7 @@ public machine lower_acyclic_pratt_from(
         pos: u64,
         base: u64,
         stk: @|lcor|::ExprStack,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::PrattState
         terminates?
     {
@@ -1541,27 +1541,27 @@ public machine lower_acyclic_pratt_from(
         let is_neg_cast: bool = i < 4092 && k0 == |lex|::TOK_MINUS && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS;
         let is_var_in_expr: bool = stk.sp > 0 && (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_WRITE || k0 == |lex|::TOK_DATA || k0 == |lex|::TOK_BLOCKS);
         let a_exp: u16 = match is_cast || is_neg_cast || is_var_in_expr {
-            true -> |fir|::TY_NONE,
+            true -> |psi|::TY_NONE,
             _ ->
                 match stk.sp == 0 {
                     true ->
-                        match outer_exp == |fir|::TY_BOOL {
-                            true -> |fir|::TY_NONE,
+                        match outer_exp == |psi|::TY_BOOL {
+                            true -> |psi|::TY_NONE,
                             _ -> outer_exp
                         },
                     _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
                 }
         };
-        let raw_int_exp: u16 = match k0 == |lex|::TOK_INT && a_exp > |fir|::TY_QUAL_BASE {
-            true -> |fir|::strip_domains(prog, a_exp),
+        let raw_int_exp: u16 = match k0 == |lex|::TOK_INT && a_exp > |psi|::TY_QUAL_BASE {
+            true -> |psi|::strip_domains(prog, a_exp),
             _ -> a_exp
         };
-        let peek_pid: u64 = match k0 == |lex|::TOK_INT && raw_int_exp == |fir|::TY_NONE && i < 4093 && |lcor|::infix_bp(k1) >= 3 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT {
+        let peek_pid: u64 = match k0 == |lex|::TOK_INT && raw_int_exp == |psi|::TY_NONE && i < 4093 && |lcor|::infix_bp(k1) >= 3 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT {
             true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2)),
             _ -> 0
         };
-        let eff_a_exp: u16 = match peek_pid > 0 && peek_pid < 128 && |lcor|::is_int_type(|fir|::strip_domains(prog, ir.places[peek_pid].type_id)) {
-            true -> |fir|::strip_domains(prog, ir.places[peek_pid].type_id),
+        let eff_a_exp: u16 = match peek_pid > 0 && peek_pid < 128 && |lcor|::is_int_type(|psi|::strip_domains(prog, ir.places[peek_pid].type_id)) {
+            true -> |psi|::strip_domains(prog, ir.places[peek_pid].type_id),
             _ -> a_exp
         };
         let is_bool_match: bool = k0 == |lex|::TOK_MATCH && i < 4088 && k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LBRACE
@@ -1574,10 +1574,10 @@ public machine lower_acyclic_pratt_from(
                     true -> lower_tiny_leaf_call(src, prog, ts, i, base, eff_a_exp, ir),
                     _ ->
                         match is_fld {
-                            true -> |lcst|::lower_field_read(src, prog, ts, i, base, |fir|::TY_NONE, ir),
+                            true -> |lcst|::lower_field_read(src, prog, ts, i, base, |psi|::TY_NONE, ir),
                             _ ->
                                 match is_idx {
-                                    true -> |lidx|::lower_index_read(src, prog, ts, i, base, |fir|::TY_NONE, ir),
+                                    true -> |lidx|::lower_index_read(src, prog, ts, i, base, |psi|::TY_NONE, ir),
                                     _ ->
                                         match is_qual_const {
                                             true -> lower_acyclic_qual_const(src, prog, ts, i, base, eff_a_exp, ir),
@@ -1588,7 +1588,7 @@ public machine lower_acyclic_pratt_from(
                 }
         };
         let lhs_r: |lcor|::ExprResult = match base_r.val_id > 0 && base_r.next_tok < 4093 && |lcor|::tok_kind(ts, base_r.next_tok) == |lex|::TOK_AS {
-            true -> |lcst|::apply_cast(src, prog, ts, base_r, |fir|::TY_NONE, base, ir),
+            true -> |lcst|::apply_cast(src, prog, ts, base_r, |psi|::TY_NONE, base, ir),
             _ -> base_r
         };
         transition lhs_r.val_id > 0 {
@@ -1618,20 +1618,20 @@ public machine lower_acyclic_pratt_from(
         i: u64,
         base: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires i < 4088
         terminates?
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-        let cond_r: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, i + 1, base, |fir|::TY_BOOL, ir);
-        let br_id: u64 = match cond_r.val_id > 0 && cond_r.type_id == |fir|::TY_BOOL {
+        let cond_r: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, i + 1, base, |psi|::TY_BOOL, ir);
+        let br_id: u64 = match cond_r.val_id > 0 && cond_r.type_id == |psi|::TY_BOOL {
             true ->
-                |fir|::push_inst(
+                |psi|::push_inst(
                     ir,
-                    |fir|::Inst {
-                        op: |fir|::OP_BRANCH,
-                        type_id: |fir|::TY_BOOL,
+                    |psi|::Inst {
+                        op: |psi|::OP_BRANCH,
+                        type_id: |psi|::TY_BOOL,
                         dst: 0,
                         arg0: cond_r.val_id,
                         arg1: 0,
@@ -1642,47 +1642,47 @@ public machine lower_acyclic_pratt_from(
                 ),
             _ -> 0
         };
-        let closed0: bool = br_id > 0 && |fir|::close_block(ir, br_id, pos);
+        let closed0: bool = br_id > 0 && |psi|::close_block(ir, br_id, pos);
         let b1: u64 = match closed0 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p1: bool = b1 > 0 && |fir|::patch_branch_true(ir, br_id, b1);
+        let p1: bool = b1 > 0 && |psi|::patch_branch_true(ir, br_id, b1);
         let r1: |lcor|::ExprResult = match p1 {
             true -> lower_acyclic_leaf_or_const(src, prog, ts, i + 5, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 129, pos)
         };
         let res_ty: u16 = match r1.val_id > 0 {
             true -> r1.type_id,
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
-        let r1_elem: u16 = match r1.val_id > 0 && r1.val_id < |fir|::MAX_VALS {
+        let r1_elem: u16 = match r1.val_id > 0 && r1.val_id < |psi|::MAX_VALS {
             true -> ir.val_elem_types[r1.val_id],
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
-        let res_p: u64 = match res_ty != |fir|::TY_NONE {
+        let res_p: u64 = match res_ty != |psi|::TY_NONE {
             true -> |llfp|::alloc_match_res_place(src, prog, res_ty, r1_elem, pos, ir),
             _ -> 0
         };
         let st1: u64 = match res_p > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: res_ty, dst: res_p, arg0: r1.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: res_ty, dst: res_p, arg0: r1.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let j1: u64 = match st1 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed1: bool = j1 > 0 && |fir|::close_block(ir, j1, pos);
+        let closed1: bool = j1 > 0 && |psi|::close_block(ir, j1, pos);
         let arm2_ok: bool = closed1 && r1.next_tok < 4091 && |lcor|::tok_kind(ts, r1.next_tok) == |lex|::TOK_COMMA && (|lcor|::tok_kind(ts, r1.next_tok + 1) == |lex|::TOK_IDENT
             || |lcor|::tok_kind(ts, r1.next_tok + 1) == |lex|::TOK_FALSE || |lcor|::tok_kind(ts, r1.next_tok + 1) == |lex|::TOK_TRUE) && |lcor|::tok_kind(
             ts,
             r1.next_tok + 2
         ) == |lex|::TOK_ARROW;
         let b2: u64 = match arm2_ok {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p2: bool = b2 > 0 && |fir|::patch_branch_false(ir, br_id, b2);
+        let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
         let r2: |lcor|::ExprResult = match p2 && r1.next_tok < 4091 {
             true -> lower_acyclic_leaf_or_const(src, prog, ts, r1.next_tok + 3, base, res_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 129, pos)
@@ -1690,25 +1690,25 @@ public machine lower_acyclic_pratt_from(
         let r2_ok: bool = r2.val_id > 0 && |lcor|::match_arm_elem_ok(prog, ir, res_p, res_ty, r2.val_id);
         match r2.val_id > 0 && !r2_ok {
             true -> {
-                _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
             _ -> {
             }
         };
         let st2: u64 = match r2_ok && r2.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, r2.next_tok) == |lex|::TOK_RBRACE {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: res_ty, dst: res_p, arg0: r2.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: res_ty, dst: res_p, arg0: r2.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let j2: u64 = match st2 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed2: bool = j2 > 0 && |fir|::close_block(ir, j2, pos);
+        let closed2: bool = j2 > 0 && |psi|::close_block(ir, j2, pos);
         let jb: u64 = match closed2 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let pj: bool = jb > 0 && |fir|::patch_jump(ir, j1, jb) && |fir|::patch_jump(ir, j2, jb);
+        let pj: bool = jb > 0 && |psi|::patch_jump(ir, j1, jb) && |psi|::patch_jump(ir, j2, jb);
         let out_v: u64 = match pj {
             true -> |lcor|::emit_join_val(res_ty, res_p, pos, ir),
             _ -> 0
@@ -1726,7 +1726,7 @@ public machine lower_acyclic_pratt_from(
         i: u64,
         base: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires i < 4090
         terminates?
@@ -1748,7 +1748,7 @@ public machine lower_acyclic_pratt_from(
             pos: u64,
             cid: u64,
             expected_ty: u16,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires cid < |arena|::MAX_DECLS
             terminates?
@@ -1759,7 +1759,7 @@ public machine lower_acyclic_pratt_from(
                 _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
             };
             let cur_ic: u64 = ir.inst_count;
-            transition cty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
+            transition cty != |psi|::TY_NONE && (expected_ty == |psi|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
                 true -> write_aqc(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
                 _ -> |lcor|::err_expr_d(ir, 129, pos)
             }
@@ -1770,18 +1770,18 @@ public machine lower_acyclic_pratt_from(
             next_inst_id: u64,
             cv: u64,
             ty: u16,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
+            let vid: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
             let iid: u64 = match vid > 0 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
+                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
                 _ -> 0
             };
             transition iid > 0 {
                 true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
-                _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
             }
         }
     }
@@ -1794,7 +1794,7 @@ machine walk_sc_nf(
     ts: @|lex|::TokenStream,
     acc: |lcor|::ExprResult,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -1814,19 +1814,19 @@ machine walk_sc_nf(
         is_and: bool,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires lhs.next_tok < 4094
         terminates?
     {
-        let rp: u64 = |fir|::push_place(
+        let rp: u64 = |psi|::push_place(
             ir,
-            |fir|::Place {
-                kind: |fir|::PLACE_LOCAL,
+            |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
                 mutable_flag: 1,
                 copy_kind: |arena|::COPY_COPY,
                 lifetime_origin: 0,
-                type_id: |fir|::TY_BOOL,
+                type_id: |psi|::TY_BOOL,
                 elem_type: 0,
                 name_start: 0,
                 name_len: 0,
@@ -1838,11 +1838,11 @@ machine walk_sc_nf(
         );
         let br: u64 = match rp > 0 {
             true ->
-                |fir|::push_inst(
+                |psi|::push_inst(
                     ir,
-                    |fir|::Inst {
-                        op: |fir|::OP_BRANCH,
-                        type_id: |fir|::TY_BOOL,
+                    |psi|::Inst {
+                        op: |psi|::OP_BRANCH,
+                        type_id: |psi|::TY_BOOL,
                         dst: 0,
                         arg0: lhs.val_id,
                         arg1: 0,
@@ -1853,20 +1853,20 @@ machine walk_sc_nf(
                 ),
             _ -> 0
         };
-        let c0: bool = br > 0 && |fir|::close_block(ir, br, pos);
+        let c0: bool = br > 0 && |psi|::close_block(ir, br, pos);
         let b_sc: u64 = match c0 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
         let p_sc: bool = b_sc > 0 && match is_and {
-            true -> |fir|::patch_branch_false(ir, br, b_sc),
-            _ -> |fir|::patch_branch_true(ir, br, b_sc)
+            true -> |psi|::patch_branch_false(ir, br, b_sc),
+            _ -> |psi|::patch_branch_true(ir, br, b_sc)
         };
         let cv: u64 = match p_sc {
             true ->
                 |lcor|::emit_val_inst(
-                    |fir|::OP_CONST_INT,
-                    |fir|::TY_BOOL,
+                    |psi|::OP_CONST_INT,
+                    |psi|::TY_BOOL,
                     0,
                     0,
                     match is_and {
@@ -1879,21 +1879,21 @@ machine walk_sc_nf(
             _ -> 0
         };
         let st_sc: u64 = match cv > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BOOL, dst: rp, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BOOL, dst: rp, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let j_sc: u64 = match st_sc > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let c1: bool = j_sc > 0 && |fir|::close_block(ir, j_sc, pos);
+        let c1: bool = j_sc > 0 && |psi|::close_block(ir, j_sc, pos);
         let b_rhs: u64 = match c1 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
         let p_rhs: bool = b_rhs > 0 && match is_and {
-            true -> |fir|::patch_branch_true(ir, br, b_rhs),
-            _ -> |fir|::patch_branch_false(ir, br, b_rhs)
+            true -> |psi|::patch_branch_true(ir, br, b_rhs),
+            _ -> |psi|::patch_branch_false(ir, br, b_rhs)
         };
         let ri: u64 = lhs.next_tok + 1;
         let r_is_c: bool = ri < 4092 && ((|lcor|::tok_kind(ts, ri) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, ri + 1) == |lex|::TOK_LPAREN) || |llfp|::is_qual_call_tok(
@@ -1903,18 +1903,18 @@ machine walk_sc_nf(
         let rhs: |lcor|::ExprResult = match p_rhs {
             true ->
                 match r_is_c && ri < 4092 {
-                    true -> lower_acyclic_leaf_call(src, prog, mono, ts, ri, base, |fir|::TY_BOOL, ir),
-                    _ -> lower_acyclic_val_expr(src, prog, ts, ri, base, |fir|::TY_BOOL, ir)
+                    true -> lower_acyclic_leaf_call(src, prog, mono, ts, ri, base, |psi|::TY_BOOL, ir),
+                    _ -> lower_acyclic_val_expr(src, prog, ts, ri, base, |psi|::TY_BOOL, ir)
                 },
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         };
-        let st_r: u64 = match rhs.val_id > 0 && rhs.type_id == |fir|::TY_BOOL {
+        let st_r: u64 = match rhs.val_id > 0 && rhs.type_id == |psi|::TY_BOOL {
             true ->
-                |fir|::push_inst(
+                |psi|::push_inst(
                     ir,
-                    |fir|::Inst {
-                        op: |fir|::OP_STORE,
-                        type_id: |fir|::TY_BOOL,
+                    |psi|::Inst {
+                        op: |psi|::OP_STORE,
+                        type_id: |psi|::TY_BOOL,
                         dst: rp,
                         arg0: rhs.val_id,
                         arg1: 0,
@@ -1926,21 +1926,21 @@ machine walk_sc_nf(
             _ -> 0
         };
         let j_r: u64 = match st_r > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let c2: bool = j_r > 0 && |fir|::close_block(ir, j_r, pos);
+        let c2: bool = j_r > 0 && |psi|::close_block(ir, j_r, pos);
         let jb: u64 = match c2 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let pj: bool = jb > 0 && |fir|::patch_jump(ir, j_sc, jb) && |fir|::patch_jump(ir, j_r, jb);
+        let pj: bool = jb > 0 && |psi|::patch_jump(ir, j_sc, jb) && |psi|::patch_jump(ir, j_r, jb);
         let ov: u64 = match pj {
-            true -> |lcor|::emit_join_val(|fir|::TY_BOOL, rp, pos, ir),
+            true -> |lcor|::emit_join_val(|psi|::TY_BOOL, rp, pos, ir),
             _ -> 0
         };
         transition ov > 0 && rhs.next_tok > lhs.next_tok {
-            true -> walk_sc_nf(src, prog, mono, ts, |lcor|::ExprResult { val_id: ov, type_id: |fir|::TY_BOOL, next_tok: rhs.next_tok }, base, ir),
+            true -> walk_sc_nf(src, prog, mono, ts, |lcor|::ExprResult { val_id: ov, type_id: |psi|::TY_BOOL, next_tok: rhs.next_tok }, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }
     }
@@ -1955,7 +1955,7 @@ public machine lower_nested_inline_rec(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4092
     terminates?
@@ -1981,12 +1981,12 @@ public machine lower_nested_inline_rec(
             ),
         _ -> |lcor|::lookup_data_decl(src, prog, pos, |lcor|::tok_len(ts, i))
     };
-    let exp_b: u16 = match expected_ty > |fir|::TY_QUAL_BASE {
-        true -> |fir|::strip_domains(prog, expected_ty),
+    let exp_b: u16 = match expected_ty > |psi|::TY_QUAL_BASE {
+        true -> |psi|::strip_domains(prog, expected_ty),
         _ -> expected_ty
     };
-    let exp_did: u64 = match expected_ty != |fir|::TY_NONE && |fir|::is_data_type(exp_b) {
-        true -> |fir|::data_decl_id(exp_b),
+    let exp_did: u64 = match expected_ty != |psi|::TY_NONE && |psi|::is_data_type(exp_b) {
+        true -> |psi|::data_decl_id(exp_b),
         _ -> 0
     };
     let is_some_only: bool = raw_did > 0 && raw_did < |arena|::MAX_DECLS && prog.some_tbl.some_count[raw_did] > 0 && |mono|::count_non_lt_gparams(prog, raw_did) == 0;
@@ -2023,7 +2023,7 @@ public machine lower_nested_inline_rec_by_did(
     pos: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires did < |arena|::MAX_DECLS
     terminates?
@@ -2040,24 +2040,24 @@ public machine lower_nested_inline_rec_by_did(
         expected_ty: u16,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let ty: u16 = |fir|::TY_DATA_BASE + (did as u16);
-        let exp_base: u16 = match expected_ty > |fir|::TY_QUAL_BASE {
-            true -> |fir|::strip_domains(prog, expected_ty),
+        let ty: u16 = |psi|::TY_DATA_BASE + (did as u16);
+        let exp_base: u16 = match expected_ty > |psi|::TY_QUAL_BASE {
+            true -> |psi|::strip_domains(prog, expected_ty),
             _ -> expected_ty
         };
         let d: |ptab|::Decl = prog.decls[did];
         let fc: u64 = |llfp|::count_data_leaves(src, prog, did);
         let pid: u64 = match fc > 4 {
             true ->
-                |fir|::push_place_sized_anon(
+                |psi|::push_place_sized_anon(
                     ir,
-                    |fir|::Place {
-                        kind: |fir|::PLACE_LOCAL,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
                         mutable_flag: 1,
                         copy_kind: d.copy_kind,
                         lifetime_origin: 0,
@@ -2074,10 +2074,10 @@ public machine lower_nested_inline_rec_by_did(
                     pos
                 ),
             _ ->
-                |fir|::push_place_sized(
+                |psi|::push_place_sized(
                     ir,
-                    |fir|::Place {
-                        kind: |fir|::PLACE_LOCAL,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
                         mutable_flag: 1,
                         copy_kind: d.copy_kind,
                         lifetime_origin: 0,
@@ -2094,7 +2094,7 @@ public machine lower_nested_inline_rec_by_did(
                     pos
                 )
         };
-        transition pid > 0 && (expected_ty == |fir|::TY_NONE || exp_base == ty || exp_base == |fir|::TY_DATA_BASE) {
+        transition pid > 0 && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE) {
             true -> walk_nf(src, prog, mono, ts, f_i, pid, did, ty, d.copy_kind, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 130, pos)
         }
@@ -2111,7 +2111,7 @@ public machine lower_nested_inline_rec_by_did(
         ck: u8,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -2134,7 +2134,7 @@ public machine lower_nested_inline_rec_by_did(
         ck: u8,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cur < 4092
         terminates?
@@ -2142,7 +2142,7 @@ public machine lower_nested_inline_rec_by_did(
         let f_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
         let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, |lcor|::tok_len(ts, cur));
         let vi: u64 = cur + 2;
-        let b_fty: u16 = |fir|::strip_domains(prog, fi.type_id);
+        let b_fty: u16 = |psi|::strip_domains(prog, fi.type_id);
         let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
         let m_ts: u64 = match fi.found && fi.member_slot < |arena|::MAX_MEMBERS {
             true -> prog.members[fi.member_slot].type_start,
@@ -2152,9 +2152,9 @@ public machine lower_nested_inline_rec_by_did(
             true -> prog.members[fi.member_slot].type_len,
             _ -> 0
         };
-        let m_elem: u16 = match fi.found && fi.member_slot < |arena|::MAX_MEMBERS && b_fty == |fir|::TY_SLICE {
+        let m_elem: u16 = match fi.found && fi.member_slot < |arena|::MAX_MEMBERS && b_fty == |psi|::TY_SLICE {
             true -> |lcor|::resolve_type_subst(src, prog, mono, m_ts, m_tl, @empty_s, 0).elem_type,
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
         let is_q_sum: bool = vi < 4087 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(
             ts,
@@ -2166,28 +2166,28 @@ public machine lower_nested_inline_rec_by_did(
         let is_sub_sum: bool = is_q_sum || (cur < 4089 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_COLON2
             && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 3) != |lex|::TOK_LPAREN && |lcor|::is_sum_decl(
             prog,
-            |fir|::data_decl_id(b_fty)
+            |psi|::data_decl_id(b_fty)
         ));
         let is_sub_call: bool = !is_sub_sum && cur < 4090 && ((|lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LPAREN)
             || |llfp|::is_qual_call_tok(ts, vi));
         let is_sub_at: bool = |lcor|::tok_kind(ts, vi) == |lex|::TOK_AT;
-        let is_sl_at_fld_or_paren: bool = b_fty == |fir|::TY_SLICE && vi < 4090 && is_sub_at && (|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_LPAREN
+        let is_sl_at_fld_or_paren: bool = b_fty == |psi|::TY_SLICE && vi < 4090 && is_sub_at && (|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_LPAREN
             || (|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_DOT) || (|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_MUTABLE
             && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 3) == |lex|::TOK_DOT));
-        let is_sl_at_arg: bool = b_fty == |fir|::TY_SLICE && vi < 4090 && is_sub_at && !is_sl_at_fld_or_paren;
-        let is_sl_lit: bool = b_fty == |fir|::TY_SLICE && vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET;
-        let is_sl_str: bool = b_fty == |fir|::TY_SLICE && vi < |lex|::TOK_LAST && |lcor|::tok_kind(ts, vi) == |lex|::TOK_STRING;
+        let is_sl_at_arg: bool = b_fty == |psi|::TY_SLICE && vi < 4090 && is_sub_at && !is_sl_at_fld_or_paren;
+        let is_sl_lit: bool = b_fty == |psi|::TY_SLICE && vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET;
+        let is_sl_str: bool = b_fty == |psi|::TY_SLICE && vi < |lex|::TOK_LAST && |lcor|::tok_kind(ts, vi) == |lex|::TOK_STRING;
         let is_sub_fld: bool = cur < 4089 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
             ts,
             cur + 4
         ));
-        let sum_did_nf: u64 = |fir|::data_decl_id(b_fty);
+        let sum_did_nf: u64 = |psi|::data_decl_id(b_fty);
         let raw_val: |lcor|::ExprResult = match {
-            !fi.found -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 },
+            !fi.found -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
             is_sl_lit -> |lidx|::lower_slice_arg(src, prog, ts, vi, m_elem, false, base, ir),
             is_sl_at_arg -> |lidx|::lower_slice_arg(src, prog, ts, vi, m_elem, vi + 1 < 4094 && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_MUTABLE, base, ir),
-            is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, vi, |fir|::TY_U8, false, base, ir),
-            is_sub_sum && |fir|::is_data_type(b_fty) && sum_did_nf > 0 && sum_did_nf < |arena|::MAX_DECLS ->
+            is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, vi, |psi|::TY_U8, false, base, ir),
+            is_sub_sum && |psi|::is_data_type(b_fty) && sum_did_nf > 0 && sum_did_nf < |arena|::MAX_DECLS ->
                 lower_unit_sum_nf(src, prog, ts, vi, is_q_sum, sum_did_nf, fi.type_id, f_pos, base, ir),
             is_sub_call -> lower_acyclic_leaf_call(src, prog, mono, ts, vi, base, fi.type_id, ir),
             is_sub_at -> |lcst|::lower_borrow_expr(src, prog, ts, vi, base, fi.type_id, ir),
@@ -2195,7 +2195,7 @@ public machine lower_nested_inline_rec_by_did(
             _ -> lower_acyclic_val_expr(src, prog, ts, vi, base, fi.type_id, ir)
         };
         let sc_res: |lcor|::ExprResult = match {
-            is_sub_call && raw_val.val_id > 0 && raw_val.type_id == |fir|::TY_BOOL && raw_val.next_tok < 4094 && (|lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_AMP2 || |lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_PIPE2) ->
+            is_sub_call && raw_val.val_id > 0 && raw_val.type_id == |psi|::TY_BOOL && raw_val.next_tok < 4094 && (|lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_AMP2 || |lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_PIPE2) ->
                 walk_sc_nf(src, prog, mono, ts, raw_val, base, ir),
             (is_sub_call || is_sub_fld) && raw_val.val_id > 0 && raw_val.next_tok < 4094 && |lcor|::infix_bp(|lcor|::tok_kind(ts, raw_val.next_tok)) > 0 ->
                 lower_acyclic_pratt_from(
@@ -2219,13 +2219,13 @@ public machine lower_nested_inline_rec_by_did(
             true -> |lcst|::apply_cast(src, prog, ts, sc_res, fi.type_id, base, ir),
             _ -> sc_res
         };
-        let dom_ok: bool = val_res.val_id > 0 && |fir|::type_domain_mask(prog, val_res.type_id) == |fir|::type_domain_mask(prog, fi.type_id);
+        let dom_ok: bool = val_res.val_id > 0 && |psi|::type_domain_mask(prog, val_res.type_id) == |psi|::type_domain_mask(prog, fi.type_id);
         let iid: u64 = match dom_ok {
             true ->
-                |fir|::push_inst(
+                |psi|::push_inst(
                     ir,
-                    |fir|::Inst {
-                        op: |fir|::OP_FIELD_WRITE,
+                    |psi|::Inst {
+                        op: |psi|::OP_FIELD_WRITE,
                         type_id: fi.type_id,
                         dst: pid,
                         arg0: val_res.val_id,
@@ -2255,7 +2255,7 @@ public machine lower_nested_inline_rec_by_did(
             sum_ty: u16,
             fpos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires sum_did > 0, sum_did < |arena|::MAX_DECLS
             terminates?
@@ -2279,10 +2279,10 @@ public machine lower_nested_inline_rec_by_did(
             let sd: |ptab|::Decl = prog.decls[sum_did];
             let s_pid: u64 = match v_info.found && v_info.field_count == 0 {
                 true ->
-                    |fir|::push_place_sized_anon(
+                    |psi|::push_place_sized_anon(
                         ir,
-                        |fir|::Place {
-                            kind: |fir|::PLACE_LOCAL,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
                             mutable_flag: 1,
                             copy_kind: sd.copy_kind,
                             lifetime_origin: 0,
@@ -2300,11 +2300,11 @@ public machine lower_nested_inline_rec_by_did(
                     ),
                 _ -> 0
             };
-            let mk_ok: bool = s_pid > 0 && |fir|::push_inst(
+            let mk_ok: bool = s_pid > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_MAKE_CASE,
-                    type_id: |fir|::TY_U8,
+                |psi|::Inst {
+                    op: |psi|::OP_MAKE_CASE,
+                    type_id: |psi|::TY_U8,
                     dst: s_pid,
                     arg0: 0,
                     arg1: 0,
@@ -2314,11 +2314,11 @@ public machine lower_nested_inline_rec_by_did(
                 fpos
             ) > 0;
             let op_r: u8 = match sd.copy_kind == |arena|::COPY_COPY {
-                true -> |fir|::OP_READ,
-                _ -> |fir|::OP_MOVE
+                true -> |psi|::OP_READ,
+                _ -> |psi|::OP_MOVE
             };
-            let a1_r: u64 = match op_r == |fir|::OP_MOVE {
-                true -> |fir|::FIELD_WHOLE,
+            let a1_r: u64 = match op_r == |psi|::OP_MOVE {
+                true -> |psi|::FIELD_WHOLE,
                 _ -> 0
             };
             let r_vid: u64 = match mk_ok {
@@ -2337,16 +2337,16 @@ public machine lower_nested_inline_rec_by_did(
         ty: u16,
         ck: u8,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let op: u8 = match ck == |arena|::COPY_COPY {
-            true -> |fir|::OP_READ,
-            _ -> |fir|::OP_MOVE
+            true -> |psi|::OP_READ,
+            _ -> |psi|::OP_MOVE
         };
-        let a1: u64 = match op == |fir|::OP_MOVE {
-            true -> |fir|::FIELD_WHOLE,
+        let a1: u64 = match op == |psi|::OP_MOVE {
+            true -> |psi|::FIELD_WHOLE,
             _ -> 0
         };
         let vid: u64 = |lcor|::emit_val_inst_local(op, ty, pid, a1, 0, pos, ir);
@@ -2365,7 +2365,7 @@ machine lower_acyclic_leaf_call(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4092
     terminates?
@@ -2417,7 +2417,7 @@ machine lower_acyclic_leaf_call(
         pos: u64,
         base: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cid < |arena|::MAX_DECLS
         terminates?
@@ -2431,7 +2431,7 @@ machine lower_acyclic_leaf_call(
             _ ->
                 match d.ret_type_len > 0 {
                     true -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @empty_s, 0).type_id,
-                    _ -> |fir|::TY_UNIT
+                    _ -> |psi|::TY_UNIT
                 }
         };
         prog.mods.active_fid = saved_fid;
@@ -2455,14 +2455,14 @@ machine lower_acyclic_leaf_call(
         rty: u16,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32
         terminates?
     {
         transition {
             k == pc && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> {
-                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, cid, vals, pc, rty, |fir|::TY_NONE, pos, ir);
+                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, cid, vals, pc, rty, |psi|::TY_NONE, pos, ir);
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
                 out
             },
@@ -2484,7 +2484,7 @@ machine lower_acyclic_leaf_call(
         rty: u16,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32, k < 32, cur < 4094
         terminates?
@@ -2501,17 +2501,17 @@ machine lower_acyclic_leaf_call(
             _ -> |llfp|::resolve_param_type_info(src, prog, mono, fp, k, @empty_s)
         };
         prog.mods.active_fid = saved_fid;
-        let base_pti: u16 = |fir|::strip_domains(prog, pti.type_id);
+        let base_pti: u16 = |psi|::strip_domains(prog, pti.type_id);
         let arg_is_call: bool = (cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LPAREN)
             || (cur < 4089 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_PIPE
             && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LPAREN);
-        let raw_ar: |lcor|::ExprResult = match base_pti == |fir|::TY_SLICE {
+        let raw_ar: |lcor|::ExprResult = match base_pti == |psi|::TY_SLICE {
             true -> lower_slice_call_arg(src, prog, mono, ts, cur, pti, base, ir),
             _ ->
                 match arg_is_call && cur < 4092 {
                     true -> lower_tiny_leaf_call(src, prog, ts, cur, base, pti.type_id, ir),
                     _ ->
-                        match |fir|::is_borrow_type(base_pti) {
+                        match |psi|::is_borrow_type(base_pti) {
                             true -> |lcst|::lower_borrow_arg(src, prog, ts, cur, pti.type_id, base, ir),
                             _ -> lower_acyclic_val_expr(src, prog, ts, cur, base, pti.type_id, ir)
                         }
@@ -2532,8 +2532,8 @@ machine lower_acyclic_leaf_call(
         };
         transition {
             ar.val_id > 0 && (!|lcor|::arg_domain_matches(prog, ar, pti.type_id, pti.elem_type, ir) || !|lcor|::arr_elem_domain_matches(src, prog, ar, cfid_la, fp, k, pti.type_id, pti.elem_type, ir)) -> {
-                _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
-                |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
             },
             ar.val_id > 0 && next_i > cur -> walk_la(src, prog, mono, ts, next_i, cid, fp, pc, k + 1, vals, rty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 131, pos)
@@ -2562,7 +2562,7 @@ public machine lower_reflect_call(
     n_l: u64,
     pos: u64,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -2582,12 +2582,12 @@ public machine lower_reflect_call(
     machine fail_rc(
         kind: u8,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        _ = |fir|::fail_ir_kind(ir, kind, pos);
-        |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        _ = |psi|::fail_machine_kind(ir, kind, pos);
+        |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
     }
     machine emit_rc(
         rty: u16,
@@ -2596,11 +2596,11 @@ public machine lower_reflect_call(
         qk: u64,
         next_i: u64,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_REFLECT_QUERY, rty, a0, a1, qk, pos, ir);
+        let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_REFLECT_QUERY, rty, a0, a1, qk, pos, ir);
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: rty, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 165, pos)
@@ -2645,7 +2645,7 @@ public machine lower_reflect_call(
         cur_fid: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -2661,7 +2661,7 @@ public machine lower_reflect_call(
             cur_fid: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4093
             terminates?
@@ -2672,8 +2672,8 @@ public machine lower_reflect_call(
             transition {
                 ddid > 0 && ddid < |arena|::MAX_DECLS && !is_decl_visible(prog, ddid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
                 ddid > 0 && ddid < |arena|::MAX_DECLS ->
-                    emit_rc(|fir|::TY_U64, ddid, prog.decls[ddid].member_count, |fir|::REFLECT_Q_FIELDS, arg_i + 2, pos, ir),
-                _ -> emit_rc(|fir|::TY_U64, 0, 0, |fir|::REFLECT_Q_FIELDS, arg_i + 2, pos, ir)
+                    emit_rc(|psi|::TY_U64, ddid, prog.decls[ddid].member_count, |psi|::REFLECT_Q_FIELDS, arg_i + 2, pos, ir),
+                _ -> emit_rc(|psi|::TY_U64, 0, 0, |psi|::REFLECT_Q_FIELDS, arg_i + 2, pos, ir)
             }
         }
     }
@@ -2685,7 +2685,7 @@ public machine lower_reflect_call(
         cur_fid: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -2704,7 +2704,7 @@ public machine lower_reflect_call(
             cur_fid: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4091
             terminates?
@@ -2726,7 +2726,7 @@ public machine lower_reflect_call(
             fl: u64,
             next_i: u64,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires ddid < |arena|::MAX_DECLS
             terminates?
@@ -2734,7 +2734,7 @@ public machine lower_reflect_call(
             let d: |ptab|::Decl = prog.decls[ddid];
             let idx: u64 = scan_m(src, prog, d.first_member, d.member_count, 0, fs, fl);
             transition idx > 0 {
-                true -> emit_rc(|fir|::TY_FIELD_INFO, ddid, idx - 1, |fir|::REFLECT_Q_FIELD, next_i, pos, ir),
+                true -> emit_rc(|psi|::TY_FIELD_INFO, ddid, idx - 1, |psi|::REFLECT_Q_FIELD, next_i, pos, ir),
                 _ -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir)
             }
         }
@@ -2782,7 +2782,7 @@ public machine lower_reflect_call(
         cur_fid: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -2809,7 +2809,7 @@ public machine lower_reflect_call(
             cur_fid: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4093
             terminates?
@@ -2825,7 +2825,7 @@ public machine lower_reflect_call(
             transition {
                 pid > 0 || mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
                 !is_decl_visible(prog, mdid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
-                _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 2, pos, ir)
+                _ -> emit_rc(|psi|::TY_CALLABLE_INFO, mdid, 0, |psi|::REFLECT_Q_CALLABLE, arg_i + 2, pos, ir)
             }
         }
         machine find_trait_op_mdid(
@@ -2876,7 +2876,7 @@ public machine lower_reflect_call(
             cur_fid: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4091
             terminates?
@@ -2918,7 +2918,7 @@ public machine lower_reflect_call(
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
                 vis_did > 0 && vis_did < |arena|::MAX_DECLS && !is_decl_visible(prog, vis_did, cur_fid, pos) ->
                     fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
-                _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 4, pos, ir)
+                _ -> emit_rc(|psi|::TY_CALLABLE_INFO, mdid, 0, |psi|::REFLECT_Q_CALLABLE, arg_i + 4, pos, ir)
             }
         }
         machine chk_cal_q1(
@@ -2929,7 +2929,7 @@ public machine lower_reflect_call(
             cur_fid: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4087
             terminates?
@@ -2947,7 +2947,7 @@ public machine lower_reflect_call(
             transition {
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
                 !is_decl_visible(prog, mdid, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
-                _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 6, pos, ir)
+                _ -> emit_rc(|psi|::TY_CALLABLE_INFO, mdid, 0, |psi|::REFLECT_Q_CALLABLE, arg_i + 6, pos, ir)
             }
         }
         machine chk_cal_q2(
@@ -2958,7 +2958,7 @@ public machine lower_reflect_call(
             cur_fid: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4085
             terminates?
@@ -2981,7 +2981,7 @@ public machine lower_reflect_call(
             transition {
                 mdid == 0 || mdid >= |arena|::MAX_DECLS -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir),
                 ot > 0 && ot < |arena|::MAX_DECLS && !is_decl_visible(prog, ot, cur_fid, pos) -> fail_rc(|arena|::CHK_REFLECT_VISIBILITY, pos, ir),
-                _ -> emit_rc(|fir|::TY_CALLABLE_INFO, mdid, 0, |fir|::REFLECT_Q_CALLABLE, arg_i + 8, pos, ir)
+                _ -> emit_rc(|psi|::TY_CALLABLE_INFO, mdid, 0, |psi|::REFLECT_Q_CALLABLE, arg_i + 8, pos, ir)
             }
         }
     }
@@ -2993,7 +2993,7 @@ public machine lower_reflect_call(
         cur_fid: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -3012,7 +3012,7 @@ public machine lower_reflect_call(
             cur_fid: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4091
             terminates?
@@ -3034,7 +3034,7 @@ public machine lower_reflect_call(
             pl: u64,
             next_i: u64,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires mdid < |arena|::MAX_DECLS
             terminates?
@@ -3042,7 +3042,7 @@ public machine lower_reflect_call(
             let d: |ptab|::Decl = prog.decls[mdid];
             let idx: u64 = scan_p(src, prog, d.first_param, d.param_count, 0, ps, pl);
             transition idx > 0 {
-                true -> emit_rc(|fir|::TY_PARAM_INFO, mdid, idx - 1, |fir|::REFLECT_Q_PARAMETER, next_i, pos, ir),
+                true -> emit_rc(|psi|::TY_PARAM_INFO, mdid, idx - 1, |psi|::REFLECT_Q_PARAMETER, next_i, pos, ir),
                 _ -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir)
             }
         }
@@ -3089,7 +3089,7 @@ public machine lower_reflect_call(
         arg_i: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -3107,7 +3107,7 @@ public machine lower_reflect_call(
             arg_i: u64,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires arg_i < 4091
             terminates?
@@ -3123,11 +3123,11 @@ public machine lower_reflect_call(
                 |lcor|::tok_abs_start(ts, arg_i + 2, base),
                 |lcor|::tok_len(ts, arg_i + 2)
             );
-            let ddid: u64 = match pid > 0 && pid < |fir|::MAX_PLACES && |fir|::is_data_type(ir.places[pid].type_id) {
-                true -> |fir|::data_decl_id(ir.places[pid].type_id),
+            let ddid: u64 = match pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_data_type(ir.places[pid].type_id) {
+                true -> |psi|::data_decl_id(ir.places[pid].type_id),
                 _ -> 0
             };
-            transition pid > 0 && pid < |fir|::MAX_PLACES && vdid > 0 && vdid < |arena|::MAX_DECLS && ddid > 0 && ddid < |arena|::MAX_DECLS {
+            transition pid > 0 && pid < |psi|::MAX_PLACES && vdid > 0 && vdid < |arena|::MAX_DECLS && ddid > 0 && ddid < |arena|::MAX_DECLS {
                 true -> emit_visits(prog, pid, ddid, vdid, arg_i + 4, pos, ir),
                 _ -> fail_rc(|arena|::CHK_REFLECT_BAD_SELECTOR, pos, ir)
             }
@@ -3139,16 +3139,16 @@ public machine lower_reflect_call(
             vdid: u64,
             next_i: u64,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires ddid < |arena|::MAX_DECLS
             terminates?
         {
             let d: |ptab|::Decl = prog.decls[ddid];
             let cnt: u64 = walk_v(prog, pid, d.first_member, d.member_count, 0, vdid, 0, pos, ir);
-            let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, cnt, pos, ir);
+            let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, cnt, pos, ir);
             transition vid > 0 {
-                true -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: next_i },
+                true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_U64, next_tok: next_i },
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
             }
         }
@@ -3161,7 +3161,7 @@ public machine lower_reflect_call(
             vdid: u64,
             acc: u64,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> u64
             terminates?
         {
@@ -3180,7 +3180,7 @@ public machine lower_reflect_call(
             vdid: u64,
             acc: u64,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires k < |arena|::MAX_MEMBERS, acc < 512, slot < |arena|::MAX_MEMBERS
             terminates?
@@ -3201,23 +3201,23 @@ public machine lower_reflect_call(
             vdid: u64,
             acc: u64,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires k < |arena|::MAX_MEMBERS, acc < 512, slot < |arena|::MAX_MEMBERS
             terminates?
         {
             let fty: u16 = match prog.members[slot].type_id != 0 {
                 true -> prog.members[slot].type_id,
-                _ -> |fir|::TY_U64
+                _ -> |psi|::TY_U64
             };
-            let fvid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, fty, pid, 0, k, pos, ir);
+            let fvid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FIELD_READ, fty, pid, 0, k, pos, ir);
             let ca: u64 = match fvid > 0 {
-                true -> |fir|::push_call_arg(ir, fvid, pos),
+                true -> |psi|::push_call_arg(ir, fvid, pos),
                 _ -> 0
             };
             let _c: u64 = match ca > 0 {
                 true ->
-                    |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: vdid, arg1: ca, imm: 1, src_tok: pos }, pos),
+                    |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: vdid, arg1: ca, imm: 1, src_tok: pos }, pos),
                 _ -> 0
             };
             walk_v(prog, pid, fm, mc, k + 1, vdid, acc + 1, pos, ir)
@@ -3236,7 +3236,7 @@ public machine lower_acyclic_call_by_id(
     pos: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -3263,12 +3263,12 @@ machine resolve_acyclic_call_return(
         d.ret_type_len > 0 -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, subst, depth),
         d.body_len == 0 && d.byte_size > 0 && d.byte_size < 65536 -> |lcor|::ParamTypeInfo {
                 type_id: d.byte_size as u16,
-                elem_type: |fir|::TY_NONE,
+                elem_type: |psi|::TY_NONE,
                 is_mut: 0
             },
         _ -> |lcor|::ParamTypeInfo {
-                type_id: |fir|::TY_UNIT,
-                elem_type: |fir|::TY_NONE,
+                type_id: |psi|::TY_UNIT,
+                elem_type: |psi|::TY_NONE,
                 is_mut: 0
             }
     };
@@ -3287,7 +3287,7 @@ machine lower_acyclic_call_body(
     pos: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires cid < |arena|::MAX_DECLS
     terminates?
@@ -3299,7 +3299,7 @@ machine lower_acyclic_call_body(
     };
     let ret: |lcor|::ParamTypeInfo = resolve_acyclic_call_return(src, prog, mono, cid, d, @subst);
     mutable vals: [u64; 32];
-    transition ret.type_id != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
+    transition ret.type_id != |psi|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
         true -> walk_a(src, prog, mono, ts, cur, cid, contract_id, d.first_param, d.param_count, 0, @mutable vals, @subst, ret, pos, base, ir),
         _ -> |lcor|::err_expr_d(ir, 132, pos)
     }
@@ -3319,7 +3319,7 @@ machine lower_acyclic_call_body(
         ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32
         terminates?
@@ -3350,7 +3350,7 @@ machine lower_acyclic_call_body(
         ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32, k < 32, cur < 4094
         terminates?
@@ -3360,13 +3360,13 @@ machine lower_acyclic_call_body(
         prog.mods.active_fid = callee_fid;
         let pti: |lcor|::ParamTypeInfo = |llfp|::resolve_param_type_info(src, prog, mono, fp, k, subst);
         prog.mods.active_fid = saved_fid;
-        let is_ref_p: bool = |fir|::is_borrow_type(|fir|::strip_domains(prog, pti.type_id));
-        let is_sl_p: bool = |fir|::strip_domains(prog, pti.type_id) == |fir|::TY_SLICE;
+        let is_ref_p: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, pti.type_id));
+        let is_sl_p: bool = |psi|::strip_domains(prog, pti.type_id) == |psi|::TY_SLICE;
         let erased: bool = fp > 0 && fp < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS && (prog.param_flags[fp + k] & |arena|::PARAM_ERASED) != 0;
         let saved_mode: u8 = ir.erased_mode;
         match erased {
             true -> {
-                ir.erased_mode = |fir|::INST_ERASED;
+                ir.erased_mode = |psi|::INST_ERASED;
             },
             _ -> {
             }
@@ -3390,7 +3390,7 @@ machine lower_acyclic_call_body(
             true -> a.next_tok + 1,
             _ -> a.next_tok
         };
-        let length_ok: bool = a.val_id > 0 && (|fir|::strip_domains(prog, pti.type_id) != |fir|::TY_ARRAY || |llfp|::check_array_arg_len(
+        let length_ok: bool = a.val_id > 0 && (|psi|::strip_domains(prog, pti.type_id) != |psi|::TY_ARRAY || |llfp|::check_array_arg_len(
             src,
             prog,
             mono,
@@ -3442,7 +3442,7 @@ public machine lower_acyclic_call(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4092
     terminates?
@@ -3501,7 +3501,7 @@ public machine lower_acyclic_call(
         i: u64,
         base: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         pos: u64,
         len: u64,
         is_q: bool,
@@ -3552,7 +3552,7 @@ public machine lower_acyclic_call(
         pos: u64,
         base: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cid < |arena|::MAX_DECLS
         terminates?
@@ -3564,7 +3564,7 @@ public machine lower_acyclic_call(
         };
         let ret: |lcor|::ParamTypeInfo = resolve_acyclic_call_return(src, prog, mono, cid, d, @subst);
         mutable vals: [u64; 32];
-        transition ret.type_id != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
+        transition ret.type_id != |psi|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
             true -> walk_a(src, prog, mono, ts, cur, cid, d.first_param, d.param_count, 0, @mutable vals, @subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
         }
@@ -3584,7 +3584,7 @@ public machine lower_acyclic_call(
         ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32
         terminates?
@@ -3614,7 +3614,7 @@ public machine lower_acyclic_call(
         ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires pc <= 32, k < 32, cur < 4094
         terminates?
@@ -3630,7 +3630,7 @@ public machine lower_acyclic_call(
             _ -> |llfp|::resolve_param_type_info(src, prog, mono, fp, k, subst)
         };
         prog.mods.active_fid = saved_fid;
-        let base_pti: u16 = |fir|::strip_domains(prog, pti.type_id);
+        let base_pti: u16 = |psi|::strip_domains(prog, pti.type_id);
         let arg_is_call: bool = (cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LPAREN)
             || (cur < 4089 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_PIPE
             && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LPAREN);
@@ -3643,18 +3643,18 @@ public machine lower_acyclic_call(
         let saved_mode: u8 = ir.erased_mode;
         match fp > 0 && fp < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS && (prog.param_flags[fp + k] & |arena|::PARAM_ERASED) != 0 {
             true -> {
-                ir.erased_mode = |fir|::INST_ERASED;
+                ir.erased_mode = |psi|::INST_ERASED;
             },
             _ -> {
             }
         };
-        let raw_ar: |lcor|::ExprResult = match base_pti == |fir|::TY_SLICE {
+        let raw_ar: |lcor|::ExprResult = match base_pti == |psi|::TY_SLICE {
             true ->
                 match arg_is_call && cur < 4092 {
                     true -> lower_acyclic_leaf_call(src, prog, mono, ts, cur, base, pti.type_id, ir),
                     _ ->
                         match is_at_fld_or_paren {
-                            true -> |lcst|::lower_borrow_expr(src, prog, ts, cur, base, |fir|::TY_SLICE, ir),
+                            true -> |lcst|::lower_borrow_expr(src, prog, ts, cur, base, |psi|::TY_SLICE, ir),
                             _ ->
                                 match |lcor|::tok_kind(ts, cur) == |lex|::TOK_LPAREN {
                                     true ->
@@ -3665,7 +3665,7 @@ public machine lower_acyclic_call(
                                             cur,
                                             base,
                                             match |llfp|::paren_followed_by_as(ts, cur) {
-                                                true -> |fir|::TY_NONE,
+                                                true -> |psi|::TY_NONE,
                                                 _ -> pti.type_id
                                             },
                                             ir
@@ -3678,7 +3678,7 @@ public machine lower_acyclic_call(
                 match arg_is_call && cur < 4092 {
                     true -> lower_acyclic_leaf_call(src, prog, mono, ts, cur, base, pti.type_id, ir),
                     _ ->
-                        match |fir|::is_borrow_type(base_pti) {
+                        match |psi|::is_borrow_type(base_pti) {
                             true -> |lcst|::lower_borrow_arg(src, prog, ts, cur, pti.type_id, base, ir),
                             _ ->
                                 match arg_is_rec && cur < 4092 {
@@ -3691,7 +3691,7 @@ public machine lower_acyclic_call(
                                             cur,
                                             base,
                                             match |lcor|::tok_kind(ts, cur) == |lex|::TOK_LPAREN && |llfp|::paren_followed_by_as(ts, cur) {
-                                                true -> |fir|::TY_NONE,
+                                                true -> |psi|::TY_NONE,
                                                 _ -> pti.type_id
                                             },
                                             ir
@@ -3718,14 +3718,14 @@ public machine lower_acyclic_call(
                 ),
             _ -> raw_ar
         };
-        let ar: |lcor|::ExprResult = match (arg_is_call || base_pti == |fir|::TY_SLICE || |fir|::is_borrow_type(base_pti)) && ar_inf.val_id > 0
+        let ar: |lcor|::ExprResult = match (arg_is_call || base_pti == |psi|::TY_SLICE || |psi|::is_borrow_type(base_pti)) && ar_inf.val_id > 0
                 && ar_inf.next_tok < 4093 && |lcor|::tok_kind(ts, ar_inf.next_tok) == |lex|::TOK_AS {
             true -> |lcst|::apply_cast(src, prog, ts, ar_inf, pti.type_id, base, ir),
             _ -> ar_inf
         };
         ir.erased_mode = saved_mode;
-        let ar_ty_ok: bool = !arg_is_call || pti.type_id == |fir|::TY_NONE || |fir|::strip_domains(prog, ar.type_id) == base_pti || (base_pti == |fir|::TY_DATA_BASE
-            && |fir|::is_data_type(|fir|::strip_domains(prog, ar.type_id)));
+        let ar_ty_ok: bool = !arg_is_call || pti.type_id == |psi|::TY_NONE || |psi|::strip_domains(prog, ar.type_id) == base_pti || (base_pti == |psi|::TY_DATA_BASE
+            && |psi|::is_data_type(|psi|::strip_domains(prog, ar.type_id)));
         vals[k] = ar.val_id;
         let next_i: u64 = match ar.next_tok < 4094 && |lcor|::tok_kind(ts, ar.next_tok) == |lex|::TOK_COMMA {
             true -> ar.next_tok + 1,
@@ -3737,8 +3737,8 @@ public machine lower_acyclic_call(
         };
         transition {
             ar.val_id > 0 && ar_ty_ok && (!|lcor|::arg_domain_matches(prog, ar, pti.type_id, pti.elem_type, ir) || !|lcor|::arr_elem_domain_matches(src, prog, ar, cfid_a, fp, k, pti.type_id, pti.elem_type, ir)) -> {
-                _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
-                |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
             },
             ar.val_id > 0 && ar_ty_ok && next_i > cur -> walk_a(src, prog, mono, ts, next_i, cid, fp, pc, k + 1, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
@@ -3754,7 +3754,7 @@ public machine lower_rec_field_match(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4090
     terminates?
@@ -3774,14 +3774,14 @@ public machine lower_rec_field_match(
         arm_cnt: u64,
         depth: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires arm_cnt < 15, depth < 14
         terminates?
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
         let cond_r: |lcor|::ExprResult = match cur < 4090 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_MATCH {
-            true -> eval_rfm_arm(src, prog, mono, ts, cur + 1, base, |fir|::TY_NONE, pos, ir),
+            true -> eval_rfm_arm(src, prog, mono, ts, cur + 1, base, |psi|::TY_NONE, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 133, pos)
         };
         let is_int_subj: bool = cond_r.val_id > 0 && |lcor|::is_int_type(cond_r.type_id) && cond_r.next_tok < 4090 && |lcor|::tok_kind(ts, cond_r.next_tok) == |lex|::TOK_LBRACE;
@@ -3823,7 +3823,7 @@ public machine lower_rec_field_match(
         close_n: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires arm_cnt < 15, close_n <= 15
         terminates?
@@ -3852,43 +3852,43 @@ public machine lower_rec_field_match(
         close_n: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cur < 4092, arm_cnt < 14, close_n <= 15
         terminates?
     {
         let lit_r: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, cur, base, subj_ty, ir);
         let cmp_v: u64 = match lit_r.val_id > 0 {
-            true -> |lcor|::emit_val_inst(|fir|::OP_CMP_EQ, |fir|::TY_BOOL, subj_v, lit_r.val_id, 0, pos, ir),
+            true -> |lcor|::emit_val_inst(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, subj_v, lit_r.val_id, 0, pos, ir),
             _ -> 0
         };
         let br_id: u64 = match cmp_v > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: cmp_v, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_BOOL, dst: 0, arg0: cmp_v, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed0: bool = br_id > 0 && |fir|::close_block(ir, br_id, pos);
+        let closed0: bool = br_id > 0 && |psi|::close_block(ir, br_id, pos);
         let b1: u64 = match closed0 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p1: bool = b1 > 0 && |fir|::patch_branch_true(ir, br_id, b1);
+        let p1: bool = b1 > 0 && |psi|::patch_branch_true(ir, br_id, b1);
         let r1: |lcor|::ExprResult = match p1 {
             true -> eval_rfm_arm(src, prog, mono, ts, cur + 2, base, res_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 133, pos)
         };
         let eff_ty: u16 = match r1.val_id > 0 {
             true ->
-                match res_ty == |fir|::TY_NONE {
+                match res_ty == |psi|::TY_NONE {
                     true -> r1.type_id,
                     _ -> res_ty
                 },
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
-        let r1_elem: u16 = match r1.val_id > 0 && r1.val_id < |fir|::MAX_VALS {
+        let r1_elem: u16 = match r1.val_id > 0 && r1.val_id < |psi|::MAX_VALS {
             true -> ir.val_elem_types[r1.val_id],
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
-        let rp: u64 = match eff_ty != |fir|::TY_NONE {
+        let rp: u64 = match eff_ty != |psi|::TY_NONE {
             true ->
                 match res_p == 0 {
                     true -> |llfp|::alloc_match_res_place(src, prog, eff_ty, r1_elem, pos, ir),
@@ -3899,25 +3899,25 @@ public machine lower_rec_field_match(
         let r1_ok: bool = r1.val_id > 0 && (res_p == 0 || |lcor|::match_arm_elem_ok(prog, ir, rp, eff_ty, r1.val_id));
         match r1.val_id > 0 && res_p != 0 && !r1_ok {
             true -> {
-                _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
             _ -> {
             }
         };
         let st1: u64 = match r1_ok && rp > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: eff_ty, dst: rp, arg0: r1.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: eff_ty, dst: rp, arg0: r1.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let j1: u64 = match st1 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed1: bool = j1 > 0 && |fir|::close_block(ir, j1, pos);
+        let closed1: bool = j1 > 0 && |psi|::close_block(ir, j1, pos);
         let b2: u64 = match closed1 && r1.next_tok < 4094 && |lcor|::tok_kind(ts, r1.next_tok) == |lex|::TOK_COMMA {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p2: bool = b2 > 0 && |fir|::patch_branch_false(ir, br_id, b2);
+        let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
         arm_jmps[arm_cnt] = j1;
         transition p2 {
             true -> walk_int_rfm(src, prog, mono, ts, r1.next_tok + 1, subj_v, subj_ty, rp, eff_ty, arm_jmps, arm_cnt + 1, close_n, pos, base, ir),
@@ -3938,30 +3938,30 @@ public machine lower_rec_field_match(
         depth: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires arm_cnt < 15, depth < 14
         terminates?
     {
-        let is_true_hdr: bool = cond_r.val_id > 0 && cond_r.type_id == |fir|::TY_BOOL && cond_r.next_tok < 4090 && |lcor|::tok_kind(ts, cond_r.next_tok) == |lex|::TOK_LBRACE
+        let is_true_hdr: bool = cond_r.val_id > 0 && cond_r.type_id == |psi|::TY_BOOL && cond_r.next_tok < 4090 && |lcor|::tok_kind(ts, cond_r.next_tok) == |lex|::TOK_LBRACE
             && |lcor|::tok_kind(ts, cond_r.next_tok + 1) == |lex|::TOK_TRUE && |lcor|::tok_kind(ts, cond_r.next_tok + 2) == |lex|::TOK_ARROW;
-        let is_false_hdr: bool = cond_r.val_id > 0 && cond_r.type_id == |fir|::TY_BOOL && cond_r.next_tok < 4090 && |lcor|::tok_kind(ts, cond_r.next_tok) == |lex|::TOK_LBRACE
+        let is_false_hdr: bool = cond_r.val_id > 0 && cond_r.type_id == |psi|::TY_BOOL && cond_r.next_tok < 4090 && |lcor|::tok_kind(ts, cond_r.next_tok) == |lex|::TOK_LBRACE
             && |lcor|::tok_kind(ts, cond_r.next_tok + 1) == |lex|::TOK_FALSE && |lcor|::tok_kind(ts, cond_r.next_tok + 2) == |lex|::TOK_ARROW;
         let br_v: u64 = match is_false_hdr {
-            true -> |lcor|::emit_val_inst(|fir|::OP_LOG_NOT, |fir|::TY_BOOL, cond_r.val_id, 0, 0, pos, ir),
+            true -> |lcor|::emit_val_inst(|psi|::OP_LOG_NOT, |psi|::TY_BOOL, cond_r.val_id, 0, 0, pos, ir),
             _ -> cond_r.val_id
         };
         let hdr_ok: bool = (is_true_hdr || is_false_hdr) && br_v > 0;
         let br_id: u64 = match hdr_ok {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: br_v, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_BOOL, dst: 0, arg0: br_v, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed0: bool = br_id > 0 && |fir|::close_block(ir, br_id, pos);
+        let closed0: bool = br_id > 0 && |psi|::close_block(ir, br_id, pos);
         let b1: u64 = match closed0 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p1: bool = b1 > 0 && |fir|::patch_branch_true(ir, br_id, b1);
+        let p1: bool = b1 > 0 && |psi|::patch_branch_true(ir, br_id, b1);
         let r1_i: u64 = match cond_r.next_tok < 4090 {
             true -> cond_r.next_tok + 3,
             _ -> 0
@@ -3972,17 +3972,17 @@ public machine lower_rec_field_match(
         };
         let eff_ty: u16 = match r1.val_id > 0 {
             true ->
-                match res_ty == |fir|::TY_NONE {
+                match res_ty == |psi|::TY_NONE {
                     true -> r1.type_id,
                     _ -> res_ty
                 },
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
-        let r1_elem: u16 = match r1.val_id > 0 && r1.val_id < |fir|::MAX_VALS {
+        let r1_elem: u16 = match r1.val_id > 0 && r1.val_id < |psi|::MAX_VALS {
             true -> ir.val_elem_types[r1.val_id],
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
-        let rp: u64 = match eff_ty != |fir|::TY_NONE {
+        let rp: u64 = match eff_ty != |psi|::TY_NONE {
             true ->
                 match res_p == 0 {
                     true -> |llfp|::alloc_match_res_place(src, prog, eff_ty, r1_elem, pos, ir),
@@ -3993,30 +3993,30 @@ public machine lower_rec_field_match(
         let r1_ok: bool = r1.val_id > 0 && (res_p == 0 || |lcor|::match_arm_elem_ok(prog, ir, rp, eff_ty, r1.val_id));
         match r1.val_id > 0 && res_p != 0 && !r1_ok {
             true -> {
-                _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
             _ -> {
             }
         };
         let st1: u64 = match r1_ok && rp > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: eff_ty, dst: rp, arg0: r1.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: eff_ty, dst: rp, arg0: r1.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let j1: u64 = match st1 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed1: bool = j1 > 0 && |fir|::close_block(ir, j1, pos);
+        let closed1: bool = j1 > 0 && |psi|::close_block(ir, j1, pos);
         let arm2_ok: bool = closed1 && r1.next_tok < 4091 && |lcor|::tok_kind(ts, r1.next_tok) == |lex|::TOK_COMMA && (|lcor|::tok_kind(ts, r1.next_tok + 1) == |lex|::TOK_IDENT
             || |lcor|::tok_kind(ts, r1.next_tok + 1) == |lex|::TOK_FALSE || |lcor|::tok_kind(ts, r1.next_tok + 1) == |lex|::TOK_TRUE) && |lcor|::tok_kind(
             ts,
             r1.next_tok + 2
         ) == |lex|::TOK_ARROW;
         let b2: u64 = match arm2_ok {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p2: bool = b2 > 0 && |fir|::patch_branch_false(ir, br_id, b2);
+        let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
         let r2_i: u64 = match r1.next_tok < 4091 {
             true -> r1.next_tok + 3,
             _ -> 0
@@ -4036,7 +4036,7 @@ public machine lower_rec_field_match(
         eff_ty: u16,
         d_did: u64,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u64
         requires d_did < |arena|::MAX_DECLS
         terminates?
@@ -4047,10 +4047,10 @@ public machine lower_rec_field_match(
             true -> 1,
             _ -> |llfp|::count_data_leaves(src, prog, d_did)
         };
-        |fir|::push_place_sized(
+        |psi|::push_place_sized(
             ir,
-            |fir|::Place {
-                kind: |fir|::PLACE_LOCAL,
+            |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
                 mutable_flag: 1,
                 copy_kind: d.copy_kind,
                 lifetime_origin: 0,
@@ -4077,7 +4077,7 @@ public machine lower_rec_field_match(
         base: u64,
         exp_ty: u16,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -4094,23 +4094,23 @@ public machine lower_rec_field_match(
             base: u64,
             exp_ty: u16,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires cur < 4090
             terminates?
         {
-            let cond: |lcor|::ExprResult = lower_acyclic_val_expr(src, prog, ts, cur + 1, base, |fir|::TY_BOOL, ir);
+            let cond: |lcor|::ExprResult = lower_acyclic_val_expr(src, prog, ts, cur + 1, base, |psi|::TY_BOOL, ir);
             let ok_hdr: bool = cond.val_id > 0 && cond.next_tok < 4090 && |lcor|::tok_kind(ts, cond.next_tok) == |lex|::TOK_LBRACE && |lcor|::tok_kind(
                 ts,
                 cond.next_tok + 1
             ) == |lex|::TOK_TRUE && |lcor|::tok_kind(ts, cond.next_tok + 2) == |lex|::TOK_ARROW;
             let br_id: u64 = match ok_hdr {
                 true ->
-                    |fir|::push_inst(
+                    |psi|::push_inst(
                         ir,
-                        |fir|::Inst {
-                            op: |fir|::OP_BRANCH,
-                            type_id: |fir|::TY_BOOL,
+                        |psi|::Inst {
+                            op: |psi|::OP_BRANCH,
+                            type_id: |psi|::TY_BOOL,
                             dst: 0,
                             arg0: cond.val_id,
                             arg1: 0,
@@ -4121,36 +4121,36 @@ public machine lower_rec_field_match(
                     ),
                 _ -> 0
             };
-            let c0: bool = br_id > 0 && |fir|::close_block(ir, br_id, pos);
+            let c0: bool = br_id > 0 && |psi|::close_block(ir, br_id, pos);
             let b1: u64 = match c0 {
-                true -> |fir|::open_block(ir, pos),
+                true -> |psi|::open_block(ir, pos),
                 _ -> 0
             };
-            let p1: bool = b1 > 0 && |fir|::patch_branch_true(ir, br_id, b1);
+            let p1: bool = b1 > 0 && |psi|::patch_branch_true(ir, br_id, b1);
             let e1: |lcor|::ExprResult = match p1 && cond.next_tok < 4090 {
                 true -> lower_acyclic_val_expr(src, prog, ts, cond.next_tok + 3, base, exp_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 133, pos)
             };
             let eff_ty: u16 = match e1.val_id > 0 {
                 true ->
-                    match exp_ty == |fir|::TY_NONE {
+                    match exp_ty == |psi|::TY_NONE {
                         true -> e1.type_id,
                         _ -> exp_ty
                     },
-                _ -> |fir|::TY_NONE
+                _ -> |psi|::TY_NONE
             };
-            let e1_elem: u16 = match e1.val_id > 0 && e1.val_id < |fir|::MAX_VALS {
+            let e1_elem: u16 = match e1.val_id > 0 && e1.val_id < |psi|::MAX_VALS {
                 true -> ir.val_elem_types[e1.val_id],
-                _ -> |fir|::TY_NONE
+                _ -> |psi|::TY_NONE
             };
-            let rp: u64 = match eff_ty != |fir|::TY_NONE {
+            let rp: u64 = match eff_ty != |psi|::TY_NONE {
                 true -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir),
                 _ -> 0
             };
-            let st1: bool = rp > 0 && |fir|::push_inst(
+            let st1: bool = rp > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_STORE,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
                     type_id: eff_ty,
                     dst: rp,
                     arg0: e1.val_id,
@@ -4161,17 +4161,17 @@ public machine lower_rec_field_match(
                 pos
             ) > 0;
             let j1: u64 = match st1 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
                 _ -> 0
             };
-            let c1: bool = j1 > 0 && |fir|::close_block(ir, j1, pos);
+            let c1: bool = j1 > 0 && |psi|::close_block(ir, j1, pos);
             let sep_ok: bool = c1 && e1.next_tok < 4090 && |lcor|::tok_kind(ts, e1.next_tok) == |lex|::TOK_COMMA && (|lcor|::tok_kind(ts, e1.next_tok + 1) == |lex|::TOK_IDENT
                 || |lcor|::tok_kind(ts, e1.next_tok + 1) == |lex|::TOK_FALSE) && |lcor|::tok_kind(ts, e1.next_tok + 2) == |lex|::TOK_ARROW;
             let b2: u64 = match sep_ok {
-                true -> |fir|::open_block(ir, pos),
+                true -> |psi|::open_block(ir, pos),
                 _ -> 0
             };
-            let p2: bool = b2 > 0 && |fir|::patch_branch_false(ir, br_id, b2);
+            let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
             let e2: |lcor|::ExprResult = match p2 && e1.next_tok < 4090 {
                 true -> lower_acyclic_val_expr(src, prog, ts, e1.next_tok + 3, base, eff_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 133, pos)
@@ -4179,15 +4179,15 @@ public machine lower_rec_field_match(
             let e2_ok: bool = e2.val_id > 0 && |lcor|::match_arm_elem_ok(prog, ir, rp, eff_ty, e2.val_id);
             match e2.val_id > 0 && !e2_ok {
                 true -> {
-                    _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                    _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
                 },
                 _ -> {
                 }
             };
-            let st2: bool = e2_ok && |fir|::push_inst(
+            let st2: bool = e2_ok && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_STORE,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
                     type_id: eff_ty,
                     dst: rp,
                     arg0: e2.val_id,
@@ -4198,15 +4198,15 @@ public machine lower_rec_field_match(
                 pos
             ) > 0;
             let j2: u64 = match st2 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
                 _ -> 0
             };
-            let c2: bool = j2 > 0 && |fir|::close_block(ir, j2, pos);
+            let c2: bool = j2 > 0 && |psi|::close_block(ir, j2, pos);
             let jb: u64 = match c2 {
-                true -> |fir|::open_block(ir, pos),
+                true -> |psi|::open_block(ir, pos),
                 _ -> 0
             };
-            let pj: bool = jb > 0 && |fir|::patch_jump(ir, j1, jb) && |fir|::patch_jump(ir, j2, jb);
+            let pj: bool = jb > 0 && |psi|::patch_jump(ir, j1, jb) && |psi|::patch_jump(ir, j2, jb);
             let rv: u64 = match pj && e2.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e2.next_tok) == |lex|::TOK_RBRACE {
                 true -> |lcor|::emit_join_val(eff_ty, rp, pos, ir),
                 _ -> 0
@@ -4225,11 +4225,11 @@ public machine lower_rec_field_match(
             base: u64,
             exp_ty: u16,
             pos: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let r: |lcor|::ExprResult = eval_rfm_chain(src, prog, mono, ts, inner_i, base, |fir|::TY_NONE, ir);
+            let r: |lcor|::ExprResult = eval_rfm_chain(src, prog, mono, ts, inner_i, base, |psi|::TY_NONE, ir);
             let rp_ok: bool = r.val_id > 0 && r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, r.next_tok) == |lex|::TOK_RPAREN;
             let after_rp: u64 = match rp_ok {
                 true -> r.next_tok + 1,
@@ -4253,7 +4253,7 @@ public machine lower_rec_field_match(
                     },
                 _ -> |lcor|::err_expr_d(ir, 133, pos)
             };
-            transition res0.val_id > 0 && res0.type_id == |fir|::TY_BOOL {
+            transition res0.val_id > 0 && res0.type_id == |psi|::TY_BOOL {
                 true -> walk_rfm_sc(src, prog, mono, ts, res0, base, ir),
                 _ -> res0
             }
@@ -4266,12 +4266,12 @@ public machine lower_rec_field_match(
             cur: u64,
             base: u64,
             exp_ty: u16,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             terminates?
         {
             let first: |lcor|::ExprResult = eval_rfm_one(src, prog, mono, ts, cur, base, exp_ty, ir);
-            transition first.val_id > 0 && first.type_id == |fir|::TY_BOOL {
+            transition first.val_id > 0 && first.type_id == |psi|::TY_BOOL {
                 true -> walk_rfm_sc(src, prog, mono, ts, first, base, ir),
                 _ -> first
             }
@@ -4284,7 +4284,7 @@ public machine lower_rec_field_match(
             cur: u64,
             base: u64,
             exp_ty: u16,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             terminates?
         {
@@ -4296,7 +4296,7 @@ public machine lower_rec_field_match(
                 ts,
                 cur + 5
             ) == |lex|::TOK_LPAREN);
-            let is_r: bool = cur < 4092 && |fir|::is_data_type(|fir|::strip_domains(prog, exp_ty)) && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT
+            let is_r: bool = cur < 4092 && |psi|::is_data_type(|psi|::strip_domains(prog, exp_ty)) && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT
                 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
             let raw: |lcor|::ExprResult = match is_r && cur < 4092 {
                 true -> lower_nested_inline_rec(src, prog, mono, ts, cur, base, exp_ty, ir),
@@ -4333,7 +4333,7 @@ public machine lower_rec_field_match(
             ts: @|lex|::TokenStream,
             acc: |lcor|::ExprResult,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             terminates?
         {
@@ -4354,19 +4354,19 @@ public machine lower_rec_field_match(
             is_and: bool,
             pos: u64,
             base: u64,
-            ir: @mutable |fir|::FlatIR
+            ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires lhs.next_tok < 4094
             terminates?
         {
-            let rp: u64 = |fir|::push_place(
+            let rp: u64 = |psi|::push_place(
                 ir,
-                |fir|::Place {
-                    kind: |fir|::PLACE_LOCAL,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
                     mutable_flag: 1,
                     copy_kind: |arena|::COPY_COPY,
                     lifetime_origin: 0,
-                    type_id: |fir|::TY_BOOL,
+                    type_id: |psi|::TY_BOOL,
                     elem_type: 0,
                     name_start: 0,
                     name_len: 0,
@@ -4378,11 +4378,11 @@ public machine lower_rec_field_match(
             );
             let br: u64 = match rp > 0 {
                 true ->
-                    |fir|::push_inst(
+                    |psi|::push_inst(
                         ir,
-                        |fir|::Inst {
-                            op: |fir|::OP_BRANCH,
-                            type_id: |fir|::TY_BOOL,
+                        |psi|::Inst {
+                            op: |psi|::OP_BRANCH,
+                            type_id: |psi|::TY_BOOL,
                             dst: 0,
                             arg0: lhs.val_id,
                             arg1: 0,
@@ -4393,20 +4393,20 @@ public machine lower_rec_field_match(
                     ),
                 _ -> 0
             };
-            let c0: bool = br > 0 && |fir|::close_block(ir, br, pos);
+            let c0: bool = br > 0 && |psi|::close_block(ir, br, pos);
             let b_sc: u64 = match c0 {
-                true -> |fir|::open_block(ir, pos),
+                true -> |psi|::open_block(ir, pos),
                 _ -> 0
             };
             let p_sc: bool = b_sc > 0 && match is_and {
-                true -> |fir|::patch_branch_false(ir, br, b_sc),
-                _ -> |fir|::patch_branch_true(ir, br, b_sc)
+                true -> |psi|::patch_branch_false(ir, br, b_sc),
+                _ -> |psi|::patch_branch_true(ir, br, b_sc)
             };
             let cv: u64 = match p_sc {
                 true ->
                     |lcor|::emit_val_inst(
-                        |fir|::OP_CONST_INT,
-                        |fir|::TY_BOOL,
+                        |psi|::OP_CONST_INT,
+                        |psi|::TY_BOOL,
                         0,
                         0,
                         match is_and {
@@ -4420,33 +4420,33 @@ public machine lower_rec_field_match(
             };
             let st_sc: u64 = match cv > 0 {
                 true ->
-                    |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BOOL, dst: rp, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos),
+                    |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_BOOL, dst: rp, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos),
                 _ -> 0
             };
             let j_sc: u64 = match st_sc > 0 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
                 _ -> 0
             };
-            let c1: bool = j_sc > 0 && |fir|::close_block(ir, j_sc, pos);
+            let c1: bool = j_sc > 0 && |psi|::close_block(ir, j_sc, pos);
             let b_rhs: u64 = match c1 {
-                true -> |fir|::open_block(ir, pos),
+                true -> |psi|::open_block(ir, pos),
                 _ -> 0
             };
             let p_rhs: bool = b_rhs > 0 && match is_and {
-                true -> |fir|::patch_branch_true(ir, br, b_rhs),
-                _ -> |fir|::patch_branch_false(ir, br, b_rhs)
+                true -> |psi|::patch_branch_true(ir, br, b_rhs),
+                _ -> |psi|::patch_branch_false(ir, br, b_rhs)
             };
             let rhs: |lcor|::ExprResult = match p_rhs {
-                true -> eval_rfm_one(src, prog, mono, ts, lhs.next_tok + 1, base, |fir|::TY_BOOL, ir),
+                true -> eval_rfm_one(src, prog, mono, ts, lhs.next_tok + 1, base, |psi|::TY_BOOL, ir),
                 _ -> |lcor|::err_expr_d(ir, 133, pos)
             };
-            let st_r: u64 = match rhs.val_id > 0 && rhs.type_id == |fir|::TY_BOOL {
+            let st_r: u64 = match rhs.val_id > 0 && rhs.type_id == |psi|::TY_BOOL {
                 true ->
-                    |fir|::push_inst(
+                    |psi|::push_inst(
                         ir,
-                        |fir|::Inst {
-                            op: |fir|::OP_STORE,
-                            type_id: |fir|::TY_BOOL,
+                        |psi|::Inst {
+                            op: |psi|::OP_STORE,
+                            type_id: |psi|::TY_BOOL,
                             dst: rp,
                             arg0: rhs.val_id,
                             arg1: 0,
@@ -4458,21 +4458,21 @@ public machine lower_rec_field_match(
                 _ -> 0
             };
             let j_r: u64 = match st_r > 0 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
                 _ -> 0
             };
-            let c2: bool = j_r > 0 && |fir|::close_block(ir, j_r, pos);
+            let c2: bool = j_r > 0 && |psi|::close_block(ir, j_r, pos);
             let jb: u64 = match c2 {
-                true -> |fir|::open_block(ir, pos),
+                true -> |psi|::open_block(ir, pos),
                 _ -> 0
             };
-            let pj: bool = jb > 0 && |fir|::patch_jump(ir, j_sc, jb) && |fir|::patch_jump(ir, j_r, jb);
+            let pj: bool = jb > 0 && |psi|::patch_jump(ir, j_sc, jb) && |psi|::patch_jump(ir, j_r, jb);
             let ov: u64 = match pj {
-                true -> |lcor|::emit_join_val(|fir|::TY_BOOL, rp, pos, ir),
+                true -> |lcor|::emit_join_val(|psi|::TY_BOOL, rp, pos, ir),
                 _ -> 0
             };
             transition ov > 0 {
-                true -> walk_rfm_sc(src, prog, mono, ts, |lcor|::ExprResult { val_id: ov, type_id: |fir|::TY_BOOL, next_tok: rhs.next_tok }, base, ir),
+                true -> walk_rfm_sc(src, prog, mono, ts, |lcor|::ExprResult { val_id: ov, type_id: |psi|::TY_BOOL, next_tok: rhs.next_tok }, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 133, pos)
             }
         }
@@ -4491,7 +4491,7 @@ public machine lower_rec_field_match(
         close_n: u64,
         pos: u64,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires arm_cnt < 16
         terminates?
@@ -4500,22 +4500,22 @@ public machine lower_rec_field_match(
         let r2_ok: bool = r2.val_id > 0 && |lcor|::match_arm_elem_ok(prog, ir, res_p, res_ty, r2.val_id);
         match r2.val_id > 0 && !r2_ok {
             true -> {
-                _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             },
             _ -> {
             }
         };
         let st2: u64 = match r2_ok {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: res_ty, dst: res_p, arg0: r2.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: res_ty, dst: res_p, arg0: r2.val_id, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let j2: u64 = match st2 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed2: bool = j2 > 0 && |fir|::close_block(ir, j2, pos);
+        let closed2: bool = j2 > 0 && |psi|::close_block(ir, j2, pos);
         let jb: u64 = match closed2 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
         arm_jmps[arm_cnt] = j2;
@@ -4535,13 +4535,13 @@ public machine lower_rec_field_match(
         cnt: u64,
         jb: u64,
         k: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         terminates?
     {
         transition k < cnt && k < 16 {
             true ->
-                match |fir|::patch_jump(ir, jmps[k], jb) {
+                match |psi|::patch_jump(ir, jmps[k], jb) {
                     true -> patch_rfm_jmps(jmps, cnt, jb, k + 1, ir),
                     _ -> false
                 },
@@ -4556,7 +4556,7 @@ public machine lower_rec_field_match(
         vid: u64,
         ty: u16,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -4584,7 +4584,7 @@ machine emit_call_after_args_mode(
     call_op: u8,
     ens_op: u8,
     pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -4598,7 +4598,7 @@ machine emit_call_after_args_mode(
     let req_ok: bool = first_ca > 0 && |lcst|::emit_decl_contracts(src, prog, eff_c, |arena|::CONTRACT_REQUIRES, req_op, eff_c, first_ca, 0, pos, ir)
         && |lcst|::emit_call_rank_check(src, prog, callee_id, first_ca, pos, ir);
     let prev_oc: u64 = ir.old_snap_count;
-    let snap_ok: bool = req_ok && ((ens_op != |fir|::OP_ASSUME && ens_op != |fir|::OP_PROOF_ASSUME) || |lcst|::capture_ensures_old_snaps(
+    let snap_ok: bool = req_ok && ((ens_op != |psi|::OP_ASSUME && ens_op != |psi|::OP_PROOF_ASSUME) || |lcst|::capture_ensures_old_snaps(
         src,
         prog,
         eff_c,
@@ -4627,7 +4627,7 @@ public machine emit_call_after_args(
     rty: u16,
     r_elem: u16,
     pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -4645,9 +4645,9 @@ public machine emit_call_after_args(
                 p_cnt,
                 rty,
                 r_elem,
-                |fir|::OP_ASSERT_REQ,
-                |fir|::OP_CALL,
-                |fir|::OP_ASSUME,
+                |psi|::OP_ASSERT_REQ,
+                |psi|::OP_CALL,
+                |psi|::OP_ASSUME,
                 pos,
                 ir
             )
@@ -4663,12 +4663,12 @@ public machine emit_call_after_args(
         rty: u16,
         r_elem: u16,
         pos: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let old_em: u8 = ir.erased_mode;
-        ir.erased_mode = |fir|::INST_ERASED;
+        ir.erased_mode = |psi|::INST_ERASED;
         let out: |lcor|::ExprResult = emit_call_after_args_mode(
             src,
             prog,
@@ -4679,9 +4679,9 @@ public machine emit_call_after_args(
             p_cnt,
             rty,
             r_elem,
-            |fir|::OP_PROOF_ASSERT,
-            |fir|::OP_LEMMA_CALL,
-            |fir|::OP_PROOF_ASSUME,
+            |psi|::OP_PROOF_ASSERT,
+            |psi|::OP_LEMMA_CALL,
+            |psi|::OP_PROOF_ASSUME,
             pos,
             ir
         );
@@ -4697,7 +4697,7 @@ public machine lower_cast_arg(
     i: u64,
     exp_ty: u16,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4093
     terminates?
@@ -4706,8 +4706,8 @@ public machine lower_cast_arg(
     let k2: u16 = |lcor|::tok_kind(ts, i + 2);
     let is_dom: bool = k2 == |lex|::TOK_PLUS || k2 == |lex|::TOK_MINUS || k2 == |lex|::TOK_EQ;
     let bexp: u16 = match is_lit && is_dom {
-        true -> |fir|::strip_domains(prog, exp_ty),
-        _ -> |fir|::TY_NONE
+        true -> |psi|::strip_domains(prog, exp_ty),
+        _ -> |psi|::TY_NONE
     };
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let len: u64 = |lcor|::tok_len(ts, i);
@@ -4729,7 +4729,7 @@ public machine lower_cast_arg(
         next_i: u64,
         pos: u64,
         cid: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cid < |arena|::MAX_DECLS
         terminates?
@@ -4739,8 +4739,8 @@ public machine lower_cast_arg(
             true -> (d.byte_size as u16),
             _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
         };
-        let vid: u64 = match cty != |fir|::TY_NONE {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, cty, 0, 0, d.const_val, pos, ir),
+        let vid: u64 = match cty != |psi|::TY_NONE {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, cty, 0, 0, d.const_val, pos, ir),
             _ -> 0
         };
         transition vid > 0 {
@@ -4760,7 +4760,7 @@ public machine lower_atomic_member_mono(
     fp: |lcor|::FieldPathResult,
     deref: bool,
     carrier: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     terminates?
 {
@@ -4782,7 +4782,7 @@ public machine lower_atomic_member_mono(
         fp: |lcor|::FieldPathResult,
         deref: bool,
         carrier: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires dot < 4091
         terminates?
@@ -4790,13 +4790,13 @@ public machine lower_atomic_member_mono(
         let start: u64 = |lcor|::tok_abs_start(ts, dot + 1, base);
         let len: u64 = |lcor|::tok_len(ts, dot + 1);
         let op: u8 = match {
-            |lcor|::span_eq(src, start, len, "swap") -> |fir|::OP_ATOMIC_SWAP,
-            |lcor|::span_eq(src, start, len, "store") -> |fir|::OP_ATOMIC_STORE,
-            |lcor|::span_eq(src, start, len, "load") -> |fir|::OP_ATOMIC_LOAD,
+            |lcor|::span_eq(src, start, len, "swap") -> |psi|::OP_ATOMIC_SWAP,
+            |lcor|::span_eq(src, start, len, "store") -> |psi|::OP_ATOMIC_STORE,
+            |lcor|::span_eq(src, start, len, "load") -> |psi|::OP_ATOMIC_LOAD,
             |lcor|::span_eq(src, start, len, "fetch_add") || |lcor|::span_eq(src, start, len, "fetch_sub") || |lcor|::span_eq(src, start, len, "fetch_and") || |lcor|::span_eq(src, start, len, "fetch_or") || |lcor|::span_eq(src, start, len, "fetch_xor") ->
-                |fir|::OP_ATOMIC_RMW,
+                |psi|::OP_ATOMIC_RMW,
             |lcor|::span_eq(src, start, len, "compare_exchange") || |lcor|::span_eq(src, start, len, "compare_exchange_once") || |lcor|::span_eq(src, start, len, "try_exchange") || |lcor|::span_eq(src, start, len, "try_exchange_once") ->
-                |fir|::OP_ATOMIC_CAS,
+                |psi|::OP_ATOMIC_CAS,
             _ -> 0
         };
         let sub_op: u64 = match {
@@ -4810,11 +4810,11 @@ public machine lower_atomic_member_mono(
             _ -> 0
         };
         let borrow_op: u8 = match deref {
-            true -> |fir|::OP_REBORROW,
+            true -> |psi|::OP_REBORROW,
             _ ->
                 match fp.owner_did == 0 {
-                    true -> |fir|::OP_BORROW,
-                    _ -> |fir|::OP_BORROW_FIELD
+                    true -> |psi|::OP_BORROW,
+                    _ -> |psi|::OP_BORROW_FIELD
                 }
         };
         transition op != 0 && fp.byte_off < 4294967296 {
@@ -4836,35 +4836,35 @@ public machine lower_atomic_member_mono(
         carrier: u16,
         op: u8,
         sub_op: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         ir.has_atomic_receiver = true;
-        let borrow_a1: u64 = match borrow_op == |fir|::OP_REBORROW && fp.owner_did == 0 {
-            true -> |fir|::FIELD_WHOLE,
+        let borrow_a1: u64 = match borrow_op == |psi|::OP_REBORROW && fp.owner_did == 0 {
+            true -> |psi|::FIELD_WHOLE,
             _ -> fp.leaf_slot
         };
-        let borrow_imm: u64 = match borrow_op == |fir|::OP_BORROW {
+        let borrow_imm: u64 = match borrow_op == |psi|::OP_BORROW {
             true -> 0,
-            _ -> (|fir|::ACCESS_SHARED << 32) | fp.byte_off
+            _ -> (|psi|::ACCESS_SHARED << 32) | fp.byte_off
         };
-        let bv: u64 = |lcor|::emit_val_inst_local(borrow_op, |fir|::TY_BORROW, pid, borrow_a1, borrow_imm, pos, ir);
-        match bv > 0 && bv < |fir|::MAX_VALS {
+        let bv: u64 = |lcor|::emit_val_inst_local(borrow_op, |psi|::TY_BORROW, pid, borrow_a1, borrow_imm, pos, ir);
+        match bv > 0 && bv < |psi|::MAX_VALS {
             true -> {
                 ir.val_elem_types[bv] = carrier;
             },
             _ -> {
             }
         };
-        let bp: u64 = |fir|::push_place(
+        let bp: u64 = |psi|::push_place(
             ir,
-            |fir|::Place {
-                kind: |fir|::PLACE_LOCAL,
+            |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
                 mutable_flag: 0,
                 copy_kind: |arena|::COPY_COPY,
                 lifetime_origin: 0,
-                type_id: |fir|::TY_BORROW,
+                type_id: |psi|::TY_BORROW,
                 elem_type: carrier,
                 name_start: 0,
                 name_len: 0,
@@ -4874,11 +4874,11 @@ public machine lower_atomic_member_mono(
             },
             pos
         );
-        let stored: bool = bp > 0 && bv > 0 && |fir|::push_inst(
+        let stored: bool = bp > 0 && bv > 0 && |psi|::push_inst(
             ir,
-            |fir|::Inst {
-                op: |fir|::OP_STORE,
-                type_id: |fir|::TY_BORROW,
+            |psi|::Inst {
+                op: |psi|::OP_STORE,
+                type_id: |psi|::TY_BORROW,
                 dst: bp,
                 arg0: bv,
                 arg1: 0,
@@ -4889,8 +4889,8 @@ public machine lower_atomic_member_mono(
         ) > 0;
         transition {
             !stored -> |lcor|::err_expr_d(ir, 158, pos),
-            op == |fir|::OP_ATOMIC_LOAD -> ordered(src, prog, ts, base, arg, pos, bp, 0, carrier, op, sub_op, ir),
-            op == |fir|::OP_ATOMIC_CAS -> do_cas_member(src, prog, mono, ts, base, arg, pos, bp, carrier, sub_op, ir),
+            op == |psi|::OP_ATOMIC_LOAD -> ordered(src, prog, ts, base, arg, pos, bp, 0, carrier, op, sub_op, ir),
+            op == |psi|::OP_ATOMIC_CAS -> do_cas_member(src, prog, mono, ts, base, arg, pos, bp, carrier, sub_op, ir),
             _ -> with_value(src, prog, ts, base, arg, pos, bp, carrier, op, sub_op, ir)
         }
     }
@@ -4902,7 +4902,7 @@ public machine lower_atomic_member_mono(
         base: u64,
         want_ty: u16,
         base_c: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -4914,7 +4914,7 @@ public machine lower_atomic_member_mono(
         let is_bare_lit: bool = k1 != |lex|::TOK_AS && (k0 == |lex|::TOK_INT || k0 == |lex|::TOK_TRUE || k0 == |lex|::TOK_FALSE || k0 == |lex|::TOK_MINUS);
         let exp_arg_ty: u16 = match is_bare_lit {
             true -> base_c,
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
         transition arg < 4093 && k1 == |lex|::TOK_AS {
             true -> lower_cast_arg(src, prog, ts, arg, want_ty, base, ir),
@@ -4932,17 +4932,17 @@ public machine lower_atomic_member_mono(
         carrier: u16,
         op: u8,
         sub_op: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let base_c: u16 = |fir|::strip_domains(prog, carrier);
-        let want_ty: u16 = match op == |fir|::OP_ATOMIC_RMW {
+        let base_c: u16 = |psi|::strip_domains(prog, carrier);
+        let want_ty: u16 = match op == |psi|::OP_ATOMIC_RMW {
             true -> base_c,
             _ -> carrier
         };
         let value: |lcor|::ExprResult = lower_atomic_val(src, prog, ts, arg, base, want_ty, base_c, ir);
-        let ty_ok: bool = value.val_id > 0 && |fir|::strip_domains(prog, value.type_id) == base_c;
+        let ty_ok: bool = value.val_id > 0 && |psi|::strip_domains(prog, value.type_id) == base_c;
         transition ty_ok && value.next_tok < 4094 && |lcor|::tok_kind(ts, value.next_tok) == |lex|::TOK_COMMA {
             true -> ordered(src, prog, ts, base, value.next_tok + 1, pos, bp, value.val_id, carrier, op, sub_op, ir),
             _ -> |lcor|::err_expr_d(ir, 158, pos)
@@ -4960,12 +4960,12 @@ public machine lower_atomic_member_mono(
         carrier: u16,
         op: u8,
         sub_op: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let ord: |lcor|::OrdArgRes = |llfp|::parse_atomic_ord_arg(src, ts, arg, base);
-        let imm: u64 = match op == |fir|::OP_ATOMIC_RMW {
+        let imm: u64 = match op == |psi|::OP_ATOMIC_RMW {
             true ->
                 match ord.ord > 4 {
                     true -> 255,
@@ -4974,8 +4974,8 @@ public machine lower_atomic_member_mono(
             _ -> ord.ord
         };
         transition {
-            ord.ord == |fir|::ORD_INVALID || ord.next_tok >= 4095 || |lcor|::tok_kind(ts, ord.next_tok) != |lex|::TOK_RPAREN -> |lcor|::err_expr_d(ir, 158, pos),
-            op == |fir|::OP_ATOMIC_STORE -> |llfp|::emit_atomic_unit(op, carrier, bp, value, imm, ord.next_tok + 1, pos, ir),
+            ord.ord == |psi|::ORD_INVALID || ord.next_tok >= 4095 || |lcor|::tok_kind(ts, ord.next_tok) != |lex|::TOK_RPAREN -> |lcor|::err_expr_d(ir, 158, pos),
+            op == |psi|::OP_ATOMIC_STORE -> |llfp|::emit_atomic_unit(op, carrier, bp, value, imm, ord.next_tok + 1, pos, ir),
             _ -> |lcst|::emit_atomic_rmw_checks_for_res(src, prog, |llfp|::emit_atomic_result(op, carrier, bp, value, imm, ord.next_tok + 1, pos, ir), pos, ir)
         }
     }
@@ -4990,28 +4990,28 @@ public machine lower_atomic_member_mono(
         bp: u64,
         carrier: u16,
         cas_kind: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let base_c: u16 = |fir|::strip_domains(prog, carrier);
+        let base_c: u16 = |psi|::strip_domains(prog, carrier);
         let exp: |lcor|::ExprResult = lower_atomic_val(src, prog, ts, arg, base, carrier, base_c, ir);
-        let exp_ok: bool = exp.val_id > 0 && |fir|::strip_domains(prog, exp.type_id) == base_c && exp.next_tok < 4094 && |lcor|::tok_kind(ts, exp.next_tok) == |lex|::TOK_COMMA;
+        let exp_ok: bool = exp.val_id > 0 && |psi|::strip_domains(prog, exp.type_id) == base_c && exp.next_tok < 4094 && |lcor|::tok_kind(ts, exp.next_tok) == |lex|::TOK_COMMA;
         let des: |lcor|::ExprResult = match exp_ok {
             true -> lower_atomic_val(src, prog, ts, exp.next_tok + 1, base, carrier, base_c, ir),
             _ -> |lcor|::err_expr_d(ir, 158, pos)
         };
-        let des_ok: bool = des.val_id > 0 && |fir|::strip_domains(prog, des.type_id) == base_c && des.next_tok < 4094 && |lcor|::tok_kind(ts, des.next_tok) == |lex|::TOK_COMMA;
+        let des_ok: bool = des.val_id > 0 && |psi|::strip_domains(prog, des.type_id) == base_c && des.next_tok < 4094 && |lcor|::tok_kind(ts, des.next_tok) == |lex|::TOK_COMMA;
         let succ: |lcor|::OrdArgRes = match des_ok {
             true -> |llfp|::parse_atomic_ord_arg(src, ts, des.next_tok + 1, base),
-            _ -> |lcor|::OrdArgRes { ord: |fir|::ORD_INVALID, next_tok: 0 }
+            _ -> |lcor|::OrdArgRes { ord: |psi|::ORD_INVALID, next_tok: 0 }
         };
-        let succ_ok: bool = succ.ord != |fir|::ORD_INVALID && succ.next_tok < 4094 && |lcor|::tok_kind(ts, succ.next_tok) == |lex|::TOK_COMMA;
+        let succ_ok: bool = succ.ord != |psi|::ORD_INVALID && succ.next_tok < 4094 && |lcor|::tok_kind(ts, succ.next_tok) == |lex|::TOK_COMMA;
         let fail: |lcor|::OrdArgRes = match succ_ok {
             true -> |llfp|::parse_atomic_ord_arg(src, ts, succ.next_tok + 1, base),
-            _ -> |lcor|::OrdArgRes { ord: |fir|::ORD_INVALID, next_tok: 0 }
+            _ -> |lcor|::OrdArgRes { ord: |psi|::ORD_INVALID, next_tok: 0 }
         };
-        let args_ok: bool = fail.ord != |fir|::ORD_INVALID && fail.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, fail.next_tok) == |lex|::TOK_RPAREN;
+        let args_ok: bool = fail.ord != |psi|::ORD_INVALID && fail.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, fail.next_tok) == |lex|::TOK_RPAREN;
         transition args_ok {
             true -> emit_cas_and_outcome(src, prog, mono, pos, bp, carrier, cas_kind, exp.val_id, des.val_id, succ.ord, fail.ord, fail.next_tok + 1, ir),
             _ -> |lcor|::err_expr_d(ir, 158, pos)
@@ -5099,7 +5099,7 @@ public machine lower_atomic_member_mono(
         succ: u64,
         fail: u64,
         next_i: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -5113,15 +5113,15 @@ public machine lower_atomic_member_mono(
             _ -> 0
         };
         let out_ty: u16 = match out_did > 0 && out_did < |arena|::MAX_DECLS {
-            true -> (|fir|::TY_DATA_BASE + (out_did as u16)),
-            _ -> |fir|::TY_NONE
+            true -> (|psi|::TY_DATA_BASE + (out_did as u16)),
+            _ -> |psi|::TY_NONE
         };
         let first_a: u64 = match out_did > 0 && out_did < |arena|::MAX_DECLS {
-            true -> |fir|::push_call_arg(ir, exp_v, pos),
+            true -> |psi|::push_call_arg(ir, exp_v, pos),
             _ -> 0
         };
         let second_a: u64 = match first_a > 0 {
-            true -> |fir|::push_call_arg(ir, des_v, pos),
+            true -> |psi|::push_call_arg(ir, des_v, pos),
             _ -> 0
         };
         let imm: u64 = ((cas_kind & 15) << 8) | ((fail & 15) << 4) | (succ & 15);
@@ -5130,7 +5130,7 @@ public machine lower_atomic_member_mono(
             _ -> imm
         };
         let prior_v: u64 = match second_a > 0 {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_ATOMIC_CAS, carrier, bp, first_a, imm_f, pos, ir),
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_ATOMIC_CAS, carrier, bp, first_a, imm_f, pos, ir),
             _ -> 0
         };
         transition prior_v > 0 && out_did > 0 && out_did < |arena|::MAX_DECLS {
@@ -5150,27 +5150,27 @@ public machine lower_atomic_member_mono(
         exp_v: u64,
         des_v: u64,
         next_i: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires out_did < |arena|::MAX_DECLS
         terminates?
     {
         let out_d: |ptab|::Decl = prog.decls[out_did];
-        let res_p: u64 = |llfp|::alloc_match_res_place(src, prog, out_ty, |fir|::TY_NONE, pos, ir);
+        let res_p: u64 = |llfp|::alloc_match_res_place(src, prog, out_ty, |psi|::TY_NONE, pos, ir);
         let cmp_v: u64 = match res_p > 0 {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_CMP_EQ, |fir|::TY_BOOL, prior_v, exp_v, 0, pos, ir),
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, prior_v, exp_v, 0, pos, ir),
             _ -> 0
         };
         let br_id: u64 = match cmp_v > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: cmp_v, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_BOOL, dst: 0, arg0: cmp_v, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed0: bool = br_id > 0 && |fir|::close_block(ir, br_id, pos);
+        let closed0: bool = br_id > 0 && |psi|::close_block(ir, br_id, pos);
         let b1: u64 = match closed0 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p1: bool = b1 > 0 && |fir|::patch_branch_true(ir, br_id, b1);
+        let p1: bool = b1 > 0 && |psi|::patch_branch_true(ir, br_id, b1);
         let off1: u64 = variant_field_off(prog, out_did, 1);
         mutable av1: [u64; 16];
         mutable ao1: [u64; 16];
@@ -5186,11 +5186,11 @@ public machine lower_atomic_member_mono(
                     true ->
                         match ca1 > 0 {
                             true ->
-                                |fir|::push_inst(
+                                |psi|::push_inst(
                                     ir,
-                                    |fir|::Inst {
-                                        op: |fir|::OP_MAKE_CASE,
-                                        type_id: |fir|::TY_U8,
+                                    |psi|::Inst {
+                                        op: |psi|::OP_MAKE_CASE,
+                                        type_id: |psi|::TY_U8,
                                         dst: res_p,
                                         arg0: ca1,
                                         arg1: 1,
@@ -5202,11 +5202,11 @@ public machine lower_atomic_member_mono(
                             _ -> 0
                         },
                     _ ->
-                        |fir|::push_inst(
+                        |psi|::push_inst(
                             ir,
-                            |fir|::Inst {
-                                op: |fir|::OP_MAKE_CASE,
-                                type_id: |fir|::TY_U8,
+                            |psi|::Inst {
+                                op: |psi|::OP_MAKE_CASE,
+                                type_id: |psi|::TY_U8,
                                 dst: res_p,
                                 arg0: 0,
                                 arg1: 0,
@@ -5219,15 +5219,15 @@ public machine lower_atomic_member_mono(
             _ -> 0
         };
         let j1: u64 = match mk1 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed1: bool = j1 > 0 && |fir|::close_block(ir, j1, pos);
+        let closed1: bool = j1 > 0 && |psi|::close_block(ir, j1, pos);
         let b2: u64 = match closed1 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let p2: bool = b2 > 0 && |fir|::patch_branch_false(ir, br_id, b2);
+        let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
         let off0: u64 = variant_field_off(prog, out_did, 0);
         mutable av0: [u64; 16];
         mutable ao0: [u64; 16];
@@ -5242,25 +5242,25 @@ public machine lower_atomic_member_mono(
         };
         let mk0: u64 = match ca0 > 0 {
             true ->
-                |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_CASE, type_id: |fir|::TY_U8, dst: res_p, arg0: ca0, arg1: 1, imm: 0, src_tok: pos }, pos),
+                |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MAKE_CASE, type_id: |psi|::TY_U8, dst: res_p, arg0: ca0, arg1: 1, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let j2: u64 = match mk0 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let closed2: bool = j2 > 0 && |fir|::close_block(ir, j2, pos);
+        let closed2: bool = j2 > 0 && |psi|::close_block(ir, j2, pos);
         let jb: u64 = match closed2 {
-            true -> |fir|::open_block(ir, pos),
+            true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        let pj: bool = jb > 0 && |fir|::patch_jump(ir, j1, jb) && |fir|::patch_jump(ir, j2, jb);
+        let pj: bool = jb > 0 && |psi|::patch_jump(ir, j1, jb) && |psi|::patch_jump(ir, j2, jb);
         let rd_op: u8 = match out_d.copy_kind == |arena|::COPY_COPY {
-            true -> |fir|::OP_READ,
-            _ -> |fir|::OP_MOVE
+            true -> |psi|::OP_READ,
+            _ -> |psi|::OP_MOVE
         };
         let out_v: u64 = match pj {
-            true -> |lcor|::emit_val_inst_local(rd_op, out_ty, res_p, |fir|::FIELD_WHOLE, 0, pos, ir),
+            true -> |lcor|::emit_val_inst_local(rd_op, out_ty, res_p, |psi|::FIELD_WHOLE, 0, pos, ir),
             _ -> 0
         };
         transition out_v > 0 {
@@ -5278,7 +5278,7 @@ public machine lower_field_read_mono(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4093
     terminates?
@@ -5295,7 +5295,7 @@ public machine lower_field_read_ex_mono(
     base: u64,
     expected_ty: u16,
     force_move: bool,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4093
     terminates?
@@ -5303,26 +5303,26 @@ public machine lower_field_read_ex_mono(
     let v_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let v_len: u64 = |lcor|::tok_len(ts, i);
     let pid: u64 = |lcor|::lookup_place(src, ir, v_pos, v_len);
-    let active: bool = pid > 0 && pid < |fir|::MAX_PLACES && !force_move;
+    let active: bool = pid > 0 && pid < |psi|::MAX_PLACES && !force_move;
     let pty: u16 = match active {
         true -> ir.places[pid].type_id,
-        _ -> |fir|::TY_NONE
+        _ -> |psi|::TY_NONE
     };
     let p_base: u16 = match active {
-        true -> |fir|::strip_domains(prog, pty),
-        _ -> |fir|::TY_NONE
+        true -> |psi|::strip_domains(prog, pty),
+        _ -> |psi|::TY_NONE
     };
-    let is_deref: bool = active && |fir|::is_borrow_type(p_base);
+    let is_deref: bool = active && |psi|::is_borrow_type(p_base);
     let rec_ty: u16 = match active {
         true ->
-            |fir|::strip_domains(
+            |psi|::strip_domains(
                 prog,
                 match is_deref {
                     true -> ir.places[pid].elem_type,
                     _ -> pty
                 }
             ),
-        _ -> |fir|::TY_NONE
+        _ -> |psi|::TY_NONE
     };
     let f_pos: u64 = match active {
         true -> |lcor|::tok_abs_start(ts, i + 2, base),
@@ -5332,29 +5332,29 @@ public machine lower_field_read_ex_mono(
         true -> |lcor|::tok_len(ts, i + 2),
         _ -> 0
     };
-    let is_len: bool = active && (p_base == |fir|::TY_SLICE || p_base == |fir|::TY_ARRAY) && |lcor|::span_eq(src, f_pos, f_len, "length");
-    let chain_carrier: u16 = match active && !is_len && |fir|::is_data_type(rec_ty) {
+    let is_len: bool = active && (p_base == |psi|::TY_SLICE || p_base == |psi|::TY_ARRAY) && |lcor|::span_eq(src, f_pos, f_len, "length");
+    let chain_carrier: u16 = match active && !is_len && |psi|::is_data_type(rec_ty) {
         true -> detect_atomic_member_carrier(src, prog, ts, i + 1, rec_ty, base),
         _ -> 0
     };
-    let br_fp: |lcor|::FieldPathResult = match active && !is_len && chain_carrier == 0 && |fir|::is_data_type(rec_ty) {
+    let br_fp: |lcor|::FieldPathResult = match active && !is_len && chain_carrier == 0 && |psi|::is_data_type(rec_ty) {
         true -> |lidx|::resolve_field_path(src, prog, ts, i + 1, rec_ty, base),
         _ -> |lcor|::FieldPathResult {
                 ok: false,
                 next_tok: 0,
                 leaf_slot: 0,
                 byte_off: 0,
-                type_id: |fir|::TY_NONE,
+                type_id: |psi|::TY_NONE,
                 owner_did: 0,
                 member_slot: 0
             }
     };
-    let is_br_chain: bool = br_fp.ok && |fir|::is_borrow_type(br_fp.type_id) && br_fp.next_tok < 4093 && |lcor|::tok_kind(ts, br_fp.next_tok) == |lex|::TOK_DOT
+    let is_br_chain: bool = br_fp.ok && |psi|::is_borrow_type(br_fp.type_id) && br_fp.next_tok < 4093 && |lcor|::tok_kind(ts, br_fp.next_tok) == |lex|::TOK_DOT
         && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, br_fp.next_tok + 1));
     transition {
         !active || is_len -> |lcst|::lower_field_read_ex(src, prog, ts, i, base, expected_ty, force_move, ir),
-        |fir|::is_atomic_type(rec_ty) -> run_direct_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
-        rec_ty == |fir|::TY_FIELD_INFO -> run_field_info_proj(src, ts, i, v_pos, f_pos, f_len, pid, is_deref, expected_ty, base, ir),
+        |psi|::is_atomic_type(rec_ty) -> run_direct_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
+        rec_ty == |psi|::TY_FIELD_INFO -> run_field_info_proj(src, ts, i, v_pos, f_pos, f_len, pid, is_deref, expected_ty, base, ir),
         chain_carrier != 0 -> run_chain_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
         is_br_chain -> run_borrow_field_chain(src, prog, ts, pid, is_deref, br_fp, v_pos, expected_ty, base, 0, ir),
         _ -> |lcst|::lower_field_read_ex(src, prog, ts, i, base, expected_ty, false, ir)
@@ -5370,7 +5370,7 @@ public machine lower_field_read_ex_mono(
         is_deref: bool,
         expected_ty: u16,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires i < 4093
         terminates?
@@ -5391,27 +5391,27 @@ public machine lower_field_read_ex_mono(
         let is_str_len: bool = is_str_f && i < 4090 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT
             && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), "length");
         let rty: u16 = match {
-            is_u64_f || is_str_len -> |fir|::TY_U64,
-            is_bool_f -> |fir|::TY_BOOL,
-            is_str_f -> |fir|::TY_SLICE,
-            _ -> |fir|::TY_NONE
+            is_u64_f || is_str_len -> |psi|::TY_U64,
+            is_bool_f -> |psi|::TY_BOOL,
+            is_str_f -> |psi|::TY_SLICE,
+            _ -> |psi|::TY_NONE
         };
         let next_i: u64 = match is_str_len {
             true -> i + 5,
             _ -> i + 3
         };
         let op: u8 = match is_deref {
-            true -> |fir|::OP_DEREF_FIELD_READ,
-            _ -> |fir|::OP_FIELD_READ
+            true -> |psi|::OP_DEREF_FIELD_READ,
+            _ -> |psi|::OP_FIELD_READ
         };
-        let exp_ok: bool = rty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || expected_ty == rty);
+        let exp_ok: bool = rty != |psi|::TY_NONE && (expected_ty == |psi|::TY_NONE || expected_ty == rty);
         let vid: u64 = match exp_ok {
             true -> |lcor|::emit_val_inst_local(op, rty, pid, 0, 0, pos, ir),
             _ -> 0
         };
-        match vid > 0 && vid < |fir|::MAX_VALS && rty == |fir|::TY_SLICE {
+        match vid > 0 && vid < |psi|::MAX_VALS && rty == |psi|::TY_SLICE {
             true -> {
-                ir.val_elem_types[vid] = |fir|::TY_U8;
+                ir.val_elem_types[vid] = |psi|::TY_U8;
             },
             _ -> {
             }
@@ -5432,29 +5432,29 @@ public machine lower_field_read_ex_mono(
         expected_ty: u16,
         base: u64,
         depth: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let ety: u16 = |llfp|::resolve_member_borrow_elem(src, prog, fp.member_slot);
         let rd_op: u8 = match cur_deref {
-            true -> |fir|::OP_DEREF_FIELD_READ,
-            _ -> |fir|::OP_FIELD_READ
+            true -> |psi|::OP_DEREF_FIELD_READ,
+            _ -> |psi|::OP_FIELD_READ
         };
-        let br_v: u64 = match ety != |fir|::TY_NONE && depth < 8 {
+        let br_v: u64 = match ety != |psi|::TY_NONE && depth < 8 {
             true -> |lcor|::emit_val_inst_local(rd_op, fp.type_id, cur_pid, fp.leaf_slot, fp.byte_off, pos, ir),
             _ -> 0
         };
-        let mut_f: u8 = match fp.type_id == |fir|::TY_BORROW_MUT || fp.type_id == |fir|::TY_BORROW_WRITE {
+        let mut_f: u8 = match fp.type_id == |psi|::TY_BORROW_MUT || fp.type_id == |psi|::TY_BORROW_WRITE {
             true -> 1,
             _ -> 0
         };
         let br_p: u64 = match br_v > 0 {
             true ->
-                |fir|::push_place_sized_anon(
+                |psi|::push_place_sized_anon(
                     ir,
-                    |fir|::Place {
-                        kind: |fir|::PLACE_LOCAL,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
                         mutable_flag: mut_f,
                         copy_kind: |arena|::COPY_COPY,
                         lifetime_origin: 0,
@@ -5473,28 +5473,28 @@ public machine lower_field_read_ex_mono(
             _ -> 0
         };
         let st_i: u64 = match br_p > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: fp.type_id, dst: br_p, arg0: br_v, arg1: 0, imm: 0, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: fp.type_id, dst: br_p, arg0: br_v, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        let next_rec: u16 = |fir|::strip_domains(prog, ety);
-        let nfp: |lcor|::FieldPathResult = match st_i > 0 && |fir|::is_data_type(next_rec) {
+        let next_rec: u16 = |psi|::strip_domains(prog, ety);
+        let nfp: |lcor|::FieldPathResult = match st_i > 0 && |psi|::is_data_type(next_rec) {
             true -> |lidx|::resolve_field_path(src, prog, ts, fp.next_tok, next_rec, base),
             _ -> |lcor|::FieldPathResult {
                     ok: false,
                     next_tok: 0,
                     leaf_slot: 0,
                     byte_off: 0,
-                    type_id: |fir|::TY_NONE,
+                    type_id: |psi|::TY_NONE,
                     owner_did: 0,
                     member_slot: 0
                 }
         };
-        let more_br: bool = nfp.ok && |fir|::is_borrow_type(nfp.type_id) && nfp.next_tok < 4093 && |lcor|::tok_kind(ts, nfp.next_tok) == |lex|::TOK_DOT
+        let more_br: bool = nfp.ok && |psi|::is_borrow_type(nfp.type_id) && nfp.next_tok < 4093 && |lcor|::tok_kind(ts, nfp.next_tok) == |lex|::TOK_DOT
             && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, nfp.next_tok + 1));
         transition {
             more_br -> run_borrow_field_chain(src, prog, ts, br_p, true, nfp, pos, expected_ty, base, depth + 1, ir),
-            nfp.ok && (expected_ty == |fir|::TY_NONE || nfp.type_id == expected_ty) -> {
-                let fv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_DEREF_FIELD_READ, nfp.type_id, br_p, nfp.leaf_slot, nfp.byte_off, pos, ir);
+            nfp.ok && (expected_ty == |psi|::TY_NONE || nfp.type_id == expected_ty) -> {
+                let fv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_DEREF_FIELD_READ, nfp.type_id, br_p, nfp.leaf_slot, nfp.byte_off, pos, ir);
                 match fv > 0 {
                     true -> |lcor|::ExprResult { val_id: fv, type_id: nfp.type_id, next_tok: nfp.next_tok },
                     _ -> |lcor|::err_expr_d(ir, 202, pos)
@@ -5531,11 +5531,11 @@ public machine lower_field_read_ex_mono(
         is_deref: bool,
         expected_ty: u16,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let carrier: u16 = |fir|::atomic_resident_ty(prog, rec_ty);
+        let carrier: u16 = |psi|::atomic_resident_ty(prog, rec_ty);
         let fp: |lcor|::FieldPathResult = |lcor|::FieldPathResult {
             ok: true,
             next_tok: dot_i,
@@ -5549,7 +5549,7 @@ public machine lower_field_read_ex_mono(
             true -> lower_atomic_member_mono(src, prog, mono, ts, base, pid, fp, is_deref, carrier, ir),
             _ -> |lcor|::err_expr_d(ir, 202, pos)
         };
-        transition expected_ty == |fir|::TY_NONE || expected_ty == res.type_id {
+        transition expected_ty == |psi|::TY_NONE || expected_ty == res.type_id {
             true -> res,
             _ -> |lcor|::err_expr_d(ir, 203, pos)
         }
@@ -5566,7 +5566,7 @@ public machine lower_field_read_ex_mono(
         is_deref: bool,
         expected_ty: u16,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
@@ -5576,7 +5576,7 @@ public machine lower_field_read_ex_mono(
             true -> lower_atomic_member_mono(src, prog, mono, ts, base, pid, fp, is_deref, carrier, ir),
             _ -> |lcor|::err_expr_d(ir, 202, pos)
         };
-        transition expected_ty == |fir|::TY_NONE || expected_ty == res.type_id {
+        transition expected_ty == |psi|::TY_NONE || expected_ty == res.type_id {
             true -> res,
             _ -> |lcor|::err_expr_d(ir, 203, pos)
         }
@@ -5595,7 +5595,7 @@ public machine resolve_ia_arr_member_ety(
     terminates?
 {
     let m: |ptab|::Member = prog.members[mslot];
-    transition |fir|::type_domain_mask(prog, base_ety) == 0 && mslot > 0 && m.type_len > 0 {
+    transition |psi|::type_domain_mask(prog, base_ety) == 0 && mslot > 0 && m.type_len > 0 {
         true -> resolve_m(src, prog, mono, m, owner_did, base_ety),
         _ -> base_ety
     }
@@ -5620,7 +5620,7 @@ public machine resolve_ia_arr_member_ety(
         };
         let pti: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @empty_s, 0);
         prog.mods.active_fid = saved_fid;
-        match pti.elem_type != |fir|::TY_NONE && |fir|::type_domain_mask(prog, pti.elem_type) != 0 {
+        match pti.elem_type != |psi|::TY_NONE && |psi|::type_domain_mask(prog, pti.elem_type) != 0 {
             true -> pti.elem_type,
             _ -> base_ety
         }
@@ -5654,7 +5654,7 @@ public machine lower_index_read_mono(
     i: u64,
     base: u64,
     expected_ty: u16,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4093
     terminates?
@@ -5662,7 +5662,7 @@ public machine lower_index_read_mono(
     let a_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let a_len: u64 = |lcor|::tok_len(ts, i);
     let pid: u64 = |lcor|::lookup_place(src, ir, a_pos, a_len);
-    transition pid > 0 && pid < |fir|::MAX_PLACES {
+    transition pid > 0 && pid < |psi|::MAX_PLACES {
         true -> eval_idx_m(src, prog, mono, ts, i, a_pos, pid, expected_ty, base, ir),
         _ -> |lidx|::lower_index_read(src, prog, ts, i, base, expected_ty, ir)
     }
@@ -5676,20 +5676,20 @@ public machine lower_index_read_mono(
         pid: u64,
         expected_ty: u16,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires i < 4093, pid < |fir|::MAX_PLACES
+        requires i < 4093, pid < |psi|::MAX_PLACES
         terminates?
     {
-        let p: |fir|::Place = ir.places[pid];
+        let p: |psi|::Place = ir.places[pid];
         let idx_res: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, i + 2, base, ir);
         let cur_ic: u64 = ir.inst_count;
-        let op: u8 = match p.type_id == |fir|::TY_SLICE {
-            true -> |fir|::OP_SLICE_READ,
-            _ -> |fir|::OP_INDEX_READ
+        let op: u8 = match p.type_id == |psi|::TY_SLICE {
+            true -> |psi|::OP_SLICE_READ,
+            _ -> |psi|::OP_INDEX_READ
         };
-        let base_ok: bool = p.type_id == |fir|::TY_ARRAY || p.type_id == |fir|::TY_SLICE || |fir|::is_borrow_type(p.type_id);
-        let rb_ok: bool = base_ok && p.elem_type != |fir|::TY_NONE && idx_res.val_id > 0 && idx_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
+        let base_ok: bool = p.type_id == |psi|::TY_ARRAY || p.type_id == |psi|::TY_SLICE || |psi|::is_borrow_type(p.type_id);
+        let rb_ok: bool = base_ok && p.elem_type != |psi|::TY_NONE && idx_res.val_id > 0 && idx_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
             ts,
             idx_res.next_tok
         ) == |lex|::TOK_RBRACKET && cur_ic < 1023;
@@ -5697,7 +5697,7 @@ public machine lower_index_read_mono(
             true -> idx_res.next_tok + 1,
             _ -> 4095
         };
-        let has_dot: bool = rb_ok && p.elem_type != |fir|::TY_ARRAY && after_rb < 4093 && (|fir|::is_data_type(p.elem_type) || |fir|::is_layout_storage_type(p.elem_type))
+        let has_dot: bool = rb_ok && p.elem_type != |psi|::TY_ARRAY && after_rb < 4093 && (|psi|::is_data_type(p.elem_type) || |psi|::is_layout_storage_type(p.elem_type))
             && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
         transition has_dot && cur_ic < 1023 {
             true -> emit_sub_m(src, prog, mono, ts, after_rb, pos, cur_ic + 1, op, pid, idx_res.val_id, p.elem_type, p.field_count, expected_ty, base, ir),
@@ -5719,13 +5719,13 @@ public machine lower_index_read_mono(
         arr_len: u64,
         expected_ty: u16,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         let sub: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, dot_i, ety, base);
-        let did: u64 = |fir|::data_decl_id(ety);
-        let ltid: u64 = |fir|::layout_storage_tid(ety);
+        let did: u64 = |psi|::data_decl_id(ety);
+        let ltid: u64 = |psi|::layout_storage_tid(ety);
         let stride: u64 = match {
             did > 0 && did < |arena|::MAX_DECLS -> prog.decls[did].byte_size,
             ltid > 0 && ltid < |arena|::MAX_TYPES -> {
@@ -5738,7 +5738,7 @@ public machine lower_index_read_mono(
             },
             _ -> 0
         };
-        let alen: u64 = match op == |fir|::OP_SLICE_READ {
+        let alen: u64 = match op == |psi|::OP_SLICE_READ {
             true -> 0,
             _ ->
                 match arr_len <= 16777215 {
@@ -5746,7 +5746,7 @@ public machine lower_index_read_mono(
                     _ -> 0
                 }
         };
-        let is_sub_arr: bool = op == |fir|::OP_INDEX_READ && sub.ok && sub.type_id == |fir|::TY_ARRAY && sub.member_slot > 0 && sub.member_slot < |arena|::MAX_MEMBERS
+        let is_sub_arr: bool = op == |psi|::OP_INDEX_READ && sub.ok && sub.type_id == |psi|::TY_ARRAY && sub.member_slot > 0 && sub.member_slot < |arena|::MAX_MEMBERS
             && sub.next_tok < 4092 && |lcor|::tok_kind(ts, sub.next_tok) == |lex|::TOK_LBRACKET;
         let eff_sub_ty: u16 = match sub.ok && !is_sub_arr {
             true -> resolve_sub_field_arr_ety(src, prog, mono, sub),
@@ -5772,7 +5772,7 @@ public machine lower_index_read_mono(
                     base,
                     ir
                 ),
-            sub.ok && sub.byte_off <= 16777215 && stride > 0 && stride <= 65535 && (expected_ty == |fir|::TY_NONE || eff_sub_ty == expected_ty) ->
+            sub.ok && sub.byte_off <= 16777215 && stride > 0 && stride <= 65535 && (expected_ty == |psi|::TY_NONE || eff_sub_ty == expected_ty) ->
                 emit_ir_m(sub.next_tok, pos, next_inst_id, op, pid, idx_v, eff_sub_ty, sub.byte_off | (stride << 24) | (alen << 40), ir),
             _ -> |lcor|::err_expr_d(ir, 162, pos)
         }
@@ -5793,7 +5793,7 @@ public machine lower_index_read_mono(
         owner_did: u64,
         expected_ty: u16,
         base: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires sub_off <= 16777215, outer_stride <= 65535, arr_len <= 16777215, mslot < |arena|::MAX_MEMBERS
         terminates?
@@ -5841,7 +5841,7 @@ public machine lower_index_read_mono(
         mslot: u64,
         owner_did: u64,
         expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires sub_off <= 16777215, outer_stride <= 65535, arr_len <= 16777215, tid < |arena|::MAX_TYPES, mslot < |arena|::MAX_MEMBERS
         terminates?
@@ -5849,9 +5849,9 @@ public machine lower_index_read_mono(
         let te: |ptab|::TypeEntry = prog.types[tid];
         let et_idx: u64 = te.elem_ty as u64;
         let raw_ety: u16 = match {
-            et_idx > 0 && et_idx < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_fir(prog, et_idx),
+            et_idx > 0 && et_idx < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_psi(prog, et_idx),
             et_idx >= |arena|::MAX_TYPES -> te.elem_ty,
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
         let ety: u16 = resolve_ia_arr_member_ety(src, prog, mono, mslot, owner_did, raw_ety);
         let raw_in_st: u64 = match te.array_len > 0 {
@@ -5879,15 +5879,15 @@ public machine lower_index_read_mono(
             true -> arr_len * mul_k,
             _ -> 0
         };
-        let ok: bool = te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && in_stride > 0 && eff_len > 0 && eff_len <= 16777215 && eff_stride <= 65535
-            && (expected_ty == |fir|::TY_NONE || ety == expected_ty);
+        let ok: bool = te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && in_stride > 0 && eff_len > 0 && eff_len <= 16777215 && eff_stride <= 65535
+            && (expected_ty == |psi|::TY_NONE || ety == expected_ty);
         let flat_v: u64 = match ok {
             true -> |lcor|::emit_flat_2d_idx(i_v, j_v, mul_k, scale_j, pos, ir),
             _ -> 0
         };
         let cur_ic: u64 = ir.inst_count;
         transition flat_v > 0 && cur_ic < 1023 {
-            true -> emit_ir_m(next_i, pos, cur_ic + 1, |fir|::OP_INDEX_READ, pid, flat_v, ety, sub_off | (eff_stride << 24) | (eff_len << 40), ir),
+            true -> emit_ir_m(next_i, pos, cur_ic + 1, |psi|::OP_INDEX_READ, pid, flat_v, ety, sub_off | (eff_stride << 24) | (eff_len << 40), ir),
             _ -> |lcor|::err_expr_d(ir, 162, pos)
         }
     }
@@ -5900,18 +5900,18 @@ public machine lower_index_read_mono(
         idx_v: u64,
         ety: u16,
         packed_imm: u64,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ety, def_inst: next_inst_id, src_tok: pos }, pos);
+        let vid: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ety, def_inst: next_inst_id, src_tok: pos }, pos);
         let iid: u64 = match vid > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ety, dst: vid, arg0: pid, arg1: idx_v, imm: packed_imm, src_tok: pos }, pos),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: ety, dst: vid, arg0: pid, arg1: idx_v, imm: packed_imm, src_tok: pos }, pos),
             _ -> 0
         };
         transition iid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: ety, next_tok: next_i },
-            _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+            _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
         }
     }
 }

@@ -3,7 +3,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
 
 public const PSI_MAX_BYTES: u64 = 131072;
@@ -800,7 +800,7 @@ public machine is_agg_ir_type_id(
 ) -> bool
     terminates?
 {
-    ty == |fir|::TY_ARRAY || |fir|::is_data_type(ty) || |fir|::is_layout_storage_type(ty) || |fir|::is_witness_type(ty)
+    ty == |psi|::TY_ARRAY || |psi|::is_data_type(ty) || |psi|::is_layout_storage_type(ty) || |psi|::is_witness_type(ty)
 }
 
 public machine is_ext_wire_type(
@@ -808,8 +808,8 @@ public machine is_ext_wire_type(
 ) -> bool
     terminates?
 {
-    is_agg_ir_type_id(ty) || ty == |fir|::TY_SLICE || |fir|::is_borrow_type(ty) || |fir|::is_callable_type(ty) || |fir|::is_ptr_type(ty) || (ty >= |fir|::TY_FIELD_INFO
-        && ty <= |fir|::TY_CODE_LAYOUT) || |fir|::is_opaque_type(ty) || ty == |fir|::TY_NEVER
+    is_agg_ir_type_id(ty) || ty == |psi|::TY_SLICE || |psi|::is_borrow_type(ty) || |psi|::is_callable_type(ty) || |psi|::is_ptr_type(ty) || (ty >= |psi|::TY_FIELD_INFO
+        && ty <= |psi|::TY_CODE_LAYOUT) || |psi|::is_opaque_type(ty) || ty == |psi|::TY_NEVER
 }
 
 public machine w_scalar_type(
@@ -819,12 +819,12 @@ public machine w_scalar_type(
     terminates?
 {
     transition {
-        ty == |fir|::TY_BOOL -> w_u8(buf, 1),
-        ty == |fir|::TY_F32 -> (w_u8(buf, 3) && w_u8(buf, 1)),
-        ty == |fir|::TY_F64 -> (w_u8(buf, 3) && w_u8(buf, 2)),
-        ty == |fir|::TY_ADDRESS -> (w_u8(buf, 2) && w_u8(buf, 3) && w_u16(buf, 64)),
-        |fir|::is_simd_type(ty) -> (w_u8(buf, 5) && w_u16(buf, ty)),
-        ty == |fir|::TY_UNIT || ty == |fir|::TY_NONE -> (w_u8(buf, 2) && w_u8(buf, 2) && w_u16(buf, 0)),
+        ty == |psi|::TY_BOOL -> w_u8(buf, 1),
+        ty == |psi|::TY_F32 -> (w_u8(buf, 3) && w_u8(buf, 1)),
+        ty == |psi|::TY_F64 -> (w_u8(buf, 3) && w_u8(buf, 2)),
+        ty == |psi|::TY_ADDRESS -> (w_u8(buf, 2) && w_u8(buf, 3) && w_u16(buf, 64)),
+        |psi|::is_simd_type(ty) -> (w_u8(buf, 5) && w_u16(buf, ty)),
+        ty == |psi|::TY_UNIT || ty == |psi|::TY_NONE -> (w_u8(buf, 2) && w_u8(buf, 2) && w_u16(buf, 0)),
         is_ext_wire_type(ty) -> (w_u8(buf, 6) && w_u16(buf, ty)),
         _ -> w_int_type(buf, ty)
     }
@@ -834,11 +834,11 @@ public machine w_scalar_type(
     ) -> bool
         terminates?
     {
-        let kind: u8 = match |fir|::is_signed_type(ty) {
+        let kind: u8 = match |psi|::is_signed_type(ty) {
             true -> 1,
             _ -> 2
         };
-        let w: u64 = |fir|::int_bit_width(ty);
+        let w: u64 = |psi|::int_bit_width(ty);
         let w16: u16 = match w > 0 && w <= 64 {
             true -> w as u16,
             _ -> 64
@@ -982,10 +982,10 @@ public machine is_erased_fir_op(
 ) -> bool
     terminates?
 {
-    op == |fir|::OP_NOP || (op >= |fir|::OP_ASSUME && op <= |fir|::OP_ASSERT_ENS) || (op >= |fir|::OP_DOMAIN_ASSERT && op <= |fir|::OP_SQUASH_ELIM)
-        || op == |fir|::OP_ADDR_BOUND_CHK || op == |fir|::OP_WITNESS_LOAN || op == |fir|::OP_CONTENT_CHECK || op == |fir|::OP_ENTRY_STACK || op == |fir|::OP_CRITICAL_SECTION
-        || op == |fir|::OP_ASM_BEGIN || op == |fir|::OP_ASM_TRANSITION || op == |fir|::OP_ASM_END || (op >= |fir|::OP_QUOTIENT_PROJECT && op <= |fir|::OP_LOCK_TRY)
-        || op == |fir|::OP_MATH_APP
+    op == |psi|::OP_NOP || (op >= |psi|::OP_ASSUME && op <= |psi|::OP_ASSERT_ENS) || (op >= |psi|::OP_DOMAIN_ASSERT && op <= |psi|::OP_SQUASH_ELIM)
+        || op == |psi|::OP_ADDR_BOUND_CHK || op == |psi|::OP_WITNESS_LOAN || op == |psi|::OP_CONTENT_CHECK || op == |psi|::OP_ENTRY_STACK || op == |psi|::OP_CRITICAL_SECTION
+        || op == |psi|::OP_ASM_BEGIN || op == |psi|::OP_ASM_TRANSITION || op == |psi|::OP_ASM_END || (op >= |psi|::OP_QUOTIENT_PROJECT && op <= |psi|::OP_LOCK_TRY)
+        || op == |psi|::OP_MATH_APP
 }
 
 public machine strip_ir_domains(
@@ -994,7 +994,7 @@ public machine strip_ir_domains(
 ) -> u16
     terminates?
 {
-    let s: u16 = |fir|::strip_domains(prog, ty);
+    let s: u16 = |psi|::strip_domains(prog, ty);
     transition s > 0 {
         true -> s,
         _ -> ty
@@ -1003,7 +1003,7 @@ public machine strip_ir_domains(
 
 public machine ir_val_is_f64(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     vid: u64,
     depth: u64
 ) -> bool
@@ -1015,7 +1015,7 @@ public machine ir_val_is_f64(
     }
     machine step_f(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         depth: u64
     ) -> bool
@@ -1025,16 +1025,16 @@ public machine ir_val_is_f64(
         let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
         transition {
-            ty == |fir|::TY_F64 -> true,
-            ty == |fir|::TY_F32 -> false,
-            ty >= |fir|::TY_QUAL_BASE && ty < |fir|::TY_LAYOUT_BASE && di > 0 && di < 1024 -> {
-                let ins: |fir|::Inst = ir.insts[di];
-                match ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST {
+            ty == |psi|::TY_F64 -> true,
+            ty == |psi|::TY_F32 -> false,
+            ty >= |psi|::TY_QUAL_BASE && ty < |psi|::TY_LAYOUT_BASE && di > 0 && di < 1024 -> {
+                let ins: |psi|::Inst = ir.insts[di];
+                match ins.op == |psi|::OP_ADMIT_DOMAIN || ins.op == |psi|::OP_STRIP_DOMAIN || ins.op == |psi|::OP_CAST {
                     true -> ir_val_is_f64(prog, ir, ins.arg0, depth + 1),
                     _ ->
-                        match (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 {
-                            true -> strip_ir_domains(prog, ir.places[ins.arg0].type_id) == |fir|::TY_F64,
-                            _ -> ins.op == |fir|::OP_CONST_FLOAT && strip_ir_domains(prog, ins.type_id) == |fir|::TY_F64
+                        match (ins.op == |psi|::OP_READ || (ins.op == |psi|::OP_MOVE && ins.arg1 == |psi|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 {
+                            true -> strip_ir_domains(prog, ir.places[ins.arg0].type_id) == |psi|::TY_F64,
+                            _ -> ins.op == |psi|::OP_CONST_FLOAT && strip_ir_domains(prog, ins.type_id) == |psi|::TY_F64
                         }
                 }
             },
@@ -1045,7 +1045,7 @@ public machine ir_val_is_f64(
 
 public machine ir_unqual_scalar_ty(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     vid: u64,
     fallback_ty: u16,
     depth: u64
@@ -1053,13 +1053,13 @@ public machine ir_unqual_scalar_ty(
     terminates?
 {
     let fb: u16 = strip_ir_domains(prog, fallback_ty);
-    transition fb >= |fir|::TY_QUAL_BASE && fb < |fir|::TY_LAYOUT_BASE && vid > 0 && vid < 1024 && depth < 8 {
+    transition fb >= |psi|::TY_QUAL_BASE && fb < |psi|::TY_LAYOUT_BASE && vid > 0 && vid < 1024 && depth < 8 {
         true -> step_u(prog, ir, vid, fb, depth),
         _ -> fb
     }
     machine step_u(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         fallback_ty: u16,
         depth: u64
@@ -1070,26 +1070,26 @@ public machine ir_unqual_scalar_ty(
         let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
         transition {
-            ty > 0 && (ty < |fir|::TY_QUAL_BASE || ty >= |fir|::TY_LAYOUT_BASE) -> ty,
+            ty > 0 && (ty < |psi|::TY_QUAL_BASE || ty >= |psi|::TY_LAYOUT_BASE) -> ty,
             di > 0 && di < 1024 -> {
-                let ins: |fir|::Inst = ir.insts[di];
-                match ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST {
+                let ins: |psi|::Inst = ir.insts[di];
+                match ins.op == |psi|::OP_ADMIT_DOMAIN || ins.op == |psi|::OP_STRIP_DOMAIN || ins.op == |psi|::OP_CAST {
                     true -> ir_unqual_scalar_ty(prog, ir, ins.arg0, fallback_ty, depth + 1),
                     _ ->
-                        match (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 {
+                        match (ins.op == |psi|::OP_READ || (ins.op == |psi|::OP_MOVE && ins.arg1 == |psi|::FIELD_WHOLE)) && ins.arg0 > 0 && ins.arg0 < 128 {
                             true -> {
                                 let pt: u16 = strip_ir_domains(prog, ir.places[ins.arg0].type_id);
-                                match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) {
+                                match pt > 0 && (pt < |psi|::TY_QUAL_BASE || pt >= |psi|::TY_LAYOUT_BASE) {
                                     true -> pt,
                                     _ -> fallback_ty
                                 }
                             },
                             _ ->
-                                match ins.op == |fir|::OP_INDEX_READ && ins.arg0 > 0 && ins.arg0 < 128 && (ins.imm & 1048575) == 0 {
+                                match ins.op == |psi|::OP_INDEX_READ && ins.arg0 > 0 && ins.arg0 < 128 && (ins.imm & 1048575) == 0 {
                                     true -> {
                                         let et: u16 = strip_ir_domains(prog, ir.places[ins.arg0].elem_type);
-                                        match et > 0 && (et < |fir|::TY_QUAL_BASE || et >= |fir|::TY_LAYOUT_BASE) && !|fir|::is_data_type(et)
-                                                && !|fir|::is_borrow_type(et) {
+                                        match et > 0 && (et < |psi|::TY_QUAL_BASE || et >= |psi|::TY_LAYOUT_BASE) && !|psi|::is_data_type(et)
+                                                && !|psi|::is_borrow_type(et) {
                                             true -> et,
                                             _ -> fallback_ty
                                         }
@@ -1105,13 +1105,13 @@ public machine ir_unqual_scalar_ty(
 }
 
 public machine count_ir_params(
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
     walk(ir, 1, 0)
     machine walk(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         acc: u64
     ) -> u64
@@ -1123,14 +1123,14 @@ public machine count_ir_params(
         }
     }
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         acc: u64
     ) -> u64
         requires i < 128, acc < 128
         terminates?
     {
-        let next_acc: u64 = match ir.places[i].kind == |fir|::PLACE_PARAM {
+        let next_acc: u64 = match ir.places[i].kind == |psi|::PLACE_PARAM {
             true -> acc + 1,
             _ -> acc
         };
@@ -1150,7 +1150,7 @@ public machine store_operand(
 ) -> u64
     terminates?
 {
-    let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ty));
+    let did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> {
             let size: u64 = prog.decls[did].byte_size;
@@ -1266,12 +1266,12 @@ public machine resolve_field_size_at(
             true -> prog.members[slot_m + 1].byte_offset,
             _ -> fr_owner_size
         };
-        let mono_arr_sz: u64 = match fr_is_mono && m_flat_ty == |fir|::TY_ARRAY && moff <= next_off {
+        let mono_arr_sz: u64 = match fr_is_mono && m_flat_ty == |psi|::TY_ARRAY && moff <= next_off {
             true -> next_off - moff,
             _ -> 0
         };
-        let mdid_m: u64 = match |fir|::is_data_type(m_flat_ty) {
-            true -> |fir|::data_decl_id(m_flat_ty),
+        let mdid_m: u64 = match |psi|::is_data_type(m_flat_ty) {
+            true -> |psi|::data_decl_id(m_flat_ty),
             _ -> 0
         };
         let mdid_sz: u64 = match mdid_m > 0 && mdid_m < |arena|::MAX_DECLS {
@@ -1281,24 +1281,24 @@ public machine resolve_field_size_at(
         let m_sz: u64 = match use_pt {
             true -> prog.types[m_tid].byte_size,
             _ ->
-                match |fir|::is_data_type(m_flat_ty) {
+                match |psi|::is_data_type(m_flat_ty) {
                     true -> mdid_sz,
                     _ ->
-                        match fr_is_mono && m_flat_ty == |fir|::TY_ARRAY {
+                        match fr_is_mono && m_flat_ty == |psi|::TY_ARRAY {
                             true -> mono_arr_sz,
-                            _ -> |fir|::scalar_byte_size(m_flat_ty)
+                            _ -> |psi|::scalar_byte_size(m_flat_ty)
                         }
                 }
         };
         let m_did: u64 = match use_pt {
             true -> prog.types[m_tid].decl_id,
             _ ->
-                match |fir|::is_data_type(m_flat_ty) {
-                    true -> |fir|::data_decl_id(m_flat_ty),
+                match |psi|::is_data_type(m_flat_ty) {
+                    true -> |psi|::data_decl_id(m_flat_ty),
                     _ -> 0
                 }
         };
-        let is_arr_m: bool = (use_pt && prog.types[m_tid].kind == |arena|::TYK_ARRAY) || (fr_is_mono && m_flat_ty == |fir|::TY_ARRAY);
+        let is_arr_m: bool = (use_pt && prog.types[m_tid].kind == |arena|::TYK_ARRAY) || (fr_is_mono && m_flat_ty == |psi|::TY_ARRAY);
         let toff: u64 = fr_target_off;
         let off_diff: u64 = match moff <= toff {
             true -> toff - moff,
@@ -1406,7 +1406,7 @@ public machine mask_carrier(
 ) -> u64
     terminates?
 {
-    let w: u64 = |fir|::int_bit_width(ty);
+    let w: u64 = |psi|::int_bit_width(ty);
     match w {
         1 -> v & 1,
         8 -> v & 255,
@@ -1487,7 +1487,7 @@ public machine measure_frame(
             is_a0_place -> larger(shape.places, place_count(a0)),
             _ -> shape.places
         };
-        let values: u64 = match !is_dst_place && dst < |fir|::MAX_VALS {
+        let values: u64 = match !is_dst_place && dst < |psi|::MAX_VALS {
             true -> larger(shape.values, dst + 1),
             _ -> shape.values
         };
@@ -1518,7 +1518,7 @@ public machine is_boundary_stub_m(
 ) -> bool
     terminates?
 {
-    let did: u64 = |fir|::data_decl_id(ty);
+    let did: u64 = |psi|::data_decl_id(ty);
     did > 0 && did < |arena|::MAX_DECLS && m.decl_is_boundary_stub[did]
 }
 
@@ -1529,16 +1529,16 @@ public machine type_byte_size_m(
     terminates?
 {
     transition {
-        |fir|::is_data_type(rty) -> {
-            let did: u64 = |fir|::data_decl_id(rty);
+        |psi|::is_data_type(rty) -> {
+            let did: u64 = |psi|::data_decl_id(rty);
             match did > 0 && did < |arena|::MAX_DECLS {
                 true -> m.decl_byte_sizes[did] as u64,
                 _ -> 0
             }
         },
-        rty == |fir|::TY_SLICE -> 16,
+        rty == |psi|::TY_SLICE -> 16,
         is_agg_ir_type_id(rty) -> 0,
-        _ -> |fir|::scalar_byte_size(rty)
+        _ -> |psi|::scalar_byte_size(rty)
     }
 }
 
@@ -1700,8 +1700,8 @@ public machine atomic_width(
 ) -> u8
     terminates?
 {
-    let size: u64 = |fir|::scalar_byte_size(ty);
-    match (ty == |fir|::TY_BOOL || |fir|::int_bit_width(ty) > 0) && size <= 8 {
+    let size: u64 = |psi|::scalar_byte_size(ty);
+    match (ty == |psi|::TY_BOOL || |psi|::int_bit_width(ty) > 0) && size <= 8 {
         true -> size as u8,
         _ -> 0
     }
@@ -2418,8 +2418,8 @@ public machine ieee_f64_to_int(
 ) -> F2IRes
     terminates?
 {
-    let is_sig: bool = |fir|::is_signed_type(dst_ty);
-    let w: u64 = |fir|::int_bit_width(dst_ty);
+    let is_sig: bool = |psi|::is_signed_type(dst_ty);
+    let w: u64 = |psi|::int_bit_width(dst_ty);
     let sign: u64 = (a >> 63) & 1;
     let exp_r: u64 = (a >> 52) & 2047;
     let frac: u64 = a & 4503599627370495u64;
@@ -2453,12 +2453,12 @@ public machine ieee_f64_to_int(
     };
     transition {
         f64_is_nan(a) ->
-            match pol == |fir|::ARITH_SAT {
+            match pol == |psi|::ARITH_SAT {
                 true -> F2IRes { ok: true, val: 0 },
                 _ -> F2IRes { ok: false, val: 0 }
             },
         exp_r == 2047 ->
-            match pol == |fir|::ARITH_SAT {
+            match pol == |psi|::ARITH_SAT {
                 true ->
                     F2IRes {
                         ok: true,
@@ -2491,7 +2491,7 @@ public machine ieee_f64_to_int(
     {
         transition e >= 64 {
             true ->
-                match pol == |fir|::ARITH_SAT {
+                match pol == |psi|::ARITH_SAT {
                     true ->
                         F2IRes {
                             ok: true,
@@ -2531,23 +2531,23 @@ public machine ieee_f64_to_int(
         let neg_twos: u64 in |numeric_policy|::Wrapping = (0u64 as + |numeric_policy|::Wrapping) - (mag as + |numeric_policy|::Wrapping);
         transition {
             sign == 1 && !is_sig ->
-                match pol == |fir|::ARITH_SAT {
+                match pol == |psi|::ARITH_SAT {
                     true -> F2IRes { ok: true, val: 0 },
                     _ -> F2IRes { ok: false, val: 0 }
                 },
             sign == 1 && mag > min_s_mag ->
-                match pol == |fir|::ARITH_SAT {
+                match pol == |psi|::ARITH_SAT {
                     true -> F2IRes { ok: true, val: min_s_bits },
                     _ -> F2IRes { ok: false, val: 0 }
                 },
             sign == 1 -> F2IRes { ok: true, val: neg_twos as - |numeric_policy|::Wrapping },
             is_sig && mag > max_s ->
-                match pol == |fir|::ARITH_SAT {
+                match pol == |psi|::ARITH_SAT {
                     true -> F2IRes { ok: true, val: max_s },
                     _ -> F2IRes { ok: false, val: 0 }
                 },
             !is_sig && mag > max_u ->
-                match pol == |fir|::ARITH_SAT {
+                match pol == |psi|::ARITH_SAT {
                     true -> F2IRes { ok: true, val: max_u },
                     _ -> F2IRes { ok: false, val: 0 }
                 },

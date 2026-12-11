@@ -19,7 +19,7 @@ Mirrors `source-rust/` `#10760` (`value_ranges.rs`, `integer_arithmetic.rs`,
    with `requires x >= 0 && x <= 255`) straight to `x`.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
@@ -122,7 +122,7 @@ machine resolve_val_range(
 
 // Count total non-erased instruction uses of `target_v` across `ir.insts`.
 machine count_val_uses(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     target_v: u64
 ) -> u32
     terminates?
@@ -130,29 +130,29 @@ machine count_val_uses(
     walk_u(ir, target_v, 1, 0)
 
     machine walk_u(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         tv: u64,
         i: u64,
         acc: u32
     ) -> u32
         terminates?
     {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS && acc < 10000u32 {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS && acc < 10000u32 {
             true -> step_u(ir, tv, i, acc),
             _ -> acc
         }
     }
 
     machine step_u(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         tv: u64,
         i: u64,
         acc: u32
     ) -> u32
-        requires i < |fir|::MAX_INSTS, acc < 10000u32
+        requires i < |psi|::MAX_INSTS, acc < 10000u32
         terminates?
     {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
         let add_raw: u32 = match erased {
             true -> 0u32,
             _ -> inst_uses_val(ir, ir.insts[i], tv)
@@ -172,8 +172,8 @@ machine count_val_uses(
     }
 
     machine inst_uses_val(
-        ir: @|fir|::FlatIR,
-        ins: |fir|::Inst,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
         tv: u64
     ) -> u32
         terminates?
@@ -204,7 +204,7 @@ machine count_val_uses(
     }
 
     machine count_call_args(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first: u64,
         cnt: u64,
         tv: u64,
@@ -213,21 +213,21 @@ machine count_val_uses(
     ) -> u32
         terminates?
     {
-        transition k < cnt && first < |fir|::MAX_CALL_ARGS && k < |fir|::MAX_CALL_ARGS && first + k < |fir|::MAX_CALL_ARGS && acc < 1000u32 {
+        transition k < cnt && first < |psi|::MAX_CALL_ARGS && k < |psi|::MAX_CALL_ARGS && first + k < |psi|::MAX_CALL_ARGS && acc < 1000u32 {
             true -> step_ca(ir, first, cnt, tv, k, acc),
             _ -> acc
         }
     }
 
     machine step_ca(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         first: u64,
         cnt: u64,
         tv: u64,
         k: u64,
         acc: u32
     ) -> u32
-        requires first < |fir|::MAX_CALL_ARGS, k < |fir|::MAX_CALL_ARGS, first + k < |fir|::MAX_CALL_ARGS, acc < 1000u32
+        requires first < |psi|::MAX_CALL_ARGS, k < |psi|::MAX_CALL_ARGS, first + k < |psi|::MAX_CALL_ARGS, acc < 1000u32
         terminates?
     {
         let nacc: u32 = match ir.call_args[first + k] == tv {
@@ -242,7 +242,7 @@ machine count_val_uses(
 
 // Find an existing `OP_CONST_INT` with `imm == want` defined earlier in `ir.insts[1..limit]`.
 machine find_const_before(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     limit: u64,
     want: u64
 ) -> u64
@@ -251,31 +251,31 @@ machine find_const_before(
     scan(ir, limit, want, 1)
 
     machine scan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         limit: u64,
         want: u64,
         i: u64
     ) -> u64
         terminates?
     {
-        transition i < limit && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i < limit && i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> step(ir, limit, want, i),
             _ -> 0
         }
     }
 
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         limit: u64,
         want: u64,
         i: u64
     ) -> u64
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        transition !erased && ins.op == |fir|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[i];
+        transition !erased && ins.op == |psi|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
             true -> ins.dst,
             _ -> scan(ir, limit, want, i + 1)
         }
@@ -287,7 +287,7 @@ machine find_const_before(
 // and mutates nothing when `disable_opt == true` or `!hdr.ok || !ir.ok`.
 public machine strength_reduce_from_proved_ranges(
     hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
 ) -> StrengthReduceCounts
@@ -298,13 +298,13 @@ public machine strength_reduce_from_proved_ranges(
         static_cmp_folded: 0u32,
         dead_branch_folded: 0u32
     };
-    transition disable_opt || !hdr.ok || !ir.ok || ir.inst_count == 0 || ir.inst_count >= |fir|::MAX_INSTS || ir.block_count == 0 || ir.block_count >= |fir|::MAX_BLOCKS {
+    transition disable_opt || !hdr.ok || !ir.ok || ir.inst_count == 0 || ir.inst_count >= |psi|::MAX_INSTS || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS {
         true -> zero_c,
         _ -> run_with_scoped(ir, ranges, zero_c)
     }
 
     machine run_with_scoped(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         zero_c: StrengthReduceCounts
     ) -> StrengthReduceCounts
@@ -316,31 +316,31 @@ public machine strength_reduce_from_proved_ranges(
     }
 
     machine walk_blocks(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         scoped: @|sr|::ScopedValueRanges,
         b: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         terminates?
     {
-        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
             true -> step_block(ir, scoped, b, counts),
             _ -> counts
         }
     }
 
     machine step_block(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         scoped: @|sr|::ScopedValueRanges,
         b: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires b < |fir|::MAX_BLOCKS
+        requires b < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[b];
+        let blk: |psi|::Block = ir.blocks[b];
         let start_i: u64 = blk.first_inst;
-        let end_excl: u64 = match blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+        let end_excl: u64 = match blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> blk.first_inst + blk.inst_count,
             _ -> 0u64
         };
@@ -351,14 +351,14 @@ public machine strength_reduce_from_proved_ranges(
     }
 
     machine walk_block_insts(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         scoped: @|sr|::ScopedValueRanges,
         b: u64,
         i: u64,
         end_excl: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires end_excl <= |fir|::MAX_INSTS
+        requires end_excl <= |psi|::MAX_INSTS
         terminates?
     {
         transition i > 0u64 && i < end_excl && i <= ir.inst_count {
@@ -368,18 +368,18 @@ public machine strength_reduce_from_proved_ranges(
     }
 
     machine step(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         scoped: @|sr|::ScopedValueRanges,
         b: u64,
         i: u64,
         end_excl: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, end_excl <= |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS, end_excl <= |psi|::MAX_INSTS
         terminates?
     {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[i];
         let next_c: StrengthReduceCounts = match erased {
             true -> counts,
             _ -> dispatch_inst(ir, scoped, b, i, ins, counts)
@@ -390,14 +390,14 @@ public machine strength_reduce_from_proved_ranges(
     }
 
     machine dispatch_inst(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         scoped: @|sr|::ScopedValueRanges,
         b: u64,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
         transition ins.op {
@@ -416,23 +416,23 @@ public machine strength_reduce_from_proved_ranges(
 
     // Signed power-of-two `div`/`rem` when dividend is proved `min >= 0`.
     machine try_div_mod(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         scoped: @|sr|::ScopedValueRanges,
         b: u64,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_div: bool,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let pol_ok: bool = ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP;
-        let sig: bool = |fir|::is_signed_type(ins.type_id);
-        let w: u64 = |fir|::int_bit_width(ins.type_id);
+        let pol_ok: bool = ins.imm == |psi|::ARITH_EXACT || ins.imm == |psi|::ARITH_WRAP;
+        let sig: bool = |psi|::is_signed_type(ins.type_id);
+        let w: u64 = |psi|::int_bit_width(ins.type_id);
         let lhs_r: |vr|::OptValueRange = resolve_val_range(scoped, b, ins.arg0);
         let rhs_v: u64 = ins.arg1;
-        let rhs_ok: bool = rhs_v > 0 && rhs_v <= ir.val_count && rhs_v < |fir|::MAX_VALS;
+        let rhs_ok: bool = rhs_v > 0 && rhs_v <= ir.val_count && rhs_v < |psi|::MAX_VALS;
         transition pol_ok && sig && w >= 8 && w <= 64 && lhs_r.some && vr_is_non_negative(lhs_r.value) && rhs_ok {
             true -> chk_divisor(ir, i, ins, is_div, counts),
             _ -> counts
@@ -440,57 +440,57 @@ public machine strength_reduce_from_proved_ranges(
     }
 
     machine chk_divisor(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_div: bool,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
         let rhs_v: u64 = ins.arg1;
-        transition rhs_v > 0 && rhs_v < |fir|::MAX_VALS {
+        transition rhs_v > 0 && rhs_v < |psi|::MAX_VALS {
             true -> chk_div_inst(ir, i, ins, is_div, rhs_v, counts),
             _ -> counts
         }
     }
 
     machine chk_div_inst(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_div: bool,
         rhs_v: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, rhs_v < |fir|::MAX_VALS
+        requires i < |psi|::MAX_INSTS, rhs_v < |psi|::MAX_VALS
         terminates?
     {
         let c_di: u64 = ir.vals[rhs_v].def_inst;
-        transition c_di > 0 && c_di < i && c_di < |fir|::MAX_INSTS {
+        transition c_di > 0 && c_di < i && c_di < |psi|::MAX_INSTS {
             true -> apply_div_mod(ir, i, ins, is_div, c_di, counts),
             _ -> counts
         }
     }
 
     machine apply_div_mod(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_div: bool,
         c_di: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, c_di < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS, c_di < |psi|::MAX_INSTS
         terminates?
     {
-        let w: u64 = |fir|::int_bit_width(ins.type_id);
-        let c_ins: |fir|::Inst = ir.insts[c_di];
+        let w: u64 = |psi|::int_bit_width(ins.type_id);
+        let c_ins: |psi|::Inst = ir.insts[c_di];
         let d: u64 = c_ins.imm;
         let k: u64 = pow2_log2_pos(d);
         // For signed width `w`, positive powers of two satisfy `k + 1 < w` (so `2^k <= 2^(w-2)`).
-        let k_ok: bool = c_ins.op == |fir|::OP_CONST_INT && k < 64 && k + 1 < w;
+        let k_ok: bool = c_ins.op == |psi|::OP_CONST_INT && k < 64 && k + 1 < w;
         transition k_ok {
             true -> rewrite_div_mod(ir, i, ins, is_div, c_di, k, counts),
             _ -> counts
@@ -498,15 +498,15 @@ public machine strength_reduce_from_proved_ranges(
     }
 
     machine rewrite_div_mod(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         is_div: bool,
         c_di: u64,
         k: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, c_di < |fir|::MAX_INSTS, k < 64
+        requires i < |psi|::MAX_INSTS, c_di < |psi|::MAX_INSTS, k < 64
         terminates?
     {
         let rhs_v: u64 = ins.arg1;
@@ -521,8 +521,8 @@ public machine strength_reduce_from_proved_ranges(
         };
         transition {
             is_div && k == 0 -> {
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_CAST,
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_CAST,
                     type_id: ins.type_id,
                     dst: ins.dst,
                     arg0: ins.arg0,
@@ -533,8 +533,8 @@ public machine strength_reduce_from_proved_ranges(
                 bumped
             },
             !is_div && k == 0 -> {
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_CONST_INT,
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_CONST_INT,
                     type_id: ins.type_id,
                     dst: ins.dst,
                     arg0: 0,
@@ -559,9 +559,9 @@ public machine strength_reduce_from_proved_ranges(
                         let new_rhs: u64 = match existing > 0 {
                             true -> existing,
                             _ -> {
-                                ir.insts[c_di] = |fir|::Inst {
-                                    op: |fir|::OP_CONST_INT,
-                                    type_id: |fir|::TY_U64,
+                                ir.insts[c_di] = |psi|::Inst {
+                                    op: |psi|::OP_CONST_INT,
+                                    type_id: |psi|::TY_U64,
                                     dst: rhs_v,
                                     arg0: 0,
                                     arg1: 0,
@@ -573,9 +573,9 @@ public machine strength_reduce_from_proved_ranges(
                         };
                         ir.insts[i] = match is_div {
                             true ->
-                                |fir|::Inst {
-                                    op: |fir|::OP_SHR,
-                                    type_id: |fir|::TY_U64,
+                                |psi|::Inst {
+                                    op: |psi|::OP_SHR,
+                                    type_id: |psi|::TY_U64,
                                     dst: ins.dst,
                                     arg0: ins.arg0,
                                     arg1: new_rhs,
@@ -583,8 +583,8 @@ public machine strength_reduce_from_proved_ranges(
                                     src_tok: ins.src_tok
                                 },
                             _ ->
-                                |fir|::Inst {
-                                    op: |fir|::OP_BIT_AND,
+                                |psi|::Inst {
+                                    op: |psi|::OP_BIT_AND,
                                     type_id: ins.type_id,
                                     dst: ins.dst,
                                     arg0: ins.arg0,
@@ -603,14 +603,14 @@ public machine strength_reduce_from_proved_ranges(
 
     // Fold statically-decided `OP_CMP_{LT,LE,EQ,NEQ}` to `OP_CONST_INT(0/1)`.
     machine try_static_cmp(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         scoped: @|sr|::ScopedValueRanges,
         b: u64,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
         let lr: |vr|::OptValueRange = resolve_val_range(scoped, b, ins.arg0);
@@ -635,9 +635,9 @@ public machine strength_reduce_from_proved_ranges(
                             true -> 1,
                             _ -> 0
                         };
-                        ir.insts[i] = |fir|::Inst {
-                            op: |fir|::OP_CONST_INT,
-                            type_id: |fir|::TY_BOOL,
+                        ir.insts[i] = |psi|::Inst {
+                            op: |psi|::OP_CONST_INT,
+                            type_id: |psi|::TY_BOOL,
                             dst: ins.dst,
                             arg0: 0,
                             arg1: 0,
@@ -663,58 +663,58 @@ public machine strength_reduce_from_proved_ranges(
 
     // Fold `OP_LOG_NOT` of a known `OP_CONST_INT` boolean.
     machine try_fold_not(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
         let av: u64 = ins.arg0;
-        transition av > 0 && av <= ir.val_count && av < |fir|::MAX_VALS {
+        transition av > 0 && av <= ir.val_count && av < |psi|::MAX_VALS {
             true -> chk_not(ir, i, ins, av, counts),
             _ -> counts
         }
     }
 
     machine chk_not(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         av: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, av < |fir|::MAX_VALS
+        requires i < |psi|::MAX_INSTS, av < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[av].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> apply_not(ir, i, ins, di, counts),
             _ -> counts
         }
     }
 
     machine apply_not(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         di: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, di < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS, di < |psi|::MAX_INSTS
         terminates?
     {
-        let src: |fir|::Inst = ir.insts[di];
-        transition src.op == |fir|::OP_CONST_INT {
+        let src: |psi|::Inst = ir.insts[di];
+        transition src.op == |psi|::OP_CONST_INT {
             true -> {
                 let nb: u64 = match src.imm == 0 {
                     true -> 1,
                     _ -> 0
                 };
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_CONST_INT,
-                    type_id: |fir|::TY_BOOL,
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_CONST_INT,
+                    type_id: |psi|::TY_BOOL,
                     dst: ins.dst,
                     arg0: 0,
                     arg1: 0,
@@ -737,58 +737,58 @@ public machine strength_reduce_from_proved_ranges(
 
     // Fold constant-condition `OP_BRANCH` into unconditional `OP_JUMP`.
     machine try_fold_branch(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
         let cv: u64 = ins.arg0;
-        transition cv > 0 && cv <= ir.val_count && cv < |fir|::MAX_VALS {
+        transition cv > 0 && cv <= ir.val_count && cv < |psi|::MAX_VALS {
             true -> chk_br(ir, i, ins, cv, counts),
             _ -> counts
         }
     }
 
     machine chk_br(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         cv: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, cv < |fir|::MAX_VALS
+        requires i < |psi|::MAX_INSTS, cv < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[cv].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> apply_br(ir, i, ins, di, counts),
             _ -> counts
         }
     }
 
     machine apply_br(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         di: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, di < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS, di < |psi|::MAX_INSTS
         terminates?
     {
-        let c_ins: |fir|::Inst = ir.insts[di];
-        transition c_ins.op == |fir|::OP_CONST_INT {
+        let c_ins: |psi|::Inst = ir.insts[di];
+        transition c_ins.op == |psi|::OP_CONST_INT {
             true -> {
                 let tgt: u64 = match c_ins.imm != 0 {
                     true -> ins.arg1,
                     _ -> ins.imm
                 };
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_JUMP,
-                    type_id: |fir|::TY_NONE,
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_JUMP,
+                    type_id: |psi|::TY_NONE,
                     dst: 0,
                     arg0: tgt,
                     arg1: 0,
@@ -811,57 +811,57 @@ public machine strength_reduce_from_proved_ranges(
 
     // Fold constant-condition `OP_SELECT` (e.g. clamp `select(false, 0, x) -> x`).
     machine try_fold_select(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
         let cv: u64 = ins.arg0;
-        transition cv > 0 && cv <= ir.val_count && cv < |fir|::MAX_VALS {
+        transition cv > 0 && cv <= ir.val_count && cv < |psi|::MAX_VALS {
             true -> chk_sel(ir, i, ins, cv, counts),
             _ -> counts
         }
     }
 
     machine chk_sel(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         cv: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, cv < |fir|::MAX_VALS
+        requires i < |psi|::MAX_INSTS, cv < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[cv].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
             true -> apply_sel(ir, i, ins, di, counts),
             _ -> counts
         }
     }
 
     machine apply_sel(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         di: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires i < |fir|::MAX_INSTS, di < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS, di < |psi|::MAX_INSTS
         terminates?
     {
-        let c_ins: |fir|::Inst = ir.insts[di];
-        transition c_ins.op == |fir|::OP_CONST_INT {
+        let c_ins: |psi|::Inst = ir.insts[di];
+        transition c_ins.op == |psi|::OP_CONST_INT {
             true -> {
                 let chosen: u64 = match c_ins.imm != 0 {
                     true -> ins.arg1,
                     _ -> ins.imm
                 };
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_CAST,
+                ir.insts[i] = |psi|::Inst {
+                    op: |psi|::OP_CAST,
                     type_id: ins.type_id,
                     dst: ins.dst,
                     arg0: chosen,

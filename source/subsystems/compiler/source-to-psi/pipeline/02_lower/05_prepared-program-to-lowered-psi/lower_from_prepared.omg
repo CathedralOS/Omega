@@ -1,37 +1,65 @@
 /*
 Stage 02_lower/05_prepared-program-to-lowered-psi:
-The `02_lower` cliff (`lower_from_prepared.omg`): materializes `FlatIR` from
+The `02_lower` cliff (`lower_from_prepared.omg`): materializes `TerminalMachine` from
 the frozen per-machine `BodyAst` + `BodyPrepared` side-tables and explicitly
 drops the per-machine frontend scratch tables (`BodySymbols`, `BodyTypes`,
-`BodyPrepared`) so `03_check/` sees only `FlatIR` (`LoweredPsi`).
+`BodyPrepared`) so `03_check/` sees only `TerminalMachine` (`LoweredPsi`).
 */
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
 
-machine u64_to_u32_sat(v: u64) -> u32 terminates? {
-    match v <= 4294967295u64 { true -> v as u32, _ -> 4294967295u32 }
+machine u64_to_u32_sat(
+    v: u64
+) -> u32
+    terminates?
+{
+    match v <= 4294967295u64 {
+        true -> v as u32,
+        _ -> 4294967295u32
+    }
 }
 
-machine span_eq_lit_lfp(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+machine span_eq_lit_lfp(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    lit: @[u8]
+) -> bool
+    terminates?
+{
     transition len == lit.length && start <= src.length && len <= src.length - start {
         true -> cmp(src, start, lit, 0),
         _ -> false
     }
-    machine cmp(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool terminates? {
+    machine cmp(
+        src: @[u8],
+        pos: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition {
             i >= lit.length -> true,
             pos < src.length -> step(src, pos, lit, i),
             _ -> false
         }
     }
-    machine step(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
-    requires pos < src.length, i < lit.length terminates? {
+    machine step(
+        src: @[u8],
+        pos: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires pos < src.length, i < lit.length
+        terminates?
+    {
         transition src[pos] == lit[i] {
             true -> cmp(src, pos + 1, lit, i + 1),
             _ -> false
@@ -39,7 +67,13 @@ machine span_eq_lit_lfp(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool te
     }
 }
 
-machine resolve_param_ty_lfp(src: @[u8], start: u64, len: u64) -> u16 terminates? {
+machine resolve_param_ty_lfp(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u16
+    terminates?
+{
     let k_mut_prefix: [u8; 9] = "@mutable ";
     let k_bool: [u8; 4] = "bool";
     let k_u8: [u8; 2] = "u8";
@@ -53,120 +87,256 @@ machine resolve_param_ty_lfp(src: @[u8], start: u64, len: u64) -> u16 terminates
     let k_f32: [u8; 3] = "f32";
     let k_f64: [u8; 3] = "f64";
     transition len > 0 && start < src.length && len <= src.length - start {
-        true -> chk(src, start, len, @k_mut_prefix[..], @k_bool[..], @k_u8[..], @k_u16[..], @k_u32[..], @k_u64[..], @k_i8[..], @k_i16[..], @k_i32[..], @k_i64[..], @k_f32[..], @k_f64[..]),
+        true ->
+            chk(
+                src,
+                start,
+                len,
+                @k_mut_prefix[..],
+                @k_bool[..],
+                @k_u8[..],
+                @k_u16[..],
+                @k_u32[..],
+                @k_u64[..],
+                @k_i8[..],
+                @k_i16[..],
+                @k_i32[..],
+                @k_i64[..],
+                @k_f32[..],
+                @k_f64[..]
+            ),
         _ -> 0
     }
     machine chk(
-        src: @[u8], start: u64, len: u64, mut_pfx: @[u8],
-        kb: @[u8], ku8: @[u8], ku16: @[u8], ku32: @[u8], ku64: @[u8],
-        ki8: @[u8], ki16: @[u8], ki32: @[u8], ki64: @[u8], kf32: @[u8], kf64: @[u8]
+        src: @[u8],
+        start: u64,
+        len: u64,
+        mut_pfx: @[u8],
+        kb: @[u8],
+        ku8: @[u8],
+        ku16: @[u8],
+        ku32: @[u8],
+        ku64: @[u8],
+        ki8: @[u8],
+        ki16: @[u8],
+        ki32: @[u8],
+        ki64: @[u8],
+        kf32: @[u8],
+        kf64: @[u8]
     ) -> u16
-    requires len > 0, start < src.length terminates? {
+        requires len > 0, start < src.length
+        terminates?
+    {
         transition {
-            src[start] == 64 -> match len >= 9 && span_eq_lit_lfp(src, start, 9, mut_pfx) {
-                true -> |fir|::TY_BORROW_MUT,
-                _ -> |fir|::TY_BORROW
-            },
-            span_eq_lit_lfp(src, start, len, kb)   -> |fir|::TY_BOOL,
-            span_eq_lit_lfp(src, start, len, ku8)  -> |fir|::TY_U8,
-            span_eq_lit_lfp(src, start, len, ku16) -> |fir|::TY_U16,
-            span_eq_lit_lfp(src, start, len, ku32) -> |fir|::TY_U32,
-            span_eq_lit_lfp(src, start, len, ku64) -> |fir|::TY_U64,
-            span_eq_lit_lfp(src, start, len, ki8)  -> |fir|::TY_I8,
-            span_eq_lit_lfp(src, start, len, ki16) -> |fir|::TY_I16,
-            span_eq_lit_lfp(src, start, len, ki32) -> |fir|::TY_I32,
-            span_eq_lit_lfp(src, start, len, ki64) -> |fir|::TY_I64,
-            span_eq_lit_lfp(src, start, len, kf32) -> |fir|::TY_F32,
-            span_eq_lit_lfp(src, start, len, kf64) -> |fir|::TY_F64,
+            src[start] == 64 ->
+                match len >= 9 && span_eq_lit_lfp(src, start, 9, mut_pfx) {
+                    true -> |psi|::TY_BORROW_MUT,
+                    _ -> |psi|::TY_BORROW
+                },
+            span_eq_lit_lfp(src, start, len, kb) -> |psi|::TY_BOOL,
+            span_eq_lit_lfp(src, start, len, ku8) -> |psi|::TY_U8,
+            span_eq_lit_lfp(src, start, len, ku16) -> |psi|::TY_U16,
+            span_eq_lit_lfp(src, start, len, ku32) -> |psi|::TY_U32,
+            span_eq_lit_lfp(src, start, len, ku64) -> |psi|::TY_U64,
+            span_eq_lit_lfp(src, start, len, ki8) -> |psi|::TY_I8,
+            span_eq_lit_lfp(src, start, len, ki16) -> |psi|::TY_I16,
+            span_eq_lit_lfp(src, start, len, ki32) -> |psi|::TY_I32,
+            span_eq_lit_lfp(src, start, len, ki64) -> |psi|::TY_I64,
+            span_eq_lit_lfp(src, start, len, kf32) -> |psi|::TY_F32,
+            span_eq_lit_lfp(src, start, len, kf64) -> |psi|::TY_F64,
             _ -> 0
         }
     }
 }
 
-machine copy_kind_for_ty(ty: u16) -> u8 terminates? {
-    match ty == |fir|::TY_BORROW_MUT {
+machine copy_kind_for_ty(
+    ty: u16
+) -> u8
+    terminates?
+{
+    match ty == |psi|::TY_BORROW_MUT {
         true -> |arena|::COPY_AFFINE,
         _ -> |arena|::COPY_COPY
     }
 }
 
-machine is_expr_stmt(ast: @|pir|::BodyAst, rs: u64) -> bool
-requires rs < 512 terminates? {
+machine is_expr_stmt(
+    ast: @|pir|::BodyAst,
+    rs: u64
+) -> bool
+    requires rs < 512
+    terminates?
+{
     ast.stmts[rs].kind == |ing|::AST_STMT_EXPR
 }
 
-machine is_blk_stmt_lfp(ast: @|pir|::BodyAst, rs: u64) -> bool
-requires rs < 512 terminates? {
+machine is_blk_stmt_lfp(
+    ast: @|pir|::BodyAst,
+    rs: u64
+) -> bool
+    requires rs < 512
+    terminates?
+{
     ast.stmts[rs].kind == |ing|::AST_STMT_BLOCK
 }
 
-machine read_ev(ev: @[u64; 1024], idx: u64) -> u64
-requires idx < 1024 terminates? { ev[idx] }
+machine read_ev(
+    ev: @[u64; 1024],
+    idx: u64
+) -> u64
+    requires idx < 1024
+    terminates?
+{
+    ev[idx]
+}
 
-machine read_pty(prep: @|pir|::BodyPrepared, idx: u64) -> u16
-requires idx < 1024 terminates? { (prep.spec_expr_types[idx].raw & 65535u32) as u16 }
+machine read_pty(
+    prep: @|pir|::BodyPrepared,
+    idx: u64
+) -> u16
+    requires idx < 1024
+    terminates?
+{
+    (prep.spec_expr_types[idx].raw & 65535u32) as u16
+}
 
-machine read_psym(prep: @|pir|::BodyPrepared, idx: u64) -> |pir|::SymbolId
-requires idx < 1024 terminates? { prep.spec_expr_syms[idx] }
+machine read_psym(
+    prep: @|pir|::BodyPrepared,
+    idx: u64
+) -> |pir|::SymbolId
+    requires idx < 1024
+    terminates?
+{
+    prep.spec_expr_syms[idx]
+}
 
-machine read_pid(slot_to_pid: @[u64; 128], slot: u32) -> u64 terminates? {
+machine read_pid(
+    slot_to_pid: @[u64; 128],
+    slot: u32
+) -> u64
+    terminates?
+{
     transition slot > 0 && slot < 128 {
         true -> do_rp(slot_to_pid, slot as u64),
         _ -> 0
     }
-    machine do_rp(slot_to_pid: @[u64; 128], idx: u64) -> u64
-    requires idx < 128 terminates? {
+    machine do_rp(
+        slot_to_pid: @[u64; 128],
+        idx: u64
+    ) -> u64
+        requires idx < 128
+        terminates?
+    {
         slot_to_pid[idx]
     }
 }
 
-machine set_pid(slot_to_pid: @mutable [u64; 128], slot: u32, pid: u64) -> bool terminates? {
+machine set_pid(
+    slot_to_pid: @mutable [u64; 128],
+    slot: u32,
+    pid: u64
+) -> bool
+    terminates?
+{
     transition slot > 0 && slot < 128 {
         true -> do_sp(slot_to_pid, slot as u64, pid),
         _ -> false
     }
-    machine do_sp(slot_to_pid: @mutable [u64; 128], idx: u64, pid: u64) -> bool
-    requires idx < 128 terminates? {
+    machine do_sp(
+        slot_to_pid: @mutable [u64; 128],
+        idx: u64,
+        pid: u64
+    ) -> bool
+        requires idx < 128
+        terminates?
+    {
         slot_to_pid[idx] = pid;
         true
     }
 }
 
-machine read_ty_sym_lfp(syms: @|pir|::BodySymbols, tid: u32) -> |pir|::SymbolId terminates? {
+machine read_ty_sym_lfp(
+    syms: @|pir|::BodySymbols,
+    tid: u32
+) -> |pir|::SymbolId
+    terminates?
+{
     transition tid > 0 && tid < 256 {
         true -> do_rts(syms, tid as u64),
         _ -> |pir|::symbol_id_none()
     }
-    machine do_rts(syms: @|pir|::BodySymbols, idx: u64) -> |pir|::SymbolId
-    requires idx < 256 terminates? {
+    machine do_rts(
+        syms: @|pir|::BodySymbols,
+        idx: u64
+    ) -> |pir|::SymbolId
+        requires idx < 256
+        terminates?
+    {
         syms.ty_syms[idx]
     }
 }
 
-machine set_def(ir: @mutable |fir|::FlatIR, v: u64, iid: u64)
-requires v < 1024 terminates? {
+machine set_def(
+    ir: @mutable |psi|::TerminalMachine,
+    v: u64,
+    iid: u64
+)
+    requires v < 1024
+    terminates?
+{
     ir.vals[v].def_inst = iid;
 }
 
-machine emit_val_inst(ir: @mutable |fir|::FlatIR, vkind: u8, op: u8, ty: u16, a0: u64, a1: u64, imm: u64) -> u64 terminates? {
-    let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: vkind, type_id: ty, def_inst: 0, src_tok: 0 }, 0);
-    let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ty, dst: v, arg0: a0, arg1: a1, imm: imm, src_tok: 0 }, 0);
-    match v > 0 && v < 1024 { true -> set_def(ir, v, iid), _ -> {} };
+machine emit_val_inst(
+    ir: @mutable |psi|::TerminalMachine,
+    vkind: u8,
+    op: u8,
+    ty: u16,
+    a0: u64,
+    a1: u64,
+    imm: u64
+) -> u64
+    terminates?
+{
+    let v: u64 = |psi|::push_val(ir, |psi|::Val { kind: vkind, type_id: ty, def_inst: 0, src_tok: 0 }, 0);
+    let iid: u64 = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: ty, dst: v, arg0: a0, arg1: a1, imm: imm, src_tok: 0 }, 0);
+    match v > 0 && v < 1024 {
+        true -> set_def(ir, v, iid),
+        _ -> {
+        }
+    };
     v
 }
 
-machine find_const(prep: @|pir|::BodyPrepared, eid: u32) -> u64 terminates? {
+machine find_const(
+    prep: @|pir|::BodyPrepared,
+    eid: u32
+) -> u64
+    terminates?
+{
     loop_fc(prep, eid, 1)
 
-    machine loop_fc(prep: @|pir|::BodyPrepared, eid: u32, k: u32) -> u64 terminates? {
+    machine loop_fc(
+        prep: @|pir|::BodyPrepared,
+        eid: u32,
+        k: u32
+    ) -> u64
+        terminates?
+    {
         transition k <= prep.const_count && k < 128 {
             true -> step_fc(prep, eid, k),
             _ -> 0
         }
     }
 
-    machine step_fc(prep: @|pir|::BodyPrepared, eid: u32, k: u32) -> u64
-    requires k < 128 terminates? {
+    machine step_fc(
+        prep: @|pir|::BodyPrepared,
+        eid: u32,
+        k: u32
+    ) -> u64
+        requires k < 128
+        terminates?
+    {
         transition prep.const_expr[k as u64].raw == eid {
             true -> prep.const_val[k as u64],
             _ -> loop_fc(prep, eid, k + 1)
@@ -176,17 +346,19 @@ machine find_const(prep: @|pir|::BodyPrepared, eid: u32) -> u64 terminates? {
 
 machine lower_one_expr(
     prep: @|pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     slot_to_pid: @[u64; 128],
     ev: @[u64; 1024],
     eid: u32,
     node: |pir|::AstExprNode,
     ty: u16
-) -> u64 terminates? {
+) -> u64
+    terminates?
+{
     transition {
         node.kind == |ing|::AST_EXPR_INT || node.kind == |ing|::AST_EXPR_BOOL -> {
             let cv: u64 = find_const(prep, eid);
-            emit_val_inst(ir, |fir|::VAL_CONST_INT, |fir|::OP_CONST_INT, ty, 0, 0, cv)
+            emit_val_inst(ir, |psi|::VAL_CONST_INT, |psi|::OP_CONST_INT, ty, 0, 0, cv)
         },
         node.kind == |ing|::AST_EXPR_IDENT && (node.flags & |ing|::AST_IDENT_LVALUE) != 0 -> 0,
         node.kind == |ing|::AST_EXPR_IDENT && (eid as u64) < 1024 -> {
@@ -194,8 +366,8 @@ machine lower_one_expr(
             match |ing|::sym_is_local(sym.raw) {
                 true -> {
                     let pid: u64 = read_pid(slot_to_pid, |ing|::sym_local_slot(sym.raw));
-                    match pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES {
-                        true -> emit_val_inst(ir, |fir|::VAL_READ_PLACE, |fir|::OP_READ, ty, pid, 0, 0),
+                    match pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
+                        true -> emit_val_inst(ir, |psi|::VAL_READ_PLACE, |psi|::OP_READ, ty, pid, 0, 0),
                         _ -> 0
                     }
                 },
@@ -205,41 +377,53 @@ machine lower_one_expr(
         node.kind == |ing|::AST_EXPR_UNOP && node.a > 0 && node.a < 1024 -> {
             let av: u64 = read_ev(ev, node.a as u64);
             let u_op: u8 = match node.flags {
-                1 -> |fir|::OP_NEG_TRAP,
-                2 -> |fir|::OP_BIT_NOT,
-                3 -> |fir|::OP_LOG_NOT,
+                1 -> |psi|::OP_NEG_TRAP,
+                2 -> |psi|::OP_BIT_NOT,
+                3 -> |psi|::OP_LOG_NOT,
                 _ -> 0
             };
-            match u_op > 0 && av > 0 { true -> emit_val_inst(ir, |fir|::VAL_OP_RESULT, u_op, ty, av, 0, 0), _ -> 0 }
+            match u_op > 0 && av > 0 {
+                true -> emit_val_inst(ir, |psi|::VAL_OP_RESULT, u_op, ty, av, 0, 0),
+                _ -> 0
+            }
         },
         node.kind == |ing|::AST_EXPR_BINOP && node.a > 0 && node.a < 1024 && node.b > 0 && node.b < 1024 -> {
             let lv: u64 = read_ev(ev, node.a as u64);
             let rv: u64 = read_ev(ev, node.b as u64);
             let swap: bool = node.flags == |ing|::AST_BINOP_GT || node.flags == |ing|::AST_BINOP_GE;
-            let a0: u64 = match swap { true -> rv, _ -> lv };
-            let a1: u64 = match swap { true -> lv, _ -> rv };
-            let b_op: u8 = match node.flags {
-                1  -> |fir|::OP_ADD_TRAP,
-                2  -> |fir|::OP_SUB_TRAP,
-                3  -> |fir|::OP_MUL_TRAP,
-                4  -> |fir|::OP_DIV_TRAP,
-                5  -> |fir|::OP_MOD_TRAP,
-                6  -> |fir|::OP_BIT_AND,
-                7  -> |fir|::OP_BIT_OR,
-                8  -> |fir|::OP_BIT_XOR,
-                9  -> |fir|::OP_SHL,
-                10 -> |fir|::OP_SHR,
-                11 -> |fir|::OP_CMP_LT,
-                12 -> |fir|::OP_CMP_LE,
-                13 -> |fir|::OP_CMP_LT,
-                14 -> |fir|::OP_CMP_LE,
-                15 -> |fir|::OP_CMP_EQ,
-                16 -> |fir|::OP_CMP_NEQ,
-                17 -> |fir|::OP_LOG_AND,
-                18 -> |fir|::OP_LOG_OR,
-                _  -> 0
+            let a0: u64 = match swap {
+                true -> rv,
+                _ -> lv
             };
-            match b_op > 0 && a0 > 0 && a1 > 0 { true -> emit_val_inst(ir, |fir|::VAL_OP_RESULT, b_op, ty, a0, a1, 0), _ -> 0 }
+            let a1: u64 = match swap {
+                true -> lv,
+                _ -> rv
+            };
+            let b_op: u8 = match node.flags {
+                1 -> |psi|::OP_ADD_TRAP,
+                2 -> |psi|::OP_SUB_TRAP,
+                3 -> |psi|::OP_MUL_TRAP,
+                4 -> |psi|::OP_DIV_TRAP,
+                5 -> |psi|::OP_MOD_TRAP,
+                6 -> |psi|::OP_BIT_AND,
+                7 -> |psi|::OP_BIT_OR,
+                8 -> |psi|::OP_BIT_XOR,
+                9 -> |psi|::OP_SHL,
+                10 -> |psi|::OP_SHR,
+                11 -> |psi|::OP_CMP_LT,
+                12 -> |psi|::OP_CMP_LE,
+                13 -> |psi|::OP_CMP_LT,
+                14 -> |psi|::OP_CMP_LE,
+                15 -> |psi|::OP_CMP_EQ,
+                16 -> |psi|::OP_CMP_NEQ,
+                17 -> |psi|::OP_LOG_AND,
+                18 -> |psi|::OP_LOG_OR,
+                _ -> 0
+            };
+            match b_op > 0 && a0 > 0 && a1 > 0 {
+                true -> emit_val_inst(ir, |psi|::VAL_OP_RESULT, b_op, ty, a0, a1, 0),
+                _ -> 0
+            }
         },
         _ -> 0
     }
@@ -248,49 +432,64 @@ machine lower_one_expr(
 machine walk_expr_range(
     ast: @|pir|::BodyAst,
     prep: @|pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     slot_to_pid: @[u64; 128],
     ev: @mutable [u64; 1024],
     start_e: u32,
     end_e: u32
-) terminates? {
+)
+    terminates?
+{
     loop_ex(ast, prep, ir, slot_to_pid, ev, start_e, end_e)
 
     machine loop_ex(
         ast: @|pir|::BodyAst,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @[u64; 128],
         ev: @mutable [u64; 1024],
         i: u32,
         end_e: u32
-    ) terminates? {
+    )
+        terminates?
+    {
         transition ir.ok && i > 0 && i <= end_e && i <= ast.expr_count && i < 1024 {
             true -> step_expr(ast, prep, ir, slot_to_pid, ev, i, end_e),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
     machine step_expr(
         ast: @|pir|::BodyAst,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @[u64; 128],
         ev: @mutable [u64; 1024],
         i: u32,
         end_e: u32
     )
-    requires i > 0, i < 1024 terminates? {
+        requires i > 0, i < 1024
+        terminates?
+    {
         let idx: u64 = i as u64;
         let node: |pir|::AstExprNode = ast.exprs[idx];
         let is_lv: bool = node.kind == |ing|::AST_EXPR_IDENT && (node.flags & |ing|::AST_IDENT_LVALUE) != 0;
         match is_lv {
-            true -> { ev[idx] = 0; },
+            true -> {
+                ev[idx] = 0;
+            },
             _ -> {
                 let ty: u16 = read_pty(prep, idx);
                 let v: u64 = lower_one_expr(prep, ir, slot_to_pid, ev, i, node, ty);
                 ev[idx] = v;
-                match v == 0 { true -> { ir.ok = false; }, _ -> {} };
+                match v == 0 {
+                    true -> {
+                        ir.ok = false;
+                    },
+                    _ -> {
+                    }
+                };
             }
         };
         loop_ex(ast, prep, ir, slot_to_pid, ev, i + 1, end_e)
@@ -299,16 +498,20 @@ machine walk_expr_range(
 
 machine emit_consts_loop(
     prep: @|pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR
-) -> u64 terminates? {
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
     loop_c(prep, ir, 1, 0)
 
     machine loop_c(
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u32,
         last_val: u64
-    ) -> u64 terminates? {
+    ) -> u64
+        terminates?
+    {
         transition ir.ok && i <= prep.const_count && i < 128 {
             true -> step_const(prep, ir, i),
             _ -> last_val
@@ -317,38 +520,41 @@ machine emit_consts_loop(
 
     machine step_const(
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u32
     ) -> u64
-    requires i < 128 terminates? {
+        requires i < 128
+        terminates?
+    {
         let cv: u64 = prep.const_val[i as u64];
-        let v: u64 = emit_val_inst(ir, |fir|::VAL_CONST_INT, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, cv);
+        let v: u64 = emit_val_inst(ir, |psi|::VAL_CONST_INT, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, cv);
         loop_c(prep, ir, i + 1, v)
     }
 }
 
 machine finish_lower_typed(
     prep: @mutable |pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     ret_v: u64,
     ret_ty: u16,
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes
-) -> |an|::LoweredBodySummary terminates? {
+) -> |an|::LoweredBodySummary
+    terminates?
+{
     ir.ret_type = ret_ty;
-    let term_id: u64 = |fir|::push_inst(
-        ir,
-        |fir|::Inst { op: |fir|::OP_RETURN, type_id: ret_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 },
-        0
-    );
-    _ = |fir|::close_block(ir, term_id, 0);
+    let term_id: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: ret_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::close_block(ir, term_id, 0);
     // Drop all per-machine frontend scratch tables at the `02_lower` cliff.
     |pir|::body_symbols_reset(syms, 0, 0);
     |pir|::body_types_reset(tys, 0);
     |pir|::body_prepared_reset(prep, |pir|::spec_id_none(), |pir|::decl_id_none(), 0);
     |an|::LoweredBodySummary {
         ok: ir.ok,
-        err_code: match ir.ok { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_LOWER_FAILED },
+        err_code: match ir.ok {
+            true -> |an|::ANALYZE_OK,
+            _ -> |an|::ANALYZE_ERR_LOWER_FAILED
+        },
         inst_count: u64_to_u32_sat(ir.inst_count),
         dropped_frontend_tables: true
     }
@@ -358,17 +564,25 @@ machine lower_expr_tree(
     ast: @|pir|::BodyAst,
     rs: u64,
     prep: @mutable |pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes
 ) -> |an|::LoweredBodySummary
-requires rs < 512 terminates? {
+    requires rs < 512
+    terminates?
+{
     mutable expr_val: [u64; 1024];
     mutable slot_to_pid: [u64; 128];
     let root_e: u32 = ast.stmts[rs].a;
     walk_expr_range(ast, prep, ir, @slot_to_pid, @mutable expr_val, 1, ast.expr_count);
-    let ret_v: u64 = match root_e > 0 && root_e < 1024 { true -> read_ev(@expr_val, root_e as u64), _ -> 0 };
-    let ret_ty: u16 = match root_e > 0 && root_e < 1024 { true -> read_pty(prep, root_e as u64), _ -> |fir|::TY_UNIT };
+    let ret_v: u64 = match root_e > 0 && root_e < 1024 {
+        true -> read_ev(@expr_val, root_e as u64),
+        _ -> 0
+    };
+    let ret_ty: u16 = match root_e > 0 && root_e < 1024 {
+        true -> read_pty(prep, root_e as u64),
+        _ -> |psi|::TY_UNIT
+    };
     finish_lower_typed(prep, ir, ret_v, ret_ty, syms, tys)
 }
 
@@ -383,19 +597,30 @@ machine seed_params_from_prog(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     decl_id: u32,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     slot_to_pid: @mutable [u64; 128]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let did: u64 = decl_id as u64;
     transition did == 0 {
         true -> true,
-        _ -> match did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> read_d(src, prog, did, ir, slot_to_pid),
-            _ -> false
-        }
+        _ ->
+            match did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                true -> read_d(src, prog, did, ir, slot_to_pid),
+                _ -> false
+            }
     }
-    machine read_d(src: @[u8], prog: @|pops|::ProgramArena, did: u64, ir: @mutable |fir|::FlatIR, slot_to_pid: @mutable [u64; 128]) -> bool
-    requires did < |arena|::MAX_DECLS terminates? {
+    machine read_d(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        ir: @mutable |psi|::TerminalMachine,
+        slot_to_pid: @mutable [u64; 128]
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         walk_p(src, prog, d.first_param, d.param_count, 0, ir, slot_to_pid)
     }
@@ -405,9 +630,11 @@ machine seed_params_from_prog(
         fp: u64,
         pc: u64,
         k: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128]
-    ) -> bool terminates? {
+    ) -> bool
+        terminates?
+    {
         transition k < pc && fp <= |arena|::MAX_PARAMS && k < 127 && fp + k < |arena|::MAX_PARAMS {
             true -> step_p(src, prog, fp, pc, k, ir, slot_to_pid),
             _ -> (k >= pc)
@@ -419,23 +646,25 @@ machine seed_params_from_prog(
         fp: u64,
         pc: u64,
         k: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128]
     ) -> bool
-    requires k < 127, fp <= |arena|::MAX_PARAMS, fp + k < |arena|::MAX_PARAMS terminates? {
+        requires k < 127, fp <= |arena|::MAX_PARAMS, fp + k < |arena|::MAX_PARAMS
+        terminates?
+    {
         let p: |ptab|::Param = prog.params[fp + k];
         let pty: u16 = resolve_param_ty_lfp(src, p.type_start, p.type_len);
         transition pty > 0 {
             true -> {
-                let pid: u64 = |fir|::push_place_for_carrier(
+                let pid: u64 = |psi|::push_place_for_carrier(
                     ir,
-                    |fir|::Place {
-                        kind: |fir|::PLACE_PARAM,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_PARAM,
                         mutable_flag: 0,
                         copy_kind: copy_kind_for_ty(pty),
                         lifetime_origin: 0,
                         type_id: pty,
-                        elem_type: |fir|::TY_NONE,
+                        elem_type: |psi|::TY_NONE,
                         name_start: p.name_start,
                         name_len: p.name_len,
                         byte_offset: 0,
@@ -445,7 +674,7 @@ machine seed_params_from_prog(
                     pty,
                     p.name_start
                 );
-                |fir|::index_place(src, ir, pid);
+                |psi|::index_place(src, ir, pid);
                 let ok_p: bool = pid > 0 && set_pid(slot_to_pid, (k + 1) as u32, pid);
                 match ok_p {
                     true -> walk_p(src, prog, fp, pc, k + 1, ir, slot_to_pid),
@@ -460,9 +689,11 @@ machine seed_params_from_prog(
 machine seed_params_from_prep(
     ast: @|pir|::BodyAst,
     prep: @|pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     slot_to_pid: @mutable [u64; 128]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable param_tys: [u16; 128];
     let max_slot: u32 = scan_p(ast, prep, 1, 0, @mutable param_tys);
     push_ps(ir, @param_tys, slot_to_pid, 1, max_slot)
@@ -473,7 +704,9 @@ machine seed_params_from_prep(
         i: u32,
         max_s: u32,
         ptys: @mutable [u16; 128]
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition i <= ast.expr_count && i < 1024 {
             true -> step_sp(ast, prep, i, max_s, ptys),
             _ -> max_s
@@ -486,54 +719,75 @@ machine seed_params_from_prep(
         max_s: u32,
         ptys: @mutable [u16; 128]
     ) -> u32
-    requires i < 1024 terminates? {
+        requires i < 1024
+        terminates?
+    {
         let sym: |pir|::SymbolId = read_psym(prep, i as u64);
         let is_p: bool = |ing|::sym_is_local(sym.raw) && |ing|::sym_is_param(sym.raw);
-        let sl: u32 = match is_p { true -> |ing|::sym_local_slot(sym.raw), _ -> 0 };
+        let sl: u32 = match is_p {
+            true -> |ing|::sym_local_slot(sym.raw),
+            _ -> 0
+        };
         let ty: u16 = read_pty(prep, i as u64);
         let n_max: u32 = match sl > 0 && sl < 128 && ty > 0 {
             true -> {
                 set_pt(ptys, sl, ty);
-                match sl > max_s { true -> sl, _ -> max_s }
+                match sl > max_s {
+                    true -> sl,
+                    _ -> max_s
+                }
             },
             _ -> max_s
         };
         scan_p(ast, prep, i + 1, n_max, ptys)
     }
-    machine set_pt(ptys: @mutable [u16; 128], sl: u32, ty: u16)
-    requires sl < 128 terminates? {
+    machine set_pt(
+        ptys: @mutable [u16; 128],
+        sl: u32,
+        ty: u16
+    )
+        requires sl < 128
+        terminates?
+    {
         ptys[sl as u64] = ty;
     }
     machine push_ps(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ptys: @[u16; 128],
         slot_to_pid: @mutable [u64; 128],
         s: u32,
         max_s: u32
-    ) -> bool terminates? {
+    ) -> bool
+        terminates?
+    {
         transition s <= max_s && s < 128 {
             true -> step_push(ir, ptys, slot_to_pid, s, max_s),
             _ -> true
         }
     }
     machine step_push(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ptys: @[u16; 128],
         slot_to_pid: @mutable [u64; 128],
         s: u32,
         max_s: u32
     ) -> bool
-    requires s < 128 terminates? {
-        let pty: u16 = match ptys[s as u64] > 0 { true -> ptys[s as u64], _ -> |fir|::TY_U64 };
-        let pid: u64 = |fir|::push_place_for_carrier(
+        requires s < 128
+        terminates?
+    {
+        let pty: u16 = match ptys[s as u64] > 0 {
+            true -> ptys[s as u64],
+            _ -> |psi|::TY_U64
+        };
+        let pid: u64 = |psi|::push_place_for_carrier(
             ir,
-            |fir|::Place {
-                kind: |fir|::PLACE_PARAM,
+            |psi|::Place {
+                kind: |psi|::PLACE_PARAM,
                 mutable_flag: 0,
                 copy_kind: copy_kind_for_ty(pty),
                 lifetime_origin: 0,
                 type_id: pty,
-                elem_type: |fir|::TY_NONE,
+                elem_type: |psi|::TY_NONE,
                 name_start: 0,
                 name_len: 0,
                 byte_offset: 0,
@@ -559,20 +813,34 @@ machine lower_block_body(
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes,
     prep: @mutable |pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     slot_to_pid: @mutable [u64; 128]
 ) -> |an|::LoweredBodySummary
-requires rs < 512 terminates? {
+    requires rs < 512
+    terminates?
+{
     mutable expr_val: [u64; 1024];
     let blk: |pir|::AstStmtNode = ast.stmts[rs];
     let res: BlockLowerRes = walk_stmts(
-        src, has_src, ast, syms, prep, ir, slot_to_pid, @mutable expr_val,
-        blk.extra_start, blk.extra_len, 0,
-        BlockLowerRes { next_e: 1, ret_v: 0, ret_ty: |fir|::TY_UNIT, did_ret: false }
+        src,
+        has_src,
+        ast,
+        syms,
+        prep,
+        ir,
+        slot_to_pid,
+        @mutable expr_val,
+        blk.extra_start,
+        blk.extra_len,
+        0,
+        BlockLowerRes { next_e: 1, ret_v: 0, ret_ty: |psi|::TY_UNIT, did_ret: false }
     );
     match !res.did_ret {
-        true -> { ir.ok = false; },
-        _ -> {}
+        true -> {
+            ir.ok = false;
+        },
+        _ -> {
+        }
     };
     finish_lower_typed(prep, ir, res.ret_v, res.ret_ty, syms, tys)
 
@@ -582,21 +850,27 @@ requires rs < 512 terminates? {
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         extra_s: u32,
         extra_l: u32,
         k: u32,
         st: BlockLowerRes
-    ) -> BlockLowerRes terminates? {
+    ) -> BlockLowerRes
+        terminates?
+    {
         let xidx: u64 = (extra_s as u64) + (k as u64);
         transition ir.ok && k < extra_l && k < 2048 && xidx < 2048 {
             true -> step_st(src, has_src, ast, syms, prep, ir, slot_to_pid, ev, extra_s, extra_l, k, xidx, st),
-            _ -> match k >= extra_l {
-                true -> st,
-                _ -> { ir.ok = false; st }
-            }
+            _ ->
+                match k >= extra_l {
+                    true -> st,
+                    _ -> {
+                        ir.ok = false;
+                        st
+                    }
+                }
         }
     }
     machine step_st(
@@ -605,7 +879,7 @@ requires rs < 512 terminates? {
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         extra_s: u32,
@@ -614,11 +888,16 @@ requires rs < 512 terminates? {
         xidx: u64,
         st: BlockLowerRes
     ) -> BlockLowerRes
-    requires k < 2048, xidx < 2048 terminates? {
+        requires k < 2048, xidx < 2048
+        terminates?
+    {
         let sid: u32 = ast.extra[xidx];
         transition sid > 0 && sid <= ast.stmt_count && sid < 512 {
             true -> dispatch_st(src, has_src, ast, syms, prep, ir, slot_to_pid, ev, extra_s, extra_l, k, sid, st),
-            _ -> { ir.ok = false; st }
+            _ -> {
+                ir.ok = false;
+                st
+            }
         }
     }
     machine dispatch_st(
@@ -627,7 +906,7 @@ requires rs < 512 terminates? {
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         extra_s: u32,
@@ -636,7 +915,9 @@ requires rs < 512 terminates? {
         sid: u32,
         st: BlockLowerRes
     ) -> BlockLowerRes
-    requires k < 2048, sid < 512 terminates? {
+        requires k < 2048, sid < 512
+        terminates?
+    {
         let snode: |pir|::AstStmtNode = ast.stmts[sid as u64];
         let ssp: |pir|::ByteSpan = ast.stmt_spans[sid as u64];
         let sk: u16 = snode.kind;
@@ -645,7 +926,10 @@ requires rs < 512 terminates? {
             sk == |ing|::AST_STMT_ASSIGN -> low_assign(ast, prep, ir, slot_to_pid, ev, snode, st),
             sk == |ing|::AST_STMT_EXPR -> low_expr_st(ast, prep, ir, slot_to_pid, ev, snode, st),
             sk == |ing|::AST_STMT_RETURN -> low_return_st(ast, prep, ir, slot_to_pid, ev, snode, st),
-            _ -> { ir.ok = false; st }
+            _ -> {
+                ir.ok = false;
+                st
+            }
         };
         walk_stmts(src, has_src, ast, syms, prep, ir, slot_to_pid, ev, extra_s, extra_l, k + 1, nst)
     }
@@ -655,18 +939,23 @@ requires rs < 512 terminates? {
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         snode: |pir|::AstStmtNode,
         ssp: |pir|::ByteSpan,
         st: BlockLowerRes
-    ) -> BlockLowerRes terminates? {
+    ) -> BlockLowerRes
+        terminates?
+    {
         let tid: u32 = snode.a;
         let init_e: u32 = snode.b;
         transition init_e >= st.next_e && init_e <= ast.expr_count && init_e < 1024 {
             true -> emit_let(src, has_src, ast, syms, prep, ir, slot_to_pid, ev, snode, ssp, tid, init_e, st),
-            _ -> { ir.ok = false; st }
+            _ -> {
+                ir.ok = false;
+                st
+            }
         }
     }
     machine emit_let(
@@ -675,7 +964,7 @@ requires rs < 512 terminates? {
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         snode: |pir|::AstStmtNode,
@@ -684,155 +973,228 @@ requires rs < 512 terminates? {
         init_e: u32,
         st: BlockLowerRes
     ) -> BlockLowerRes
-    requires init_e < 1024 terminates? {
+        requires init_e < 1024
+        terminates?
+    {
         walk_expr_range(ast, prep, ir, slot_to_pid, ev, st.next_e, init_e);
         let init_v: u64 = read_ev(ev, init_e as u64);
         let lty: u16 = read_pty(prep, init_e as u64);
         let lsym: |pir|::SymbolId = read_ty_sym_lfp(syms, tid);
-        let slot: u32 = match |ing|::sym_is_local(lsym.raw) { true -> |ing|::sym_local_slot(lsym.raw), _ -> 0 };
-        let mf: u8 = match (snode.flags & |ing|::AST_LET_MUTABLE) != 0 { true -> 1, _ -> 0 };
-        let ns: u64 = match has_src { true -> ssp.start_byte as u64, _ -> 0 };
-        let nl: u64 = match has_src { true -> ssp.len as u64, _ -> 0 };
-        let pid: u64 = match ir.ok && init_v > 0 && lty > 0 && slot > 0 {
-            true -> |fir|::push_place_for_carrier(
-                ir,
-                |fir|::Place {
-                    kind: |fir|::PLACE_LOCAL,
-                    mutable_flag: mf,
-                    copy_kind: copy_kind_for_ty(lty),
-                    lifetime_origin: 0,
-                    type_id: lty,
-                    elem_type: |fir|::TY_NONE,
-                    name_start: ns,
-                    name_len: nl,
-                    byte_offset: 0,
-                    check_slot: 0,
-                    field_count: 0
-                },
-                lty,
-                ns
-            ),
+        let slot: u32 = match |ing|::sym_is_local(lsym.raw) {
+            true -> |ing|::sym_local_slot(lsym.raw),
             _ -> 0
         };
-        match has_src && pid > 0 { true -> |fir|::index_place(src, ir, pid), _ -> {} };
+        let mf: u8 = match (snode.flags & |ing|::AST_LET_MUTABLE) != 0 {
+            true -> 1,
+            _ -> 0
+        };
+        let ns: u64 = match has_src {
+            true -> ssp.start_byte as u64,
+            _ -> 0
+        };
+        let nl: u64 = match has_src {
+            true -> ssp.len as u64,
+            _ -> 0
+        };
+        let pid: u64 = match ir.ok && init_v > 0 && lty > 0 && slot > 0 {
+            true ->
+                |psi|::push_place_for_carrier(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        mutable_flag: mf,
+                        copy_kind: copy_kind_for_ty(lty),
+                        lifetime_origin: 0,
+                        type_id: lty,
+                        elem_type: |psi|::TY_NONE,
+                        name_start: ns,
+                        name_len: nl,
+                        byte_offset: 0,
+                        check_slot: 0,
+                        field_count: 0
+                    },
+                    lty,
+                    ns
+                ),
+            _ -> 0
+        };
+        match has_src && pid > 0 {
+            true -> |psi|::index_place(src, ir, pid),
+            _ -> {
+            }
+        };
         let ok_sp: bool = pid > 0 && set_pid(slot_to_pid, slot, pid);
         let st_iid: u64 = match ok_sp {
-            true -> |fir|::push_inst(
-                ir,
-                |fir|::Inst { op: |fir|::OP_STORE, type_id: lty, dst: pid, arg0: init_v, arg1: 0, imm: 0, src_tok: 0 },
-                ns
-            ),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: lty, dst: pid, arg0: init_v, arg1: 0, imm: 0, src_tok: 0 }, ns),
             _ -> 0
         };
-        match !ok_sp || st_iid == 0 { true -> { ir.ok = false; }, _ -> {} };
-        BlockLowerRes { next_e: init_e + 1, ret_v: st.ret_v, ret_ty: st.ret_ty, did_ret: st.did_ret }
+        match !ok_sp || st_iid == 0 {
+            true -> {
+                ir.ok = false;
+            },
+            _ -> {
+            }
+        };
+        BlockLowerRes {
+            next_e: init_e + 1,
+            ret_v: st.ret_v,
+            ret_ty: st.ret_ty,
+            did_ret: st.did_ret
+        }
     }
     machine low_assign(
         ast: @|pir|::BodyAst,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         snode: |pir|::AstStmtNode,
         st: BlockLowerRes
-    ) -> BlockLowerRes terminates? {
+    ) -> BlockLowerRes
+        terminates?
+    {
         let lhs_e: u32 = snode.a;
         let rhs_e: u32 = snode.b;
         transition lhs_e > 0 && lhs_e == st.next_e && rhs_e > lhs_e && rhs_e <= ast.expr_count && lhs_e < 1024 && rhs_e < 1024 {
             true -> emit_asg(ast, prep, ir, slot_to_pid, ev, lhs_e, rhs_e, st),
-            _ -> { ir.ok = false; st }
+            _ -> {
+                ir.ok = false;
+                st
+            }
         }
     }
     machine emit_asg(
         ast: @|pir|::BodyAst,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         lhs_e: u32,
         rhs_e: u32,
         st: BlockLowerRes
     ) -> BlockLowerRes
-    requires lhs_e < 1024, rhs_e < 1024 terminates? {
+        requires lhs_e < 1024, rhs_e < 1024
+        terminates?
+    {
         let lsym: |pir|::SymbolId = read_psym(prep, lhs_e as u64);
         let is_mut_loc: bool = |ing|::sym_is_local(lsym.raw) && !|ing|::sym_is_param(lsym.raw) && |ing|::sym_is_mut(lsym.raw);
-        let slot: u32 = match is_mut_loc { true -> |ing|::sym_local_slot(lsym.raw), _ -> 0 };
+        let slot: u32 = match is_mut_loc {
+            true -> |ing|::sym_local_slot(lsym.raw),
+            _ -> 0
+        };
         let pid: u64 = read_pid(slot_to_pid, slot);
         let lty: u16 = read_pty(prep, lhs_e as u64);
-        let can_write: bool = pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && ir.places[pid].mutable_flag == 1;
+        let can_write: bool = pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].mutable_flag == 1;
         walk_expr_range(ast, prep, ir, slot_to_pid, ev, lhs_e, rhs_e);
         let rhs_v: u64 = read_ev(ev, rhs_e as u64);
         let st_iid: u64 = match ir.ok && can_write && rhs_v > 0 && lty > 0 {
-            true -> |fir|::push_inst(
-                ir,
-                |fir|::Inst { op: |fir|::OP_STORE, type_id: lty, dst: pid, arg0: rhs_v, arg1: 0, imm: 0, src_tok: 0 },
-                0
-            ),
+            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: lty, dst: pid, arg0: rhs_v, arg1: 0, imm: 0, src_tok: 0 }, 0),
             _ -> 0
         };
-        match st_iid == 0 { true -> { ir.ok = false; }, _ -> {} };
-        BlockLowerRes { next_e: rhs_e + 1, ret_v: st.ret_v, ret_ty: st.ret_ty, did_ret: st.did_ret }
+        match st_iid == 0 {
+            true -> {
+                ir.ok = false;
+            },
+            _ -> {
+            }
+        };
+        BlockLowerRes {
+            next_e: rhs_e + 1,
+            ret_v: st.ret_v,
+            ret_ty: st.ret_ty,
+            did_ret: st.did_ret
+        }
     }
     machine low_expr_st(
         ast: @|pir|::BodyAst,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         snode: |pir|::AstStmtNode,
         st: BlockLowerRes
-    ) -> BlockLowerRes terminates? {
+    ) -> BlockLowerRes
+        terminates?
+    {
         let eid: u32 = snode.a;
         transition eid == 0 {
             true -> st,
-            _ -> match eid >= st.next_e && eid <= ast.expr_count && eid < 1024 {
-                true -> {
-                    walk_expr_range(ast, prep, ir, slot_to_pid, ev, st.next_e, eid);
-                    BlockLowerRes { next_e: eid + 1, ret_v: st.ret_v, ret_ty: st.ret_ty, did_ret: st.did_ret }
-                },
-                _ -> { ir.ok = false; st }
-            }
+            _ ->
+                match eid >= st.next_e && eid <= ast.expr_count && eid < 1024 {
+                    true -> {
+                        walk_expr_range(ast, prep, ir, slot_to_pid, ev, st.next_e, eid);
+                        BlockLowerRes {
+                            next_e: eid + 1,
+                            ret_v: st.ret_v,
+                            ret_ty: st.ret_ty,
+                            did_ret: st.did_ret
+                        }
+                    },
+                    _ -> {
+                        ir.ok = false;
+                        st
+                    }
+                }
         }
     }
     machine low_return_st(
         ast: @|pir|::BodyAst,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         snode: |pir|::AstStmtNode,
         st: BlockLowerRes
-    ) -> BlockLowerRes terminates? {
+    ) -> BlockLowerRes
+        terminates?
+    {
         let eid: u32 = snode.a;
         transition eid == 0 {
-            true -> BlockLowerRes { next_e: st.next_e, ret_v: 0, ret_ty: |fir|::TY_UNIT, did_ret: true },
-            _ -> match eid >= st.next_e && eid <= ast.expr_count && eid < 1024 {
-                true -> emit_ret_e(ast, prep, ir, slot_to_pid, ev, eid, st),
-                _ -> { ir.ok = false; st }
-            }
+            true -> BlockLowerRes {
+                    next_e: st.next_e,
+                    ret_v: 0,
+                    ret_ty: |psi|::TY_UNIT,
+                    did_ret: true
+                },
+            _ ->
+                match eid >= st.next_e && eid <= ast.expr_count && eid < 1024 {
+                    true -> emit_ret_e(ast, prep, ir, slot_to_pid, ev, eid, st),
+                    _ -> {
+                        ir.ok = false;
+                        st
+                    }
+                }
         }
     }
     machine emit_ret_e(
         ast: @|pir|::BodyAst,
         prep: @|pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         slot_to_pid: @mutable [u64; 128],
         ev: @mutable [u64; 1024],
         eid: u32,
         st: BlockLowerRes
     ) -> BlockLowerRes
-    requires eid < 1024 terminates? {
+        requires eid < 1024
+        terminates?
+    {
         walk_expr_range(ast, prep, ir, slot_to_pid, ev, st.next_e, eid);
         let rv: u64 = read_ev(ev, eid as u64);
         let rty: u16 = read_pty(prep, eid as u64);
-        match rv == 0 || rty == 0 { true -> { ir.ok = false; }, _ -> {} };
+        match rv == 0 || rty == 0 {
+            true -> {
+                ir.ok = false;
+            },
+            _ -> {
+            }
+        };
         BlockLowerRes { next_e: eid + 1, ret_v: rv, ret_ty: rty, did_ret: true }
     }
 }
 
-// Lower a prepared per-machine `BodyAst` + `BodyPrepared` side-table into `FlatIR`,
+// Lower a prepared per-machine `BodyAst` + `BodyPrepared` side-table into `TerminalMachine`,
 // seeding parameters from `prog`, lowering statements (`let`/`mutable`, assignments,
-// trailing return) and expressions into `FlatIR`, closing with `OP_RETURN`, and
+// trailing return) and expressions into `TerminalMachine`, closing with `OP_RETURN`, and
 // dropping all frontend scratch tables at the `02_lower` cliff.
 public machine lower_prepared_body_with_prog(
     src: @[u8],
@@ -841,9 +1203,11 @@ public machine lower_prepared_body_with_prog(
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes,
     prep: @mutable |pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR
-) -> |an|::LoweredBodySummary terminates? {
-    |fir|::reset_flat_ir(ir);
+    ir: @mutable |psi|::TerminalMachine
+) -> |an|::LoweredBodySummary
+    terminates?
+{
+    |psi|::reset_terminal_machine(ir);
     transition !prog.ok || !ast.ok || !syms.ok || !tys.ok || !prep.ok {
         true -> {
             ir.ok = false;
@@ -857,10 +1221,16 @@ public machine lower_prepared_body_with_prog(
         _ -> {
             ir.ok = true;
             ir.decl_id = prep.origin_decl.raw as u64;
-            _ = |fir|::open_block(ir, 0);
+            _ = |psi|::open_block(ir, 0);
             mutable slot_to_pid: [u64; 128];
             let p_ok: bool = seed_params_from_prog(src, prog, prep.origin_decl.raw, ir, @mutable slot_to_pid);
-            match !p_ok { true -> { ir.ok = false; }, _ -> {} };
+            match !p_ok {
+                true -> {
+                    ir.ok = false;
+                },
+                _ -> {
+                }
+            };
             let rs: u32 = ast.root_stmt.raw;
             let is_expr_root: bool = rs > 0 && rs < 512 && is_expr_stmt(ast, rs as u64);
             let is_blk_root: bool = rs > 0 && rs < 512 && is_blk_stmt_lfp(ast, rs as u64);
@@ -869,7 +1239,10 @@ public machine lower_prepared_body_with_prog(
                 is_expr_root -> lower_expr_tree(ast, rs as u64, prep, ir, syms, tys),
                 _ -> {
                     let last_val: u64 = emit_consts_loop(prep, ir);
-                    let ret_ty: u16 = match last_val > 0 { true -> |fir|::TY_U64, _ -> |fir|::TY_UNIT };
+                    let ret_ty: u16 = match last_val > 0 {
+                        true -> |psi|::TY_U64,
+                        _ -> |psi|::TY_UNIT
+                    };
                     finish_lower_typed(prep, ir, last_val, ret_ty, syms, tys)
                 }
             }
@@ -877,7 +1250,7 @@ public machine lower_prepared_body_with_prog(
     }
 }
 
-// Lower a prepared per-machine `BodyAst` + `BodyPrepared` side-table into `FlatIR`,
+// Lower a prepared per-machine `BodyAst` + `BodyPrepared` side-table into `TerminalMachine`,
 // opening block 1, emitting `OP_CONST_INT`, unary, binary, `OP_READ`/`OP_STORE`,
 // and `OP_RETURN`, and dropping all frontend scratch tables at the `02_lower` cliff.
 public machine lower_prepared_body_and_drop(
@@ -885,9 +1258,11 @@ public machine lower_prepared_body_and_drop(
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes,
     prep: @mutable |pir|::BodyPrepared,
-    ir: @mutable |fir|::FlatIR
-) -> |an|::LoweredBodySummary terminates? {
-    |fir|::reset_flat_ir(ir);
+    ir: @mutable |psi|::TerminalMachine
+) -> |an|::LoweredBodySummary
+    terminates?
+{
+    |psi|::reset_terminal_machine(ir);
     transition !ast.ok || !syms.ok || !tys.ok || !prep.ok {
         true -> {
             ir.ok = false;
@@ -901,7 +1276,7 @@ public machine lower_prepared_body_and_drop(
         _ -> {
             ir.ok = true;
             ir.decl_id = prep.origin_decl.raw as u64;
-            _ = |fir|::open_block(ir, 0);
+            _ = |psi|::open_block(ir, 0);
             let rs: u32 = ast.root_stmt.raw;
             let is_expr_root: bool = rs > 0 && rs < 512 && is_expr_stmt(ast, rs as u64);
             let is_blk_root: bool = rs > 0 && rs < 512 && is_blk_stmt_lfp(ast, rs as u64);
@@ -909,18 +1284,26 @@ public machine lower_prepared_body_and_drop(
                 is_blk_root -> {
                     mutable slot_to_pid: [u64; 128];
                     let p_ok: bool = seed_params_from_prep(ast, prep, ir, @mutable slot_to_pid);
-                    match !p_ok { true -> { ir.ok = false; }, _ -> {} };
+                    match !p_ok {
+                        true -> {
+                            ir.ok = false;
+                        },
+                        _ -> {
+                        }
+                    };
                     let empty_src: [u8; 1] = " ";
                     lower_block_body(@empty_src[..], false, ast, rs as u64, syms, tys, prep, ir, @mutable slot_to_pid)
                 },
                 is_expr_root -> lower_expr_tree(ast, rs as u64, prep, ir, syms, tys),
                 _ -> {
                     let last_val: u64 = emit_consts_loop(prep, ir);
-                    let ret_ty: u16 = match last_val > 0 { true -> |fir|::TY_U64, _ -> |fir|::TY_UNIT };
+                    let ret_ty: u16 = match last_val > 0 {
+                        true -> |psi|::TY_U64,
+                        _ -> |psi|::TY_UNIT
+                    };
                     finish_lower_typed(prep, ir, last_val, ret_ty, syms, tys)
                 }
             }
         }
     }
 }
-

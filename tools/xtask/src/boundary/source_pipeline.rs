@@ -395,10 +395,27 @@ fn check_representation_target(
     }
 }
 
+/// Retired Psi IR files that must live under `source/subsystems/compiler/psi/`,
+/// never under `source/subsystems/compiler/foundation/`.
+const RETIRED_FOUNDATION_PSI_FILES: &[&str] =
+    &["flat_ir.omg", "flat_ir_domains.omg", "constant_bytes.omg"];
+
+fn check_retired_foundation_psi_files(root: &Path, violations: &mut Vec<String>) {
+    let foundation_dir = root.join("source/subsystems/compiler/foundation");
+    for file_name in RETIRED_FOUNDATION_PSI_FILES {
+        if foundation_dir.join(file_name).exists() {
+            violations.push(format!(
+                "source/subsystems/compiler/foundation/{file_name}: Psi machine IR belongs under source/subsystems/compiler/psi/ (`compiler_psi`), not compiler_foundation"
+            ));
+        }
+    }
+}
+
 /// Audit `source/subsystems/compiler/{source-to-psi,psi-to-native}` layout and
 /// stage-to-stage DAG rules.
 pub(super) fn violations(root: &Path) -> Vec<String> {
     let mut violations = Vec::new();
+    check_retired_foundation_psi_files(root, &mut violations);
     for spec in COMPILER_HALVES {
         check_half_layout(root, spec, &mut violations);
         check_half_stage_edges(root, spec, &mut violations);
@@ -455,13 +472,28 @@ mod tests {
         .unwrap();
         fs::write(
             check.join("check.omg"),
-            "use {compiler_foundation}/flat_ir.omg as fir;\nuse {compiler_math_kernel}/typing.omg as ty;\n",
+            "use {compiler_psi}/psi.omg;\nuse {compiler_math_kernel}/typing.omg as ty;\n",
         )
         .unwrap();
 
         let errs = violations(&root);
         let _ = fs::remove_dir_all(&root);
         assert!(errs.is_empty(), "unexpected violations: {errs:?}");
+    }
+
+    #[test]
+    fn rejects_retired_flat_ir_files_in_compiler_foundation() {
+        let root = temp_root("retired-flat-ir");
+        let foundation = root.join("source/subsystems/compiler/foundation");
+        fs::create_dir_all(&foundation).unwrap();
+        fs::write(foundation.join("flat_ir.omg"), "").unwrap();
+
+        let errs = violations(&root);
+        let _ = fs::remove_dir_all(&root);
+        assert!(
+            errs.iter().any(|error| error.contains("flat_ir.omg")),
+            "expected retired foundation flat_ir.omg rejection: {errs:?}"
+        );
     }
 
     #[test]
