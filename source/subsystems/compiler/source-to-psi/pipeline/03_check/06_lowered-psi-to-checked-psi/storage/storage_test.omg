@@ -1,0 +1,652 @@
+// Verification suite for Stage 06 storage lineage, overlap partitioning,
+// two-pass CSR StorageBoundaries, and memoized structural leaf traversal.
+
+use lineage.omg as lin;
+use leaves.omg as lf;
+
+public trait StorageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Place lineage resolution (multi-step projection reversed root-to-leaf, cycle & OOB refusal).
+public machine test_resolve_lineage_and_cycle_rejection()
+    satisfies StorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let places: [|lin|::PlaceOrigin; 5] = [
+        |lin|::PlaceOrigin {
+            kind: |lin|::PLACE_ROOT,
+            root_or_parent: 77u64,
+            segment: |lin|::seg_any_element()
+        },
+        |lin|::PlaceOrigin {
+            kind: |lin|::PLACE_PROJECTION,
+            root_or_parent: 0u64,
+            segment: |lin|::seg_field(3u64)
+        },
+        |lin|::PlaceOrigin {
+            kind: |lin|::PLACE_PROJECTION,
+            root_or_parent: 1u64,
+            segment: |lin|::seg_fixed_index(5u64)
+        },
+        |lin|::PlaceOrigin {
+            kind: |lin|::PLACE_PROJECTION,
+            root_or_parent: 4u64,
+            segment: |lin|::seg_field(1u64)
+        },
+        |lin|::PlaceOrigin {
+            kind: |lin|::PLACE_PROJECTION,
+            root_or_parent: 3u64,
+            segment: |lin|::seg_field(2u64)
+        }
+    ];
+    mutable out: [|lin|::Segment; 8];
+    let r2: |lin|::LineageResult = |lin|::resolve_lineage(@places[..], 2u64, @mutable out[..]);
+    assert_true(r2.status == |lin|::STATUS_OK);
+    assert_true(r2.root == 77u64);
+    assert_true(r2.seg_len == 2u64);
+    assert_true(|lin|::segment_eq(out[0u64], |lin|::seg_field(3u64)));
+    assert_true(|lin|::segment_eq(out[1u64], |lin|::seg_fixed_index(5u64)));
+
+    let r0: |lin|::LineageResult = |lin|::resolve_lineage(@places[..], 0u64, @mutable out[..]);
+    assert_true(r0.status == |lin|::STATUS_OK);
+    assert_true(r0.root == 77u64);
+    assert_true(r0.seg_len == 0u64);
+
+    let rc: |lin|::LineageResult = |lin|::resolve_lineage(@places[..], 3u64, @mutable out[..]);
+    assert_true(rc.status == |lin|::STATUS_FOREIGN_IDENTITY);
+
+    let roob: |lin|::LineageResult = |lin|::resolve_lineage(@places[..], 9u64, @mutable out[..]);
+    assert_true(roob.status == |lin|::STATUS_FOREIGN_IDENTITY);
+}
+
+// 2. Conservative overlap across single-address fast paths and multi-address CSR families.
+public machine test_overlap_single_and_family_partitioning()
+    satisfies StorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_fields: |lin|::OverlappingFields = |lin|::OverlappingFields { field_count: 0u64, edge_count: 0u64 };
+    let empty_f_off: [u64; 1] = [0u64];
+    let empty_f_sib: [u64; 1] = [0u64];
+
+    // Bitfield overlap table: field 1 <-> field 2 share physical bits.
+    let bit_fields: |lin|::OverlappingFields = |lin|::OverlappingFields { field_count: 4u64, edge_count: 2u64 };
+    let bit_f_off: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 2u64];
+    let bit_f_sib: [u64; 2] = [2u64, 1u64];
+
+    let r_one: [u64; 1] = [10u64];
+    let n_false: [bool; 1] = [false];
+    let n_true: [bool; 1] = [true];
+    let o_one: [u64; 2] = [0u64, 1u64];
+    let seg_ext: [|lin|::Segment; 1] = [|lin|::seg_extent()];
+    let seg_fi0: [|lin|::Segment; 1] = [|lin|::seg_fixed_index(0u64)];
+    let seg_ri1: [|lin|::Segment; 1] = [|lin|::seg_runtime_index(1u64)];
+    let fam1: |lin|::AddressFamily = |lin|::AddressFamily { count: 1u64 };
+
+    assert_true(!|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_ext[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_fi0[..]
+    ));
+    assert_true(!|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_ext[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_ri1[..]
+    ));
+    assert_true(!|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_fi0[..],
+        fam1,
+        @r_one[..],
+        @n_true[..],
+        @o_one[..],
+        @seg_fi0[..]
+    ));
+
+    // RuntimeIndex vs FixedIndex continues comparing deeper fields.
+    let o_two: [u64; 2] = [0u64, 2u64];
+    let seg_ri_f0: [|lin|::Segment; 2] = [|lin|::seg_runtime_index(1u64), |lin|::seg_field(0u64)];
+    let seg_fi_f3: [|lin|::Segment; 2] = [|lin|::seg_fixed_index(0u64), |lin|::seg_field(3u64)];
+    assert_true(!|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_two[..],
+        @seg_ri_f0[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_two[..],
+        @seg_fi_f3[..]
+    ));
+
+    // FixedRange [2..5) overlaps FixedIndex(4), disjoint from FixedIndex(5); empty [3..3) overlaps conservatively.
+    let seg_rng: [|lin|::Segment; 1] = [|lin|::seg_fixed_range(2u64, 5u64)];
+    let seg_fi4: [|lin|::Segment; 1] = [|lin|::seg_fixed_index(4u64)];
+    let seg_fi5: [|lin|::Segment; 1] = [|lin|::seg_fixed_index(5u64)];
+    let seg_empty_rng: [|lin|::Segment; 1] = [|lin|::seg_fixed_range(3u64, 3u64)];
+    assert_true(|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_rng[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_fi4[..]
+    ));
+    assert_true(!|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_rng[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_fi5[..]
+    ));
+    assert_true(|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_empty_rng[..],
+        fam1,
+        @r_one[..],
+        @n_false[..],
+        @o_one[..],
+        @seg_fi5[..]
+    ));
+
+    // Multi-address sorted families sharing common prefix Field(0).
+    let fam2: |lin|::AddressFamily = |lin|::AddressFamily { count: 2u64 };
+    let l_roots: [u64; 2] = [10u64, 10u64];
+    let l_nats: [bool; 2] = [false, false];
+    let l_offs: [u64; 3] = [0u64, 2u64, 4u64];
+    let l_segs: [|lin|::Segment; 4] = [
+        |lin|::seg_field(0u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(0u64),
+        |lin|::seg_field(3u64)
+    ];
+    let r_roots: [u64; 2] = [10u64, 20u64];
+    let r_nats: [bool; 2] = [false, false];
+    let r_offs: [u64; 3] = [0u64, 2u64, 3u64];
+    let r_segs: [|lin|::Segment; 3] = [
+        |lin|::seg_field(0u64),
+        |lin|::seg_field(2u64),
+        |lin|::seg_field(0u64)
+    ];
+    assert_true(!|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam2,
+        @l_roots[..],
+        @l_nats[..],
+        @l_offs[..],
+        @l_segs[..],
+        fam2,
+        @r_roots[..],
+        @r_nats[..],
+        @r_offs[..],
+        @r_segs[..]
+    ));
+    assert_true(|lin|::overlap_families(
+        bit_fields,
+        @bit_f_off[..],
+        @bit_f_sib[..],
+        fam2,
+        @l_roots[..],
+        @l_nats[..],
+        @l_offs[..],
+        @l_segs[..],
+        fam2,
+        @r_roots[..],
+        @r_nats[..],
+        @r_offs[..],
+        @r_segs[..]
+    ));
+
+    // O(1) shortest-prefix check: ancestor [Field(0)] overlaps descendant [Field(0), Field(2)].
+    let anc_offs: [u64; 3] = [0u64, 1u64, 3u64];
+    let anc_segs: [|lin|::Segment; 3] = [
+        |lin|::seg_field(0u64),
+        |lin|::seg_field(0u64),
+        |lin|::seg_field(3u64)
+    ];
+    assert_true(|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        fam2,
+        @l_roots[..],
+        @l_nats[..],
+        @anc_offs[..],
+        @anc_segs[..],
+        fam2,
+        @r_roots[..],
+        @r_nats[..],
+        @r_offs[..],
+        @r_segs[..]
+    ));
+}
+
+// 3. Two-pass CSR StorageBoundaries::form and strict ordering refusal.
+public machine test_storage_boundaries_csr_and_order_checks()
+    satisfies StorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let origins: [|lin|::BoundaryOrigin; 7] = [
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_OTHER,
+            place: 0u64,
+            has_after: false,
+            after_call: 0u64,
+            case_id: 0u64
+        },
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CONTENT,
+            place: 0u64,
+            has_after: false,
+            after_call: 0u64,
+            case_id: 0u64
+        },
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CONTENT,
+            place: 0u64,
+            has_after: true,
+            after_call: 2u64,
+            case_id: 0u64
+        },
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CASE,
+            place: 1u64,
+            has_after: false,
+            after_call: 0u64,
+            case_id: 0u64
+        },
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CASE,
+            place: 1u64,
+            has_after: true,
+            after_call: 1u64,
+            case_id: 2u64
+        },
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CONTENT,
+            place: 2u64,
+            has_after: true,
+            after_call: 2u64,
+            case_id: 0u64
+        },
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CASE,
+            place: 1u64,
+            has_after: true,
+            after_call: 1u64,
+            case_id: 3u64
+        }
+    ];
+    mutable entry_values: [u64; 4];
+    mutable entry_cases: [|lin|::CaseName; 4];
+    mutable cc_counts: [u64; 3];
+    mutable cc_offsets: [u64; 4];
+    mutable cc_cursors: [u64; 3];
+    mutable cc_items: [|lin|::CallContent; 4];
+    mutable ck_counts: [u64; 3];
+    mutable ck_offsets: [u64; 4];
+    mutable ck_cursors: [u64; 3];
+    mutable ck_items: [|lin|::CaseName; 4];
+
+    let res: |lin|::StorageBoundariesResult = |lin|::form_storage_boundaries(
+        @origins[..],
+        3u64,
+        3u64,
+        @mutable entry_values[..],
+        @mutable entry_cases[..],
+        @mutable cc_counts[..],
+        @mutable cc_offsets[..],
+        @mutable cc_cursors[..],
+        @mutable cc_items[..],
+        @mutable ck_counts[..],
+        @mutable ck_offsets[..],
+        @mutable ck_cursors[..],
+        @mutable ck_items[..]
+    );
+    assert_true(res.status == |lin|::STATUS_OK);
+    assert_true(entry_values[0u64] == 2u64);
+    assert_true(entry_values[1u64] == 0u64);
+    assert_true(entry_values[2u64] == 0u64);
+    assert_true(res.entry_case_count == 1u64);
+    assert_true(entry_cases[0u64].place == 1u64 && entry_cases[0u64].case_id == 0u64 && entry_cases[0u64].value_id == 3u64);
+
+    assert_true(res.call_content_count == 2u64);
+    assert_true(cc_offsets[0u64] == 0u64 && cc_offsets[1u64] == 0u64 && cc_offsets[2u64] == 0u64 && cc_offsets[3u64] == 2u64);
+    assert_true(cc_items[0u64].place == 0u64 && cc_items[0u64].value_id == 2u64);
+    assert_true(cc_items[1u64].place == 2u64 && cc_items[1u64].value_id == 5u64);
+
+    assert_true(res.call_case_count == 2u64);
+    assert_true(ck_offsets[0u64] == 0u64 && ck_offsets[1u64] == 0u64 && ck_offsets[2u64] == 2u64 && ck_offsets[3u64] == 2u64);
+    assert_true(ck_items[0u64].case_id == 2u64 && ck_items[0u64].value_id == 4u64);
+    assert_true(ck_items[1u64].case_id == 3u64 && ck_items[1u64].value_id == 6u64);
+
+    // Out-of-order StorageContent is rejected with ForeignIdentity.
+    let bad_origins: [|lin|::BoundaryOrigin; 2] = [
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CONTENT,
+            place: 1u64,
+            has_after: false,
+            after_call: 0u64,
+            case_id: 0u64
+        },
+        |lin|::BoundaryOrigin {
+            kind: |lin|::ORIGIN_STORAGE_CONTENT,
+            place: 0u64,
+            has_after: false,
+            after_call: 0u64,
+            case_id: 0u64
+        }
+    ];
+    let bad_res: |lin|::StorageBoundariesResult = |lin|::form_storage_boundaries(
+        @bad_origins[..],
+        3u64,
+        3u64,
+        @mutable entry_values[..],
+        @mutable entry_cases[..],
+        @mutable cc_counts[..],
+        @mutable cc_offsets[..],
+        @mutable cc_cursors[..],
+        @mutable cc_items[..],
+        @mutable ck_counts[..],
+        @mutable ck_offsets[..],
+        @mutable ck_cursors[..],
+        @mutable ck_items[..]
+    );
+    assert_true(bad_res.status == |lin|::STATUS_FOREIGN_IDENTITY);
+}
+
+// 4. Memoized inline_array_element, whole-array shortcut, erased field skipping,
+//    and continued shape validation after a match.
+public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
+    satisfies StorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let fields: [|lf|::FieldDecl; 7] = [
+        |lf|::FieldDecl {
+            field_id: 0u64,
+            erased: false,
+            kind: |lf|::FIELD_LEAF,
+            nested_type: 0u64
+        },
+        |lf|::FieldDecl {
+            field_id: 1u64,
+            erased: true,
+            kind: |lf|::FIELD_ERASED_INVALID,
+            nested_type: 0u64
+        },
+        |lf|::FieldDecl {
+            field_id: 2u64,
+            erased: false,
+            kind: |lf|::FIELD_STORED_VIEW,
+            nested_type: 0u64
+        },
+        |lf|::FieldDecl {
+            field_id: 0u64,
+            erased: false,
+            kind: |lf|::FIELD_STRUCTURAL,
+            nested_type: 3u64
+        },
+        |lf|::FieldDecl {
+            field_id: 0u64,
+            erased: false,
+            kind: |lf|::FIELD_LEAF,
+            nested_type: 0u64
+        },
+        |lf|::FieldDecl {
+            field_id: 1u64,
+            erased: false,
+            kind: |lf|::FIELD_ERASED_INVALID,
+            nested_type: 0u64
+        },
+        |lf|::FieldDecl {
+            field_id: 0u64,
+            erased: false,
+            kind: |lf|::FIELD_LEAF,
+            nested_type: 0u64
+        }
+    ];
+    let cases: [|lf|::CaseDecl; 1] = [|lf|::CaseDecl { case_id: 10u64, field_start: 6u64, field_end: 7u64 }];
+    let decls: [|lf|::TypeDecl; 6] = [
+        |lf|::TypeDecl {
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            is_shared_view: false,
+            shape_kind: |lf|::SHAPE_PRIMITIVE_SCALAR,
+            packed: false,
+            a: 0u64,
+            b: 0u64,
+            c: 0u64,
+            d: 0u64
+        },
+        |lf|::TypeDecl {
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            is_shared_view: false,
+            shape_kind: |lf|::SHAPE_RECORD,
+            packed: true,
+            a: 0u64,
+            b: 3u64,
+            c: 0u64,
+            d: 0u64
+        },
+        |lf|::TypeDecl {
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            is_shared_view: false,
+            shape_kind: |lf|::SHAPE_LITERAL_ARRAY,
+            packed: false,
+            a: 1u64,
+            b: 3u64,
+            c: 0u64,
+            d: 0u64
+        },
+        |lf|::TypeDecl {
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            is_shared_view: false,
+            shape_kind: |lf|::SHAPE_RECORD,
+            packed: true,
+            a: 3u64,
+            b: 4u64,
+            c: 0u64,
+            d: 0u64
+        },
+        |lf|::TypeDecl {
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            is_shared_view: false,
+            shape_kind: |lf|::SHAPE_RECORD,
+            packed: false,
+            a: 4u64,
+            b: 6u64,
+            c: 0u64,
+            d: 0u64
+        },
+        |lf|::TypeDecl {
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            is_shared_view: false,
+            shape_kind: |lf|::SHAPE_SUM,
+            packed: false,
+            a: 0u64,
+            b: 0u64,
+            c: 0u64,
+            d: 1u64
+        }
+    ];
+
+    mutable memo: [u8; 6];
+    let cyc: |lf|::InlineCheckResult = |lf|::inline_array_element(@decls[..], @fields[..], @cases[..], 3u64, @mutable memo[..]);
+    assert_true(cyc.status == |lin|::STATUS_OK);
+    assert_true(!cyc.is_inline);
+
+    mutable path_buf: [|lin|::Segment; 8];
+    let empty_off: [u64; 1] = [0u64];
+    let empty_segs: [|lin|::Segment; 1] = [|lin|::seg_any_element()];
+    let target_off: [u64; 2] = [0u64, 2u64];
+    let target_segs: [|lin|::Segment; 2] = [|lin|::seg_fixed_index(2u64), |lin|::seg_field(2u64)];
+
+    let w1: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        |lf|::PlaceShape { kind: |lf|::PLACE_SHAPE_TYPED, a: 2u64, b: 0u64, c: 0u64 },
+        @mutable path_buf[..],
+        0u64,
+        @empty_off[..],
+        @empty_segs[..],
+        0u64,
+        @target_off[..],
+        @target_segs[..],
+        1u64,
+        @mutable memo[..]
+    );
+    assert_true(w1.status == |lin|::STATUS_OK);
+    assert_true(w1.matched);
+    assert_true(w1.visited_count == 6u64);
+    assert_true(memo[1u64] == |lf|::MEMO_TRUE);
+
+    // Whole-array established shortcut skips all 6 leaves.
+    let est_root_off: [u64; 2] = [0u64, 0u64];
+    let w2: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        |lf|::PlaceShape { kind: |lf|::PLACE_SHAPE_TYPED, a: 2u64, b: 0u64, c: 0u64 },
+        @mutable path_buf[..],
+        0u64,
+        @est_root_off[..],
+        @empty_segs[..],
+        1u64,
+        @target_off[..],
+        @target_segs[..],
+        1u64,
+        @mutable memo[..]
+    );
+    assert_true(w2.status == |lin|::STATUS_OK);
+    assert_true(!w2.matched);
+    assert_true(w2.visited_count == 0u64);
+
+    // Continued shape validation after match: field 0 matches, field 1 triggers ForeignIdentity.
+    let t4_off: [u64; 2] = [0u64, 1u64];
+    let t4_segs: [|lin|::Segment; 1] = [|lin|::seg_field(0u64)];
+    let w4: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        |lf|::PlaceShape { kind: |lf|::PLACE_SHAPE_TYPED, a: 4u64, b: 0u64, c: 0u64 },
+        @mutable path_buf[..],
+        0u64,
+        @empty_off[..],
+        @empty_segs[..],
+        0u64,
+        @t4_off[..],
+        @t4_segs[..],
+        1u64,
+        @mutable memo[..]
+    );
+    assert_true(w4.status == |lin|::STATUS_FOREIGN_IDENTITY);
+    assert_true(w4.matched);
+
+    // Sum type visits discriminator [] and case payload [Case(10), Field(0)] -> 2 leaves.
+    let sum_t_off: [u64; 2] = [0u64, 2u64];
+    let sum_t_segs: [|lin|::Segment; 2] = [|lin|::seg_case(10u64), |lin|::seg_field(0u64)];
+    let w5: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        |lf|::PlaceShape { kind: |lf|::PLACE_SHAPE_TYPED, a: 5u64, b: 0u64, c: 0u64 },
+        @mutable path_buf[..],
+        0u64,
+        @empty_off[..],
+        @empty_segs[..],
+        0u64,
+        @sum_t_off[..],
+        @sum_t_segs[..],
+        1u64,
+        @mutable memo[..]
+    );
+    assert_true(w5.status == |lin|::STATUS_OK);
+    assert_true(w5.matched);
+    assert_true(w5.visited_count == 2u64);
+}

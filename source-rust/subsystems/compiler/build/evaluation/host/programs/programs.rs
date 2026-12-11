@@ -136,23 +136,39 @@ impl ResultShape {
         let terminal_psi::StructuralTypeShape::Sum { cases } = &decl.shape else {
             return Err("launcher result must be a sum".into());
         };
-        let case = |name: &str| {
-            cases
-                .iter()
-                .find(|c| module.identities.text(c.identity) == Some(name))
-                .ok_or_else(|| format!("missing launcher result case `{name}`"))
-        };
-        let exited = case("Exited")?;
+        let mut exited_case = None;
+        let mut failed_case = None;
+        let mut abnormal_case = None;
+        let mut timeout_case = None;
+        for candidate in cases {
+            match module.identities.text(candidate.identity) {
+                Some("Exited") if exited_case.is_none() => exited_case = Some(candidate),
+                Some("StartFailed") if failed_case.is_none() => failed_case = Some(candidate.id),
+                Some("AbnormalExit") if abnormal_case.is_none() => {
+                    abnormal_case = Some(candidate.id);
+                }
+                Some("TimedOut") if timeout_case.is_none() => timeout_case = Some(candidate.id),
+                _ => {}
+            }
+        }
+        let exited =
+            exited_case.ok_or_else(|| String::from("missing launcher result case `Exited`"))?;
         let [status] = exited.fields.as_slice() else {
             return Err("missing launcher status field".into());
         };
+        let failed = failed_case
+            .ok_or_else(|| String::from("missing launcher result case `StartFailed`"))?;
+        let abnormal = abnormal_case
+            .ok_or_else(|| String::from("missing launcher result case `AbnormalExit`"))?;
+        let timeout =
+            timeout_case.ok_or_else(|| String::from("missing launcher result case `TimedOut`"))?;
         Ok(Self {
             id,
             exited: exited.id,
             status: status.id,
-            failed: case("StartFailed")?.id,
-            abnormal: case("AbnormalExit")?.id,
-            timeout: case("TimedOut")?.id,
+            failed,
+            abnormal,
+            timeout,
         })
     }
 
@@ -166,8 +182,7 @@ impl ResultShape {
                 vec![(
                     vec![Path::Field(self.status)],
                     TerminalScalarValue::Integer {
-                        scalar_type: IntegerType::new(IntegerSign::Unsigned, 32)
-                            .map_err(|e| format!("{e:?}"))?,
+                        scalar_type: status_integer_type(),
                         value: IntegerValue::Unsigned(u128::from(code)),
                     },
                 )],
@@ -177,6 +192,10 @@ impl ResultShape {
             TerminalAggregateValue::from_scalars(self.id, Some(case), fields),
         ))
     }
+}
+
+fn status_integer_type() -> IntegerType {
+    IntegerType::new(IntegerSign::Unsigned, 32).expect("u32 is a supported carrier")
 }
 
 pub(super) fn read_borrowed_byte_views(
@@ -288,5 +307,44 @@ impl ProgramInstallation {
             }
         }
         shape.finish(output.status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ResultShape;
+    use build_program_launch::RunStatus;
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralTypeId};
+    use terminal_interpreter::TerminalEffectResult;
+
+    fn case_id(raw: u64) -> StructuralCaseId {
+        StructuralCaseId::new(raw).expect("non-zero case id")
+    }
+
+    #[test]
+    fn result_shape_finish_maps_all_run_statuses() {
+        let shape = ResultShape {
+            id: StructuralTypeId::new(1).expect("non-zero type id"),
+            exited: case_id(10),
+            status: StructuralFieldId::new(20).expect("non-zero field id"),
+            failed: case_id(11),
+            abnormal: case_id(12),
+            timeout: case_id(13),
+        };
+        let TerminalEffectResult::Aggregate(exited) =
+            shape.finish(RunStatus::Exited(7)).expect("exited result")
+        else {
+            panic!("expected aggregate");
+        };
+        assert_eq!(exited.result_case, Some(case_id(10)));
+        assert_eq!(exited.fields.len(), 1);
+
+        let TerminalEffectResult::Aggregate(timed_out) =
+            shape.finish(RunStatus::TimedOut).expect("timed out result")
+        else {
+            panic!("expected aggregate");
+        };
+        assert_eq!(timed_out.result_case, Some(case_id(13)));
+        assert!(timed_out.fields.is_empty());
     }
 }

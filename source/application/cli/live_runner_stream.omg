@@ -337,8 +337,8 @@ public machine os_handle_run_loaded(
             }
         };
         let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, pm);
-        match ok && pol.nat_ffi_count > 0 {
-            true -> |cln_ir|::rewrite_psi_mod_nat_ffi(src, pm, prog, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count),
+        match ok && (pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0) {
+            true -> |cln_ir|::rewrite_psi_mod_nat_ffi(src, pm, prog, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count, @pol.elf_imports),
             _ -> {
             }
         };

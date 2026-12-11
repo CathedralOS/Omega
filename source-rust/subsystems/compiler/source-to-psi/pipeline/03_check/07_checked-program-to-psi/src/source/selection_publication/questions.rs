@@ -793,6 +793,14 @@ impl<'source> Questions<'source> {
     /// type application and static arguments, rather than a caller expression.
     fn cleanup_bindings(&mut self) -> Result<Vec<CleanupSelectionBinding>, Diagnostic> {
         let source = self.source;
+        if !source
+            .correspondence()
+            .records
+            .iter()
+            .any(|record| record.cleanup.is_some())
+        {
+            return Ok(Vec::new());
+        }
         let typed = source.source();
         let mut questions = self
             .output
@@ -882,7 +890,8 @@ impl<'source> Questions<'source> {
             };
             let key = (author, node, selected);
             let start = questions.partition_point(|(candidate, _)| *candidate < key);
-            let end = questions.partition_point(|(candidate, _)| *candidate <= key);
+            let end =
+                start + questions[start..].partition_point(|(candidate, _)| *candidate == key);
             let [(_, question)] = &questions[start..end] else {
                 return Err(refused(
                     "cleanup application has no unique captured source question",
@@ -914,6 +923,7 @@ impl<'source> Questions<'source> {
         let elaboration = &self.source.elaboration();
         let correspondence = self.source.correspondence();
         let constructions = &correspondence.constructions;
+        let mut successors = Vec::new();
         for machine in &module.machines {
             let sources = elaboration.sources.get(machine.id).ok_or_else(|| {
                 refused("source machine lost its emitted identity correspondence")
@@ -973,9 +983,10 @@ impl<'source> Questions<'source> {
                         let start = constructions.partition_point(|(emitted, selected, _, _)| {
                             (*emitted, *selected) < emitted_site
                         });
-                        let end = constructions.partition_point(|(emitted, selected, _, _)| {
-                            (*emitted, *selected) <= emitted_site
-                        });
+                        let end = start
+                            + constructions[start..].partition_point(
+                                |(emitted, selected, _, _)| (*emitted, *selected) == emitted_site,
+                            );
                         let (owner, expression) = match &constructions[start..end] {
                             [(_, _, owner, expression)] => (*owner, *expression),
                             [] => {
@@ -1096,11 +1107,13 @@ impl<'source> Questions<'source> {
             if count == 0 {
                 continue;
             }
-            let mut successors = machine
-                .blocks
-                .iter()
-                .flat_map(|block| block.terminator.successor_edges())
-                .collect::<Vec<_>>();
+            successors.clear();
+            successors.extend(
+                machine
+                    .blocks
+                    .iter()
+                    .flat_map(|block| block.terminator.successor_edges()),
+            );
             successors.sort_unstable_by_key(|(edge, _)| *edge);
             for call in &calls[..count] {
                 let (edge, owner, node) = (call.site, call.owner, call.source);

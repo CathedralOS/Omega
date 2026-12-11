@@ -42,6 +42,7 @@ public const CHK_HOST_LIMIT: u8 = 217;
 public const CHK_HOST_FS_ESCAPE: u8 = 218;
 public const CHK_HOST_FS_NOT_FOUND: u8 = 219;
 public const CHK_HOST_ALLOC_FAIL: u8 = 220;
+public const CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE: u8 = 221;
 
 // --- IEEE-754 5-Case Classification ---
 
@@ -2324,7 +2325,17 @@ public machine psi_run_module_with_host(
         let s: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
         transition s.status {
             0 -> step_loop(m, ram_slot, host_calls, st, mem, env),
-            10 -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
+            |pw_cod|::PSI_STEP_HOST_CALL -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
+            |pw_cod|::PSI_STEP_NATIVE_PROVIDER ->
+                PsiHostRunResult {
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                    exit_code: 0,
+                    steps_used: st.steps,
+                    host_calls: host_calls,
+                    host_err: CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE,
+                    entry_ram_slot: ram_slot,
+                    exited_via_host: false
+                },
             _ ->
                 PsiHostRunResult {
                     outcome: s.status,

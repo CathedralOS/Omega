@@ -1,0 +1,164 @@
+use file_result.omg;
+use program_result.omg;
+
+public trait BuildEvaluationHostResultsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_file_result_admission_and_error_dispatch()
+    satisfies BuildEvaluationHostResultsTests::run
+    crashes? Trap
+    terminates?
+{
+    let full_error_cases: [|file_result|::ErrorKindCaseCandidate; 11] = [
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_NOT_FOUND,
+            case_identity: 10u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_ALREADY_EXISTS,
+            case_identity: 11u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_INVALID_INPUT,
+            case_identity: 12u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_IS_A_DIRECTORY,
+            case_identity: 13u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_PERMISSION_DENIED,
+            case_identity: 14u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_WOULD_BLOCK,
+            case_identity: 15u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_UNSUPPORTED,
+            case_identity: 16u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_WRITE_ZERO,
+            case_identity: 17u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_BAD_DESCRIPTOR,
+            case_identity: 18u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_OTHER,
+            case_identity: 19u64
+        },
+        |file_result|::ErrorKindCaseCandidate {
+            name_tag: |file_result|::ERROR_CASE_NAME_NOT_FOUND,
+            case_identity: 999u64
+        }
+    ];
+
+    let read_admission: |file_result|::FileResultAdmission = |file_result|::admit_file_result(
+        |file_result|::FILESYSTEM_OPERATION_READ_FILE,
+        1u64,
+        true,
+        false,
+        true,
+        @full_error_cases[..],
+        11u64
+    );
+    require_true(read_admission.status == |file_result|::FILE_RESULT_ADMIT_OK);
+    require_true(read_admission.success_path_kind == |file_result|::SUCCESS_PATH_WORD_FIELD);
+    require_true(read_admission.requires_file_operand);
+    require_true(|file_result|::select_file_error_case(read_admission.error_cases, |file_result|::BUILD_FILE_ERROR_NOT_FOUND) == 10u64);
+    require_true(|file_result|::select_file_error_case(read_admission.error_cases, |file_result|::BUILD_FILE_ERROR_BAD_DESCRIPTOR) == 18u64);
+    require_true(|file_result|::select_file_error_case(read_admission.error_cases, |file_result|::BUILD_FILE_ERROR_OTHER_IO) == 19u64);
+
+    let missing_operand: |file_result|::FileResultAdmission = |file_result|::admit_file_result(
+        |file_result|::FILESYSTEM_OPERATION_CLOSE_FILE,
+        0u64,
+        false,
+        false,
+        false,
+        @full_error_cases[..],
+        11u64
+    );
+    require_true(missing_operand.status == |file_result|::FILE_RESULT_ADMIT_MISSING_FILE_OPERAND);
+
+    let missing_other_case: |file_result|::FileResultAdmission = |file_result|::admit_file_result(
+        |file_result|::FILESYSTEM_OPERATION_OPEN_FILE,
+        1u64,
+        false,
+        true,
+        false,
+        @full_error_cases[..],
+        9u64
+    );
+    require_true(missing_other_case.status == |file_result|::FILE_RESULT_ADMIT_MISSING_ERROR_CASE);
+}
+
+public machine test_program_result_shape_and_byte_views()
+    satisfies BuildEvaluationHostResultsTests::run
+    crashes? Trap
+    terminates?
+{
+    let candidates: [|program_result|::LauncherCaseCandidate; 4] = [
+        |program_result|::LauncherCaseCandidate {
+            name_tag: |program_result|::LAUNCHER_CASE_NAME_EXITED,
+            case_identity: 100u64,
+            field_count: 1u64,
+            first_field_identity: 200u64
+        },
+        |program_result|::LauncherCaseCandidate {
+            name_tag: |program_result|::LAUNCHER_CASE_NAME_START_FAILED,
+            case_identity: 101u64,
+            field_count: 0u64,
+            first_field_identity: 0u64
+        },
+        |program_result|::LauncherCaseCandidate {
+            name_tag: |program_result|::LAUNCHER_CASE_NAME_ABNORMAL_EXIT,
+            case_identity: 102u64,
+            field_count: 0u64,
+            first_field_identity: 0u64
+        },
+        |program_result|::LauncherCaseCandidate {
+            name_tag: |program_result|::LAUNCHER_CASE_NAME_TIMED_OUT,
+            case_identity: 103u64,
+            field_count: 0u64,
+            first_field_identity: 0u64
+        }
+    ];
+    let shape: |program_result|::LauncherResultShape = |program_result|::admit_launcher_result_shape(@candidates[..], 4u64);
+    require_true(shape.status == |program_result|::RESULT_SHAPE_OK);
+    require_true(shape.status_field == 200u64);
+    require_true(|program_result|::select_run_status_case(shape, |program_result|::RUN_STATUS_EXITED) == 100u64);
+    require_true(|program_result|::select_run_status_case(shape, |program_result|::RUN_STATUS_TIMED_OUT) == 103u64);
+
+    let incomplete: |program_result|::LauncherResultShape = |program_result|::admit_launcher_result_shape(@candidates[..], 3u64);
+    require_true(incomplete.status == |program_result|::RESULT_SHAPE_MISSING_TIMED_OUT);
+
+    let elements: [|program_result|::BorrowedByteElementSummary; 2] = [
+        |program_result|::BorrowedByteElementSummary { is_bytes: true, fixed_index: 0u64, byte_length: 10u64 },
+        |program_result|::BorrowedByteElementSummary { is_bytes: true, fixed_index: 1u64, byte_length: 20u64 }
+    ];
+    require_true(|program_result|::validate_borrowed_byte_views(1u64, 1u64, true, true, 2u64, @elements[..], 2u64, 4u64, 30u64) == |program_result|::BYTE_VIEWS_OK);
+    require_true(|program_result|::validate_borrowed_byte_views(1u64, 1u64, true, true, 2u64, @elements[..], 2u64, 4u64, 29u64) == |program_result|::BYTE_VIEWS_OVER_LIMIT);
+    require_true(|program_result|::validate_borrowed_byte_views(1u64, 1u64, true, true, 2u64, @elements[..], 2u64, 1u64, 30u64) == |program_result|::BYTE_VIEWS_OVER_LIMIT);
+    require_true(|program_result|::validate_borrowed_byte_views(0u64, 1u64, true, true, 2u64, @elements[..], 2u64, 4u64, 30u64) == |program_result|::BYTE_VIEWS_INVALID_ARGUMENT);
+}

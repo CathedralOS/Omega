@@ -514,23 +514,29 @@ pub(super) fn affine_root_premise(
 }
 
 pub(super) fn affine_carrier_endpoint_equality<'a>(
-    ity: IntegerType,
+    integer_type: IntegerType,
     lower: bool,
     endpoint: &'a ScalarTerm,
-    defs: &'a [(Proposition, TermHandle)],
+    premises: &'a [(Proposition, TermHandle)],
 ) -> Option<(Option<(TermHandle, &'a Proposition)>, ScalarTerm)> {
-    let val = if lower {
-        ity.minimum_value()
+    let endpoint_value = if lower {
+        integer_type.minimum_value()
     } else {
-        ity.maximum_value()
+        integer_type.maximum_value()
     }?;
-    if endpoint.integer_value() == Some((ity, val)) {
-        let lit = ScalarTerm::integer(ity, val).expect("carrier endpoint is representable");
-        return Some((None, lit));
+    if endpoint.integer_value() == Some((integer_type, endpoint_value)) {
+        let endpoint_literal = ScalarTerm::integer(integer_type, endpoint_value)
+            .expect("carrier endpoint is representable");
+        return Some((None, endpoint_literal));
     }
-    let (other, ev, prop) = affine_equality_for(defs, endpoint)?;
-    let lit = ScalarTerm::integer(ity, val).expect("carrier endpoint is representable");
-    (other == &lit).then_some((Some((ev, prop)), lit))
+    let (other_endpoint, equality_proof, equality_proposition) =
+        affine_equality_for(premises, endpoint)?;
+    let endpoint_literal = ScalarTerm::integer(integer_type, endpoint_value)
+        .expect("carrier endpoint is representable");
+    (other_endpoint == &endpoint_literal).then_some((
+        Some((equality_proof, equality_proposition)),
+        endpoint_literal,
+    ))
 }
 
 pub(super) fn eval_closed_math(

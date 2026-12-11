@@ -1,0 +1,962 @@
+/*
+    Stage 08 selection declaration dictionary, written-origin resolution,
+    local binding lexical visibility, and callable declaration deduplication.
+
+    Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/declarations.rs`
+    over flat zero-allocation tables with pre-indexed package witness scopes and reusable scope scratch.
+*/
+
+public const ABSENT_SLOT: u32 = 4294967295u32;
+
+public const DECL_OK: u32 = 0u32;
+public const DECL_ERR_INVALID_SYMBOL: u32 = 1u32;
+public const DECL_ERR_ORIGIN_NOT_EARLIER: u32 = 2u32;
+public const DECL_ERR_COMPETING_MACHINE_ENTRIES: u32 = 3u32;
+public const DECL_ERR_ENTRY_PURPOSE_CHANGED: u32 = 4u32;
+public const DECL_ERR_OWNER_MISMATCH: u32 = 5u32;
+public const DECL_ERR_NOT_A_BINDING: u32 = 6u32;
+public const DECL_ERR_CYCLIC_LEXICAL_SCOPE: u32 = 7u32;
+public const DECL_ERR_CALLABLE_SCOPE_NO_CONTRACT: u32 = 8u32;
+public const DECL_ERR_CALLABLE_SCOPE_AMBIGUOUS_PARENT: u32 = 9u32;
+public const DECL_ERR_OUTSIDE_LEXICAL_CONTEXT: u32 = 10u32;
+public const DECL_ERR_COMPETING_CALLABLE_EVIDENCE: u32 = 11u32;
+public const DECL_ERR_FIXED_CORE_ORDINAL_OVERFLOW: u32 = 12u32;
+
+public const PURPOSE_BUILD: u32 = 0u32;
+public const PURPOSE_PRODUCT: u32 = 1u32;
+
+public const SYMBOL_KIND_OTHER: u32 = 0u32;
+public const SYMBOL_KIND_PARAMETER: u32 = 1u32;
+public const SYMBOL_KIND_LOCAL: u32 = 2u32;
+public const SYMBOL_KIND_TYPE_PARAMETER: u32 = 3u32;
+public const SYMBOL_KIND_MACHINE_PARAMETER: u32 = 4u32;
+public const SYMBOL_KIND_CONFORMANCE_PARAMETER: u32 = 5u32;
+public const SYMBOL_KIND_PROPOSITION_PARAMETER: u32 = 6u32;
+public const SYMBOL_KIND_PROPOSITION_MACHINE_PARAMETER: u32 = 7u32;
+public const SYMBOL_KIND_STATE: u32 = 8u32;
+public const SYMBOL_KIND_CALLABLE_CONTRACT: u32 = 9u32;
+
+public const BINDING_KIND_NONE: u32 = 0u32;
+public const BINDING_KIND_VALUE: u32 = 1u32;
+public const BINDING_KIND_TYPE: u32 = 2u32;
+public const BINDING_KIND_PROOF: u32 = 3u32;
+public const BINDING_KIND_MACHINE: u32 = 4u32;
+public const BINDING_KIND_CONFORMANCE: u32 = 5u32;
+public const BINDING_KIND_PROPOSITION_MACHINE: u32 = 6u32;
+
+public const ARG_ROLE_VALUE_DEPENDENCY: u32 = 0u32;
+public const ARG_ROLE_DECLARATION_DESCRIPTION: u32 = 1u32;
+
+public const REF_CLASS_INTRINSIC: u32 = 0u32;
+public const REF_CLASS_LOCAL_BINDING: u32 = 1u32;
+public const REF_CLASS_DECLARATION: u32 = 2u32;
+
+public data SymbolNodeRow [copy] {
+    is_valid: bool;
+    arena_index: u32;
+    generation: u32;
+    kind: u32;
+    parent_slot: u32;
+    generated_from_slot: u32;
+    is_emitted: bool;
+    is_proof_parameter: bool;
+    purpose: u32;
+    unique_entry_machine_slot: u32;
+    has_competing_machine_entries: bool;
+    callable_lexical_parent_slot: u32;
+    callable_parent_ambiguous: bool;
+    conformance_owner_slot: u32;
+    application_template_slot: u32;
+    closed_requirement_template_slot: u32;
+    machine_state_start: u32;
+    machine_state_count: u32;
+}
+
+public data PackageWitnessScopeRow [copy] {
+    declared_owner_slot: u32;
+    witness_symbol_slot: u32;
+    opening_state_slot: u32;
+}
+
+public data PackageBindingPair [copy] {
+    lexical_owner_slot: u32;
+    scope_owner_slot: u32;
+    witness_symbol_slot: u32;
+}
+
+public data SymbolResolutionResult [copy] {
+    status: u32;
+    resolved_slot: u32;
+}
+
+public data LocalBindingResult [copy] {
+    status: u32;
+    binding_kind: u32;
+    resolved_scope_owner_slot: u32;
+}
+
+public data SymbolReferenceClassification [copy] {
+    status: u32;
+    reference_class: u32;
+    binding_kind: u32;
+}
+
+public data CallableDeclarationEntry [copy] {
+    purpose: u32;
+    identity_hash: u64;
+    declaration_id: u32;
+    source_span_hash: u64;
+    declaration_digest: u64;
+}
+
+public data CallableDedupResult [copy] {
+    status: u32;
+    is_existing: bool;
+    declaration_id: u32;
+    insert_position: u64;
+}
+
+data ScopeWalkOutcome [copy] {
+    status: u32;
+    found: bool;
+    visited_count: u64;
+}
+
+// Mirrors declarations.rs::Declarations::purpose + SelectionPurpose::for_declaring_package.
+public machine resolve_selection_purpose(
+    source_is_build_scope: bool,
+    has_build_entry: bool,
+    build_entry_package_identity: u64,
+    has_declaring_package: bool,
+    declaring_package_identity: u64
+) -> u32 {
+    let base_purpose: u32 = match source_is_build_scope {
+        true -> PURPOSE_BUILD,
+        false -> PURPOSE_PRODUCT
+    };
+    match has_build_entry && has_declaring_package {
+        false -> base_purpose,
+        true ->
+            match base_purpose == PURPOSE_BUILD && build_entry_package_identity != declaring_package_identity {
+                true -> PURPOSE_PRODUCT,
+                false -> base_purpose
+            }
+    }
+}
+
+machine is_valid_symbol_slot(
+    nodes: @[SymbolNodeRow],
+    slot: u32
+) -> bool {
+    let slot_index: u64 = slot as u64;
+    match slot != ABSENT_SLOT && slot_index < nodes.length {
+        false -> false,
+        true -> nodes[slot_index].is_valid
+    }
+}
+
+// Mirrors declarations.rs::Declarations::written_declaration.
+public machine follow_written_declaration(
+    nodes: @[SymbolNodeRow],
+    start_slot: u32,
+    expected_kind: u32
+) -> SymbolResolutionResult
+    terminates?
+{
+    transition is_valid_symbol_slot(nodes, start_slot) == false {
+        true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+        false -> walk_origin(nodes, start_slot, expected_kind, 0u64)
+    }
+
+    machine walk_origin(
+        table: @[SymbolNodeRow],
+        current_slot: u32,
+        target_kind: u32,
+        step_count: u64
+    ) -> SymbolResolutionResult
+        terminates?
+    {
+        transition step_count > table.length {
+            true -> SymbolResolutionResult {
+                    status: DECL_ERR_ORIGIN_NOT_EARLIER,
+                    resolved_slot: ABSENT_SLOT
+                },
+            false -> {
+                let current_index: u64 = current_slot as u64;
+                transition current_index >= table.length {
+                    true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+                    false -> {
+                        let current_node: SymbolNodeRow = table[current_index];
+                        let origin_slot: u32 = current_node.generated_from_slot;
+                        transition origin_slot == ABSENT_SLOT {
+                            true -> SymbolResolutionResult { status: DECL_OK, resolved_slot: current_slot },
+                            false -> {
+                                transition is_valid_symbol_slot(table, origin_slot) == false {
+                                    true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+                                    false -> {
+                                        let origin_index: u64 = origin_slot as u64;
+                                        transition origin_index >= table.length {
+                                            true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+                                            false -> {
+                                                let origin_node: SymbolNodeRow = table[origin_index];
+                                                transition origin_node.arena_index >= current_node.arena_index {
+                                                    true -> SymbolResolutionResult {
+                                                            status: DECL_ERR_ORIGIN_NOT_EARLIER,
+                                                            resolved_slot: ABSENT_SLOT
+                                                        },
+                                                    false -> {
+                                                        transition origin_node.kind != target_kind {
+                                                            true -> SymbolResolutionResult { status: DECL_OK, resolved_slot: current_slot },
+                                                            false -> walk_origin(table, origin_slot, target_kind, step_count +% 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors declarations.rs::Declarations::dictionary_symbol.
+public machine resolve_dictionary_symbol(
+    nodes: @[SymbolNodeRow],
+    symbol_slot: u32
+) -> SymbolResolutionResult
+    terminates?
+{
+    transition is_valid_symbol_slot(nodes, symbol_slot) == false {
+        true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+        false -> {
+            let symbol_index: u64 = symbol_slot as u64;
+            transition symbol_index >= nodes.length {
+                true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+                false -> {
+                    let node: SymbolNodeRow = nodes[symbol_index];
+                    let is_copied_param: bool = (node.kind == SYMBOL_KIND_PARAMETER || node.kind == SYMBOL_KIND_TYPE_PARAMETER || node.kind == SYMBOL_KIND_MACHINE_PARAMETER)
+                        && node.is_emitted == false;
+                    transition is_copied_param {
+                        true -> follow_written_declaration(nodes, symbol_slot, node.kind),
+                        false -> {
+                            transition node.kind != SYMBOL_KIND_STATE || node.is_emitted {
+                                true -> SymbolResolutionResult { status: DECL_OK, resolved_slot: symbol_slot },
+                                false -> {
+                                    transition node.unique_entry_machine_slot == ABSENT_SLOT {
+                                        true -> {
+                                            transition node.has_competing_machine_entries {
+                                                true -> SymbolResolutionResult {
+                                                        status: DECL_ERR_COMPETING_MACHINE_ENTRIES,
+                                                        resolved_slot: ABSENT_SLOT
+                                                    },
+                                                false -> SymbolResolutionResult { status: DECL_OK, resolved_slot: symbol_slot }
+                                            }
+                                        },
+                                        false -> {
+                                            let machine_slot: u32 = node.unique_entry_machine_slot;
+                                            transition is_valid_symbol_slot(nodes, machine_slot) == false {
+                                                true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+                                                false -> {
+                                                    let machine_index: u64 = machine_slot as u64;
+                                                    transition machine_index >= nodes.length {
+                                                        true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
+                                                        false -> {
+                                                            let machine_node: SymbolNodeRow = nodes[machine_index];
+                                                            transition machine_node.is_emitted == false {
+                                                                true -> SymbolResolutionResult { status: DECL_OK, resolved_slot: symbol_slot },
+                                                                false -> {
+                                                                    transition node.purpose != machine_node.purpose {
+                                                                        true ->
+                                                                            SymbolResolutionResult {
+                                                                                status: DECL_ERR_ENTRY_PURPOSE_CHANGED,
+                                                                                resolved_slot: ABSENT_SLOT
+                                                                            },
+                                                                        false -> SymbolResolutionResult { status: DECL_OK, resolved_slot: machine_slot }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine witness_scope_key_is_less(
+    left_owner: u32,
+    left_witness: u32,
+    right_owner: u32,
+    right_witness: u32
+) -> bool {
+    match left_owner < right_owner {
+        true -> true,
+        false -> (left_owner == right_owner && left_witness < right_witness)
+    }
+}
+
+// Binary search over pre-indexed sorted package_witness_scopes to check if (declared_owner, witness, state) exists.
+machine lookup_package_witness_scope(
+    sorted_witness_scopes: @[PackageWitnessScopeRow],
+    declared_owner_slot: u32,
+    witness_symbol_slot: u32,
+    opening_state_slot: u32
+) -> bool
+    terminates?
+{
+    let start_index: u64 = lower_bound(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, 0u64, sorted_witness_scopes.length);
+    scan_matches(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, opening_state_slot, start_index)
+
+    machine lower_bound(
+        rows: @[PackageWitnessScopeRow],
+        target_owner: u32,
+        target_witness: u32,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= rows.length {
+                    true -> low,
+                    false -> {
+                        let row: PackageWitnessScopeRow = rows[midpoint];
+                        transition witness_scope_key_is_less(row.declared_owner_slot, row.witness_symbol_slot, target_owner, target_witness) {
+                            true -> lower_bound(rows, target_owner, target_witness, midpoint +% 1u64, high),
+                            false -> lower_bound(rows, target_owner, target_witness, low, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_matches(
+        rows: @[PackageWitnessScopeRow],
+        target_owner: u32,
+        target_witness: u32,
+        target_state: u32,
+        scan_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition scan_index >= rows.length {
+            true -> false,
+            false -> {
+                let row: PackageWitnessScopeRow = rows[scan_index];
+                let same_pair: bool = row.declared_owner_slot == target_owner && row.witness_symbol_slot == target_witness;
+                transition same_pair == false {
+                    true -> false,
+                    false -> {
+                        transition row.opening_state_slot == target_state {
+                            true -> true,
+                            false -> scan_matches(rows, target_owner, target_witness, target_state, scan_index +% 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_contains_u32_in_range(
+    buffer: @[u32],
+    start_index: u64,
+    end_index: u64,
+    target_value: u32
+) -> bool
+    terminates?
+{
+    scan_loop(buffer, start_index, end_index, target_value)
+
+    machine scan_loop(
+        values: @[u32],
+        slot_index: u64,
+        limit: u64,
+        target: u32
+    ) -> bool
+        terminates?
+    {
+        transition slot_index >= limit || slot_index >= values.length {
+            true -> false,
+            false -> {
+                transition values[slot_index] == target {
+                    true -> true,
+                    false -> scan_loop(values, slot_index +% 1u64, limit, target)
+                }
+            }
+        }
+    }
+}
+
+machine machine_owns_state(
+    machine_state_slots: @[u32],
+    state_start: u32,
+    state_count: u32,
+    target_state_slot: u32
+) -> bool
+    terminates?
+{
+    let start_index: u64 = state_start as u64;
+    let end_index: u64 = start_index +% (state_count as u64);
+    slice_contains_u32_in_range(machine_state_slots, start_index, end_index, target_state_slot)
+}
+
+machine has_package_binding(
+    package_bindings: @[PackageBindingPair],
+    lexical_owner_slot: u32,
+    scope_owner_slot: u32,
+    witness_symbol_slot: u32
+) -> bool
+    terminates?
+{
+    scan_bindings(package_bindings, lexical_owner_slot, scope_owner_slot, witness_symbol_slot, 0u64)
+
+    machine scan_bindings(
+        bindings: @[PackageBindingPair],
+        lexical_owner: u32,
+        scope_owner: u32,
+        witness_symbol: u32,
+        binding_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition binding_index >= bindings.length {
+            true -> false,
+            false -> {
+                let pair: PackageBindingPair = bindings[binding_index];
+                let matches_binding: bool = pair.lexical_owner_slot == lexical_owner && pair.scope_owner_slot == scope_owner && pair.witness_symbol_slot == witness_symbol;
+                transition matches_binding {
+                    true -> true,
+                    false -> scan_bindings(bindings, lexical_owner, scope_owner, witness_symbol, binding_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine walk_lexical_scopes(
+    nodes: @[SymbolNodeRow],
+    machine_state_slots: @[u32],
+    lexical_owner_slot: u32,
+    scope_owner_slot: u32,
+    follow_copied_parents: bool,
+    scope_scratch: @mutable [u32],
+    first_index: u64
+) -> ScopeWalkOutcome
+    terminates?
+{
+    walk_step(nodes, machine_state_slots, lexical_owner_slot, scope_owner_slot, follow_copied_parents, scope_scratch, first_index, first_index)
+
+    machine walk_step(
+        table: @[SymbolNodeRow],
+        state_slots: @[u32],
+        current_scope: u32,
+        target_owner: u32,
+        follow_copied: bool,
+        scratch: @mutable [u32],
+        start_offset: u64,
+        visited_count: u64
+    ) -> ScopeWalkOutcome
+        terminates?
+    {
+        transition current_scope == ABSENT_SLOT {
+            true -> ScopeWalkOutcome { status: DECL_OK, found: false, visited_count: visited_count },
+            false -> {
+                transition is_valid_symbol_slot(table, current_scope) == false {
+                    true -> ScopeWalkOutcome {
+                            status: DECL_ERR_INVALID_SYMBOL,
+                            found: false,
+                            visited_count: visited_count
+                        },
+                    false -> {
+                        transition slice_contains_u32_in_range(scratch, start_offset, visited_count, current_scope) {
+                            true -> ScopeWalkOutcome {
+                                    status: DECL_ERR_CYCLIC_LEXICAL_SCOPE,
+                                    found: false,
+                                    visited_count: visited_count
+                                },
+                            false -> {
+                                let next_visited: u64 = match visited_count < scratch.length {
+                                    true -> {
+                                        scratch[visited_count] = current_scope;
+                                        visited_count +% 1u64
+                                    },
+                                    false -> visited_count
+                                };
+                                let scope_index: u64 = current_scope as u64;
+                                transition scope_index >= table.length {
+                                    true -> ScopeWalkOutcome {
+                                            status: DECL_ERR_INVALID_SYMBOL,
+                                            found: false,
+                                            visited_count: next_visited
+                                        },
+                                    false -> {
+                                        let node: SymbolNodeRow = table[scope_index];
+                                        let owns_target: bool = current_scope == target_owner || machine_owns_state(
+                                            state_slots,
+                                            node.machine_state_start,
+                                            node.machine_state_count,
+                                            target_owner
+                                        );
+                                        transition owns_target {
+                                            true -> ScopeWalkOutcome { status: DECL_OK, found: true, visited_count: next_visited },
+                                            false -> {
+                                                transition node.kind == SYMBOL_KIND_CALLABLE_CONTRACT {
+                                                    true -> {
+                                                        transition node.callable_lexical_parent_slot == ABSENT_SLOT {
+                                                            true ->
+                                                                ScopeWalkOutcome {
+                                                                    status: DECL_ERR_CALLABLE_SCOPE_NO_CONTRACT,
+                                                                    found: false,
+                                                                    visited_count: next_visited
+                                                                },
+                                                            false -> {
+                                                                transition node.callable_parent_ambiguous {
+                                                                    true ->
+                                                                        ScopeWalkOutcome {
+                                                                            status: DECL_ERR_CALLABLE_SCOPE_AMBIGUOUS_PARENT,
+                                                                            found: false,
+                                                                            visited_count: next_visited
+                                                                        },
+                                                                    false ->
+                                                                        walk_step(
+                                                                            table,
+                                                                            state_slots,
+                                                                            node.callable_lexical_parent_slot,
+                                                                            target_owner,
+                                                                            follow_copied,
+                                                                            scratch,
+                                                                            start_offset,
+                                                                            next_visited
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let next_scope: u32 = match node.conformance_owner_slot != ABSENT_SLOT {
+                                                            true -> node.conformance_owner_slot,
+                                                            false ->
+                                                                match follow_copied == false && node.application_template_slot != ABSENT_SLOT {
+                                                                    true -> node.application_template_slot,
+                                                                    false ->
+                                                                        match follow_copied == false && node.closed_requirement_template_slot != ABSENT_SLOT {
+                                                                            true -> node.closed_requirement_template_slot,
+                                                                            false -> node.parent_slot
+                                                                        }
+                                                                }
+                                                        };
+                                                        walk_step(
+                                                            table,
+                                                            state_slots,
+                                                            next_scope,
+                                                            target_owner,
+                                                            follow_copied,
+                                                            scratch,
+                                                            start_offset,
+                                                            next_visited
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_binding_kind(
+    node: SymbolNodeRow
+) -> u32 {
+    match node.kind == SYMBOL_KIND_PARAMETER || node.kind == SYMBOL_KIND_LOCAL {
+        true -> BINDING_KIND_VALUE,
+        false ->
+            match node.kind == SYMBOL_KIND_TYPE_PARAMETER {
+                true ->
+                    match node.is_proof_parameter {
+                        true -> BINDING_KIND_PROOF,
+                        false -> BINDING_KIND_TYPE
+                    },
+                false ->
+                    match node.kind == SYMBOL_KIND_MACHINE_PARAMETER {
+                        true -> BINDING_KIND_MACHINE,
+                        false ->
+                            match node.kind == SYMBOL_KIND_CONFORMANCE_PARAMETER {
+                                true -> BINDING_KIND_CONFORMANCE,
+                                false ->
+                                    match node.kind == SYMBOL_KIND_PROPOSITION_PARAMETER {
+                                        true -> BINDING_KIND_PROOF,
+                                        false ->
+                                            match node.kind == SYMBOL_KIND_PROPOSITION_MACHINE_PARAMETER {
+                                                true -> BINDING_KIND_PROPOSITION_MACHINE,
+                                                false -> BINDING_KIND_NONE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors declarations.rs::Declarations::local_binding with pre-indexed package witness lookup and reusable scratch.
+public machine verify_local_binding_visibility(
+    nodes: @[SymbolNodeRow],
+    machine_state_slots: @[u32],
+    sorted_witness_scopes: @[PackageWitnessScopeRow],
+    package_bindings: @[PackageBindingPair],
+    lexical_owner_slot: u32,
+    symbol_slot: u32,
+    declared_owner_slot: u32,
+    scope_scratch: @mutable [u32]
+) -> LocalBindingResult
+    terminates?
+{
+    let handles_valid: bool = is_valid_symbol_slot(nodes, symbol_slot) && is_valid_symbol_slot(nodes, lexical_owner_slot) && is_valid_symbol_slot(
+        nodes,
+        declared_owner_slot
+    );
+    transition handles_valid == false {
+        true -> LocalBindingResult {
+                status: DECL_ERR_INVALID_SYMBOL,
+                binding_kind: BINDING_KIND_NONE,
+                resolved_scope_owner_slot: ABSENT_SLOT
+            },
+        false -> {
+            let symbol_index: u64 = symbol_slot as u64;
+            let owner_index: u64 = declared_owner_slot as u64;
+            transition symbol_index >= nodes.length || owner_index >= nodes.length {
+                true -> LocalBindingResult {
+                        status: DECL_ERR_INVALID_SYMBOL,
+                        binding_kind: BINDING_KIND_NONE,
+                        resolved_scope_owner_slot: ABSENT_SLOT
+                    },
+                false -> {
+                    let symbol_node: SymbolNodeRow = nodes[symbol_index];
+                    let owner_node: SymbolNodeRow = nodes[owner_index];
+                    transition symbol_node.parent_slot != declared_owner_slot {
+                        true -> LocalBindingResult {
+                                status: DECL_ERR_OWNER_MISMATCH,
+                                binding_kind: BINDING_KIND_NONE,
+                                resolved_scope_owner_slot: ABSENT_SLOT
+                            },
+                        false -> {
+                            let binding_kind: u32 = classify_binding_kind(symbol_node);
+                            transition binding_kind == BINDING_KIND_NONE {
+                                true ->
+                                    LocalBindingResult {
+                                        status: DECL_ERR_NOT_A_BINDING,
+                                        binding_kind: BINDING_KIND_NONE,
+                                        resolved_scope_owner_slot: ABSENT_SLOT
+                                    },
+                                false -> {
+                                    let is_package_carrier: bool = binding_kind == BINDING_KIND_TYPE && (owner_node.kind == SYMBOL_KIND_PARAMETER
+                                        || owner_node.kind == SYMBOL_KIND_LOCAL);
+                                    let scope_owner_slot: u32 = match is_package_carrier {
+                                        false -> declared_owner_slot,
+                                        true -> {
+                                            let opening_state: u32 = owner_node.parent_slot;
+                                            match lookup_package_witness_scope(sorted_witness_scopes, declared_owner_slot, symbol_slot, opening_state) {
+                                                true -> opening_state,
+                                                false -> declared_owner_slot
+                                            }
+                                        }
+                                    };
+                                    let first_walk: ScopeWalkOutcome = walk_lexical_scopes(
+                                        nodes,
+                                        machine_state_slots,
+                                        lexical_owner_slot,
+                                        scope_owner_slot,
+                                        false,
+                                        scope_scratch,
+                                        0u64
+                                    );
+                                    transition first_walk.status != DECL_OK {
+                                        true ->
+                                            LocalBindingResult {
+                                                status: first_walk.status,
+                                                binding_kind: binding_kind,
+                                                resolved_scope_owner_slot: scope_owner_slot
+                                            },
+                                        false -> {
+                                            transition first_walk.found {
+                                                true ->
+                                                    LocalBindingResult {
+                                                        status: DECL_OK,
+                                                        binding_kind: binding_kind,
+                                                        resolved_scope_owner_slot: scope_owner_slot
+                                                    },
+                                                false ->
+                                                    check_fallback_visibility(
+                                                        nodes,
+                                                        machine_state_slots,
+                                                        package_bindings,
+                                                        lexical_owner_slot,
+                                                        symbol_slot,
+                                                        owner_node,
+                                                        binding_kind,
+                                                        scope_owner_slot,
+                                                        scope_scratch,
+                                                        first_walk.visited_count
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_fallback_visibility(
+    nodes: @[SymbolNodeRow],
+    machine_state_slots: @[u32],
+    package_bindings: @[PackageBindingPair],
+    lexical_owner_slot: u32,
+    symbol_slot: u32,
+    declared_owner_node: SymbolNodeRow,
+    binding_kind: u32,
+    scope_owner_slot: u32,
+    scope_scratch: @mutable [u32],
+    first_visited_count: u64
+) -> LocalBindingResult
+    terminates?
+{
+    let try_copied_parents: bool = binding_kind != BINDING_KIND_VALUE && declared_owner_node.application_template_slot != ABSENT_SLOT;
+    transition try_copied_parents {
+        true -> {
+            let second_walk: ScopeWalkOutcome = walk_lexical_scopes(
+                nodes,
+                machine_state_slots,
+                lexical_owner_slot,
+                scope_owner_slot,
+                true,
+                scope_scratch,
+                first_visited_count
+            );
+            transition second_walk.status != DECL_OK {
+                true -> LocalBindingResult {
+                        status: second_walk.status,
+                        binding_kind: binding_kind,
+                        resolved_scope_owner_slot: scope_owner_slot
+                    },
+                false -> {
+                    transition second_walk.found {
+                        true -> LocalBindingResult {
+                                status: DECL_OK,
+                                binding_kind: binding_kind,
+                                resolved_scope_owner_slot: scope_owner_slot
+                            },
+                        false -> check_package_binding_fallback(package_bindings, lexical_owner_slot, scope_owner_slot, symbol_slot, binding_kind)
+                    }
+                }
+            }
+        },
+        false -> check_package_binding_fallback(package_bindings, lexical_owner_slot, scope_owner_slot, symbol_slot, binding_kind)
+    }
+}
+
+machine check_package_binding_fallback(
+    package_bindings: @[PackageBindingPair],
+    lexical_owner_slot: u32,
+    scope_owner_slot: u32,
+    symbol_slot: u32,
+    binding_kind: u32
+) -> LocalBindingResult
+    terminates?
+{
+    let in_package_bindings: bool = binding_kind == BINDING_KIND_TYPE && has_package_binding(
+        package_bindings,
+        lexical_owner_slot,
+        scope_owner_slot,
+        symbol_slot
+    );
+    transition in_package_bindings {
+        true -> LocalBindingResult {
+                status: DECL_OK,
+                binding_kind: binding_kind,
+                resolved_scope_owner_slot: scope_owner_slot
+            },
+        false -> LocalBindingResult {
+                status: DECL_ERR_OUTSIDE_LEXICAL_CONTEXT,
+                binding_kind: binding_kind,
+                resolved_scope_owner_slot: scope_owner_slot
+            }
+    }
+}
+
+// Mirrors declarations.rs::Declarations::symbol_reference classification routing.
+public machine classify_symbol_reference(
+    is_valid_symbol: bool,
+    is_builtin_intrinsic: bool,
+    has_fixed_core_ordinal: bool,
+    fixed_core_ordinal: u32,
+    symbol_node: SymbolNodeRow,
+    static_argument_role: u32
+) -> SymbolReferenceClassification {
+    match is_valid_symbol == false {
+        true -> SymbolReferenceClassification {
+                status: DECL_ERR_INVALID_SYMBOL,
+                reference_class: REF_CLASS_DECLARATION,
+                binding_kind: BINDING_KIND_NONE
+            },
+        false ->
+            match is_builtin_intrinsic {
+                true -> SymbolReferenceClassification {
+                        status: DECL_OK,
+                        reference_class: REF_CLASS_INTRINSIC,
+                        binding_kind: BINDING_KIND_NONE
+                    },
+                false ->
+                    match has_fixed_core_ordinal {
+                        true ->
+                            match fixed_core_ordinal > 255u32 {
+                                true ->
+                                    SymbolReferenceClassification {
+                                        status: DECL_ERR_FIXED_CORE_ORDINAL_OVERFLOW,
+                                        reference_class: REF_CLASS_INTRINSIC,
+                                        binding_kind: BINDING_KIND_NONE
+                                    },
+                                false ->
+                                    SymbolReferenceClassification {
+                                        status: DECL_OK,
+                                        reference_class: REF_CLASS_INTRINSIC,
+                                        binding_kind: BINDING_KIND_NONE
+                                    }
+                            },
+                        false -> {
+                            let binding_kind: u32 = classify_binding_kind(symbol_node);
+                            match binding_kind != BINDING_KIND_NONE && static_argument_role == ARG_ROLE_VALUE_DEPENDENCY {
+                                true -> SymbolReferenceClassification {
+                                        status: DECL_OK,
+                                        reference_class: REF_CLASS_LOCAL_BINDING,
+                                        binding_kind: binding_kind
+                                    },
+                                false ->
+                                    SymbolReferenceClassification {
+                                        status: DECL_OK,
+                                        reference_class: REF_CLASS_DECLARATION,
+                                        binding_kind: BINDING_KIND_NONE
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine callable_key_is_less(
+    left_purpose: u32,
+    left_identity_hash: u64,
+    right_purpose: u32,
+    right_identity_hash: u64
+) -> bool {
+    match left_purpose < right_purpose {
+        true -> true,
+        false -> (left_purpose == right_purpose && left_identity_hash < right_identity_hash)
+    }
+}
+
+// Mirrors declarations.rs::Declarations::declaration callable deduplication and competing-evidence check.
+public machine dedup_callable_declaration(
+    sorted_callables: @[CallableDeclarationEntry],
+    purpose: u32,
+    identity_hash: u64,
+    source_span_hash: u64,
+    declaration_digest: u64
+) -> CallableDedupResult
+    terminates?
+{
+    let position: u64 = lower_bound(sorted_callables, purpose, identity_hash, 0u64, sorted_callables.length);
+    transition position >= sorted_callables.length {
+        true -> CallableDedupResult {
+                status: DECL_OK,
+                is_existing: false,
+                declaration_id: ABSENT_SLOT,
+                insert_position: position
+            },
+        false -> {
+            let existing: CallableDeclarationEntry = sorted_callables[position];
+            let key_matches: bool = existing.purpose == purpose && existing.identity_hash == identity_hash;
+            transition key_matches == false {
+                true -> CallableDedupResult {
+                        status: DECL_OK,
+                        is_existing: false,
+                        declaration_id: ABSENT_SLOT,
+                        insert_position: position
+                    },
+                false -> {
+                    let evidence_matches: bool = existing.source_span_hash == source_span_hash && existing.declaration_digest == declaration_digest;
+                    transition evidence_matches == false {
+                        true ->
+                            CallableDedupResult {
+                                status: DECL_ERR_COMPETING_CALLABLE_EVIDENCE,
+                                is_existing: true,
+                                declaration_id: existing.declaration_id,
+                                insert_position: position
+                            },
+                        false -> CallableDedupResult {
+                                status: DECL_OK,
+                                is_existing: true,
+                                declaration_id: existing.declaration_id,
+                                insert_position: position
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        entries: @[CallableDeclarationEntry],
+        target_purpose: u32,
+        target_identity: u64,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= entries.length {
+                    true -> low,
+                    false -> {
+                        let entry: CallableDeclarationEntry = entries[midpoint];
+                        transition callable_key_is_less(entry.purpose, entry.identity_hash, target_purpose, target_identity) {
+                            true -> lower_bound(entries, target_purpose, target_identity, midpoint +% 1u64, high),
+                            false -> lower_bound(entries, target_purpose, target_identity, low, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

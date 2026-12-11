@@ -582,15 +582,30 @@ machine OmegaScalarCompiler::statement_arm_indexed_goal(
     }
 }
 
-// An immutable by-value integer retains a learned bound across enclosing
-// statement matches. A mutable or borrowed place retains an enclosing arm's
-// bound only while no intervening write or call overlaps it.
+// A slice parameter's `.length` lives in its by-value descriptor (offset 8)
+// and never changes when its element storage is mutated through a `@mutable`
+// slice, provided the parameter binding itself is not mutable.
+machine OmegaScalarCompiler::immutable_slice_length_cell(
+    @mutable self, state: i32, root: i32, offset: i32, field: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(state);
+    return (field < 0) && (offset == 8) && (root >= first) &&
+        (root < first + self.state_parameter_count(state)) &&
+        (omega_slice_element(self.parameter_types[root]) > 0) &&
+        (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0);
+}
+
+// An immutable by-value integer or slice descriptor length retains a learned
+// bound across enclosing statement matches. A mutable or borrowed place
+// retains an enclosing arm's bound only while no intervening write or call
+// overlaps it.
 machine OmegaScalarCompiler::statement_arm_goal(
     @mutable self, state: i32, before: i32, root: i32, offset: i32, field: i32, kind: i32,
     goal: OmegaGuardGoal
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
-    let immutable: i32 = (field < 0) && (offset == 0) && (self.immutable_integer_cell(state, root, kind) == 1);
+    let immutable: i32 = ((field < 0) && (offset == 0) && (self.immutable_integer_cell(state, root, kind) == 1)) ||
+        (self.immutable_slice_length_cell(state, root, offset, field) == 1);
     return self.statement_arm_walk(state, body.first_statement, body.statement_count, immutable,
         before, root, offset, goal);
 }
@@ -604,8 +619,10 @@ machine OmegaScalarCompiler::statement_arm_place_pair_goal(
     goal: OmegaGuardGoal
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
-    let imm_a: i32 = (field_a < 0) && (offset_a == 0) && (self.immutable_integer_cell(state, root_a, kind_a) == 1);
-    let imm_b: i32 = (field_b < 0) && (offset_b == 0) && (self.immutable_integer_cell(state, root_b, kind_b) == 1);
+    let imm_a: i32 = ((field_a < 0) && (offset_a == 0) && (self.immutable_integer_cell(state, root_a, kind_a) == 1)) ||
+        (self.immutable_slice_length_cell(state, root_a, offset_a, field_a) == 1);
+    let imm_b: i32 = ((field_b < 0) && (offset_b == 0) && (self.immutable_integer_cell(state, root_b, kind_b) == 1)) ||
+        (self.immutable_slice_length_cell(state, root_b, offset_b, field_b) == 1);
     transition (root_a >= 0) && (offset_a >= 0) && (root_b >= 0) && (offset_b >= 0) &&
         (before >= 0) && (before < body.statement_count) {
         true -> next(body.first_statement, imm_a, imm_b, self.enclosing_match_edges[body.first_statement + before])

@@ -28,10 +28,23 @@ pub fn capture(
 pub fn capture_function(
     function: &SelectedFunction,
 ) -> Result<Vec<PhysicalBoundarySettlement>, &'static str> {
-    function
-        .boundary_settlements
-        .iter()
-        .map(|located| {
+    if function.boundary_settlements.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dense_blocks = function.boundary_settlements.len() > 1
+        && function
+            .blocks
+            .iter()
+            .enumerate()
+            .all(|(index, block)| block.id.0 as usize == index);
+    let mut rows = Vec::with_capacity(function.boundary_settlements.len());
+    for located in &function.boundary_settlements {
+        let block = if dense_blocks {
+            function
+                .blocks
+                .get(located.block.0 as usize)
+                .ok_or("settlement has no block")?
+        } else {
             let mut blocks = function
                 .blocks
                 .iter()
@@ -40,94 +53,93 @@ pub fn capture_function(
             if blocks.next().is_some() {
                 return Err("settlement has duplicate blocks");
             }
-            let index = usize::try_from(located.instruction_index)
-                .map_err(|_| "settlement index overflow")?;
-            let instruction = block
-                .instructions
-                .get(index)
-                .or_else(|| {
-                    (index == block.instructions.len())
-                        .then(|| selected_instructions::terminator_instruction(&block.terminator))
-                })
-                .ok_or("settlement position is outside block")?;
-            let mut declaration = None;
-            match &located.settlement {
-                SelectedBoundarySettlementPayload::HostedReadByte {
-                    operation, result, ..
-                } => {
-                    let slot = LocalStorageSlotId::Structural {
-                        operation: *operation,
-                        place: result.place,
-                    };
-                    if index == block.instructions.len()
-                        || instruction.kind != (SelectedInstructionKind::HostedReadByte { slot })
-                        || !instruction.operands.is_empty()
-                        || instruction.provenance.operations.last() != Some(operation)
-                        || !instruction.provenance.values.is_empty()
-                    {
-                        return Err("selected byte input result custody");
-                    }
-                    let contract = function
-                        .structural
-                        .as_ref()
-                        .ok_or("selected byte input declaration custody")?;
-                    let mut matching = contract
-                        .structural_types
-                        .iter()
-                        .filter(|row| row.id == result.structural_type);
-                    let result = matching
-                        .next()
-                        .ok_or("selected byte input declaration custody")?;
-                    if matching.next().is_some() || !hosted_read_byte_declaration_is_valid(result) {
-                        return Err("selected byte input declaration custody");
-                    }
-                    declaration = Some(result.clone());
-                }
-                SelectedBoundarySettlementPayload::HostedWriteByteI32 {
-                    operation, source, ..
-                } => {
-                    let slot = LocalStorageSlotId::Boundary {
-                        operation: *operation,
-                    };
-                    if index == block.instructions.len()
-                        || instruction.kind
-                            != (SelectedInstructionKind::HostedWriteByteI32 { slot })
-                        || instruction.operands.len() != 1
-                        || instruction.provenance.operations.last() != Some(operation)
-                        || instruction.provenance.values != [*source]
-                    {
-                        return Err("byte output source or scratch substitution");
-                    }
-                }
-                SelectedBoundarySettlementPayload::HostedExitProcessI32 {
-                    edge, source, ..
-                } => {
-                    let SelectedTerminator::HostedExitProcess {
-                        completion_edge, ..
-                    } = &block.terminator
-                    else {
-                        return Err("process exit terminal");
-                    };
-                    if index != block.instructions.len()
-                        || edge != completion_edge
-                        || instruction.kind != SelectedInstructionKind::HostedExitProcessI32
-                        || instruction.operands.len() != 1
-                        || instruction.provenance.edges.last() != Some(edge)
-                        || instruction.provenance.values != [*source]
-                    {
-                        return Err("process exit source substitution");
-                    }
-                }
-                SelectedBoundarySettlementPayload::ClaimCompletion(_) => {}
-            }
-            Ok(PhysicalBoundarySettlement {
-                block: located.block,
-                anchor: instruction.id,
-                settlement: located.settlement.clone(),
-                read_result_declaration: declaration,
+            block
+        };
+        let index =
+            usize::try_from(located.instruction_index).map_err(|_| "settlement index overflow")?;
+        let instruction = block
+            .instructions
+            .get(index)
+            .or_else(|| {
+                (index == block.instructions.len())
+                    .then(|| selected_instructions::terminator_instruction(&block.terminator))
             })
-        })
-        .collect()
+            .ok_or("settlement position is outside block")?;
+        let mut declaration = None;
+        match &located.settlement {
+            SelectedBoundarySettlementPayload::HostedReadByte {
+                operation, result, ..
+            } => {
+                let slot = LocalStorageSlotId::Structural {
+                    operation: *operation,
+                    place: result.place,
+                };
+                if index == block.instructions.len()
+                    || instruction.kind != (SelectedInstructionKind::HostedReadByte { slot })
+                    || !instruction.operands.is_empty()
+                    || instruction.provenance.operations.last() != Some(operation)
+                    || !instruction.provenance.values.is_empty()
+                {
+                    return Err("selected byte input result custody");
+                }
+                let contract = function
+                    .structural
+                    .as_ref()
+                    .ok_or("selected byte input declaration custody")?;
+                let mut matching = contract
+                    .structural_types
+                    .iter()
+                    .filter(|row| row.id == result.structural_type);
+                let result = matching
+                    .next()
+                    .ok_or("selected byte input declaration custody")?;
+                if matching.next().is_some() || !hosted_read_byte_declaration_is_valid(result) {
+                    return Err("selected byte input declaration custody");
+                }
+                declaration = Some(result.clone());
+            }
+            SelectedBoundarySettlementPayload::HostedWriteByteI32 {
+                operation, source, ..
+            } => {
+                let slot = LocalStorageSlotId::Boundary {
+                    operation: *operation,
+                };
+                if index == block.instructions.len()
+                    || instruction.kind != (SelectedInstructionKind::HostedWriteByteI32 { slot })
+                    || instruction.operands.len() != 1
+                    || instruction.provenance.operations.last() != Some(operation)
+                    || instruction.provenance.values != [*source]
+                {
+                    return Err("byte output source or scratch substitution");
+                }
+            }
+            SelectedBoundarySettlementPayload::HostedExitProcessI32 { edge, source, .. } => {
+                let SelectedTerminator::HostedExitProcess {
+                    completion_edge, ..
+                } = &block.terminator
+                else {
+                    return Err("process exit terminal");
+                };
+                if index != block.instructions.len()
+                    || edge != completion_edge
+                    || instruction.kind != SelectedInstructionKind::HostedExitProcessI32
+                    || instruction.operands.len() != 1
+                    || instruction.provenance.edges.last() != Some(edge)
+                    || instruction.provenance.values != [*source]
+                {
+                    return Err("process exit source substitution");
+                }
+            }
+            SelectedBoundarySettlementPayload::ClaimCompletion(_) => {}
+        }
+        rows.push(PhysicalBoundarySettlement {
+            block: located.block,
+            anchor: instruction.id,
+            settlement: located.settlement.clone(),
+            read_result_declaration: declaration,
+        });
+    }
+    Ok(rows)
 }
 
 fn hosted_read_byte_declaration_is_valid(

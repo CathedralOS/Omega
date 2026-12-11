@@ -2,6 +2,12 @@
 
 const DEFERRED_SERVICE_PREFIX: &str = "deferred-product-service(";
 
+fn deferred_service_path(service: &str) -> Option<&str> {
+    service
+        .strip_prefix(DEFERRED_SERVICE_PREFIX)
+        .and_then(|path| path.strip_suffix(')'))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, record_storage::Record)]
 pub struct DependencyReach {
     services: Vec<String>,
@@ -11,8 +17,10 @@ impl DependencyReach {
     /// Callers supply the full canonical application identities and their normalized parents.
     pub fn from_checked_services(services: impl IntoIterator<Item = String>) -> Self {
         let mut services: Vec<_> = services.into_iter().collect();
-        services.sort_unstable();
-        services.dedup();
+        if services.len() > 1 {
+            services.sort_unstable();
+            services.dedup();
+        }
         Self { services }
     }
 
@@ -24,11 +32,9 @@ impl DependencyReach {
     }
 
     pub fn deferred_service_paths(&self) -> impl Iterator<Item = &str> {
-        self.services.iter().filter_map(|service| {
-            service
-                .strip_prefix(DEFERRED_SERVICE_PREFIX)
-                .and_then(|path| path.strip_suffix(')'))
-        })
+        self.services
+            .iter()
+            .filter_map(|service| deferred_service_path(service))
     }
 
     /// Replace each deferred entry by the identities the Product resolved for it.
@@ -36,12 +42,16 @@ impl DependencyReach {
         &self,
         mut resolve: impl FnMut(&str) -> Result<Vec<String>, String>,
     ) -> Result<Self, String> {
+        if !self
+            .services
+            .iter()
+            .any(|service| deferred_service_path(service).is_some())
+        {
+            return Ok(self.clone());
+        }
         let mut services = Vec::with_capacity(self.services.len());
         for service in &self.services {
-            match service
-                .strip_prefix(DEFERRED_SERVICE_PREFIX)
-                .and_then(|path| path.strip_suffix(')'))
-            {
+            match deferred_service_path(service) {
                 Some(path) => services.extend(resolve(path)?),
                 None => services.push(service.clone()),
             }
@@ -59,15 +69,15 @@ impl DependencyReach {
         if self.services.len() > limit.services.len() {
             return false;
         }
-        let mut limit_idx = 0;
+        let mut limit_index = 0usize;
         for service in &self.services {
-            while limit_idx < limit.services.len() && limit.services[limit_idx] < *service {
-                limit_idx += 1;
+            while limit_index < limit.services.len() && limit.services[limit_index] < *service {
+                limit_index += 1;
             }
-            if limit_idx == limit.services.len() || limit.services[limit_idx] != *service {
+            if limit_index == limit.services.len() || limit.services[limit_index] != *service {
                 return false;
             }
-            limit_idx += 1;
+            limit_index += 1;
         }
         true
     }
@@ -147,5 +157,30 @@ mod tests {
                 .resolve_deferred(|_| Err("unresolved".to_owned()))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn non_deferred_reach_fast_paths_and_checks_subsets() {
+        let small = DependencyReach::from_checked_services([
+            "alpha".to_owned(),
+            "gamma".to_owned(),
+            "alpha".to_owned(),
+        ]);
+        let large = DependencyReach::from_checked_services([
+            "alpha".to_owned(),
+            "beta".to_owned(),
+            "gamma".to_owned(),
+        ]);
+        let disjoint =
+            DependencyReach::from_checked_services(["alpha".to_owned(), "delta".to_owned()]);
+
+        let unchanged = small
+            .resolve_deferred(|_| Err("callback must not run without deferred entries".to_owned()))
+            .unwrap();
+        assert_eq!(unchanged, small);
+        assert!(small.is_subset_of(&large));
+        assert!(large.is_subset_of(&large));
+        assert!(!large.is_subset_of(&small));
+        assert!(!disjoint.is_subset_of(&large));
     }
 }

@@ -4370,12 +4370,32 @@ public machine emit_x64_with_ready_plan(
             true -> |xpln|::call_sret_off_at(prog, ir, idx, call_sret_off),
             _ -> call_sret_off
         };
+        let reflection_selector: u64 = match ir.inst_field_valid[idx] != 0 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES {
+            true ->
+                match (ins.op == |psi|::OP_FIELD_READ && ir.places[ins.arg0].type_id == |psi|::TY_FIELD_INFO) || (ins.op == |psi|::OP_DEREF_FIELD_READ
+                        && ir.places[ins.arg0].elem_type == |psi|::TY_FIELD_INFO) {
+                    true -> ir.inst_field_idx[idx] as u64,
+                    _ -> 0
+                },
+            _ -> 0
+        };
+        mutable native_instruction: |psi|::Inst = ins;
+        match reflection_selector {
+            |psi|::FIELD_INFO_DECLARATION_POSITION -> {
+                native_instruction.type_id = |psi|::TY_U32;
+            },
+            |psi|::FIELD_INFO_IS_ERASED -> {
+                native_instruction.imm = 4;
+            },
+            _ -> {
+            }
+        };
         transition {
             erased -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             idx < 1023 && is_self_tail ->
                 do_self_tail(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, ins, out),
             idx < 1023 && is_tail -> do_tail(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, ins, out),
-            dispatch(prog, ir, plan, blk_id, ins, abi, sret_save_off, inst_sret_off, cs_base_off, out) ->
+            dispatch(prog, ir, plan, blk_id, native_instruction, abi, sret_save_off, inst_sret_off, cs_base_off, out) ->
                 walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }

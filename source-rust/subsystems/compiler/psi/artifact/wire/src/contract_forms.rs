@@ -27,24 +27,26 @@ pub fn equal(left: ScalarTerm, right: ScalarTerm) -> Result<Proposition, String>
             .any(|term| matches!(term, ScalarTerm::DeclarationApplication { .. }))
     {
         use semantic_vocabulary::{ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue};
-        fn push_scalar(term: &ScalarTerm, values: &mut Vec<ClauseValue>) -> Result<u32, String> {
+        fn push_scalar(mut term: ScalarTerm, values: &mut Vec<ClauseValue>) -> Result<u32, String> {
             let carrier = ClauseCarrier::Scalar(term.scalar_type());
-            let operand = match term {
-                ScalarTerm::DeclarationApplication {
-                    declaration,
-                    arguments,
-                    ..
-                } => {
-                    let mut arg_indices = Vec::with_capacity(arguments.len());
-                    for argument in arguments {
-                        arg_indices.push(push_scalar(argument, values)?);
-                    }
-                    ClauseOperand::Application {
-                        declaration: *declaration,
-                        arguments: arg_indices,
-                    }
+            let operand = if let ScalarTerm::DeclarationApplication {
+                declaration,
+                arguments,
+                ..
+            } = &mut term
+            {
+                let declaration = *declaration;
+                let arguments = std::mem::take(arguments);
+                let mut arg_indices = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    arg_indices.push(push_scalar(argument, values)?);
                 }
-                other => ClauseOperand::Scalar(other.clone()),
+                ClauseOperand::Application {
+                    declaration,
+                    arguments: arg_indices,
+                }
+            } else {
+                ClauseOperand::Scalar(term)
             };
             let index = u32::try_from(values.len())
                 .map_err(|_| String::from("clause term table overflow"))?;
@@ -52,8 +54,8 @@ pub fn equal(left: ScalarTerm, right: ScalarTerm) -> Result<Proposition, String>
             Ok(index)
         }
         let mut values = Vec::new();
-        let left = push_scalar(&left, &mut values)?;
-        let right = push_scalar(&right, &mut values)?;
+        let left = push_scalar(left, &mut values)?;
+        let right = push_scalar(right, &mut values)?;
         return Ok(Proposition::DeclarationIdentity(ClauseIdentity {
             values,
             left,
@@ -76,19 +78,28 @@ pub fn clauses(
     propositions: Vec<Proposition>,
     repeated: RepeatedClauses,
 ) -> Result<Vec<Proposition>, String> {
+    if propositions.is_empty() {
+        return Ok(propositions);
+    }
+    if propositions.len() == 1 {
+        let _ = crate::canonical_proposition_order_key(&propositions[0])
+            .map_err(|error| format!("unencodable proposition: {error}"))?;
+        return Ok(propositions);
+    }
     let mut keyed = Vec::with_capacity(propositions.len());
     for proposition in propositions {
         let key = crate::canonical_proposition_order_key(&proposition)
             .map_err(|error| format!("unencodable proposition: {error}"))?;
         keyed.push((key, proposition));
     }
-    keyed.sort_by(|left, right| left.0.cmp(&right.0));
-    if matches!(repeated, RepeatedClauses::Refuse)
-        && keyed.windows(2).any(|pair| pair[0].0 == pair[1].0)
-    {
-        return Err("duplicate clause".into());
+    keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    if matches!(repeated, RepeatedClauses::Refuse) {
+        if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("duplicate clause".into());
+        }
+    } else {
+        keyed.dedup_by(|later, earlier| later.0 == earlier.0);
     }
-    keyed.dedup_by(|later, earlier| later.0 == earlier.0);
     Ok(keyed
         .into_iter()
         .map(|(_, proposition)| proposition)
@@ -96,26 +107,40 @@ pub fn clauses(
 }
 
 pub fn conjunction(conjuncts: Vec<Proposition>) -> Result<Proposition, String> {
-    let mut flat = Vec::with_capacity(conjuncts.len());
-    for mut conjunct in conjuncts {
-        match &mut conjunct {
-            Proposition::Conjunction(inner) => flat.extend(std::mem::take(inner)),
-            _ => flat.push(conjunct),
-        }
+    if conjuncts.is_empty() {
+        return Ok(Proposition::Truth);
     }
+    let flat = if conjuncts
+        .iter()
+        .any(|conjunct| matches!(conjunct, Proposition::Conjunction(_)))
+    {
+        let mut flat = Vec::with_capacity(conjuncts.len());
+        for mut conjunct in conjuncts {
+            match &mut conjunct {
+                Proposition::Conjunction(inner) => flat.extend(std::mem::take(inner)),
+                _ => flat.push(conjunct),
+            }
+        }
+        flat
+    } else {
+        conjuncts
+    };
     let mut ordered = clauses(flat, RepeatedClauses::Merge)?;
     Ok(match ordered.len() {
         0 => Proposition::Truth,
-        1 => ordered.remove(0),
+        1 => ordered.pop().expect("single conjunct"),
         _ => Proposition::Conjunction(ordered),
     })
 }
 
 pub fn disjunction(alternatives: Vec<Proposition>) -> Result<Proposition, String> {
+    if alternatives.is_empty() {
+        return Ok(Proposition::Falsehood);
+    }
     let mut ordered = clauses(alternatives, RepeatedClauses::Merge)?;
     Ok(match ordered.len() {
         0 => Proposition::Falsehood,
-        1 => ordered.remove(0),
+        1 => ordered.pop().expect("single alternative"),
         _ => Proposition::Disjunction(ordered),
     })
 }
@@ -124,21 +149,36 @@ pub fn routes(
     alternatives: impl IntoIterator<Item = (CrashCause, CrashRouteGuard)>,
 ) -> Vec<CrashRouteBucket> {
     let mut alternatives: Vec<_> = alternatives.into_iter().collect();
-    alternatives.sort();
+    if alternatives.is_empty() {
+        return Vec::new();
+    }
+    if alternatives.len() == 1 {
+        let (cause, guard) = alternatives.pop().expect("single route alternative");
+        return vec![CrashRouteBucket {
+            cause,
+            alternatives: vec![guard],
+        }];
+    }
+    alternatives.sort_unstable();
     alternatives.dedup();
     let mut buckets: Vec<CrashRouteBucket> = Vec::new();
     for (cause, guard) in alternatives {
         match buckets.last_mut() {
-            Some(bucket) if bucket.cause == cause => bucket.alternatives.push(guard),
+            Some(bucket) if bucket.cause == cause => {
+                if bucket.alternatives.first() == Some(&CrashRouteGuard::Truth) {
+                    continue;
+                }
+                if guard == CrashRouteGuard::Truth {
+                    bucket.alternatives.clear();
+                    bucket.alternatives.push(CrashRouteGuard::Truth);
+                } else {
+                    bucket.alternatives.push(guard);
+                }
+            }
             Some(_) | None => buckets.push(CrashRouteBucket {
                 cause,
                 alternatives: vec![guard],
             }),
-        }
-    }
-    for bucket in &mut buckets {
-        if bucket.alternatives.contains(&CrashRouteGuard::Truth) {
-            bucket.alternatives = vec![CrashRouteGuard::Truth];
         }
     }
     buckets
@@ -210,7 +250,11 @@ pub fn substituted_routes(
     actuals: &[ValueId],
     places: &[Option<FormalStorage>],
 ) -> Result<Vec<CrashRouteBucket>, String> {
-    let mut alternatives = Vec::new();
+    if routes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let total: usize = routes.iter().map(|bucket| bucket.alternatives.len()).sum();
+    let mut alternatives = Vec::with_capacity(total);
     for bucket in routes {
         for guard in &bucket.alternatives {
             let guard = match guard {
@@ -353,17 +397,19 @@ impl<S> ScalarFormals<'_, S> {
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<Option<(PlaceId, Vec<CanonicalStructuralPathSegment>)>, &'static str> {
         let storage = self.place(formal)?;
-        let Some(mut restated) = storage
+        if !storage
             .prefix
             .iter()
-            .map(|step| match step {
-                ScalarReadProjection::Static(segment) => Some(*segment),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
+            .all(|step| matches!(step, ScalarReadProjection::Static(_)))
+        {
             return Ok(None);
-        };
+        }
+        let mut restated = Vec::with_capacity(storage.prefix.len() + path.len());
+        for step in &storage.prefix {
+            if let ScalarReadProjection::Static(segment) = step {
+                restated.push(*segment);
+            }
+        }
         restated.extend_from_slice(path);
         Ok(Some((storage.root, restated)))
     }
@@ -399,16 +445,14 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
         }
         let Some((root, path)) = self.static_path(root, path)? else {
             // Below a runtime-indexed element, lower field reads to `StructuralRead`
-            // (`rows[row].a`).
-            let path = path
-                .iter()
-                .copied()
-                .map(ScalarReadProjection::from)
-                .collect::<Vec<_>>();
-            let (root, path) = self.read_path(root, &path)?;
+            // (`rows[row].a`) in a single exact-capacity allocation.
+            let storage = self.place(root)?;
+            let mut restated = Vec::with_capacity(storage.prefix.len() + path.len());
+            restated.extend_from_slice(&storage.prefix);
+            restated.extend(path.iter().copied().map(ScalarReadProjection::from));
             return Ok(ScalarTerm::StructuralRead {
-                root,
-                path,
+                root: storage.root,
+                path: restated,
                 scalar_type,
             });
         };

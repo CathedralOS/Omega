@@ -1,0 +1,88 @@
+use bounds_order_cast.omg as boc;
+
+public trait BoundedBoundsOrderCastTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_quot_const_law_dispatch()
+    satisfies BoundedBoundsOrderCastTests::run
+    crashes? Trap
+    terminates?
+{
+    // c > 0, upper bound (cur_lower=false) => next_lower=false.
+    let d1: |boc|::QuotBoundDecision = |boc|::classify_quot_const_law(false, false, true, false);
+    assert_true(!d1.next_lower && d1.law_kind == |boc|::QUOT_LAW_POS_UPPER);
+    let d2: |boc|::QuotBoundDecision = |boc|::classify_quot_const_law(false, false, false, true);
+    assert_true(!d2.next_lower && d2.law_kind == |boc|::QUOT_LAW_POS_UPPER_STRICT);
+
+    // c > 0, lower bound => next_lower=true.
+    let d3: |boc|::QuotBoundDecision = |boc|::classify_quot_const_law(true, false, false, true);
+    assert_true(d3.next_lower && d3.law_kind == |boc|::QUOT_LAW_POS_LOWER);
+    let d4: |boc|::QuotBoundDecision = |boc|::classify_quot_const_law(true, false, true, false);
+    assert_true(d4.next_lower && d4.law_kind == |boc|::QUOT_LAW_POS_LOWER_STRICT);
+
+    // c < 0 flips bound polarity.
+    let d5: |boc|::QuotBoundDecision = |boc|::classify_quot_const_law(true, true, true, false);
+    assert_true(!d5.next_lower && d5.law_kind == |boc|::QUOT_LAW_NEG_UPPER);
+    let d6: |boc|::QuotBoundDecision = |boc|::classify_quot_const_law(false, true, false, true);
+    assert_true(d6.next_lower && d6.law_kind == |boc|::QUOT_LAW_NEG_LOWER);
+}
+
+public machine test_cast_origin_selection()
+    satisfies BoundedBoundsOrderCastTests::run
+    crashes? Trap
+    terminates?
+{
+    // Lower bounds: i32 (-2147483648), u8 (0), i16 (-32768) => tightest lower is u8 (index 1).
+    let has_ep: [bool; 8] = [true, true, true, false, false, false, false, false];
+    let mins: [i64; 8] = [-2147483648i64, 0i64, -32768i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let lo_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin(has_ep, mins, 3u64, true);
+    assert_true(lo_sel.found && lo_sel.origin_index == 1u64);
+
+    // Upper bounds: i32 (2147483647), u8 (255), i16 (32767) => tightest upper is u8 (index 1).
+    let maxs: [i64; 8] = [2147483647i64, 255i64, 32767i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let hi_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin(has_ep, maxs, 3u64, false);
+    assert_true(hi_sel.found && hi_sel.origin_index == 1u64);
+}
+
+public machine test_float_exact_carrier_and_literal_decomp()
+    satisfies BoundedBoundsOrderCastTests::run
+    crashes? Trap
+    terminates?
+{
+    // Binary32: u24 & i25 fit; u25 & i32 do not fit all values.
+    assert_true(|boc|::carrier_all_values_float_exact(24u64, false, |boc|::FLOAT_BINARY32));
+    assert_true(|boc|::carrier_all_values_float_exact(25u64, true, |boc|::FLOAT_BINARY32));
+    assert_true(!|boc|::carrier_all_values_float_exact(25u64, false, |boc|::FLOAT_BINARY32));
+    assert_true(!|boc|::carrier_all_values_float_exact(32u64, true, |boc|::FLOAT_BINARY32));
+    // Binary64: u53 & i54 fit; u64 does not.
+    assert_true(|boc|::carrier_all_values_float_exact(53u64, false, |boc|::FLOAT_BINARY64));
+    assert_true(|boc|::carrier_all_values_float_exact(54u64, true, |boc|::FLOAT_BINARY64));
+    assert_true(!|boc|::carrier_all_values_float_exact(64u64, false, |boc|::FLOAT_BINARY64));
+
+    // 24 = 3 * 2^3 (bit_length = 5) is exact in f32.
+    let d24: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(24u64, |boc|::FLOAT_BINARY32);
+    assert_true(d24.exact && d24.odd_significand == 3u64 && d24.trailing_zeros == 3u64 && d24.bit_length == 5u64);
+
+    // 2^24 + 1 = 16777217 is NOT exact in f32, IS exact in f64.
+    let d_f32: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(16777217u64, |boc|::FLOAT_BINARY32);
+    assert_true(!d_f32.exact);
+    let d_f64: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(16777217u64, |boc|::FLOAT_BINARY64);
+    assert_true(d_f64.exact);
+}

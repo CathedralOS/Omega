@@ -1,0 +1,799 @@
+// Pure Omega port of PSI wire calling-signature foundation validation:
+// boundary calling-signature roster matching, declaration ABI callback-backing &
+// operand-roster checks, callback-binder bijection, calling telescope ordering/uniqueness,
+// and calling-policy instance validation.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/declaration_foundations/calling_signatures.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_NONCANONICAL_ORDER: u32 = 1u32;
+public const ERR_MISSING_BOUNDARY: u32 = 2u32;
+public const ERR_MISSING_DECLARATION: u32 = 3u32;
+public const ERR_EMPTY_REFUSAL: u32 = 4u32;
+public const ERR_PARAM_ROSTER_MISMATCH: u32 = 5u32;
+public const ERR_SCALAR_CARRIER_MISMATCH: u32 = 6u32;
+public const ERR_STRUCTURAL_CARRIER_MISMATCH: u32 = 7u32;
+public const ERR_RESULT_CARRIER_MISMATCH: u32 = 8u32;
+public const ERR_STORAGE_LOST_TYPE: u32 = 9u32;
+public const ERR_CALLBACK_BACKING: u32 = 10u32;
+public const ERR_OPERAND_ROSTER: u32 = 11u32;
+public const ERR_FORMAL_ROSTER: u32 = 12u32;
+public const ERR_BINDER_MISSING: u32 = 13u32;
+public const ERR_BINDER_ORDINAL: u32 = 14u32;
+public const ERR_BINDER_ORPHAN: u32 = 15u32;
+public const ERR_TELESCOPE_ORDER: u32 = 16u32;
+public const ERR_TELESCOPE_DUP_BINDER: u32 = 17u32;
+public const ERR_TELESCOPE_BINDER_REQ: u32 = 18u32;
+public const ERR_TELESCOPE_DIRECT_CB: u32 = 19u32;
+public const ERR_TELESCOPE_POSITIONS: u32 = 20u32;
+public const ERR_POLICY_INSTANCE: u32 = 21u32;
+
+public const PARAM_SCALAR: u32 = 0u32;
+public const PARAM_STRUCTURAL: u32 = 1u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const RESULT_UNIT: u32 = 0u32;
+public const RESULT_SCALAR: u32 = 1u32;
+public const RESULT_STRUCTURAL: u32 = 2u32;
+
+public const OPERAND_TYPE: u32 = 0u32;
+public const OPERAND_CONST: u32 = 1u32;
+public const OPERAND_VALUE: u32 = 2u32;
+public const OPERAND_MACHINE: u32 = 3u32;
+
+public data BoundaryParamSpec [copy] {
+    kind: u32;
+    scalar_type_id: u32;
+    structural_type_id: u64;
+    access: u32;
+}
+
+public data AbiParamSpec [copy] {
+    structural_type_id: u64;
+    has_callback_backing: bool;
+    callback_backing_id: u64;
+    access: u32;
+    has_complete_type: bool;
+    primitive_scalar_type_id: u32;
+    has_foreign_descriptor: bool;
+    is_abstract_opaque_referent: bool;
+}
+
+public data GenericFormalSpec [copy] {
+    ordinal: u32;
+    kind: u32;
+    has_callback: bool;
+    callback_binder: u64;
+}
+
+public data StaticOperandSpec [copy] {
+    ordinal: u32;
+    kind: u32;
+}
+
+public data RuntimeFormalSpec [copy] {
+    identity: u64;
+    native_ordinal: u32;
+}
+
+public data CallbackBinderSpec [copy] {
+    binder: u64;
+    static_machine_ordinal: u32;
+    requirement: u64;
+    expected_requirement: u64;
+    has_requirement_text: bool;
+}
+
+public data DirectCallbackSpec [copy] {
+    binder: u64;
+    requirement: u64;
+    identity: u64;
+    native_ordinal: u32;
+}
+
+public data NativePosEntry [copy] {
+    native_ordinal: u32;
+    identity: u64;
+}
+
+public data PolicyInstanceSpec [copy] {
+    has_policy_decl: bool;
+    policy_decl_known: bool;
+    policy_decl_id: u64;
+    policy_decl_refusal_nonempty: bool;
+    has_policy_callable: bool;
+    policy_callable_known: bool;
+    policy_callable_decl_id: u64;
+    policy_callable_refusal_nonempty: bool;
+    has_declaring_application: bool;
+    signatures_ok: bool;
+}
+
+// 1:1 with `calling_signatures::validate` boundary parameter & result roster matching.
+public machine validate_boundary_calling_signature(
+    has_declaration: bool,
+    boundary_params: @[BoundaryParamSpec],
+    abi_params: @[AbiParamSpec],
+    boundary_result_kind: u32,
+    boundary_result_scalar: u32,
+    boundary_result_structural: u64,
+    has_abi_result: bool,
+    abi_result_structural: u64,
+    abi_result_primitive_scalar: u32
+) -> u32 {
+    match !has_declaration {
+        true -> ERR_MISSING_DECLARATION,
+        false ->
+            match boundary_params.length != abi_params.length {
+                true -> ERR_PARAM_ROSTER_MISMATCH,
+                false -> {
+                    let p_err: u32 = check_params(boundary_params, abi_params, 0u64);
+                    match p_err != ERR_OK {
+                        true -> p_err,
+                        false ->
+                            match boundary_result_kind == RESULT_UNIT {
+                                true ->
+                                    match !has_abi_result {
+                                        true -> ERR_OK,
+                                        false -> ERR_RESULT_CARRIER_MISMATCH
+                                    },
+                                false ->
+                                    match boundary_result_kind == RESULT_SCALAR {
+                                        true ->
+                                            match has_abi_result && abi_result_primitive_scalar == boundary_result_scalar && boundary_result_scalar != 0u32 {
+                                                true -> ERR_OK,
+                                                false -> ERR_RESULT_CARRIER_MISMATCH
+                                            },
+                                        false ->
+                                            match has_abi_result && abi_result_structural == boundary_result_structural {
+                                                true -> ERR_OK,
+                                                false -> ERR_RESULT_CARRIER_MISMATCH
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine check_params(
+        bp: @[BoundaryParamSpec],
+        ap: @[AbiParamSpec],
+        idx: u64
+    ) -> u32
+        requires bp.length == ap.length
+        requires idx <= bp.length
+        terminates by bp.length - idx
+    {
+        match idx >= bp.length {
+            true -> ERR_OK,
+            false -> {
+                let b: BoundaryParamSpec = bp[idx];
+                let a: AbiParamSpec = ap[idx];
+                match b.kind == PARAM_SCALAR {
+                    true ->
+                        match a.access != ACCESS_OWNED || !a.has_complete_type || a.primitive_scalar_type_id != b.scalar_type_id || b.scalar_type_id == 0u32 {
+                            true -> ERR_SCALAR_CARRIER_MISMATCH,
+                            false -> check_params(bp, ap, idx + 1u64)
+                        },
+                    false ->
+                        match a.structural_type_id != b.structural_type_id || a.access != b.access {
+                            true -> ERR_STRUCTURAL_CARRIER_MISMATCH,
+                            false -> check_params(bp, ap, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `calling_signatures::validate_census` fused parameter storage + callback backing + operand roster check.
+public machine validate_abi_storage_and_operands(
+    has_application_text: bool,
+    telescope_param_count: u64,
+    abi_params: @[AbiParamSpec],
+    has_result: bool,
+    result_type_known: bool,
+    formals: @[GenericFormalSpec],
+    operands: @[StaticOperandSpec]
+) -> u32 {
+    match !has_application_text || abi_params.length != telescope_param_count || (has_result && !result_type_known) {
+        true -> ERR_STORAGE_LOST_TYPE,
+        false -> {
+            let param_err: u32 = check_abi_params(abi_params, 0u64);
+            match param_err != ERR_OK {
+                true -> param_err,
+                false -> {
+                    let f_err: u32 = check_formal_roster(formals, 0u64);
+                    match f_err != ERR_OK {
+                        true -> f_err,
+                        false ->
+                            match check_required_operands(formals, operands, 0u64, 0u64) {
+                                true -> ERR_OK,
+                                false -> ERR_OPERAND_ROSTER
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fused single pass over storage.parameters: checks both type existence and callback_backing.
+    machine check_abi_params(
+        params: @[AbiParamSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        match idx >= params.length {
+            true -> ERR_OK,
+            false -> {
+                let p: AbiParamSpec = params[idx];
+                match p.has_complete_type {
+                    true ->
+                        match p.has_callback_backing && p.callback_backing_id == p.structural_type_id {
+                            true -> check_abi_params(params, idx + 1u64),
+                            false -> ERR_CALLBACK_BACKING
+                        },
+                    false ->
+                        match p.access == ACCESS_OWNED || p.has_callback_backing || !p.has_foreign_descriptor {
+                            true -> ERR_STORAGE_LOST_TYPE,
+                            false ->
+                                match p.is_abstract_opaque_referent {
+                                    true -> check_abi_params(params, idx + 1u64),
+                                    false -> ERR_CALLBACK_BACKING
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_formal_roster(
+        formals: @[GenericFormalSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= formals.length
+        terminates by formals.length - idx
+    {
+        match idx >= formals.length {
+            true -> ERR_OK,
+            false -> {
+                let f: GenericFormalSpec = formals[idx];
+                match (f.ordinal as u64) != idx || (f.has_callback && f.kind != OPERAND_MACHINE) {
+                    true -> ERR_FORMAL_ROSTER,
+                    false -> check_formal_roster(formals, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    // Zero-alloc lockstep iterator equality between non-callback formals and static operands.
+    machine check_required_operands(
+        formals: @[GenericFormalSpec],
+        operands: @[StaticOperandSpec],
+        fi: u64,
+        oi: u64
+    ) -> bool
+        requires fi <= formals.length
+        requires oi <= operands.length
+        terminates by formals.length - fi
+    {
+        match fi >= formals.length {
+            true -> oi == operands.length,
+            false -> {
+                let f: GenericFormalSpec = formals[fi];
+                match f.has_callback {
+                    true -> check_required_operands(formals, operands, fi + 1u64, oi),
+                    false ->
+                        match oi >= operands.length {
+                            true -> false,
+                            false -> {
+                                let op: StaticOperandSpec = operands[oi];
+                                match f.ordinal != op.ordinal || f.kind != op.kind {
+                                    true -> false,
+                                    false -> check_required_operands(formals, operands, fi + 1u64, oi + 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `calling_signatures::validate_census` callback formal <-> binder bijection.
+public machine validate_callback_binder_bijection(
+    formals: @[GenericFormalSpec],
+    binders: @[CallbackBinderSpec]
+) -> u32 {
+    let fwd_err: u32 = check_formals(formals, binders, 0u64, 0u64);
+    match fwd_err != ERR_OK {
+        true -> fwd_err,
+        false -> check_binders(formals, binders, 0u64)
+    }
+
+    machine check_formals(
+        formals: @[GenericFormalSpec],
+        binders: @[CallbackBinderSpec],
+        fi: u64,
+        machine_ord: u64
+    ) -> u32
+        requires fi <= formals.length
+        terminates by formals.length - fi
+    {
+        match fi >= formals.length {
+            true -> ERR_OK,
+            false -> {
+                let f: GenericFormalSpec = formals[fi];
+                match f.kind != OPERAND_MACHINE {
+                    true -> check_formals(formals, binders, fi + 1u64, machine_ord),
+                    false ->
+                        match !f.has_callback {
+                            true -> check_formals(formals, binders, fi + 1u64, machine_ord +% 1u64),
+                            false -> {
+                                let b_err: u32 = scan_binder_matches(binders, f.callback_binder, machine_ord, 0u64, 0u64, false);
+                                match b_err != ERR_OK {
+                                    true -> b_err,
+                                    false -> check_formals(formals, binders, fi + 1u64, machine_ord +% 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    // Fused single pass over `binders` checking both uniqueness (count == 1) and `static_machine_ordinal`.
+    machine scan_binder_matches(
+        binders: @[CallbackBinderSpec],
+        cb: u64,
+        expected_ord: u64,
+        idx: u64,
+        matches: u64,
+        wrong_ord: bool
+    ) -> u32
+        requires idx <= binders.length
+        terminates by binders.length - idx
+    {
+        match idx >= binders.length {
+            true ->
+                match matches != 1u64 {
+                    true -> ERR_BINDER_MISSING,
+                    false ->
+                        match wrong_ord {
+                            true -> ERR_BINDER_ORDINAL,
+                            false -> ERR_OK
+                        }
+                },
+            false -> {
+                let b: CallbackBinderSpec = binders[idx];
+                match b.binder == cb {
+                    true ->
+                        scan_binder_matches(
+                            binders,
+                            cb,
+                            expected_ord,
+                            idx + 1u64,
+                            matches +% 1u64,
+                            wrong_ord || (b.static_machine_ordinal as u64) != expected_ord
+                        ),
+                    false -> scan_binder_matches(binders, cb, expected_ord, idx + 1u64, matches, wrong_ord)
+                }
+            }
+        }
+    }
+
+    machine check_binders(
+        formals: @[GenericFormalSpec],
+        binders: @[CallbackBinderSpec],
+        bi: u64
+    ) -> u32
+        requires bi <= binders.length
+        terminates by binders.length - bi
+    {
+        match bi >= binders.length {
+            true -> ERR_OK,
+            false ->
+                match count_formal_cb(formals, binders[bi].binder, 0u64, 0u64) != 1u64 {
+                    true -> ERR_BINDER_ORPHAN,
+                    false -> check_binders(formals, binders, bi + 1u64)
+                }
+        }
+    }
+
+    machine count_formal_cb(
+        formals: @[GenericFormalSpec],
+        cb: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= formals.length
+        terminates by formals.length - idx
+    {
+        match idx >= formals.length {
+            true -> acc,
+            false -> {
+                let f: GenericFormalSpec = formals[idx];
+                match f.has_callback && f.callback_binder == cb {
+                    true -> count_formal_cb(formals, cb, idx + 1u64, acc +% 1u64),
+                    false -> count_formal_cb(formals, cb, idx + 1u64, acc)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `calling_signatures::validate_telescope`: order checks first, zero-alloc fast path
+// when `direct_callbacks` is empty, sorted position/uniqueness check otherwise.
+public machine validate_telescope(
+    params: @[RuntimeFormalSpec],
+    binders: @[CallbackBinderSpec],
+    direct_callbacks: @[DirectCallbackSpec],
+    scratch_positions: @mutable [NativePosEntry]
+) -> u32 {
+    let p_ord_ok: bool = match params.length < 2u64 {
+        true -> true,
+        false -> params_strictly_increasing(params, 1u64)
+    };
+    let b_ord_ok: bool = match binders.length < 2u64 {
+        true -> true,
+        false -> binders_strictly_increasing(binders, 1u64)
+    };
+    match !p_ord_ok || !b_ord_ok {
+        true -> ERR_TELESCOPE_ORDER,
+        false -> {
+            let b_err: u32 = check_binders_unique_and_req(binders, 0u64);
+            match b_err != ERR_OK {
+                true -> b_err,
+                false ->
+                    match direct_callbacks.length == 0u64 {
+                        true -> check_params_contiguous_and_unique(params, 0u64),
+                        false -> {
+                            let cb_err: u32 = check_direct_callbacks(binders, direct_callbacks, 0u64);
+                            match cb_err != ERR_OK {
+                                true -> cb_err,
+                                false ->
+                                    match params.length > scratch_positions.length || direct_callbacks.length > scratch_positions.length - params.length {
+                                        true -> ERR_TELESCOPE_POSITIONS,
+                                        false -> {
+                                            let total: u64 = params.length + direct_callbacks.length;
+                                            fill_params(params, scratch_positions, 0u64);
+                                            fill_callbacks(direct_callbacks, scratch_positions, 0u64, params.length);
+                                            sort_positions(scratch_positions, total);
+                                            check_positions_contiguous_and_unique(scratch_positions, total, 0u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine params_strictly_increasing(
+        params: @[RuntimeFormalSpec],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        match idx >= params.length {
+            true -> true,
+            false ->
+                match params[idx - 1u64].native_ordinal >= params[idx].native_ordinal {
+                    true -> false,
+                    false -> params_strictly_increasing(params, idx + 1u64)
+                }
+        }
+    }
+
+    machine binders_strictly_increasing(
+        binders: @[CallbackBinderSpec],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= binders.length
+        terminates by binders.length - idx
+    {
+        match idx >= binders.length {
+            true -> true,
+            false ->
+                match binders[idx - 1u64].static_machine_ordinal >= binders[idx].static_machine_ordinal {
+                    true -> false,
+                    false -> binders_strictly_increasing(binders, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_binders_unique_and_req(
+        binders: @[CallbackBinderSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= binders.length
+        terminates by binders.length - idx
+    {
+        match idx >= binders.length {
+            true -> ERR_OK,
+            false -> {
+                let b: CallbackBinderSpec = binders[idx];
+                match has_prior_binder(binders, idx, b.binder, 0u64) {
+                    true -> ERR_TELESCOPE_DUP_BINDER,
+                    false ->
+                        match !b.has_requirement_text || b.requirement != b.expected_requirement {
+                            true -> ERR_TELESCOPE_BINDER_REQ,
+                            false -> check_binders_unique_and_req(binders, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_prior_binder(
+        binders: @[CallbackBinderSpec],
+        limit: u64,
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= binders.length
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> false,
+            false ->
+                match binders[idx].binder == needle {
+                    true -> true,
+                    false -> has_prior_binder(binders, limit, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_direct_callbacks(
+        binders: @[CallbackBinderSpec],
+        cbs: @[DirectCallbackSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= cbs.length
+        terminates by cbs.length - idx
+    {
+        match idx >= cbs.length {
+            true -> ERR_OK,
+            false -> {
+                let c: DirectCallbackSpec = cbs[idx];
+                match binder_has_req(binders, c.binder, c.requirement, 0u64) {
+                    false -> ERR_TELESCOPE_DIRECT_CB,
+                    true -> check_direct_callbacks(binders, cbs, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine binder_has_req(
+        binders: @[CallbackBinderSpec],
+        binder_id: u64,
+        req_id: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= binders.length
+        terminates by binders.length - idx
+    {
+        match idx >= binders.length {
+            true -> false,
+            false ->
+                match binders[idx].binder == binder_id && binders[idx].requirement == req_id {
+                    true -> true,
+                    false -> binder_has_req(binders, binder_id, req_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_params_contiguous_and_unique(
+        params: @[RuntimeFormalSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        match idx >= params.length {
+            true -> ERR_OK,
+            false -> {
+                let p: RuntimeFormalSpec = params[idx];
+                match (p.native_ordinal as u64) != idx || has_prior_param_id(params, idx, p.identity, 0u64) {
+                    true -> ERR_TELESCOPE_POSITIONS,
+                    false -> check_params_contiguous_and_unique(params, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_prior_param_id(
+        params: @[RuntimeFormalSpec],
+        limit: u64,
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= params.length
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> false,
+            false ->
+                match params[idx].identity == needle {
+                    true -> true,
+                    false -> has_prior_param_id(params, limit, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine fill_params(
+        params: @[RuntimeFormalSpec],
+        dst: @mutable [NativePosEntry],
+        idx: u64
+    )
+        requires params.length <= dst.length
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        match idx >= params.length {
+            true -> {
+            },
+            false -> {
+                dst[idx] = NativePosEntry {
+                    native_ordinal: params[idx].native_ordinal,
+                    identity: params[idx].identity
+                };
+                fill_params(params, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_callbacks(
+        cbs: @[DirectCallbackSpec],
+        dst: @mutable [NativePosEntry],
+        idx: u64,
+        dst_idx: u64
+    )
+        requires idx <= cbs.length
+        requires dst_idx <= dst.length
+        terminates by cbs.length - idx
+    {
+        match idx >= cbs.length || dst_idx >= dst.length {
+            true -> {
+            },
+            false -> {
+                dst[dst_idx] = NativePosEntry {
+                    native_ordinal: cbs[idx].native_ordinal,
+                    identity: cbs[idx].identity
+                };
+                fill_callbacks(cbs, dst, idx + 1u64, dst_idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_positions(
+        buf: @mutable [NativePosEntry],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            false -> outer(buf, len, 1u64)
+        }
+
+        machine outer(
+            buf: @mutable [NativePosEntry],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length
+            requires i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {
+                },
+                false -> {
+                    let key: NativePosEntry = buf[i];
+                    shift_down(buf, key, i);
+                    outer(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_down(
+            buf: @mutable [NativePosEntry],
+            key: NativePosEntry,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: NativePosEntry = buf[j - 1u64];
+                    match prev.native_ordinal > key.native_ordinal {
+                        true -> {
+                            buf[j] = prev;
+                            shift_down(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_positions_contiguous_and_unique(
+        buf: @[NativePosEntry],
+        len: u64,
+        idx: u64
+    ) -> u32
+        requires len <= buf.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> ERR_OK,
+            false -> {
+                let cur: NativePosEntry = buf[idx];
+                match (cur.native_ordinal as u64) != idx || has_prior_pos_id(buf, idx, cur.identity, 0u64) {
+                    true -> ERR_TELESCOPE_POSITIONS,
+                    false -> check_positions_contiguous_and_unique(buf, len, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_prior_pos_id(
+        buf: @[NativePosEntry],
+        limit: u64,
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= buf.length
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> false,
+            false ->
+                match buf[idx].identity == needle {
+                    true -> true,
+                    false -> has_prior_pos_id(buf, limit, needle, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with `calling_signatures::validate_census` calling-policy instance checks.
+public machine validate_calling_policy_instance(
+    inst: PolicyInstanceSpec
+) -> u32 {
+    let decl_ok: bool = match inst.has_policy_decl {
+        true -> inst.policy_decl_known && (!inst.has_policy_callable || inst.policy_callable_decl_id == inst.policy_decl_id),
+        false -> inst.policy_decl_refusal_nonempty
+    };
+    let callable_ok: bool = match inst.has_policy_callable {
+        true -> inst.policy_callable_known,
+        false -> inst.policy_callable_refusal_nonempty
+    };
+    match decl_ok && callable_ok && inst.has_declaring_application && inst.signatures_ok {
+        true -> ERR_OK,
+        false -> ERR_POLICY_INSTANCE
+    }
+}

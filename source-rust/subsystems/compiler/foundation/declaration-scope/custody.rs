@@ -11,21 +11,22 @@ pub fn require_declaration_selection(
     owner: DeclarationCustody,
     authority: Option<&dyn DeclarationSelectionAuthority>,
 ) -> Result<(), String> {
-    let Some(request) = declaration_authority_request(requester, owner)? else {
+    let Some(selection_request) = declaration_authority_request(requester, owner)? else {
         return Ok(());
     };
-    if request.requester == request.owner {
+    if selection_request.requester == selection_request.owner {
         return Ok(());
     }
     let authority =
         authority.ok_or("build-time invocation has no direct dependency selection authority")?;
-    if authority.allows_declaration_selection(request.requester, request.owner) {
+    if authority.allows_declaration_selection(selection_request.requester, selection_request.owner)
+    {
         return Ok(());
     }
     Err(format!(
         "build-time invocation selects package {} from package {} without direct dependency authority",
-        authority.package_label(request.owner),
-        authority.package_label(request.requester)
+        authority.package_label(selection_request.owner),
+        authority.package_label(selection_request.requester)
     ))
 }
 
@@ -48,15 +49,15 @@ mod tests {
                 "package".into()
             }
         }
-        let package = DeclarationCustody::Package(
+        let requesting_package = DeclarationCustody::Package(
             semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]).unwrap(),
         );
-        let contract = DeclarationCustody::ToolchainContract;
-        let core = DeclarationCustody::Toolchain;
+        let toolchain_contract = DeclarationCustody::ToolchainContract;
+        let toolchain_core = DeclarationCustody::Toolchain;
         for (requester, owner) in [
-            (package, contract),
-            (contract, package),
-            (DeclarationCustody::Missing, contract),
+            (requesting_package, toolchain_contract),
+            (toolchain_contract, requesting_package),
+            (DeclarationCustody::Missing, toolchain_contract),
             (
                 DeclarationCustody::Toolchain,
                 DeclarationCustody::UnownedUser,
@@ -73,19 +74,27 @@ mod tests {
             );
         }
         for (requester, owner) in [
-            (contract, contract),
-            (contract, core),
-            (core, contract),
-            (package, package),
+            (toolchain_contract, toolchain_contract),
+            (toolchain_contract, toolchain_core),
+            (toolchain_core, toolchain_contract),
+            (requesting_package, requesting_package),
         ] {
             assert!(require_declaration_selection(requester, owner, Some(&AllowPackages)).is_ok());
         }
-        let other = DeclarationCustody::Package(
+        let other_package = DeclarationCustody::Package(
             semantic_vocabulary::PackageKeyIdentity::from_digest([2; 32]).unwrap(),
         );
-        assert!(require_declaration_selection(package, package, None).is_ok());
-        assert!(require_declaration_selection(package, other, None).is_err());
-        assert!(require_declaration_selection(package, other, Some(&AllowPackages)).is_ok());
-        assert!(require_declaration_selection(DeclarationCustody::Missing, core, None).is_err());
+        assert!(
+            require_declaration_selection(requesting_package, requesting_package, None).is_ok()
+        );
+        assert!(require_declaration_selection(requesting_package, other_package, None).is_err());
+        assert!(
+            require_declaration_selection(requesting_package, other_package, Some(&AllowPackages))
+                .is_ok()
+        );
+        assert!(
+            require_declaration_selection(DeclarationCustody::Missing, toolchain_core, None)
+                .is_err()
+        );
     }
 }

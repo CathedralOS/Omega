@@ -1121,67 +1121,106 @@ impl Denotation {
     /// Derive `Id Int (int_floor_div a_t b_t) k_t` for `b > 0` from `IntegerFloorDivLaws` + `int_le_antisym`.
     pub(super) fn prove_closed_int_floor_div(
         &mut self,
-        a: &BigInt,
-        b: &BigInt,
-        a_t: TermHandle,
-        b_t: TermHandle,
+        dividend: &BigInt,
+        divisor: &BigInt,
+        dividend_term: TermHandle,
+        divisor_term: TermHandle,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
-        let Some((q_trunc, r_trunc)) = a.div_rem(b) else {
+        let Some((truncated_quotient, truncated_remainder)) = dividend.div_rem(divisor) else {
             return Ok(None);
         };
         let one_big = BigInt::from_u64(1);
-        let k = if r_trunc.is_negative() {
-            q_trunc.sub(&one_big)
+        let floor_quotient = if truncated_remainder.is_negative() {
+            truncated_quotient.sub(&one_big)
         } else {
-            q_trunc
+            truncated_quotient
         };
-        if !closed_predicates::PredicateBudget::admits_literal_bits(k.bit_length()) {
+        if !closed_predicates::PredicateBudget::admits_literal_bits(floor_quotient.bit_length()) {
             return Ok(None);
         }
         let (core, order, _, floor_laws) = self.integer_floor_div_laws()?;
         let int = self.constant(core.int);
         let zero_big = BigInt::from_u64(0);
         let zero_t = self.math_literal(zero_big.clone())?;
-        let Some(zero_lt_b) = self.closed_literal_order(true, &zero_big, b, zero_t, b_t)? else {
-            return Ok(None);
-        };
-        let k_t = self.math_literal(k.clone())?;
-        let fd_t = self.floor_div_term(a_t, b_t)?;
-
-        let Some((kb, kb_t, kb_mul, eq_kb)) = self.prove_closed_mul_term_eq(&k, b, k_t, b_t)?
+        let Some(zero_lt_b) =
+            self.closed_literal_order(true, &zero_big, divisor, zero_t, divisor_term)?
         else {
             return Ok(None);
         };
-        let Some(kb_le_a) = self.closed_literal_order(false, &kb, a, kb_t, a_t)? else {
+        let quotient_term = self.math_literal(floor_quotient.clone())?;
+        let floor_division_term = self.floor_div_term(dividend_term, divisor_term)?;
+
+        let Some((kb, kb_t, kb_mul, eq_kb)) =
+            self.prove_closed_mul_term_eq(&floor_quotient, divisor, quotient_term, divisor_term)?
+        else {
+            return Ok(None);
+        };
+        let Some(kb_le_a) = self.closed_literal_order(false, &kb, dividend, kb_t, dividend_term)?
+        else {
             return Ok(None);
         };
         let sym_kb = self.symmetry(int, kb_mul, kb_t, eq_kb);
-        let mul_le_a = self.ord_subst(false, true, kb_t, kb_mul, a_t, sym_kb, kb_le_a)?;
+        let mul_le_a = self.ord_subst(false, true, kb_t, kb_mul, dividend_term, sym_kb, kb_le_a)?;
         let low_head = self.constant(floor_laws.int_floor_div_lower);
-        let k_le_fd = self
-            .arena
-            .apply_arguments(low_head, &[a_t, b_t, k_t, zero_lt_b, mul_le_a]);
+        let quotient_le_floor = self.arena.apply_arguments(
+            low_head,
+            &[
+                dividend_term,
+                divisor_term,
+                quotient_term,
+                zero_lt_b,
+                mul_le_a,
+            ],
+        );
 
-        let Some((k1b, k1b_t, k1b_expr, eq_k1b)) =
-            self.prove_closed_step_mul_eq(true, &k, b, k_t, b_t)?
+        let Some((k1b, k1b_t, k1b_expr, eq_k1b)) = self.prove_closed_step_mul_eq(
+            true,
+            &floor_quotient,
+            divisor,
+            quotient_term,
+            divisor_term,
+        )?
         else {
             return Ok(None);
         };
-        let Some(a_lt_k1b) = self.closed_literal_order(true, a, &k1b, a_t, k1b_t)? else {
+        let Some(a_lt_k1b) =
+            self.closed_literal_order(true, dividend, &k1b, dividend_term, k1b_t)?
+        else {
             return Ok(None);
         };
         let sym_k1b = self.symmetry(int, k1b_expr, k1b_t, eq_k1b);
-        let a_lt_expr = self.ord_subst(true, false, k1b_t, k1b_expr, a_t, sym_k1b, a_lt_k1b)?;
+        let a_lt_expr = self.ord_subst(
+            true,
+            false,
+            k1b_t,
+            k1b_expr,
+            dividend_term,
+            sym_k1b,
+            a_lt_k1b,
+        )?;
         let up_head = self.constant(floor_laws.int_floor_div_upper);
-        let fd_le_k = self
-            .arena
-            .apply_arguments(up_head, &[a_t, b_t, k_t, zero_lt_b, a_lt_expr]);
+        let floor_le_quotient = self.arena.apply_arguments(
+            up_head,
+            &[
+                dividend_term,
+                divisor_term,
+                quotient_term,
+                zero_lt_b,
+                a_lt_expr,
+            ],
+        );
 
         let antisym = self.constant(order.int_le_antisym);
-        let eq = self
-            .arena
-            .apply_arguments(antisym, &[fd_t, k_t, fd_le_k, k_le_fd]);
-        Ok(Some((k, k_t, eq)))
+        let eq = self.arena.apply_arguments(
+            antisym,
+            &[
+                floor_division_term,
+                quotient_term,
+                floor_le_quotient,
+                quotient_le_floor,
+            ],
+        );
+        Ok(Some((floor_quotient, quotient_term, eq)))
     }
 
     pub(super) fn prove_closed_int_wrap_range_id(

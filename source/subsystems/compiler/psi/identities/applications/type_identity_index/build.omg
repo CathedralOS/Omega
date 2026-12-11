@@ -1,0 +1,8 @@
+use type_identity_index_test.omg as tiitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_application_identity_type_identity_index" };
+    _ = builder.tests.group::<|tiitest|::TypeIdentityIndexTests::run>();
+}

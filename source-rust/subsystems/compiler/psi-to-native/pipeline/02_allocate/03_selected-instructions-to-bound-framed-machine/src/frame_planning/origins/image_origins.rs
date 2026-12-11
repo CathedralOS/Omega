@@ -46,9 +46,11 @@ pub fn capture<'input>(
             }
         }
     }
-    rows.sort_unstable_by_key(|row| row.key());
-    if rows.windows(2).any(|pair| pair[0].key() == pair[1].key()) {
-        return Err("current image address repeats its instruction owner");
+    if rows.len() > 1 {
+        rows.sort_unstable_by_key(|row| row.key());
+        if rows.windows(2).any(|pair| pair[0].key() == pair[1].key()) {
+            return Err("current image address repeats its instruction owner");
+        }
     }
     Ok(ImageAddressOrigins { rows })
 }

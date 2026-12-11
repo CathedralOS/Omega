@@ -1709,7 +1709,17 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::IndexAtLength(index, slot, strict)) == 1) {
             true -> return 1
-            _ -> subtraction(self.immutable_value_source(index))
+            _ -> guarded_origin(self.immutable_value_source(index))
+        }
+    }
+    machine guarded_origin(expr: i32) {
+        transition (expr != index) && (self.stable_predicate(state_index, expr) == 1) &&
+            (((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::IndexAtLength(expr, slot, strict), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::IndexAtLength(expr, slot, strict)) == 1)) {
+            true -> return 1
+            _ -> subtraction(expr)
         }
     }
     // A checked unsigned subtraction from slot.length stays at or below

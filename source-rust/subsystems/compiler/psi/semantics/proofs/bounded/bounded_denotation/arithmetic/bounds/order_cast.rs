@@ -1,5 +1,17 @@
 use super::*;
 
+fn cmp_integer_values(lo: IntegerValue, hi: IntegerValue) -> std::cmp::Ordering {
+    let ((nl, lm), (nu, um)) = (integer_parts(lo), integer_parts(hi));
+    let lo_neg = nl && lm != 0;
+    let hi_neg = nu && um != 0;
+    match (lo_neg, hi_neg) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (true, true) => um.cmp(&lm),
+        (false, false) => lm.cmp(&um),
+    }
+}
+
 impl Denotation {
     /// Derive `q_val <= int_quot(cur_t, c)` or `int_quot(cur_t, c) <= q_val` from
     /// `cur_val <= cur_t` (or `cur_t <= cur_val`) for any nonzero literal divisor `c`.
@@ -11,21 +23,19 @@ impl Denotation {
         cur_ev: TermHandle,
         c: &BigInt,
     ) -> Result<Option<(BigInt, bool, TermHandle)>, BoundedDenotationError> {
+        let Some((q_val, _)) = cur_val.div_rem(c) else {
+            return Ok(None);
+        };
         let (core, _, _, _, div_laws) = self.integer_div_laws()?;
         let int = self.constant(core.int);
         let one = self.constant(core.int_one);
         let mul_fn = self.constant(core.int_mul);
-        let zero_big = BigInt::zero();
-        let one_big = BigInt::from_i64(1);
-        let neg_one_big = BigInt::from_i64(-1);
-        let Some((q_val, _)) = cur_val.div_rem(c) else {
-            return Ok(None);
-        };
         let next_lower = cur_lower ^ c.is_negative();
         let c_t = self.math_literal(c.clone())?;
         let q_t = self.math_literal(q_val.clone())?;
         let cur_val_t = self.math_literal(cur_val.clone())?;
         let raw = if !c.is_negative() {
+            let one_big = BigInt::from_i64(1);
             let Some(one_le_c) = self.big_le_numeral(&one_big, c)? else {
                 return Ok(None);
             };
@@ -47,6 +57,7 @@ impl Denotation {
                     self.arena
                         .apply_arguments(head, &[c_t, cur_t, q_t, one_le_c, cur_le_qc])
                 } else {
+                    let zero_big = BigInt::zero();
                     let Some(z_le_q) = self.big_le_numeral(&zero_big, &q_val)? else {
                         return Ok(None);
                     };
@@ -83,7 +94,7 @@ impl Denotation {
                     self.arena
                         .apply_arguments(head, &[c_t, cur_t, q_t, z_le_q, one_le_c, cur_lt_expr])
                 }
-            } else if q_val > zero_big {
+            } else if !q_val.is_negative() && !q_val.is_zero() {
                 let prod = q_val.mul(c);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(p_le_v) = self.big_le_numeral(&prod, cur_val)? else {
@@ -99,6 +110,7 @@ impl Denotation {
                 self.arena
                     .apply_arguments(head, &[c_t, cur_t, q_t, one_le_c, qc_le_cur])
             } else {
+                let zero_big = BigInt::zero();
                 let Some(q_le_z) = self.big_le_numeral(&q_val, &zero_big)? else {
                     return Ok(None);
                 };
@@ -136,6 +148,7 @@ impl Denotation {
                     .apply_arguments(head, &[c_t, cur_t, q_t, q_le_z, one_le_c, expr_lt_cur])
             }
         } else {
+            let neg_one_big = BigInt::from_i64(-1);
             let Some(c_le_n1) = self.big_le_numeral(c, &neg_one_big)? else {
                 return Ok(None);
             };
@@ -157,6 +170,8 @@ impl Denotation {
                     self.arena
                         .apply_arguments(head, &[c_t, cur_t, q_t, c_le_n1, qc_le_cur])
                 } else {
+                    let zero_big = BigInt::zero();
+                    let one_big = BigInt::from_i64(1);
                     let Some(z_le_q) = self.big_le_numeral(&zero_big, &q_val)? else {
                         return Ok(None);
                     };
@@ -193,7 +208,7 @@ impl Denotation {
                     self.arena
                         .apply_arguments(head, &[c_t, cur_t, q_t, z_le_q, c_le_n1, expr_lt_cur])
                 }
-            } else if q_val > zero_big {
+            } else if !q_val.is_negative() && !q_val.is_zero() {
                 let prod = q_val.mul(c);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(v_le_p) = self.big_le_numeral(cur_val, &prod)? else {
@@ -210,6 +225,8 @@ impl Denotation {
                 self.arena
                     .apply_arguments(head, &[c_t, cur_t, q_t, c_le_n1, cur_le_qc])
             } else {
+                let zero_big = BigInt::zero();
+                let one_big = BigInt::from_i64(1);
                 let Some(q_le_z) = self.big_le_numeral(&q_val, &zero_big)? else {
                     return Ok(None);
                 };
@@ -282,7 +299,7 @@ impl Denotation {
             || l == r
             || !direct(l)
             || !direct(r)
-            || prem != &Proposition::LessOrEqual((**r).clone(), (**l).clone())
+            || !matches!(prem, Proposition::LessOrEqual(pl, pr) if pl == r.as_ref() && pr == l.as_ref())
         {
             return Ok(None);
         }
@@ -463,7 +480,7 @@ impl Denotation {
         if let (Some((_, lv)), Some((_, hv))) = (low.integer_value(), high.integer_value()) {
             let (_, sv) = sml.integer_value().expect("evaluated small");
             let (_, bv) = big.integer_value().expect("evaluated big");
-            if unbounded_integer(sv) >= unbounded_integer(bv) {
+            if cmp_integer_values(sv, bv).is_ge() {
                 let absurd = self.order_contradiction(true, smt, bgt, sv, bv, oev)?;
                 let ty = self.denote(goal)?;
                 return Ok(Some(self.empty_elim(ty, absurd)));
@@ -638,6 +655,9 @@ impl Denotation {
         let Proposition::Conjunction(parts) = order else {
             return Ok(None);
         };
+        if !matches!(parts.len(), 2 | 3) {
+            return Ok(None);
+        }
         let (core, ord_laws, clamp) = self.integer_clamp_laws()?;
         let int = self.integer_constant()?;
         let zero = self.constant(core.int_zero);
@@ -1021,9 +1041,16 @@ impl Denotation {
             Some(IntegerRelation::LessOrEqual { left, right }) => (false, left, right),
             _ => return Ok(None),
         };
+        let is_truth_root = *root_bd == Proposition::Truth;
         let (mut edges, mut vals, mut prev) = (
             Vec::with_capacity(chain.definition_axioms().len()),
-            vec![chain.root().clone()],
+            if is_truth_root {
+                let mut vals = Vec::with_capacity(chain.definition_axioms().len() + 1);
+                vals.push(chain.root());
+                vals
+            } else {
+                Vec::new()
+            },
             self.fixed_scalar_term(chain.root())?,
         );
         for (&idx, &ax) in chain.definition_axioms().iter().zip(ax_ev) {
@@ -1055,10 +1082,12 @@ impl Denotation {
             let (app, nt) = (self.fixed_scalar_term(def)?, self.fixed_scalar_term(next)?);
             edges.push((op, prev, nt, app, ax));
             prev = nt;
-            vals.push(next.clone());
+            if is_truth_root {
+                vals.push(next);
+            }
         }
         let target = self.fixed_scalar_term(chain.target())?;
-        let (mut bd, mut bty, ep, moving, start) = if *root_bd == Proposition::Truth {
+        let (mut bd, mut bty, ep, moving, start) = if is_truth_root {
             if strict || vals.len() != chain.carriers().len() {
                 return Ok(None);
             }
@@ -1069,30 +1098,33 @@ impl Denotation {
             if lower == upper {
                 return Ok(None);
             }
-            let mut sel: Option<(usize, BigInt)> = None;
+            let mut sel: Option<(usize, IntegerValue)> = None;
             for (i, c) in chain.carriers().iter().enumerate() {
                 let endpoint = if lower {
                     c.minimum_value()
                 } else {
                     c.maximum_value()
                 };
-                let Some(cand) = endpoint.map(unbounded_integer) else {
+                let Some(cand) = endpoint else {
                     continue;
                 };
-                if sel
-                    .as_ref()
-                    .is_none_or(|(_, cur)| if lower { cand > *cur } else { cand < *cur })
-                {
+                if sel.is_none_or(|(_, cur)| {
+                    if lower {
+                        cmp_integer_values(cand, cur).is_gt()
+                    } else {
+                        cmp_integer_values(cand, cur).is_lt()
+                    }
+                }) {
                     sel = Some((i, cand));
                 }
             }
             let Some((origin, _)) = sel else {
                 return Ok(None);
             };
-            let (eps, ev) = self.carrier_bound(&vals[origin], lower, &chain.carriers()[origin])?;
+            let (eps, ev) = self.carrier_bound(vals[origin], lower, &chain.carriers()[origin])?;
             let (ep, vt) = (
                 self.fixed_scalar_term(&eps)?,
-                self.fixed_scalar_term(&vals[origin])?,
+                self.fixed_scalar_term(vals[origin])?,
             );
             let bt = if lower {
                 self.order_term(false, ep, vt)?
@@ -1160,6 +1192,13 @@ impl Denotation {
             semantic_vocabulary::IeeeFloatFormat::Binary32 => (24u64, 127u64),
             semantic_vocabulary::IeeeFloatFormat::Binary64 => (53u64, 1023u64),
         };
+        let all_values = carrier.width() - u64::from(carrier.is_signed()) <= precision
+            && carrier.width() - 1 <= maximum_exponent;
+        if !all_values && !matches!(source, ScalarTerm::Integer { .. }) {
+            return Err(BoundedDenotationError::Unsupported(
+                "integer-to-float exactness requires a representable carrier or literal",
+            ));
+        }
         let exact_pred_pos = self.integer_float_exact_predicate(target)?;
         let exact_pred = self.constant(exact_pred_pos);
         let (core, _, mul, pow2) = self.ensure_integer_pow2_laws()?;
@@ -1178,9 +1217,6 @@ impl Denotation {
         let exp_limit = self.math_literal(exp_limit_big.clone())?;
         let exp_bound = self.app(int_pow2, exp_limit);
         let neg_exp_bound = self.app(int_neg, exp_bound);
-
-        let all_values = carrier.width() - u64::from(carrier.is_signed()) <= precision
-            && carrier.width() - 1 <= maximum_exponent;
 
         let (s_t, e_t, ev_c1, ev_c2, ev_c3, ev_c4, k, n_lt_two_k, neg_two_k_lt_n) =
             if let ScalarTerm::Integer { value, .. } = source {

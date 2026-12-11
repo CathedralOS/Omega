@@ -299,19 +299,19 @@ fn executable_selection_in_artifact_only(
     if !completed.root_bindings.is_empty() {
         return Some("artifact-only Build cannot bind executable entries");
     }
-    if completed
-        .product_selections
-        .iter()
-        .any(|selection| selection.request.operation == BuildOperation::ProviderSelection)
-    {
-        return Some("artifact-only Build cannot select providers");
+    let mut has_native_binding_selection = !completed.native_bindings.is_empty();
+    for selection in &completed.product_selections {
+        match selection.request.operation {
+            BuildOperation::ProviderSelection => {
+                return Some("artifact-only Build cannot select providers");
+            }
+            BuildOperation::NativeBinding => {
+                has_native_binding_selection = true;
+            }
+            _ => {}
+        }
     }
-    if !completed.native_bindings.is_empty()
-        || completed
-            .product_selections
-            .iter()
-            .any(|selection| selection.request.operation == BuildOperation::NativeBinding)
-    {
+    if has_native_binding_selection {
         return Some("artifact-only Build cannot bind native implementations");
     }
     None
@@ -323,6 +323,57 @@ fn failed(name: &str, reason: &str) -> Vec<Diagnostic> {
         Diagnostic::error(message)
             .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
     ]
+}
+
+fn export_locator_matches_target(
+    locator: &semantic_vocabulary::ForeignExportCandidate,
+    target: semantic_vocabulary::source_selections::ProductTarget,
+) -> bool {
+    use semantic_vocabulary::ForeignExportCandidate;
+    use semantic_vocabulary::source_selections::ProductTarget;
+
+    matches!(
+        (locator, target),
+        (
+            ForeignExportCandidate::PeByName { .. } | ForeignExportCandidate::PeByOrdinal { .. },
+            ProductTarget::WindowsX86_64 | ProductTarget::WindowsArm64,
+        ) | (
+            ForeignExportCandidate::ElfVersioned { .. },
+            ProductTarget::LinuxX86_64 | ProductTarget::LinuxArm64,
+        ) | (
+            ForeignExportCandidate::MachOSymbol { .. },
+            ProductTarget::MacosArm64 | ProductTarget::MacosX86_64,
+        ) | (
+            ForeignExportCandidate::WasmExport { .. },
+            ProductTarget::Wasm32Wasi
+                | ProductTarget::Wasm32Freestanding
+                | ProductTarget::Wasm32WasiP2
+                | ProductTarget::Wasm64Wasi
+                | ProductTarget::Wasm64Freestanding,
+        )
+    )
+}
+
+fn export_symbol_name(locator: &semantic_vocabulary::ForeignExportCandidate) -> Option<&[u8]> {
+    use semantic_vocabulary::ForeignExportCandidate;
+
+    match locator {
+        ForeignExportCandidate::PeByName { export, .. } => Some(export.as_slice()),
+        ForeignExportCandidate::PeByOrdinal { export, .. } if !export.is_empty() => {
+            Some(export.as_slice())
+        }
+        ForeignExportCandidate::PeByOrdinal { .. } => None,
+        ForeignExportCandidate::ElfVersioned { symbol, .. }
+        | ForeignExportCandidate::MachOSymbol { symbol, .. } => Some(symbol.as_slice()),
+        ForeignExportCandidate::WasmExport { name } => Some(name.as_slice()),
+    }
+}
+
+fn export_pe_ordinal(locator: &semantic_vocabulary::ForeignExportCandidate) -> Option<u16> {
+    match locator {
+        semantic_vocabulary::ForeignExportCandidate::PeByOrdinal { ordinal, .. } => Some(*ordinal),
+        _ => None,
+    }
 }
 
 fn validate_native_exports(
@@ -344,89 +395,201 @@ fn validate_native_exports(
                 .into(),
         );
     }
-    for (index, export) in exports.iter().enumerate() {
-        let target_ok = matches!(
-            (&export.locator, export.target),
-            (
-                ForeignExportCandidate::PeByName { .. }
-                    | ForeignExportCandidate::PeByOrdinal { .. },
-                ProductTarget::WindowsX86_64 | ProductTarget::WindowsArm64,
-            ) | (
-                ForeignExportCandidate::ElfVersioned { .. },
-                ProductTarget::LinuxX86_64 | ProductTarget::LinuxArm64,
-            ) | (
-                ForeignExportCandidate::MachOSymbol { .. },
-                ProductTarget::MacosArm64 | ProductTarget::MacosX86_64,
-            ) | (
-                ForeignExportCandidate::WasmExport { .. },
-                ProductTarget::Wasm32Wasi
-                    | ProductTarget::Wasm32Freestanding
-                    | ProductTarget::Wasm32WasiP2
-                    | ProductTarget::Wasm64Wasi
-                    | ProductTarget::Wasm64Freestanding,
-            )
-        );
-        if !target_ok {
+
+    const SMALL_EXPORT_LIMIT: usize = 8;
+    let use_hash_sets = exports.len() > SMALL_EXPORT_LIMIT;
+    let mut seen_small: [(ProductTarget, Option<&[u8]>, Option<u16>); SMALL_EXPORT_LIMIT] =
+        [(ProductTarget::LinuxX86_64, None, None); SMALL_EXPORT_LIMIT];
+    let mut seen_small_count = 0usize;
+    let mut seen_names = if use_hash_sets {
+        std::collections::HashSet::with_capacity(exports.len())
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut seen_ordinals = std::collections::HashSet::new();
+
+    for export in exports {
+        if !export_locator_matches_target(&export.locator, export.target) {
             return Err(format!(
                 "Build::export_native locator `{}` does not match target `{}`",
                 export.locator.case_name(),
                 export.target.canonical_name()
             ));
         }
-        let current_name = match &export.locator {
-            ForeignExportCandidate::PeByName { export, .. } => Some(export.as_slice()),
-            ForeignExportCandidate::PeByOrdinal { export, .. } if !export.is_empty() => {
-                Some(export.as_slice())
-            }
-            ForeignExportCandidate::PeByOrdinal { .. } => None,
-            ForeignExportCandidate::ElfVersioned { symbol, .. }
-            | ForeignExportCandidate::MachOSymbol { symbol, .. } => Some(symbol.as_slice()),
-            ForeignExportCandidate::WasmExport { name } => {
-                if std::str::from_utf8(name).is_err() {
-                    return Err("Build::export_native WasmExport name must be valid UTF-8".into());
-                }
-                Some(name.as_slice())
-            }
-        };
-        let current_ordinal = match &export.locator {
-            ForeignExportCandidate::PeByOrdinal { ordinal, .. } => Some(*ordinal),
-            _ => None,
-        };
-        for prior in &exports[..index] {
-            if prior.target != export.target {
-                continue;
-            }
-            let prior_name = match &prior.locator {
-                ForeignExportCandidate::PeByName { export, .. } => Some(export.as_slice()),
-                ForeignExportCandidate::PeByOrdinal { export, .. } if !export.is_empty() => {
-                    Some(export.as_slice())
-                }
-                ForeignExportCandidate::PeByOrdinal { .. } => None,
-                ForeignExportCandidate::ElfVersioned { symbol, .. }
-                | ForeignExportCandidate::MachOSymbol { symbol, .. } => Some(symbol.as_slice()),
-                ForeignExportCandidate::WasmExport { name } => Some(name.as_slice()),
-            };
-            if current_name.is_some() && current_name == prior_name {
+        if let ForeignExportCandidate::WasmExport { name } = &export.locator
+            && std::str::from_utf8(name).is_err()
+        {
+            return Err("Build::export_native WasmExport name must be valid UTF-8".into());
+        }
+        let current_name = export_symbol_name(&export.locator);
+        let current_ordinal = export_pe_ordinal(&export.locator);
+
+        if use_hash_sets {
+            if let Some(name) = current_name
+                && !seen_names.insert((export.target, name))
+            {
                 return Err(format!(
                     "Build::export_native repeats export symbol name on target `{}`",
                     export.target.canonical_name()
                 ));
             }
             if let Some(ordinal) = current_ordinal
-                && matches!(
-                    prior.locator,
-                    ForeignExportCandidate::PeByOrdinal {
-                        ordinal: prior_ord,
-                        ..
-                    } if prior_ord == ordinal
-                )
+                && !seen_ordinals.insert((export.target, ordinal))
             {
                 return Err(format!(
                     "Build::export_native repeats PE export ordinal {ordinal} on target `{}`",
                     export.target.canonical_name()
                 ));
             }
+        } else {
+            for &(prior_target, prior_name, prior_ordinal) in &seen_small[..seen_small_count] {
+                if prior_target != export.target {
+                    continue;
+                }
+                if current_name.is_some() && current_name == prior_name {
+                    return Err(format!(
+                        "Build::export_native repeats export symbol name on target `{}`",
+                        export.target.canonical_name()
+                    ));
+                }
+                if let Some(ordinal) = current_ordinal
+                    && prior_ordinal == Some(ordinal)
+                {
+                    return Err(format!(
+                        "Build::export_native repeats PE export ordinal {ordinal} on target `{}`",
+                        export.target.canonical_name()
+                    ));
+                }
+            }
+            seen_small[seen_small_count] = (export.target, current_name, current_ordinal);
+            seen_small_count += 1;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_native_exports;
+    use package_compilation::build_declarations::{
+        BuildDeclaration, PackageDeclaration, ProjectName, SharedLibraryDeclaration,
+    };
+    use semantic_vocabulary::ForeignExportCandidate;
+    use semantic_vocabulary::source_selections::ProductTarget;
+    use source_compiler::representations::declaration_selection::{
+        BuildOperation, ExecutedNativeExport, ProductDeclarationRequest,
+    };
+    use std::sync::Arc;
+
+    fn shared_library_declaration() -> BuildDeclaration {
+        BuildDeclaration::SharedLibrary(SharedLibraryDeclaration {
+            name: ProjectName::parse("demo_lib").expect("valid project name"),
+        })
+    }
+
+    fn export_entry(
+        target: ProductTarget,
+        locator: ForeignExportCandidate,
+    ) -> ExecutedNativeExport {
+        ExecutedNativeExport {
+            request: Arc::new(ProductDeclarationRequest {
+                source_span: source_text::SourceSpan::default(),
+                operation: BuildOperation::NativeBinding,
+                operands: Box::new([]),
+            }),
+            target,
+            locator,
+            selecting_machine: source_text::SourceSpan::default(),
+        }
+    }
+
+    #[test]
+    fn validate_native_exports_rejects_non_shared_library_and_target_mismatch() {
+        let package = BuildDeclaration::Package(PackageDeclaration {
+            name: ProjectName::parse("demo_pkg").expect("valid project name"),
+        });
+        let exports = vec![export_entry(
+            ProductTarget::MacosArm64,
+            ForeignExportCandidate::MachOSymbol {
+                symbol: b"_demo".to_vec(),
+                section: Vec::new(),
+            },
+        )];
+        assert!(validate_native_exports(Some(&package), &exports).is_err());
+
+        let shared = shared_library_declaration();
+        let mismatched = vec![export_entry(
+            ProductTarget::LinuxArm64,
+            ForeignExportCandidate::MachOSymbol {
+                symbol: b"_demo".to_vec(),
+                section: Vec::new(),
+            },
+        )];
+        assert!(validate_native_exports(Some(&shared), &mismatched).is_err());
+    }
+
+    #[test]
+    fn validate_native_exports_enforces_uniqueness_for_small_and_large_sets() {
+        let shared = shared_library_declaration();
+        let distinct_targets = vec![
+            export_entry(
+                ProductTarget::MacosArm64,
+                ForeignExportCandidate::MachOSymbol {
+                    symbol: b"_demo".to_vec(),
+                    section: Vec::new(),
+                },
+            ),
+            export_entry(
+                ProductTarget::MacosX86_64,
+                ForeignExportCandidate::MachOSymbol {
+                    symbol: b"_demo".to_vec(),
+                    section: Vec::new(),
+                },
+            ),
+        ];
+        assert!(validate_native_exports(Some(&shared), &distinct_targets).is_ok());
+
+        let duplicate_ordinal = vec![
+            export_entry(
+                ProductTarget::WindowsX86_64,
+                ForeignExportCandidate::PeByOrdinal {
+                    ordinal: 7,
+                    export: Vec::new(),
+                    section: Vec::new(),
+                },
+            ),
+            export_entry(
+                ProductTarget::WindowsX86_64,
+                ForeignExportCandidate::PeByOrdinal {
+                    ordinal: 7,
+                    export: b"named".to_vec(),
+                    section: Vec::new(),
+                },
+            ),
+        ];
+        assert!(validate_native_exports(Some(&shared), &duplicate_ordinal).is_err());
+
+        let mut many_exports: Vec<_> = (0u16..10)
+            .map(|ordinal| {
+                export_entry(
+                    ProductTarget::WindowsArm64,
+                    ForeignExportCandidate::PeByOrdinal {
+                        ordinal: ordinal + 1,
+                        export: format!("fn_{ordinal}").into_bytes(),
+                        section: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        assert!(validate_native_exports(Some(&shared), &many_exports).is_ok());
+
+        many_exports.push(export_entry(
+            ProductTarget::WindowsArm64,
+            ForeignExportCandidate::PeByName {
+                export: b"fn_4".to_vec(),
+                section: Vec::new(),
+            },
+        ));
+        assert!(validate_native_exports(Some(&shared), &many_exports).is_err());
+    }
 }

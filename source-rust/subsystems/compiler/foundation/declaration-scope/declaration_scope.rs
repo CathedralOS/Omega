@@ -102,19 +102,19 @@ impl PackageDeclarationScope {
             };
         };
         for requester in requesters {
-            let new = current
+            let current_owners = current
                 .owners_of(requester)
                 .ok_or("current declaration scope does not cover a requesting package")?;
-            let kept = match previous {
-                None => new.binary_search(&requester).is_ok(),
+            let grants_preserved = match previous {
+                None => current_owners.binary_search(&requester).is_ok(),
                 Some(previous) => {
-                    let prev_owners = previous
+                    let previous_owners = previous
                         .owners_of(requester)
                         .ok_or("retained declaration scope does not cover a requesting package")?;
-                    is_sorted_subset(prev_owners, new)
+                    is_sorted_subset(previous_owners, current_owners)
                 }
             };
-            if !kept {
+            if !grants_preserved {
                 return Err("requesting package lost a declaration selection grant");
             }
         }
@@ -173,15 +173,15 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
 }
 
 fn is_sorted_subset(subset: &[PackageKeyIdentity], superset: &[PackageKeyIdentity]) -> bool {
-    let mut j = 0usize;
-    for item in subset {
-        while j < superset.len() && superset[j] < *item {
-            j += 1;
+    let mut superset_index = 0usize;
+    for required_package in subset {
+        while superset_index < superset.len() && superset[superset_index] < *required_package {
+            superset_index += 1;
         }
-        if j == superset.len() || superset[j] != *item {
+        if superset_index == superset.len() || superset[superset_index] != *required_package {
             return false;
         }
-        j += 1;
+        superset_index += 1;
     }
     true
 }
@@ -193,17 +193,27 @@ mod tests {
     #[test]
     fn scope_grants_only_listed_packages_and_their_direct_dependencies() {
         let package = |byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap();
-        let (a, b, c, outsider) = (package(1), package(2), package(3), package(4));
+        let (requesting_package, direct_dependency, transitive_dependency, outsider) =
+            (package(1), package(2), package(3), package(4));
         let scope = PackageDeclarationScope::from_direct_dependencies(
-            &[a, b, c],
-            [(a, b), (a, b), (b, c), (a, outsider), (outsider, b)],
+            &[requesting_package, direct_dependency, transitive_dependency],
+            [
+                (requesting_package, direct_dependency),
+                (requesting_package, direct_dependency),
+                (direct_dependency, transitive_dependency),
+                (requesting_package, outsider),
+                (outsider, direct_dependency),
+            ],
         );
-        assert!(scope.allows_declaration_selection(a, a));
-        assert!(scope.allows_declaration_selection(a, b));
-        assert!(!scope.allows_declaration_selection(a, c));
-        assert!(!scope.allows_declaration_selection(a, outsider));
-        assert!(!scope.allows_declaration_selection(outsider, b));
-        assert_eq!(scope.owners_of(a), Some(&[a, b][..]));
+        assert!(scope.allows_declaration_selection(requesting_package, requesting_package));
+        assert!(scope.allows_declaration_selection(requesting_package, direct_dependency));
+        assert!(!scope.allows_declaration_selection(requesting_package, transitive_dependency));
+        assert!(!scope.allows_declaration_selection(requesting_package, outsider));
+        assert!(!scope.allows_declaration_selection(outsider, direct_dependency));
+        assert_eq!(
+            scope.owners_of(requesting_package),
+            Some(&[requesting_package, direct_dependency][..])
+        );
     }
 
     #[test]
@@ -245,16 +255,22 @@ mod tests {
 
     #[test]
     fn package_label_formats_named_unnamed_and_unindexed_identities() {
-        let a = PackageKeyIdentity::from_digest([0xab; 32]).unwrap();
-        let b = PackageKeyIdentity::from_digest([0x01; 32]).unwrap();
-        let hex_a = "ab".repeat(32);
-        let hex_b = "01".repeat(32);
-        let unnamed = PackageDeclarationScope::from_direct_dependencies(&[a], []);
-        assert_eq!(unnamed.package_label(a), format!("package {hex_a}"));
+        let indexed_package = PackageKeyIdentity::from_digest([0xab; 32]).unwrap();
+        let unindexed_package = PackageKeyIdentity::from_digest([0x01; 32]).unwrap();
+        let indexed_digest = "ab".repeat(32);
+        let unindexed_digest = "01".repeat(32);
+        let unnamed = PackageDeclarationScope::from_direct_dependencies(&[indexed_package], []);
+        assert_eq!(
+            unnamed.package_label(indexed_package),
+            format!("package {indexed_digest}")
+        );
         let mut names = BTreeMap::new();
-        names.insert(a, "alpha".to_owned());
+        names.insert(indexed_package, "alpha".to_owned());
         let named = unnamed.with_package_names(names);
-        assert_eq!(named.package_label(a), format!("`alpha` ({hex_a})"));
-        assert_eq!(named.package_label(b), hex_b);
+        assert_eq!(
+            named.package_label(indexed_package),
+            format!("`alpha` ({indexed_digest})")
+        );
+        assert_eq!(named.package_label(unindexed_package), unindexed_digest);
     }
 }

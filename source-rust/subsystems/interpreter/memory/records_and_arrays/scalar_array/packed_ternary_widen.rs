@@ -35,21 +35,21 @@ impl TerminalExecution<'_> {
         };
         match op {
             PackedIntegerTernaryOperation::TableLookup2U8x16 => {
-                let t0: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
-                let t1: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
-                let idx: [u64; 16] = self.packed_input_u64_lanes(c, input_check)?;
-                let elements = (0..16).map(|i| {
-                    let k = (idx[i] & 0xff) as usize;
-                    let v = if k < 16 {
-                        t0[k] & 0xff
-                    } else if k < 32 {
-                        t1[k - 16] & 0xff
+                let first_table: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
+                let second_table: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
+                let lookup_indices: [u64; 16] = self.packed_input_u64_lanes(c, input_check)?;
+                let elements = (0..16).map(|lane_index| {
+                    let table_index = (lookup_indices[lane_index] & 0xff) as usize;
+                    let lane_value = if table_index < 16 {
+                        first_table[table_index] & 0xff
+                    } else if table_index < 32 {
+                        second_table[table_index - 16] & 0xff
                     } else {
                         0
                     };
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Unsigned(u128::from(v)),
+                        value: IntegerValue::Unsigned(u128::from(lane_value)),
                     })
                 });
                 let snapshot = TerminalScalarArrayValue::collect(
@@ -1005,7 +1005,9 @@ impl TerminalExecution<'_> {
                 src.into_iter()
                     .map(|raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Signed(i128::from(((raw as i16 as u16) << count) as i16)),
+                        value: IntegerValue::Signed(i128::from(
+                            ((raw as i16 as u16) << count) as i16,
+                        )),
                     })
                     .collect()
             }
@@ -1039,7 +1041,9 @@ impl TerminalExecution<'_> {
                 src.into_iter()
                     .map(|raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Signed(i128::from(((raw as i32 as u32) >> count) as i32)),
+                        value: IntegerValue::Signed(i128::from(
+                            ((raw as i32 as u32) >> count) as i32,
+                        )),
                     })
                     .collect()
             }

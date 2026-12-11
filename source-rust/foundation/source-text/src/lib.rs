@@ -179,37 +179,37 @@ impl std::hash::Hash for SourceBytes {
 
 pub fn display_literal_bytes(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = Vec::with_capacity(bytes.len().saturating_add(2));
-    out.push(b'"');
-    let mut run_start = 0usize;
-    for (index, &byte) in bytes.iter().enumerate() {
-        let is_plain = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
-        if is_plain {
+    let mut escaped_bytes = Vec::with_capacity(bytes.len().saturating_add(2));
+    escaped_bytes.push(b'"');
+    let mut plain_run_start_offset = 0usize;
+    for (byte_index, &byte) in bytes.iter().enumerate() {
+        let is_unescaped_ascii = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
+        if is_unescaped_ascii {
             continue;
         }
-        if run_start < index {
-            out.extend_from_slice(&bytes[run_start..index]);
+        if plain_run_start_offset < byte_index {
+            escaped_bytes.extend_from_slice(&bytes[plain_run_start_offset..byte_index]);
         }
         match byte {
-            b'\\' => out.extend_from_slice(b"\\\\"),
-            b'"' => out.extend_from_slice(b"\\\""),
-            b'\n' => out.extend_from_slice(b"\\n"),
-            b'\r' => out.extend_from_slice(b"\\r"),
-            b'\t' => out.extend_from_slice(b"\\t"),
-            _ => out.extend_from_slice(&[
+            b'\\' => escaped_bytes.extend_from_slice(b"\\\\"),
+            b'"' => escaped_bytes.extend_from_slice(b"\\\""),
+            b'\n' => escaped_bytes.extend_from_slice(b"\\n"),
+            b'\r' => escaped_bytes.extend_from_slice(b"\\r"),
+            b'\t' => escaped_bytes.extend_from_slice(b"\\t"),
+            _ => escaped_bytes.extend_from_slice(&[
                 b'\\',
                 b'x',
                 HEX[(byte >> 4) as usize],
                 HEX[(byte & 0x0f) as usize],
             ]),
         }
-        run_start = index + 1;
+        plain_run_start_offset = byte_index + 1;
     }
-    if run_start < bytes.len() {
-        out.extend_from_slice(&bytes[run_start..]);
+    if plain_run_start_offset < bytes.len() {
+        escaped_bytes.extend_from_slice(&bytes[plain_run_start_offset..]);
     }
-    out.push(b'"');
-    String::from_utf8(out).expect("escaped literal bytes are valid ASCII")
+    escaped_bytes.push(b'"');
+    String::from_utf8(escaped_bytes).expect("escaped literal bytes are valid ASCII")
 }
 
 #[cfg(test)]

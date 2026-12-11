@@ -1,0 +1,882 @@
+// Pure Omega port of canonical contract clause normalization, crash-route bucketing,
+// and formal-storage restatement.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/contract_forms.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_DUPLICATE_CLAUSE: u32 = 1u32;
+public const ERR_CAPACITY: u32 = 2u32;
+public const ERR_NOT_FORMAL: u32 = 3u32;
+public const ERR_NO_CANONICAL_PATH: u32 = 4u32;
+public const ERR_PRIOR_SNAPSHOT: u32 = 5u32;
+public const ERR_ALIGNMENT_VIEW: u32 = 6u32;
+public const ERR_RUNTIME_INDEX: u32 = 7u32;
+public const ERR_NO_BYTE_OBS: u32 = 8u32;
+
+public const REPEATED_REFUSE: u32 = 0u32;
+public const REPEATED_MERGE: u32 = 1u32;
+
+// Proposition kinds
+public const PROP_TRUTH: u32 = 0u32;
+public const PROP_FALSEHOOD: u32 = 1u32;
+public const PROP_EQUAL: u32 = 2u32;
+public const PROP_CONJUNCTION: u32 = 3u32;
+public const PROP_DISJUNCTION: u32 = 4u32;
+public const PROP_DECL_IDENTITY: u32 = 5u32;
+
+// Scalar term kinds
+public const TERM_BOOL: u32 = 0u32;
+public const TERM_VALUE: u32 = 1u32;
+public const TERM_INT_LIT: u32 = 2u32;
+public const TERM_DECL_APP: u32 = 3u32;
+
+// Crash route guard kinds
+public const GUARD_TRUTH: u32 = 0u32;
+public const GUARD_PREDICATE: u32 = 1u32;
+
+// Projection segment kinds
+public const PROJ_STATIC_FIELD: u32 = 0u32;
+public const PROJ_RUNTIME_INDEX: u32 = 1u32;
+public const PROJ_ALIGNMENT: u32 = 2u32;
+
+// Content place version
+public const VERSION_CURRENT: u32 = 0u32;
+public const VERSION_PRIOR: u32 = 1u32;
+
+// Access modes (mirrors `StructuralAccess`)
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public data ScalarTermSpec [copy] {
+    kind: u32;
+    scalar_type_id: u32;
+    val_or_decl: u64;
+    bool_val: bool;
+    order_key: u64;
+}
+
+public data EqualResult [copy] {
+    prop_kind: u32;
+    left_key: u64;
+    right_key: u64;
+    left_val: u64;
+    right_val: u64;
+}
+
+public data ClauseSpec [copy] {
+    kind: u32;
+    order_key: u64;
+    sub_start: u64;
+    sub_len: u64;
+}
+
+public data ClauseListResult [copy] {
+    status: u32;
+    prop_kind: u32;
+    count: u64;
+}
+
+public data RouteAltSpec [copy] {
+    cause_id: u32;
+    guard_kind: u32;
+    pred_key: u64;
+}
+
+public data RouteBucketSpan [copy] {
+    cause_id: u32;
+    guard_start: u64;
+    guard_len: u64;
+}
+
+public data RouteResult [copy] {
+    status: u32;
+    bucket_count: u64;
+    guard_count: u64;
+}
+
+public data ProjStep [copy] {
+    kind: u32;
+    id: u64;
+}
+
+public data FormalStorageSpec [copy] {
+    present: bool;
+    root_place: u64;
+    prefix_start: u64;
+    prefix_len: u64;
+    same_location_view: bool;
+}
+
+public data RestatePathResult [copy] {
+    status: u32;
+    root_place: u64;
+    path_len: u64;
+    lowered_to_structural_read: bool;
+}
+
+// 1:1 with `contract_forms::equal`: folds closed Booleans, routes DeclarationApplication
+// to `PROP_DECL_IDENTITY`, and orders other equalities by canonical `order_key`.
+public machine canonical_equal(
+    left: ScalarTermSpec,
+    right: ScalarTermSpec
+) -> EqualResult {
+    match left.kind == TERM_BOOL && right.kind == TERM_BOOL {
+        true -> {
+            let pk: u32 = match left.bool_val == right.bool_val {
+                true -> PROP_TRUTH,
+                false -> PROP_FALSEHOOD
+            };
+            EqualResult {
+                prop_kind: pk,
+                left_key: 0u64,
+                right_key: 0u64,
+                left_val: 0u64,
+                right_val: 0u64
+            }
+        },
+        false ->
+            match left.scalar_type_id == right.scalar_type_id && (left.kind == TERM_DECL_APP || right.kind == TERM_DECL_APP) {
+                true ->
+                    EqualResult {
+                        prop_kind: PROP_DECL_IDENTITY,
+                        left_key: left.order_key,
+                        right_key: right.order_key,
+                        left_val: left.val_or_decl,
+                        right_val: right.val_or_decl
+                    },
+                false ->
+                    match left.order_key <= right.order_key {
+                        true ->
+                            EqualResult {
+                                prop_kind: PROP_EQUAL,
+                                left_key: left.order_key,
+                                right_key: right.order_key,
+                                left_val: left.val_or_decl,
+                                right_val: right.val_or_decl
+                            },
+                        false ->
+                            EqualResult {
+                                prop_kind: PROP_EQUAL,
+                                left_key: right.order_key,
+                                right_key: left.order_key,
+                                left_val: right.val_or_decl,
+                                right_val: left.val_or_decl
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 with `contract_forms::clauses`: sort by `order_key` and refuse or merge duplicates.
+public machine canonicalize_clauses(
+    input: @[ClauseSpec],
+    repeated: u32,
+    out: @mutable [ClauseSpec]
+) -> ClauseListResult {
+    match input.length > out.length {
+        true -> ClauseListResult {
+                status: ERR_CAPACITY,
+                prop_kind: PROP_CONJUNCTION,
+                count: 0u64
+            },
+        false ->
+            match input.length == 0u64 {
+                true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_TRUTH, count: 0u64 },
+                false ->
+                    match input.length == 1u64 {
+                        true -> {
+                            out[0u64] = input[0u64];
+                            ClauseListResult { status: ERR_OK, prop_kind: input[0u64].kind, count: 1u64 }
+                        },
+                        false -> {
+                            copy_clauses(input, out, 0u64);
+                            sort_clauses(out, input.length);
+                            match repeated == REPEATED_REFUSE {
+                                true ->
+                                    match has_dup_clause(out, input.length, 1u64) {
+                                        true -> ClauseListResult {
+                                                status: ERR_DUPLICATE_CLAUSE,
+                                                prop_kind: PROP_CONJUNCTION,
+                                                count: 0u64
+                                            },
+                                        false -> ClauseListResult {
+                                                status: ERR_OK,
+                                                prop_kind: PROP_CONJUNCTION,
+                                                count: input.length
+                                            }
+                                    },
+                                false -> {
+                                    let unique: u64 = dedup_clauses(out, input.length, 1u64, 1u64);
+                                    ClauseListResult { status: ERR_OK, prop_kind: PROP_CONJUNCTION, count: unique }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine copy_clauses(
+        src: @[ClauseSpec],
+        dst: @mutable [ClauseSpec],
+        idx: u64
+    )
+        requires src.length <= dst.length
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {
+            },
+            false -> {
+                dst[idx] = src[idx];
+                copy_clauses(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_clauses(
+        buf: @mutable [ClauseSpec],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            false -> outer(buf, len, 1u64)
+        }
+
+        machine outer(
+            buf: @mutable [ClauseSpec],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length
+            requires i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {
+                },
+                false -> {
+                    let key: ClauseSpec = buf[i];
+                    shift_down(buf, key, i);
+                    outer(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_down(
+            buf: @mutable [ClauseSpec],
+            key: ClauseSpec,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: ClauseSpec = buf[j - 1u64];
+                    match prev.order_key > key.order_key {
+                        true -> {
+                            buf[j] = prev;
+                            shift_down(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_dup_clause(
+        buf: @[ClauseSpec],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length
+        requires idx <= len
+        requires idx >= 1u64
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> false,
+            false ->
+                match buf[idx - 1u64].order_key == buf[idx].order_key {
+                    true -> true,
+                    false -> has_dup_clause(buf, len, idx + 1u64)
+                }
+        }
+    }
+
+    machine dedup_clauses(
+        buf: @mutable [ClauseSpec],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length
+        requires len >= 1u64
+        requires read_idx <= len
+        requires write_idx >= 1u64
+        requires write_idx <= read_idx
+        ensures result >= 1u64
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        match read_idx >= len {
+            true -> write_idx,
+            false -> {
+                let cur: ClauseSpec = buf[read_idx];
+                match cur.order_key == buf[write_idx - 1u64].order_key {
+                    true -> dedup_clauses(buf, len, read_idx + 1u64, write_idx),
+                    false -> {
+                        buf[write_idx] = cur;
+                        dedup_clauses(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `contract_forms::conjunction`: flattens nested conjunctions, merges duplicates,
+// returns `PROP_TRUTH` if empty, unwraps singleton, else `PROP_CONJUNCTION`.
+public machine normalize_conjunction(
+    conjuncts: @[ClauseSpec],
+    nested_pool: @[ClauseSpec],
+    scratch: @mutable [ClauseSpec],
+    out: @mutable [ClauseSpec]
+) -> ClauseListResult {
+    match conjuncts.length == 0u64 {
+        true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_TRUTH, count: 0u64 },
+        false -> {
+            let flat_len: u64 = flatten(conjuncts, nested_pool, scratch, 0u64, 0u64);
+            match flat_len > scratch.length {
+                true -> ClauseListResult {
+                        status: ERR_CAPACITY,
+                        prop_kind: PROP_CONJUNCTION,
+                        count: 0u64
+                    },
+                false -> {
+                    let res: ClauseListResult = canonicalize_clauses(scratch[..flat_len], REPEATED_MERGE, out);
+                    match res.status != ERR_OK {
+                        true -> res,
+                        false ->
+                            match res.count == 0u64 {
+                                true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_TRUTH, count: 0u64 },
+                                false ->
+                                    match res.count == 1u64 && out.length > 0u64 {
+                                        true -> ClauseListResult { status: ERR_OK, prop_kind: out[0u64].kind, count: 1u64 },
+                                        false -> ClauseListResult {
+                                                status: ERR_OK,
+                                                prop_kind: PROP_CONJUNCTION,
+                                                count: res.count
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine flatten(
+        conjuncts: @[ClauseSpec],
+        nested_pool: @[ClauseSpec],
+        dst: @mutable [ClauseSpec],
+        idx: u64,
+        out_len: u64
+    ) -> u64
+        requires idx <= conjuncts.length
+        requires out_len <= dst.length
+        terminates by conjuncts.length - idx
+    {
+        match idx >= conjuncts.length {
+            true -> out_len,
+            false -> {
+                let c: ClauseSpec = conjuncts[idx];
+                match c.kind == PROP_CONJUNCTION {
+                    true ->
+                        match c.sub_start > nested_pool.length || c.sub_len > nested_pool.length - c.sub_start {
+                            true -> dst.length +% 1u64,
+                            false -> {
+                                let next_len: u64 = copy_nested(nested_pool, c.sub_start, c.sub_start + c.sub_len, dst, out_len);
+                                match next_len > dst.length {
+                                    true -> next_len,
+                                    false -> flatten(conjuncts, nested_pool, dst, idx + 1u64, next_len)
+                                }
+                            }
+                        },
+                    false ->
+                        match out_len >= dst.length {
+                            true -> dst.length +% 1u64,
+                            false -> {
+                                dst[out_len] = c;
+                                flatten(conjuncts, nested_pool, dst, idx + 1u64, out_len + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine copy_nested(
+        pool: @[ClauseSpec],
+        idx: u64,
+        end: u64,
+        dst: @mutable [ClauseSpec],
+        out_len: u64
+    ) -> u64
+        requires idx <= end
+        requires end <= pool.length
+        requires out_len <= dst.length
+        terminates by end - idx
+    {
+        match idx >= end {
+            true -> out_len,
+            false ->
+                match out_len >= dst.length {
+                    true -> dst.length +% 1u64,
+                    false -> {
+                        dst[out_len] = pool[idx];
+                        copy_nested(pool, idx + 1u64, end, dst, out_len + 1u64)
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 with `contract_forms::disjunction`: empty -> `PROP_FALSEHOOD`, singleton -> unwrap, else `PROP_DISJUNCTION`.
+public machine normalize_disjunction(
+    alternatives: @[ClauseSpec],
+    out: @mutable [ClauseSpec]
+) -> ClauseListResult {
+    match alternatives.length == 0u64 {
+        true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_FALSEHOOD, count: 0u64 },
+        false -> {
+            let res: ClauseListResult = canonicalize_clauses(alternatives, REPEATED_MERGE, out);
+            match res.status != ERR_OK {
+                true -> res,
+                false ->
+                    match res.count == 0u64 {
+                        true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_FALSEHOOD, count: 0u64 },
+                        false ->
+                            match res.count == 1u64 && out.length > 0u64 {
+                                true -> ClauseListResult { status: ERR_OK, prop_kind: out[0u64].kind, count: 1u64 },
+                                false -> ClauseListResult {
+                                        status: ERR_OK,
+                                        prop_kind: PROP_DISJUNCTION,
+                                        count: res.count
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine route_alt_lt(
+    a: RouteAltSpec,
+    b: RouteAltSpec
+) -> bool {
+    match a.cause_id != b.cause_id {
+        true -> a.cause_id < b.cause_id,
+        false ->
+            match a.guard_kind != b.guard_kind {
+                true -> a.guard_kind < b.guard_kind,
+                false -> a.pred_key < b.pred_key
+            }
+    }
+}
+
+machine route_alt_eq(
+    a: RouteAltSpec,
+    b: RouteAltSpec
+) -> bool {
+    a.cause_id == b.cause_id && a.guard_kind == b.guard_kind && a.pred_key == b.pred_key
+}
+
+// 1:1 with `contract_forms::routes`: sorts & dedups `(cause, guard)` alternatives and groups
+// by cause with single-pass inline `GUARD_TRUTH` absorption.
+public machine canonicalize_routes(
+    input: @[RouteAltSpec],
+    scratch: @mutable [RouteAltSpec],
+    out_buckets: @mutable [RouteBucketSpan],
+    out_guards: @mutable [RouteAltSpec]
+) -> RouteResult {
+    match input.length > scratch.length || input.length > out_guards.length {
+        true -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 },
+        false ->
+            match input.length == 0u64 {
+                true -> RouteResult { status: ERR_OK, bucket_count: 0u64, guard_count: 0u64 },
+                false ->
+                    match input.length == 1u64 {
+                        true ->
+                            match out_buckets.length < 1u64 {
+                                true -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 },
+                                false -> {
+                                    out_guards[0u64] = input[0u64];
+                                    out_buckets[0u64] = RouteBucketSpan {
+                                        cause_id: input[0u64].cause_id,
+                                        guard_start: 0u64,
+                                        guard_len: 1u64
+                                    };
+                                    RouteResult { status: ERR_OK, bucket_count: 1u64, guard_count: 1u64 }
+                                }
+                            },
+                        false -> {
+                            copy_alts(input, scratch, 0u64);
+                            sort_alts(scratch, input.length);
+                            let uniq: u64 = dedup_alts(scratch, input.length, 1u64, 1u64);
+                            group_buckets(scratch, uniq, 0u64, out_buckets, 0u64, out_guards, 0u64)
+                        }
+                    }
+            }
+    }
+
+    machine copy_alts(
+        src: @[RouteAltSpec],
+        dst: @mutable [RouteAltSpec],
+        idx: u64
+    )
+        requires src.length <= dst.length
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {
+            },
+            false -> {
+                dst[idx] = src[idx];
+                copy_alts(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_alts(
+        buf: @mutable [RouteAltSpec],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            false -> outer(buf, len, 1u64)
+        }
+
+        machine outer(
+            buf: @mutable [RouteAltSpec],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length
+            requires i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {
+                },
+                false -> {
+                    let key: RouteAltSpec = buf[i];
+                    shift_down(buf, key, i);
+                    outer(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_down(
+            buf: @mutable [RouteAltSpec],
+            key: RouteAltSpec,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: RouteAltSpec = buf[j - 1u64];
+                    match route_alt_lt(key, prev) {
+                        true -> {
+                            buf[j] = prev;
+                            shift_down(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine dedup_alts(
+        buf: @mutable [RouteAltSpec],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length
+        requires len >= 1u64
+        requires read_idx <= len
+        requires write_idx >= 1u64
+        requires write_idx <= read_idx
+        ensures result >= 1u64
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        match read_idx >= len {
+            true -> write_idx,
+            false -> {
+                let cur: RouteAltSpec = buf[read_idx];
+                match route_alt_eq(cur, buf[write_idx - 1u64]) {
+                    true -> dedup_alts(buf, len, read_idx + 1u64, write_idx),
+                    false -> {
+                        buf[write_idx] = cur;
+                        dedup_alts(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine group_buckets(
+        alts: @[RouteAltSpec],
+        len: u64,
+        idx: u64,
+        buckets: @mutable [RouteBucketSpan],
+        b_len: u64,
+        guards: @mutable [RouteAltSpec],
+        g_len: u64
+    ) -> RouteResult
+        requires len <= alts.length
+        requires idx <= len
+        requires b_len <= buckets.length
+        requires g_len <= guards.length
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> RouteResult { status: ERR_OK, bucket_count: b_len, guard_count: g_len },
+            false -> {
+                let cur: RouteAltSpec = alts[idx];
+                match b_len > 0u64 && buckets[b_len - 1u64].cause_id == cur.cause_id {
+                    true -> {
+                        let last: RouteBucketSpan = buckets[b_len - 1u64];
+                        // Since GUARD_TRUTH == 0 sorts first within a cause, if the bucket's
+                        // first guard is already GUARD_TRUTH, absorb all remaining guards for this cause.
+                        match last.guard_start < guards.length && guards[last.guard_start].guard_kind == GUARD_TRUTH {
+                            true -> group_buckets(alts, len, idx + 1u64, buckets, b_len, guards, g_len),
+                            false ->
+                                match cur.guard_kind == GUARD_TRUTH {
+                                    true -> {
+                                        // Collapse bucket to single Truth guard.
+                                        match last.guard_start < guards.length {
+                                            true -> {
+                                                guards[last.guard_start] = cur;
+                                                buckets[b_len - 1u64] = RouteBucketSpan {
+                                                    cause_id: last.cause_id,
+                                                    guard_start: last.guard_start,
+                                                    guard_len: 1u64
+                                                };
+                                                group_buckets(alts, len, idx + 1u64, buckets, b_len, guards, last.guard_start + 1u64)
+                                            },
+                                            false -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 }
+                                        }
+                                    },
+                                    false ->
+                                        match g_len >= guards.length {
+                                            true -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 },
+                                            false -> {
+                                                guards[g_len] = cur;
+                                                buckets[b_len - 1u64] = RouteBucketSpan {
+                                                    cause_id: last.cause_id,
+                                                    guard_start: last.guard_start,
+                                                    guard_len: last.guard_len +% 1u64
+                                                };
+                                                group_buckets(alts, len, idx + 1u64, buckets, b_len, guards, g_len + 1u64)
+                                            }
+                                        }
+                                }
+                        }
+                    },
+                    false ->
+                        match b_len >= buckets.length || g_len >= guards.length {
+                            true -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 },
+                            false -> {
+                                guards[g_len] = cur;
+                                buckets[b_len] = RouteBucketSpan { cause_id: cur.cause_id, guard_start: g_len, guard_len: 1u64 };
+                                group_buckets(alts, len, idx + 1u64, buckets, b_len + 1u64, guards, g_len + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `call_storage` same-location-view determination (`SharedBorrow | MutableBorrow` with empty path).
+public machine formal_same_location_view(
+    access: u32,
+    path_len: u64
+) -> bool {
+    path_len == 0u64 && (access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW)
+}
+
+// Mirrors `ScalarFormals::field` + `structural_read` + `byte_predicate` restatement with
+// single-pass prefix validation & zero intermediate allocation on runtime-index lowering.
+public machine restate_formal_read(
+    version: u32,
+    formal_place_id: u64,
+    is_field_read: bool,
+    is_byte_predicate: bool,
+    keeps_byte_predicates: bool,
+    path: @[ProjStep],
+    formals: @[FormalStorageSpec],
+    prefix_pool: @[ProjStep],
+    out_path: @mutable [ProjStep]
+) -> RestatePathResult {
+    match is_field_read && version != VERSION_CURRENT {
+        true -> RestatePathResult {
+                status: ERR_PRIOR_SNAPSHOT,
+                root_place: 0u64,
+                path_len: 0u64,
+                lowered_to_structural_read: false
+            },
+        false ->
+            match is_byte_predicate && !keeps_byte_predicates {
+                true -> RestatePathResult {
+                        status: ERR_NO_BYTE_OBS,
+                        root_place: 0u64,
+                        path_len: 0u64,
+                        lowered_to_structural_read: false
+                    },
+                false ->
+                    match formal_place_id == 0u64 || formal_place_id > formals.length {
+                        true -> RestatePathResult {
+                                status: ERR_NOT_FORMAL,
+                                root_place: 0u64,
+                                path_len: 0u64,
+                                lowered_to_structural_read: false
+                            },
+                        false -> {
+                            let storage: FormalStorageSpec = formals[formal_place_id - 1u64];
+                            match !storage.present {
+                                true -> RestatePathResult {
+                                        status: ERR_NO_CANONICAL_PATH,
+                                        root_place: 0u64,
+                                        path_len: 0u64,
+                                        lowered_to_structural_read: false
+                                    },
+                                false -> {
+                                    let ends_with_align: bool = path.length > 0u64 && path[path.length - 1u64].kind == PROJ_ALIGNMENT;
+                                    match !is_field_read && !is_byte_predicate && ends_with_align && !storage.same_location_view {
+                                        true ->
+                                            RestatePathResult {
+                                                status: ERR_ALIGNMENT_VIEW,
+                                                root_place: 0u64,
+                                                path_len: 0u64,
+                                                lowered_to_structural_read: false
+                                            },
+                                        false ->
+                                            match storage.prefix_start > prefix_pool.length || storage.prefix_len > prefix_pool.length - storage.prefix_start {
+                                                true ->
+                                                    RestatePathResult {
+                                                        status: ERR_CAPACITY,
+                                                        root_place: 0u64,
+                                                        path_len: 0u64,
+                                                        lowered_to_structural_read: false
+                                                    },
+                                                false -> {
+                                                    let p_end: u64 = storage.prefix_start + storage.prefix_len;
+                                                    let all_static: bool = prefix_all_static(prefix_pool, storage.prefix_start, p_end);
+                                                    match is_byte_predicate && !all_static {
+                                                        true ->
+                                                            RestatePathResult {
+                                                                status: ERR_RUNTIME_INDEX,
+                                                                root_place: 0u64,
+                                                                path_len: 0u64,
+                                                                lowered_to_structural_read: false
+                                                            },
+                                                        false ->
+                                                            match storage.prefix_len > out_path.length || path.length > out_path.length - storage.prefix_len {
+                                                                true ->
+                                                                    RestatePathResult {
+                                                                        status: ERR_CAPACITY,
+                                                                        root_place: 0u64,
+                                                                        path_len: 0u64,
+                                                                        lowered_to_structural_read: false
+                                                                    },
+                                                                false -> {
+                                                                    copy_steps(prefix_pool, storage.prefix_start, p_end, out_path, 0u64);
+                                                                    copy_steps(path, 0u64, path.length, out_path, storage.prefix_len);
+                                                                    RestatePathResult {
+                                                                        status: ERR_OK,
+                                                                        root_place: storage.root_place,
+                                                                        path_len: storage.prefix_len + path.length,
+                                                                        lowered_to_structural_read: is_field_read && !all_static
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine prefix_all_static(
+        pool: @[ProjStep],
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx <= end
+        requires end <= pool.length
+        terminates by end - idx
+    {
+        match idx >= end {
+            true -> true,
+            false ->
+                match pool[idx].kind != PROJ_STATIC_FIELD {
+                    true -> false,
+                    false -> prefix_all_static(pool, idx + 1u64, end)
+                }
+        }
+    }
+
+    machine copy_steps(
+        src: @[ProjStep],
+        idx: u64,
+        end: u64,
+        dst: @mutable [ProjStep],
+        dst_idx: u64
+    )
+        requires idx <= end
+        requires end <= src.length
+        requires dst_idx <= dst.length
+        terminates by end - idx
+    {
+        match idx >= end || dst_idx >= dst.length {
+            true -> {
+            },
+            false -> {
+                dst[dst_idx] = src[idx];
+                copy_steps(src, idx + 1u64, end, dst, dst_idx + 1u64)
+            }
+        }
+    }
+}
