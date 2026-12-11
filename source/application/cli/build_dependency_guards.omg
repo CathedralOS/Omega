@@ -1,0 +1,507 @@
+use {omega_source}/lexer.omg as lex;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use cli/project_loader_pool.omg as pool;
+use cli/project_loader_stream.omg as paths;
+use cli/standalone_core.omg as config;
+
+// The dependency scan supplies candidates. A guarded path candidate may only
+// reach registration when the loader establishes the taken branch.
+public machine filter_path_dependencies(
+    src: @[u8],
+    dir: @[u8],
+    ts: @|lex|::TokenStream,
+    uses: @|pool|::BuildUseMap,
+    deps: @mutable |config|::BuildDepList
+)
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    let guard: u64 = next_control(ts, 1);
+    match guard > 0 && has_path(deps, 0) {
+        true -> {
+            let description: |lex|::Token = match guard < 4081 && guard + 15 <= ts.count {
+                true -> ts.tokens[guard + 15],
+                _ -> ts.tokens[0]
+            };
+            let active: bool = unique_bound_path(src, ts, deps, description, guard, 0, false) && blocks? guard_is_true(src, dir, ts, uses, guard);
+            match active {
+                true -> {
+                },
+                _ -> remove_paths(deps, 0)
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
+machine has_path(
+    deps: @|config|::BuildDepList,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i < deps.count && i < 16 {
+        true ->
+            match deps.entries[i].kind == |config|::DEP_SRC_PATH {
+                true -> true,
+                _ -> has_path(deps, i + 1)
+            },
+        _ -> false
+    }
+}
+
+machine unique_bound_path(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    deps: @|config|::BuildDepList,
+    description: |lex|::Token,
+    guard: u64,
+    i: u64,
+    found: bool
+) -> bool
+    terminates?
+{
+    transition i < deps.count && i < 16 {
+        true -> {
+            let entry: |config|::BuildDepEntry = deps.entries[i];
+            transition {
+                entry.kind != |config|::DEP_SRC_PATH -> unique_bound_path(src, ts, deps, description, guard, i + 1, found),
+                !found && binds_path(src, ts, description, guard, entry, 1) -> unique_bound_path(src, ts, deps, description, guard, i + 1, true),
+                _ -> false
+            }
+        },
+        _ -> found
+    }
+}
+
+machine binds_path(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    description: |lex|::Token,
+    guard: u64,
+    entry: |config|::BuildDepEntry,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i < 4075 && i + 20 < guard && i + 20 <= ts.count {
+        true -> {
+            let binding: bool = (ts.tokens[i].kind == |lex|::TOK_MUTABLE || ts.tokens[i].kind == |lex|::TOK_LET) && same_word(
+                src,
+                ts.tokens[i + 1],
+                description
+            );
+            transition {
+                binding -> literal_path_binding(src, ts, entry, i),
+                _ -> binds_path(src, ts, description, guard, entry, i + 1)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine token_is(
+    src: @[u8],
+    token: |lex|::Token,
+    word: @[u8]
+) -> bool
+    terminates?
+{
+    |pool|::buf_span_eq_lit(src, token.start, token.len, word)
+}
+
+machine literal_path_binding(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    entry: |config|::BuildDepEntry,
+    i: u64
+) -> bool
+    requires i < 4075
+    terminates?
+{
+    let value: |lex|::Token = ts.tokens[i + 17];
+    ts.tokens[i + 2].kind == |lex|::TOK_COLON && token_is(src, ts.tokens[i + 3], "DependencyDescription") && ts.tokens[i + 4].kind == |lex|::TOK_EQ
+        && ts.tokens[i + 5].kind == |lex|::TOK_PIPE && token_is(src, ts.tokens[i + 6], "dependency") && ts.tokens[i + 7].kind == |lex|::TOK_PIPE
+        && ts.tokens[i + 8].kind == |lex|::TOK_COLON2 && token_is(src, ts.tokens[i + 9], "from_source") && ts.tokens[i + 10].kind == |lex|::TOK_LPAREN
+        && token_is(src, ts.tokens[i + 11], "Source") && ts.tokens[i + 12].kind == |lex|::TOK_COLON2 && token_is(src, ts.tokens[i + 13], "Path")
+        && ts.tokens[i + 14].kind == |lex|::TOK_LBRACE && token_is(src, ts.tokens[i + 15], "location") && ts.tokens[i + 16].kind == |lex|::TOK_COLON
+        && value.kind == |lex|::TOK_STRING && value.start < src.length && value.len >= 2 && entry.loc_start == value.start + 1 && entry.loc_len == value.len - 2
+        && ts.tokens[i + 18].kind == |lex|::TOK_RBRACE && ts.tokens[i + 19].kind == |lex|::TOK_RPAREN && ts.tokens[i + 20].kind == |lex|::TOK_SEMI
+}
+
+machine remove_paths(
+    deps: @mutable |config|::BuildDepList,
+    i: u64
+)
+    terminates?
+{
+    transition i < deps.count && i < 16 {
+        true -> {
+            match deps.entries[i].kind == |config|::DEP_SRC_PATH {
+                true -> {
+                    deps.entries[i].kind = 0;
+                },
+                _ -> {
+                }
+            };
+            remove_paths(deps, i + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine next_control(
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> u64
+    terminates?
+{
+    transition i <= ts.count && i < 4096 {
+        true ->
+            match ts.tokens[i].kind {
+                |lex|::TOK_MATCH -> i,
+                |lex|::TOK_TRANSITION -> i,
+                _ -> next_control(ts, i + 1)
+            },
+        _ -> 0
+    }
+}
+
+// Recognize a single Boolean transition with a qualified zero-argument
+// guard. Other control forms require a Build evaluator to issue path rows.
+machine guard_is_true(
+    src: @[u8],
+    dir: @[u8],
+    ts: @|lex|::TokenStream,
+    uses: @|pool|::BuildUseMap,
+    i: u64
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition i < 4086 && i + 10 <= ts.count {
+        true -> blocks? check_guard(src, dir, ts, uses, i),
+        _ -> false
+    }
+
+    machine check_guard(
+        src: @[u8],
+        dir: @[u8],
+        ts: @|lex|::TokenStream,
+        uses: @|pool|::BuildUseMap,
+        i: u64
+    ) -> bool
+        requires i < 4086
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let shape: bool = ts.tokens[i].kind == |lex|::TOK_TRANSITION && ts.tokens[i + 1].kind == |lex|::TOK_PIPE && ts.tokens[i + 2].kind == |lex|::TOK_IDENT
+            && ts.tokens[i + 3].kind == |lex|::TOK_PIPE && ts.tokens[i + 4].kind == |lex|::TOK_COLON2 && ts.tokens[i + 5].kind == |lex|::TOK_IDENT
+            && ts.tokens[i + 6].kind == |lex|::TOK_LPAREN && ts.tokens[i + 7].kind == |lex|::TOK_RPAREN && ts.tokens[i + 8].kind == |lex|::TOK_LBRACE
+            && ts.tokens[i + 9].kind == |lex|::TOK_TRUE && ts.tokens[i + 10].kind == |lex|::TOK_ARROW;
+        transition shape && next_control(ts, i + 1) == 0 && takes_registration(src, ts, i + 11) {
+            true -> blocks? resolve_guard(src, dir, uses, ts.tokens[i + 2], ts.tokens[i + 5]),
+            _ -> false
+        }
+    }
+}
+
+// The supported arm forwards the plan and description to a single nested
+// registration. A literal true guard alone does not establish registration.
+machine takes_registration(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i < 4082 && i + 13 <= ts.count {
+        true -> forwarding_arm(src, ts, i),
+        _ -> false
+    }
+
+    machine forwarding_arm(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64
+    ) -> bool
+        requires i < 4082
+        terminates?
+    {
+        let fallback: |lex|::Token = ts.tokens[i + 7];
+        let shape: bool = ts.tokens[i].kind == |lex|::TOK_IDENT && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN && ts.tokens[i + 2].kind == |lex|::TOK_IDENT
+            && ts.tokens[i + 3].kind == |lex|::TOK_COMMA && ts.tokens[i + 4].kind == |lex|::TOK_IDENT && ts.tokens[i + 5].kind == |lex|::TOK_RPAREN
+            && ts.tokens[i + 6].kind == |lex|::TOK_COMMA && |pool|::buf_span_eq_lit(src, fallback.start, fallback.len, "_") && ts.tokens[i + 8].kind == |lex|::TOK_ARROW
+            && ts.tokens[i + 9].kind == |lex|::TOK_LBRACE && ts.tokens[i + 10].kind == |lex|::TOK_RBRACE && ts.tokens[i + 11].kind == |lex|::TOK_RBRACE
+            && ts.tokens[i + 12].kind == |lex|::TOK_MACHINE && same_word(src, ts.tokens[i], ts.tokens[i + 13]);
+        transition shape {
+            true -> find_registration_body(src, ts, i + 14, ts.tokens[i + 2], ts.tokens[i + 4]),
+            _ -> false
+        }
+    }
+
+    machine find_registration_body(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        plan: |lex|::Token,
+        desc: |lex|::Token
+    ) -> bool
+        terminates?
+    {
+        transition i < 4082 && i + 13 <= ts.count {
+            true ->
+                match ts.tokens[i].kind {
+                    |lex|::TOK_LBRACE -> registration_body(src, ts, i, plan, desc),
+                    |lex|::TOK_RBRACE -> false,
+                    |lex|::TOK_MACHINE -> false,
+                    _ -> find_registration_body(src, ts, i + 1, plan, desc)
+                },
+            _ -> false
+        }
+    }
+
+    machine registration_body(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        plan: |lex|::Token,
+        desc: |lex|::Token
+    ) -> bool
+        requires i < 4082
+        terminates?
+    {
+        let ignored: |lex|::Token = ts.tokens[i + 1];
+        let owner: |lex|::Token = ts.tokens[i + 3];
+        let op: |lex|::Token = ts.tokens[i + 5];
+        |pool|::buf_span_eq_lit(src, ignored.start, ignored.len, "_") && ts.tokens[i + 2].kind == |lex|::TOK_EQ && |pool|::buf_span_eq_lit(
+            src,
+            owner.start,
+            owner.len,
+            "Build"
+        ) && ts.tokens[i + 4].kind == |lex|::TOK_COLON2 && |pool|::buf_span_eq_lit(src, op.start, op.len, "dependency") && ts.tokens[i + 6].kind == |lex|::TOK_LPAREN
+            && same_word(src, plan, ts.tokens[i + 7]) && ts.tokens[i + 8].kind == |lex|::TOK_COMMA && same_word(src, desc, ts.tokens[i + 9]) && ts.tokens[i + 10].kind == |lex|::TOK_RPAREN
+            && ts.tokens[i + 11].kind == |lex|::TOK_SEMI && ts.tokens[i + 12].kind == |lex|::TOK_RBRACE && ts.tokens[i + 13].kind == |lex|::TOK_RBRACE
+            && ts.count == i + 13
+    }
+}
+
+machine same_word(
+    src: @[u8],
+    a: |lex|::Token,
+    b: |lex|::Token
+) -> bool
+    terminates?
+{
+    a.kind == |lex|::TOK_IDENT && b.kind == |lex|::TOK_IDENT && a.start <= src.length && a.len <= src.length - a.start && |pool|::buf_span_eq_lit(
+        src,
+        b.start,
+        b.len,
+        @src[a.start..a.start + a.len]
+    )
+}
+
+machine resolve_guard(
+    src: @[u8],
+    dir: @[u8],
+    uses: @|pool|::BuildUseMap,
+    alias: |lex|::Token,
+    name: |lex|::Token
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition alias.start <= src.length && alias.len <= src.length - alias.start && name.start <= src.length && name.len <= src.length - name.start {
+        true -> blocks? find_import(src, dir, uses, @src[alias.start..alias.start + alias.len], @src[name.start..name.start + name.len], 0, 16),
+        _ -> false
+    }
+
+    machine find_import(
+        src: @[u8],
+        dir: @[u8],
+        uses: @|pool|::BuildUseMap,
+        alias: @[u8],
+        name: @[u8],
+        i: u64,
+        found: u64
+    ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition {
+            i < uses.count && i < 16 -> blocks? inspect_import(src, dir, uses, alias, name, i, found),
+            found < 16 -> blocks? read_import(src, dir, uses, name, found),
+            _ -> false
+        }
+    }
+
+    machine inspect_import(
+        src: @[u8],
+        dir: @[u8],
+        uses: @|pool|::BuildUseMap,
+        alias: @[u8],
+        name: @[u8],
+        i: u64,
+        found: u64
+    ) -> bool
+        requires i < 16
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let same: bool = |pool|::buf_span_eq_lit(src, uses.alias_s[i], uses.alias_l[i], alias);
+        transition {
+            same && (found < 16 || uses.pkg_l[i] > 0) -> false,
+            same -> blocks? find_import(src, dir, uses, alias, name, i + 1, i),
+            _ -> blocks? find_import(src, dir, uses, alias, name, i + 1, found)
+        }
+    }
+
+    machine read_import(
+        src: @[u8],
+        dir: @[u8],
+        uses: @|pool|::BuildUseMap,
+        name: @[u8],
+        i: u64
+    ) -> bool
+        requires i < 16
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let start: u64 = uses.rel_s[i];
+        let len: u64 = uses.rel_l[i];
+        transition start <= src.length && len <= src.length - start {
+            true -> blocks? read_guard(dir, @src[start..start + len], name),
+            _ -> false
+        }
+    }
+}
+
+machine read_guard(
+    dir: @[u8],
+    rel: @[u8],
+    name: @[u8]
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable path: [u8; 512];
+    let n: u64 = |paths|::join_paths(dir, rel, @mutable path[..]);
+    transition n > 0 && n <= path.length {
+        true -> blocks? check_guard_path(@path[0..n], name),
+        _ -> false
+    }
+
+    machine check_guard_path(
+        path: @[u8],
+        name: @[u8]
+    ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition |bytes|::no_nul(path) {
+            true -> blocks? read_guard_path(path, name),
+            _ -> false
+        }
+    }
+
+    machine read_guard_path(
+        path: @[u8],
+        name: @[u8]
+    ) -> bool
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |fshost|::Path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> blocks? read_open_guard(file, name),
+            _ -> false
+        }
+    }
+
+    machine read_open_guard(
+        file: |fs|::File,
+        name: @[u8]
+    ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        mutable input: [u8; 8192];
+        let proven: bool = blocks? read_to_end(file, @mutable input[..], 0, name);
+        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        match closed {
+            |fs|::UnitResult::Ok -> proven,
+            _ -> false
+        }
+    }
+
+    machine read_to_end(
+        file: |fs|::File,
+        input: @mutable [u8],
+        offset: u64,
+        name: @[u8]
+    ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        transition offset < input.length {
+            true -> blocks? read_next(file, input, offset, name),
+            _ -> false
+        }
+    }
+
+    machine read_next(
+        file: |fs|::File,
+        input: @mutable [u8],
+        offset: u64,
+        name: @[u8]
+    ) -> bool
+        requires offset < input.length
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        let remaining: u64 = input.length - offset;
+        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable input[offset..], remaining);
+        transition result {
+            |fs|::IoResult::Ok { count } ->
+                match {
+                    count == 0 -> literal_true_machine(@input[0..offset], name),
+                    count <= remaining -> blocks? read_to_end(file, input, offset + count, name),
+                    _ -> false
+                },
+            _ -> false
+        }
+    }
+}
+
+machine literal_true_machine(
+    src: @[u8],
+    name: @[u8]
+) -> bool
+    terminates?
+{
+    mutable ts: |lex|::SmallTokenStream;
+    let ok: bool = |lex|::lex_slice_small(src, @mutable ts);
+    ok && ts.count == 10 && ts.tokens[1].kind == |lex|::TOK_PUBLIC && ts.tokens[2].kind == |lex|::TOK_MACHINE && ts.tokens[3].kind == |lex|::TOK_IDENT
+        && |pool|::buf_span_eq_lit(src, ts.tokens[3].start, ts.tokens[3].len, name) && ts.tokens[4].kind == |lex|::TOK_LPAREN && ts.tokens[5].kind == |lex|::TOK_RPAREN
+        && ts.tokens[6].kind == |lex|::TOK_ARROW && |pool|::buf_span_eq_lit(src, ts.tokens[7].start, ts.tokens[7].len, "bool") && ts.tokens[8].kind == |lex|::TOK_LBRACE
+        && ts.tokens[9].kind == |lex|::TOK_TRUE && ts.tokens[10].kind == |lex|::TOK_RBRACE
+}
