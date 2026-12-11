@@ -6016,6 +6016,52 @@ public machine lower_const_ref(
             |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
         }
     }
+    machine write_c(
+        next_token_index: u64,
+        position: u64,
+        next_instruction_id: u64,
+        constant_value: u64,
+        constant_type: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let value_id: u64 = |psi|::push_val(
+            ir,
+            |psi|::Val {
+                kind: |psi|::VAL_CONST_INT,
+                type_id: constant_type,
+                def_inst: next_instruction_id,
+                src_tok: position
+            },
+            position
+        );
+        let instruction_id: u64 = match value_id > 0 {
+            true ->
+                |psi|::push_inst(
+                    ir,
+                    |psi|::Inst {
+                        op: |psi|::OP_CONST_INT,
+                        type_id: constant_type,
+                        dst: value_id,
+                        arg0: 0,
+                        arg1: 0,
+                        imm: constant_value,
+                        src_tok: position
+                    },
+                    position
+                ),
+            _ -> 0
+        };
+        transition instruction_id > 0 {
+            true -> |lcor|::ExprResult {
+                    val_id: value_id,
+                    type_id: constant_type,
+                    next_tok: next_token_index
+                },
+            _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
+        }
+    }
 }
 
 // Check if `(` at `i` has its matching `)` immediately followed by `as`.
