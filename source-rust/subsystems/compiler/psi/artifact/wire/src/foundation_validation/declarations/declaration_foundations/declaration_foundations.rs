@@ -2,7 +2,6 @@ use super::super::{
     has_service, has_structural_type, require_known_services, validate_service_parent_graph,
     validate_structural_parameters, validate_structural_qualifications,
 };
-use std::collections::BTreeMap;
 
 use super::super::super::wire::strictly_increasing;
 use crate::codec_error::{CodecError, malformed};
@@ -426,31 +425,46 @@ fn validate_provider_scalar_contract(
         }
         return Ok(());
     }
-    let mut substitutions = formals
+    let mut substitutions: Vec<_> = formals
         .iter()
         .zip(&machine.parameters)
         .map(|(formal, actual)| (formal.id, ScalarTerm::value(actual.id, actual.scalar_type)))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     if let Some(formal) = boundary.scalar_contract_result()
         && let Some(actual) = machine.result.scalar()
     {
-        substitutions.insert(formal.id, ScalarTerm::value(actual.id, actual.scalar_type));
+        let replacement = ScalarTerm::value(actual.id, actual.scalar_type);
+        if let Some((_, existing)) = substitutions.iter_mut().find(|(id, _)| *id == formal.id) {
+            *existing = replacement;
+        } else {
+            substitutions.push((formal.id, replacement));
+        }
     }
-    let mut places = boundary
+    let mut places: Vec<_> = boundary
         .structural_parameters
         .iter()
         .zip(&machine.structural_parameters)
         .map(|(formal, actual)| (formal.place, (actual.place, Vec::new())))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
     if let Some((formal, _)) = boundary.structural_contract_result()
         && let Some(actual) = machine.result.structural()
     {
-        places.insert(formal, (actual.place, Vec::new()));
+        let replacement = (actual.place, Vec::new());
+        if let Some((_, existing)) = places.iter_mut().find(|(id, _)| *id == formal) {
+            *existing = replacement;
+        } else {
+            places.push((formal, replacement));
+        }
     }
     let instantiate = |row: &Proposition| {
-        let values =
-            terminal_semantics::substitution::substitute_proposition_values(row, &substitutions);
-        terminal_semantics::substitution::substitute_proposition_structural_places(&values, &places)
+        let values = terminal_semantics::substitution::substitute_proposition_values(
+            row,
+            substitutions.as_slice(),
+        );
+        terminal_semantics::substitution::substitute_proposition_structural_places(
+            &values,
+            places.as_slice(),
+        )
     };
     if boundary.scalar_requires.is_empty() {
         if machine

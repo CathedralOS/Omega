@@ -1,3 +1,4 @@
+use claims_and_alias_tables.omg as cat;
 use structural_locals_and_referents.omg as slr;
 use write_frames_validation.omg as wf;
 
@@ -271,4 +272,65 @@ public machine test_write_frames_translation_and_validation()
     };
     let v_diff: |wf|::WriteFrameValidationResult = |wf|::validate_write_frames_summary(false, @rows[..]);
     assert_true((!v_diff.ok) && v_diff.code == 3u64 && v_diff.failing_machine == 1u64);
+}
+
+public machine test_catalogue_matcher_and_alias_expand_set()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Catalogue: paths 10 (unconditional), 30 (unconditional), 20 (conditional/case)
+    mutable cm: |cat|::CatalogueMatcher;
+    assert_true(|cat|::catalogue_register(@mutable cm, 30u64, true));
+    assert_true(|cat|::catalogue_register(@mutable cm, 10u64, true));
+    assert_true(|cat|::catalogue_register(@mutable cm, 20u64, false));
+    // Duplicate catalogue path rejected
+    assert_true(!|cat|::catalogue_register(@mutable cm, 10u64, true));
+
+    // Valid return covering both unconditional paths
+    let ok_min: [|cat|::ReturnBindingRow; 2] = [
+        |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 30u64 },
+        |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 10u64 }
+    ];
+    assert_true(|cat|::catalogue_matches_return(@cm, @ok_min[..]));
+
+    // Valid return covering all three (unconditional + conditional)
+    let ok_all: [|cat|::ReturnBindingRow; 3] = [
+        |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 10u64 },
+        |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 20u64 },
+        |cat|::ReturnBindingRow { claim_id: 5u64, path_id: 30u64 }
+    ];
+    assert_true(|cat|::catalogue_matches_return(@cm, @ok_all[..]));
+
+    // Missing an unconditional path (only 10 + 20) rejected
+    let missing_unc: [|cat|::ReturnBindingRow; 2] = [
+        |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 10u64 },
+        |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 20u64 }
+    ];
+    assert_true(!|cat|::catalogue_matches_return(@cm, @missing_unc[..]));
+
+    // Duplicate path in bindings rejected via dense seen array
+    let dup_path: [|cat|::ReturnBindingRow; 2] = [
+        |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 10u64 },
+        |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 10u64 }
+    ];
+    assert_true(!|cat|::catalogue_matches_return(@cm, @dup_path[..]));
+
+    // Non-increasing claim IDs rejected
+    let bad_claims: [|cat|::ReturnBindingRow; 2] = [
+        |cat|::ReturnBindingRow { claim_id: 5u64, path_id: 10u64 },
+        |cat|::ReturnBindingRow { claim_id: 5u64, path_id: 30u64 }
+    ];
+    assert_true(!|cat|::catalogue_matches_return(@cm, @bad_claims[..]));
+
+    // AliasExpandSet: sorted dedup of (place_id, proj_id)
+    mutable exp: |cat|::AliasExpandSet;
+    let e1: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 5u64, proj_id: 2u64 };
+    let e2: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 2u64, proj_id: 9u64 };
+    let e3: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 5u64, proj_id: 1u64 };
+    assert_true(|cat|::alias_expand_insert(@mutable exp, e1));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, e2));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, e3));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, e1));
+    assert_true(exp.len == 3u64);
 }

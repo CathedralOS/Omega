@@ -1,0 +1,340 @@
+/*
+Semantics/borrowed-storage-write-frames/claims_and_alias_tables.omg:
+1:1 Omega port of:
+- `structural/structural_claims.rs::matches_paths` (sorted unique catalogue +
+  reusable dense `seen: [bool; 16]` per return + unconditional coverage check),
+- `storage/borrowed_storage/borrowed_storage.rs::resolve` (sorted `(place, projection)`
+  expansion deduplication table replacing `BTreeSet`),
+- `foundation_validation/declarations/declaration_foundations/declaration_foundations.rs`
+  (flat linear substitution table with overwrite-on-duplicate semantics).
+*/
+
+public const CA_MAX_ROWS: u64 = 16u64;
+
+public data CatalogueEntry [copy] {
+    path_id: u64;
+    is_unconditional: bool;
+}
+
+public data ReturnBindingRow [copy] {
+    claim_id: u64;
+    path_id: u64;
+}
+
+public data CatalogueMatcher [copy] {
+    entries: [CatalogueEntry; 16];
+    len: u64;
+    unconditional_count: u64;
+}
+
+machine cat_lower_bound(
+    entries: @[CatalogueEntry],
+    lo: u64,
+    span: u64,
+    path_id: u64
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match entries[mid].path_id < path_id {
+                        true -> cat_lower_bound(entries, mid + 1u64, span_m1 - half, path_id),
+                        false -> cat_lower_bound(entries, lo, half, path_id)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine cat_shift_right(
+    cm: @mutable CatalogueMatcher,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < CA_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            cm.entries[cur] = cm.entries[cur - 1u64];
+            cat_shift_right(cm, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cat_insert_new(
+    cm: @mutable CatalogueMatcher,
+    pos: u64,
+    len: u64,
+    path_id: u64,
+    is_unconditional: bool
+) -> bool
+    requires len <= CA_MAX_ROWS
+    reaches none
+{
+    transition len < CA_MAX_ROWS && pos <= len {
+        true -> {
+            cat_shift_right(cm, pos, len);
+            cm.entries[pos] = CatalogueEntry { path_id: path_id, is_unconditional: is_unconditional };
+            cm.len = len + 1u64;
+            let cur_unc: u64 = cm.unconditional_count;
+            match is_unconditional && cur_unc < CA_MAX_ROWS {
+                true -> {
+                    cm.unconditional_count = cur_unc + 1u64;
+                },
+                false -> {
+                }
+            };
+            true
+        },
+        false -> false
+    }
+}
+
+// Registers a catalogue path; returns false on duplicate path or capacity overflow.
+public machine catalogue_register(
+    cm: @mutable CatalogueMatcher,
+    path_id: u64,
+    is_unconditional: bool
+) -> bool
+    reaches none
+{
+    let len: u64 = cm.len;
+    transition len <= CA_MAX_ROWS {
+        true -> {
+            let pos: u64 = cat_lower_bound(@cm.entries[0u64..len], 0u64, len, path_id);
+            transition pos < len {
+                true ->
+                    match cm.entries[pos].path_id == path_id {
+                        true -> false,
+                        false -> cat_insert_new(cm, pos, len, path_id, is_unconditional)
+                    },
+                false -> cat_insert_new(cm, pos, len, path_id, is_unconditional)
+            }
+        },
+        false -> false
+    }
+}
+
+machine check_strictly_increasing_claims(
+    bindings: @[ReturnBindingRow],
+    idx: u64
+) -> bool
+    requires idx <= bindings.length && bindings.length <= CA_MAX_ROWS
+    reaches none
+    terminates by bindings.length - idx
+{
+    match idx + 1u64 < bindings.length {
+        false -> true,
+        true ->
+            match bindings[idx].claim_id < bindings[idx + 1u64].claim_id {
+                true -> check_strictly_increasing_claims(bindings, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine check_return_bindings_loop(
+    cm: @CatalogueMatcher,
+    bindings: @[ReturnBindingRow],
+    idx: u64,
+    seen: @mutable [bool],
+    unconditional_seen: u64
+) -> bool
+    requires idx <= bindings.length && cm.len <= CA_MAX_ROWS && seen.length == CA_MAX_ROWS
+    reaches none
+    terminates by bindings.length - idx
+{
+    match idx < bindings.length {
+        false -> unconditional_seen == cm.unconditional_count,
+        true -> {
+            let len: u64 = cm.len;
+            let path_id: u64 = bindings[idx].path_id;
+            let pos: u64 = cat_lower_bound(@cm.entries[0u64..len], 0u64, len, path_id);
+            match pos < len {
+                false -> false,
+                true ->
+                    match cm.entries[pos].path_id == path_id && !seen[pos] {
+                        false -> false,
+                        true -> {
+                            seen[pos] = true;
+                            let next_unc: u64 = match cm.entries[pos].is_unconditional && unconditional_seen < CA_MAX_ROWS {
+                                true -> unconditional_seen + 1u64,
+                                false -> unconditional_seen
+                            };
+                            check_return_bindings_loop(cm, bindings, idx + 1u64, seen, next_unc)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `structural_claims.rs::matches_paths` for a single return binding slice.
+public machine catalogue_matches_return(
+    cm: @CatalogueMatcher,
+    bindings: @[ReturnBindingRow]
+) -> bool
+    reaches none
+{
+    let len: u64 = cm.len;
+    match len > CA_MAX_ROWS {
+        true -> false,
+        false ->
+            match len == 0u64 {
+                true -> bindings.length == 0u64,
+                false ->
+                    match bindings.length < cm.unconditional_count || bindings.length > len {
+                        true -> false,
+                        false ->
+                            match check_strictly_increasing_claims(bindings, 0u64) {
+                                false -> false,
+                                true -> {
+                                    mutable seen: [bool; 16];
+                                    check_return_bindings_loop(cm, bindings, 0u64, @mutable seen[..], 0u64)
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors Rust `borrowed_storage.rs::resolve` sorted `(place, projection)` dedup table.
+public data AliasExpandKey [copy] {
+    place_id: u64;
+    proj_id: u64;
+}
+
+public data AliasExpandSet [copy] {
+    entries: [AliasExpandKey; 16];
+    len: u64;
+}
+
+machine expand_key_cmp(
+    a: AliasExpandKey,
+    b: AliasExpandKey
+) -> i8
+    reaches none
+{
+    match a.place_id < b.place_id {
+        true -> -1i8,
+        false ->
+            match a.place_id > b.place_id {
+                true -> 1i8,
+                false ->
+                    match a.proj_id < b.proj_id {
+                        true -> -1i8,
+                        false ->
+                            match a.proj_id > b.proj_id {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine expand_lower_bound(
+    entries: @[AliasExpandKey],
+    lo: u64,
+    span: u64,
+    key: AliasExpandKey
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match expand_key_cmp(entries[mid], key) < 0i8 {
+                        true -> expand_lower_bound(entries, mid + 1u64, span_m1 - half, key),
+                        false -> expand_lower_bound(entries, lo, half, key)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine expand_shift_right(
+    set: @mutable AliasExpandSet,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < CA_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            set.entries[cur] = set.entries[cur - 1u64];
+            expand_shift_right(set, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine expand_insert_new(
+    set: @mutable AliasExpandSet,
+    pos: u64,
+    len: u64,
+    key: AliasExpandKey
+) -> bool
+    requires len <= CA_MAX_ROWS
+    reaches none
+{
+    transition len < CA_MAX_ROWS && pos <= len {
+        true -> {
+            expand_shift_right(set, pos, len);
+            set.entries[pos] = key;
+            set.len = len + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+// Inserts `(place_id, proj_id)`; returns true iff newly inserted, false on duplicate/full.
+public machine alias_expand_insert(
+    set: @mutable AliasExpandSet,
+    key: AliasExpandKey
+) -> bool
+    reaches none
+{
+    let len: u64 = set.len;
+    transition len <= CA_MAX_ROWS {
+        true -> {
+            let pos: u64 = expand_lower_bound(@set.entries[0u64..len], 0u64, len, key);
+            transition pos < len {
+                true ->
+                    match expand_key_cmp(set.entries[pos], key) == 0i8 {
+                        true -> false,
+                        false -> expand_insert_new(set, pos, len, key)
+                    },
+                false -> expand_insert_new(set, pos, len, key)
+            }
+        },
+        false -> false
+    }
+}
