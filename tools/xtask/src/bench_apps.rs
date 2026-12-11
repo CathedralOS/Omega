@@ -121,55 +121,59 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
         .and_then(Value::as_array)
         .ok_or("apps.json missing `apps` array")?;
     let mut entries = Vec::with_capacity(apps.len());
-    for (idx, item) in apps.iter().enumerate() {
-        let req_str = |key: &str| -> Result<String, String> {
-            item.get(key)
+    for (app_index, app_entry) in apps.iter().enumerate() {
+        let required_string = |key: &str| -> Result<String, String> {
+            app_entry
+                .get(key)
                 .and_then(Value::as_str)
                 .map(str::to_owned)
-                .ok_or_else(|| format!("apps[{idx}] missing string `{key}`"))
+                .ok_or_else(|| format!("apps[{app_index}] missing string `{key}`"))
         };
-        let id = req_str("id")?;
-        let name = req_str("name")?;
-        let summary = req_str("summary")?;
-        let manifest = req_str("manifest")?;
-        let pillar = item.get("pillar").and_then(Value::as_bool).unwrap_or(false);
-        let kind = item
+        let id = required_string("id")?;
+        let name = required_string("name")?;
+        let summary = required_string("summary")?;
+        let manifest = required_string("manifest")?;
+        let pillar = app_entry
+            .get("pillar")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let kind = app_entry
             .get("kind")
             .and_then(Value::as_str)
             .unwrap_or("runtime")
             .to_owned();
-        let private = item
+        let private = app_entry
             .get("private")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let posix_only = item
+        let posix_only = app_entry
             .get("posix_only")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let comparator =
-            item.get("comparator")
-                .and_then(Value::as_object)
-                .map(|c| ComparatorSpec {
-                    repo: c.get("repo").and_then(Value::as_str).map(str::to_owned),
-                    revision: c.get("revision").and_then(Value::as_str).map(str::to_owned),
-                });
-        let source = match req_str("source")?.as_str() {
+        let comparator = app_entry
+            .get("comparator")
+            .and_then(Value::as_object)
+            .map(|c| ComparatorSpec {
+                repo: c.get("repo").and_then(Value::as_str).map(str::to_owned),
+                revision: c.get("revision").and_then(Value::as_str).map(str::to_owned),
+            });
+        let source = match required_string("source")?.as_str() {
             "in_tree" => AppSource::InTree,
             "git" => AppSource::Git {
-                repo: req_str("repo")?,
-                https_repo: item
+                repo: required_string("repo")?,
+                https_repo: app_entry
                     .get("https_repo")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                revision: req_str("revision")?,
-                sibling_dir: item
+                revision: required_string("revision")?,
+                sibling_dir: app_entry
                     .get("sibling_dir")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
             },
             other => {
                 return Err(format!(
-                    "apps[{idx}] ({id}) has unknown source `{other}` (expected `in_tree` or `git`)"
+                    "apps[{app_index}] ({id}) has unknown source `{other}` (expected `in_tree` or `git`)"
                 ));
             }
         };
@@ -265,19 +269,19 @@ pub(super) fn roll_pins(root: &Path, only: Option<&str>) -> Result<(), String> {
 }
 
 fn resolve_remote_head(repo: &str) -> Result<String, String> {
-    for target in ["refs/heads/main", "HEAD"] {
-        let out = Command::new("git")
+    for reference in ["refs/heads/main", "HEAD"] {
+        let remote_listing = Command::new("git")
             .stdin(Stdio::null())
-            .args(["ls-remote", repo, target])
+            .args(["ls-remote", repo, reference])
             .output()
             .map_err(|e| format!("spawn git ls-remote {repo}: {e}"))?;
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
+        if remote_listing.status.success() {
+            let stdout = String::from_utf8_lossy(&remote_listing.stdout);
             if let Some(first_line) = stdout.lines().next()
-                && let Some(sha) = first_line.split_whitespace().next()
-                && sha.len() >= 40
+                && let Some(commit_sha) = first_line.split_whitespace().next()
+                && commit_sha.len() >= 40
             {
-                return Ok(sha.to_owned());
+                return Ok(commit_sha.to_owned());
             }
         }
     }
