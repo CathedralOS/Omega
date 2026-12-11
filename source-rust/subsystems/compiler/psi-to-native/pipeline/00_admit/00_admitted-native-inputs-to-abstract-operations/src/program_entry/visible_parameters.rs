@@ -205,12 +205,14 @@ pub(super) fn from_terminal(
         places.push(claim.input);
         claim_ids.push(claim.claim);
     }
-    places.sort_unstable();
-    claim_ids.sort_unstable();
-    if places.windows(2).any(|pair| pair[0] == pair[1])
-        || claim_ids.windows(2).any(|pair| pair[0] == pair[1])
-    {
-        return Err("storage entry requires a distinct whole claim for each argument".into());
+    if places.len() > 1 {
+        places.sort_unstable();
+        claim_ids.sort_unstable();
+        if places.windows(2).any(|pair| pair[0] == pair[1])
+            || claim_ids.windows(2).any(|pair| pair[0] == pair[1])
+        {
+            return Err("storage entry requires a distinct whole claim for each argument".into());
+        }
     }
     let requirement = ids
         .index_of(surface.identity_text(method.requirement_identity))

@@ -115,17 +115,30 @@ impl SelectedProgramEntryCallingPlans {
             .root_application_identity()
             .ok_or("entry schema has no exact root application identity")?
             .to_owned();
-        for requirement in [semantic_requirement, physical_requirement] {
-            let mut methods =
-                schema.declaration.methods.iter().filter(|method| {
-                    schema.identity_text(method.requirement_identity) == requirement
-                });
-            if methods.next().is_none() || methods.next().is_some() {
-                return Err(format!(
-                    "entry schema `{owner}` does not contain exactly one `{requirement}`"
-                ));
+        let mut semantic_count = 0usize;
+        let mut physical_count = 0usize;
+        let mut physical_method_index = None;
+        for (index, method) in schema.declaration.methods.iter().enumerate() {
+            let requirement = schema.identity_text(method.requirement_identity);
+            if requirement == semantic_requirement {
+                semantic_count += 1;
+            }
+            if requirement == physical_requirement {
+                physical_count += 1;
+                physical_method_index = Some(index);
             }
         }
+        if semantic_count != 1 {
+            return Err(format!(
+                "entry schema `{owner}` does not contain exactly one `{semantic_requirement}`"
+            ));
+        }
+        let Some(physical_method_index) = physical_method_index.filter(|_| physical_count == 1)
+        else {
+            return Err(format!(
+                "entry schema `{owner}` does not contain exactly one `{physical_requirement}`"
+            ));
+        };
         let module = program.artifact.semantic_module();
         if declaring_schema.is_empty() {
             return Err("entry schema has no canonical source declaration identity".into());
@@ -133,7 +146,11 @@ impl SelectedProgramEntryCallingPlans {
         let policy = entry_calling_policy(module, declaring_schema, &owner)?;
         let is_direct_physical = slot.schema == target::ProgramEntrySchema::UefiPhysicalImage;
         let semantic = signature(module, policy, semantic_requirement)?;
-        let physical = signature(module, policy, physical_requirement)?;
+        let physical = if physical_requirement == semantic_requirement {
+            semantic
+        } else {
+            signature(module, policy, physical_requirement)?
+        };
         if !is_direct_physical && semantic == physical {
             return Err("semantic and physical entry signatures must be distinct".into());
         }
@@ -196,14 +213,7 @@ impl SelectedProgramEntryCallingPlans {
                 },
             });
         }
-        let method = schema
-            .declaration
-            .methods
-            .iter()
-            .find(|method| {
-                schema.identity_text(method.requirement_identity) == physical_requirement
-            })
-            .ok_or("entry schema lost its physical requirement")?;
+        let method = &schema.declaration.methods[physical_method_index];
         let parameters = method
             .parameter_type_identities
             .iter()

@@ -38,9 +38,11 @@ impl ProductScalarCompletion {
                 .iter()
                 .zip(proposals)
                 .any(|(previous, selected)| {
-                    let mut expected = previous.clone();
-                    expected.application_roots = selected.application_roots.clone();
-                    expected != *selected
+                    previous.target != selected.target
+                        || previous.terminal_psi != selected.terminal_psi
+                        || previous.optimization_selection != selected.optimization_selection
+                        || previous.application_required != selected.application_required
+                        || previous.selection != selected.selection
                 })
         {
             return Err("native scalar completion changed its retained provider proposal".into());
@@ -51,11 +53,17 @@ impl ProductScalarCompletion {
         let deployed = proposals
             .iter()
             .any(|proposal| proposal.application_roots.is_some());
-        let scopes = proposals
-            .iter()
-            .filter(|proposal| proposal.application_required)
-            .map(|proposal| proposal.target.clone())
-            .collect::<Vec<_>>();
+        let scopes = if deployed {
+            Some(
+                proposals
+                    .iter()
+                    .filter(|proposal| proposal.application_required)
+                    .map(|proposal| proposal.target.clone())
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            None
+        };
         let roots = proposals
             .iter()
             .filter_map(|proposal| {
@@ -66,12 +74,7 @@ impl ProductScalarCompletion {
             })
             .collect::<Vec<_>>();
         self.completed
-            .extend(
-                deployed.then_some(scopes.as_slice()),
-                &roots,
-                demand,
-                accounting,
-            )
+            .extend(scopes.as_deref(), &roots, demand, accounting)
             .map(Some)
     }
 }

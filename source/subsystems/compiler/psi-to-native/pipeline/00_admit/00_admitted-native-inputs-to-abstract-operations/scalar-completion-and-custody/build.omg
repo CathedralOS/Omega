@@ -1,0 +1,8 @@
+use scalar_completion_and_custody_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_scalar_completion_and_custody" };
+    _ = builder.tests.group::<|scalar_completion_and_custody_test|::AdmitScalarCompletionAndCustodyTests::run>();
+}
