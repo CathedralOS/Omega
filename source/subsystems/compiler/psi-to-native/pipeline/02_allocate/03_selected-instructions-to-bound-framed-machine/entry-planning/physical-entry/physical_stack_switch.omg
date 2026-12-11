@@ -1,0 +1,270 @@
+// Native Stage 03 physical stack switch planning.
+// 1:1 port of `entry-planning/src/physical/physical_stack_switch.rs`:
+// extracts incoming stack arguments and indirect stack pointers, computes
+// aligned outgoing frame extent and readable incoming bytes, and decomposes
+// stack transfers into 8/4/2/1-byte copies.
+
+public const SWITCH_OK: u64 = 0u64;
+public const ERR_BAD_CALL_SHAPE: u64 = 1u64;
+public const ERR_ARGUMENT_OVERFLOW: u64 = 2u64;
+public const ERR_DISPLACEMENT_RANGE: u64 = 3u64;
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+
+public const ENTRY_CALL_RETURN: u64 = 0u64;
+public const ENTRY_INTERRUPT_RETURN: u64 = 1u64;
+
+public const LOC_REGISTER: u64 = 0u64;
+public const LOC_STACK: u64 = 1u64;
+public const LOC_INDIRECT_STACK: u64 = 2u64;
+public const LOC_INDIRECT_REG: u64 = 3u64;
+
+public const MAX_X64_OUTGOING_FRAME: u64 = 2147483639u64;
+public const U32_MAX: u64 = 4294967295u64;
+
+public data ValueLocSpec [copy] {
+    kind: u64;
+    is_result: bool;
+    stack_byte_offset: u64;
+    byte_size: u64;
+}
+
+public data StackTransfer [copy] {
+    source: u64;
+    destination: u64;
+    width: u64;
+}
+
+public data PhysicalIncomingStackRequirement [copy] {
+    bytes_below_entry_rsp: u64;
+    readable_bytes_from_entry_rsp: u64;
+    caller_alignment: u64;
+    caller_rsp_bias: u64;
+}
+
+public data StackSwitchResult [copy] {
+    status: u64;
+    outgoing_frame_bytes: u64;
+    transfer_count: u64;
+    incoming: PhysicalIncomingStackRequirement;
+}
+
+data ExtentState [copy] {
+    ok: bool;
+    frame_end: u64;
+    readable_bytes: u64;
+}
+
+public machine is_power_of_two(
+    v: u64
+) -> bool {
+    v > 0u64 && (v & (v - 1u64)) == 0u64
+}
+
+machine piece_active(
+    loc: ValueLocSpec
+) -> bool {
+    match loc.is_result {
+        true -> loc.kind == LOC_INDIRECT_STACK,
+        false -> loc.kind == LOC_STACK || loc.kind == LOC_INDIRECT_STACK
+    }
+}
+
+machine piece_size(
+    loc: ValueLocSpec
+) -> u64 {
+    match loc.kind == LOC_INDIRECT_STACK {
+        true -> 8u64,
+        false -> loc.byte_size
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine scan_extents_step(
+    locs: @[ValueLocSpec],
+    idx: u64,
+    st: ExtentState
+) -> ExtentState
+    terminates?
+{
+    match st.ok && idx < locs.length {
+        false -> st,
+        true -> {
+            let loc: ValueLocSpec = locs[idx];
+            match piece_active(loc) {
+                false -> scan_extents_step(locs, idx + 1u64, st),
+                true -> {
+                    let size: u64 = piece_size(loc);
+                    match loc.stack_byte_offset <= U32_MAX && size <= U32_MAX - loc.stack_byte_offset {
+                        false -> ExtentState {
+                                ok: false,
+                                frame_end: st.frame_end,
+                                readable_bytes: st.readable_bytes
+                            },
+                        true -> {
+                            let arg_end: u64 = loc.stack_byte_offset + size;
+                            match arg_end <= U32_MAX - 8u64 {
+                                false -> ExtentState {
+                                        ok: false,
+                                        frame_end: st.frame_end,
+                                        readable_bytes: st.readable_bytes
+                                    },
+                                true ->
+                                    scan_extents_step(
+                                        locs,
+                                        idx + 1u64,
+                                        ExtentState {
+                                            ok: true,
+                                            frame_end: max_u64(st.frame_end, arg_end),
+                                            readable_bytes: max_u64(st.readable_bytes, arg_end + 8u64)
+                                        }
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_piece_transfers_step(
+    base_offset: u64,
+    byte_count: u64,
+    copied: u64,
+    out_transfers: @mutable [StackTransfer],
+    emitted: u64
+) -> u64
+    requires base_offset <= U32_MAX && byte_count <= U32_MAX - base_offset && copied <= byte_count
+    requires base_offset + byte_count <= U32_MAX - 8u64
+    terminates?
+{
+    match copied < byte_count {
+        false -> emitted,
+        true -> {
+            let rem: u64 = byte_count - copied;
+            let width: u64 = match rem >= 8u64 {
+                true -> 8u64,
+                false ->
+                    match rem >= 4u64 {
+                        true -> 4u64,
+                        false ->
+                            match rem >= 2u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                    }
+            };
+            let dest: u64 = base_offset + copied;
+            let next_emitted: u64 = match emitted < out_transfers.length {
+                true -> {
+                    out_transfers[emitted] = StackTransfer { source: dest + 8u64, destination: dest, width: width };
+                    emitted + 1u64
+                },
+                false -> emitted
+            };
+            emit_piece_transfers_step(base_offset, byte_count, copied + width, out_transfers, next_emitted)
+        }
+    }
+}
+
+machine emit_all_transfers_step(
+    locs: @[ValueLocSpec],
+    idx: u64,
+    out_transfers: @mutable [StackTransfer],
+    emitted: u64
+) -> u64
+    terminates?
+{
+    match idx < locs.length {
+        false -> emitted,
+        true -> {
+            let loc: ValueLocSpec = locs[idx];
+            let next_emitted: u64 = match piece_active(loc) {
+                false -> emitted,
+                true -> {
+                    let size: u64 = piece_size(loc);
+                    match loc.stack_byte_offset <= U32_MAX && size <= U32_MAX - loc.stack_byte_offset && loc.stack_byte_offset + size <= U32_MAX - 8u64 {
+                        true -> emit_piece_transfers_step(loc.stack_byte_offset, size, 0u64, out_transfers, emitted),
+                        false -> emitted
+                    }
+                }
+            };
+            emit_all_transfers_step(locs, idx + 1u64, out_transfers, next_emitted)
+        }
+    }
+}
+
+machine reject_switch(
+    status: u64
+) -> StackSwitchResult {
+    StackSwitchResult {
+        status: status,
+        outgoing_frame_bytes: 0u64,
+        transfer_count: 0u64,
+        incoming: PhysicalIncomingStackRequirement {
+            bytes_below_entry_rsp: 0u64,
+            readable_bytes_from_entry_rsp: 0u64,
+            caller_alignment: 0u64,
+            caller_rsp_bias: 0u64
+        }
+    }
+}
+
+public machine plan_stack_switch(
+    arch: u64,
+    entry_control: u64,
+    alignment: u64,
+    shadow_bytes: u64,
+    locs: @[ValueLocSpec],
+    out_transfers: @mutable [StackTransfer]
+) -> StackSwitchResult
+    terminates?
+{
+    match arch != ARCH_X86_64 || entry_control != ENTRY_CALL_RETURN || alignment < 16u64 || alignment > U32_MAX || !is_power_of_two(alignment)
+            || shadow_bytes > U32_MAX {
+        true -> reject_switch(ERR_BAD_CALL_SHAPE),
+        false -> {
+            let extents: ExtentState = scan_extents_step(locs, 0u64, ExtentState { ok: true, frame_end: shadow_bytes, readable_bytes: 8u64 });
+            match extents.ok {
+                false -> reject_switch(ERR_ARGUMENT_OVERFLOW),
+                true -> {
+                    let align_mask: u64 = alignment - 1u64;
+                    match extents.frame_end <= U32_MAX - align_mask {
+                        false -> reject_switch(ERR_DISPLACEMENT_RANGE),
+                        true -> {
+                            let rounded: u64 = (extents.frame_end + align_mask) & (~align_mask);
+                            match rounded > MAX_X64_OUTGOING_FRAME {
+                                true -> reject_switch(ERR_DISPLACEMENT_RANGE),
+                                false -> {
+                                    let count: u64 = emit_all_transfers_step(locs, 0u64, out_transfers, 0u64);
+                                    StackSwitchResult {
+                                        status: SWITCH_OK,
+                                        outgoing_frame_bytes: rounded,
+                                        transfer_count: count,
+                                        incoming: PhysicalIncomingStackRequirement {
+                                            bytes_below_entry_rsp: 0u64,
+                                            readable_bytes_from_entry_rsp: extents.readable_bytes,
+                                            caller_alignment: alignment,
+                                            caller_rsp_bias: 8u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

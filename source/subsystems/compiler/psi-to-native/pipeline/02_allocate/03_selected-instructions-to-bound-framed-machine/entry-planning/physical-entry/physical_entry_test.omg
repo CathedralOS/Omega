@@ -1,0 +1,344 @@
+// Psi and native tests for Native Stage 03 physical entry and stack switch planning.
+
+use physical_stack_switch.omg as sw;
+use physical_entry_plan.omg as pe;
+
+public trait Stage03PhysicalEntryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_transfer(
+) -> |sw|::StackTransfer {
+    |sw|::StackTransfer { source: 0u64, destination: 0u64, width: 0u64 }
+}
+
+machine base_contract(
+) -> |pe|::PhysicalEntryContract {
+    |pe|::PhysicalEntryContract {
+        object_format: |pe|::FORMAT_COFF,
+        arch: |sw|::ARCH_X86_64,
+        target_profile: |pe|::PROFILE_UEFI_X64,
+        program_profile: |pe|::PROFILE_UEFI_X64,
+        psi_id: 77u64,
+        selection_psi: 77u64,
+        demand_psi: 77u64,
+        adapter_id: 1u64,
+        selection_adapter: 1u64,
+        demand_entry: 1u64,
+        semantic_entry: 2u64,
+        contract_stack_alignment: 16u64,
+        guaranteed_available_bytes: 65536u64,
+        admission_reserve_bytes: 256u64,
+        arrival_admits_incoming: true,
+        has_finite_ceiling: true,
+        demand_ceiling_bytes: 1024u64,
+        bridge_frame_bytes: 64u64,
+        bridge_call_bias: 8u64,
+        switch_overhead_bytes: 32u64
+    }
+}
+
+// 1. Stack-switch frame sizing, shadow-byte floor, alignment rounding, and
+//    greedy 8/4/2/1-byte transfer decomposition across stack & indirect pieces.
+machine test_stack_switch_sizing_and_transfer_decomposition()
+    satisfies Stage03PhysicalEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    let locs: [|sw|::ValueLocSpec; 4] = [
+        // Register parameter -> ignored.
+        |sw|::ValueLocSpec {
+            kind: |sw|::LOC_REGISTER,
+            is_result: false,
+            stack_byte_offset: 0u64,
+            byte_size: 8u64
+        },
+        // 15-byte stack parameter at offset 32 -> decomposes into 8 + 4 + 2 + 1.
+        |sw|::ValueLocSpec {
+            kind: |sw|::LOC_STACK,
+            is_result: false,
+            stack_byte_offset: 32u64,
+            byte_size: 15u64
+        },
+        // Indirect stack result pointer at offset 48 -> 8-byte pointer transfer.
+        |sw|::ValueLocSpec {
+            kind: |sw|::LOC_INDIRECT_STACK,
+            is_result: true,
+            stack_byte_offset: 48u64,
+            byte_size: 64u64
+        },
+        // Direct stack result (non-indirect) -> ignored for incoming transfers.
+        |sw|::ValueLocSpec {
+            kind: |sw|::LOC_STACK,
+            is_result: true,
+            stack_byte_offset: 96u64,
+            byte_size: 8u64
+        }
+    ];
+    mutable out_transfers: [|sw|::StackTransfer; 8] = [
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer(),
+        empty_transfer()
+    ];
+    let res: |sw|::StackSwitchResult = |sw|::plan_stack_switch(|sw|::ARCH_X86_64, |sw|::ENTRY_CALL_RETURN, 16u64, 32u64, @locs[..], @mutable out_transfers[..]);
+    assert_true(res.status == |sw|::SWITCH_OK);
+    // Max argument_end = 48 + 8 = 56 -> rounded up to 16-byte alignment = 64.
+    assert_true(res.outgoing_frame_bytes == 64u64);
+    // Readable bytes from entry RSP = 56 + 8 = 64.
+    assert_true(res.incoming.readable_bytes_from_entry_rsp == 64u64);
+    assert_true(res.incoming.caller_alignment == 16u64);
+    assert_true(res.incoming.caller_rsp_bias == 8u64);
+    assert_true(res.transfer_count == 5u64);
+    // 15 bytes at offset 32 -> (32,8), (40,4), (44,2), (46,1) with source = dest + 8.
+    assert_true(out_transfers[0u64].destination == 32u64 && out_transfers[0u64].source == 40u64 && out_transfers[0u64].width == 8u64);
+    assert_true(out_transfers[1u64].destination == 40u64 && out_transfers[1u64].source == 48u64 && out_transfers[1u64].width == 4u64);
+    assert_true(out_transfers[2u64].destination == 44u64 && out_transfers[2u64].source == 52u64 && out_transfers[2u64].width == 2u64);
+    assert_true(out_transfers[3u64].destination == 46u64 && out_transfers[3u64].source == 54u64 && out_transfers[3u64].width == 1u64);
+    // Indirect result pointer at offset 48 -> (48,8).
+    assert_true(out_transfers[4u64].destination == 48u64 && out_transfers[4u64].source == 56u64 && out_transfers[4u64].width == 8u64);
+}
+
+// 2. Stack-switch rejections: non-x86-64, non-CallReturn, bad alignment, displacement overflow.
+machine test_stack_switch_rejections()
+    satisfies Stage03PhysicalEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    let locs: [|sw|::ValueLocSpec; 1] = [|sw|::ValueLocSpec { kind: |sw|::LOC_STACK, is_result: false, stack_byte_offset: 2147483632u64, byte_size: 16u64 }];
+    mutable out_transfers: [|sw|::StackTransfer; 2] = [empty_transfer(), empty_transfer()];
+
+    let bad_arch: |sw|::StackSwitchResult = |sw|::plan_stack_switch(
+        |sw|::ARCH_AARCH64,
+        |sw|::ENTRY_CALL_RETURN,
+        16u64,
+        32u64,
+        @locs[0u64..0u64],
+        @mutable out_transfers[..]
+    );
+    assert_true(bad_arch.status == |sw|::ERR_BAD_CALL_SHAPE);
+
+    let bad_control: |sw|::StackSwitchResult = |sw|::plan_stack_switch(
+        |sw|::ARCH_X86_64,
+        |sw|::ENTRY_INTERRUPT_RETURN,
+        16u64,
+        32u64,
+        @locs[0u64..0u64],
+        @mutable out_transfers[..]
+    );
+    assert_true(bad_control.status == |sw|::ERR_BAD_CALL_SHAPE);
+
+    let bad_align: |sw|::StackSwitchResult = |sw|::plan_stack_switch(
+        |sw|::ARCH_X86_64,
+        |sw|::ENTRY_CALL_RETURN,
+        24u64,
+        32u64,
+        @locs[0u64..0u64],
+        @mutable out_transfers[..]
+    );
+    assert_true(bad_align.status == |sw|::ERR_BAD_CALL_SHAPE);
+
+    let too_large: |sw|::StackSwitchResult = |sw|::plan_stack_switch(
+        |sw|::ARCH_X86_64,
+        |sw|::ENTRY_CALL_RETURN,
+        16u64,
+        32u64,
+        @locs[..],
+        @mutable out_transfers[..]
+    );
+    assert_true(too_large.status == |sw|::ERR_DISPLACEMENT_RANGE);
+}
+
+// 3. Physical entry planning happy path: deduplicated installed scopes,
+//    max root reserve, bitmask observation across Ack + FatalContext handlers,
+//    and X86LongModeCpl0WithoutCet derivation.
+machine test_physical_entry_scopes_reserves_and_cpu_derivation()
+    satisfies Stage03PhysicalEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    let contract: |pe|::PhysicalEntryContract = base_contract();
+    let incoming: |sw|::PhysicalIncomingStackRequirement = |sw|::PhysicalIncomingStackRequirement {
+        bytes_below_entry_rsp: 0u64,
+        readable_bytes_from_entry_rsp: 40u64,
+        caller_alignment: 16u64,
+        caller_rsp_bias: 8u64
+    };
+    let reqs: [|pe|::StackRequirementRow; 3] = [
+        |pe|::StackRequirementRow {
+            is_root: true,
+            has_arrival: true,
+            psi_id: 77u64,
+            target_matches: true,
+            arrival_semantic_entry: 2u64,
+            arrival_adapter: 1u64,
+            root_reserve_bytes: 512u64,
+            installation_machine: 10u64,
+            operation: 1u64
+        },
+        // Duplicate scope (10, 1) with larger root_reserve_bytes -> deduped, reserve becomes 1024.
+        |pe|::StackRequirementRow {
+            is_root: true,
+            has_arrival: true,
+            psi_id: 77u64,
+            target_matches: true,
+            arrival_semantic_entry: 2u64,
+            arrival_adapter: 1u64,
+            root_reserve_bytes: 1024u64,
+            installation_machine: 10u64,
+            operation: 1u64
+        },
+        |pe|::StackRequirementRow {
+            is_root: true,
+            has_arrival: true,
+            psi_id: 77u64,
+            target_matches: true,
+            arrival_semantic_entry: 2u64,
+            arrival_adapter: 1u64,
+            root_reserve_bytes: 256u64,
+            installation_machine: 11u64,
+            operation: 2u64
+        }
+    ];
+    let privates: [|pe|::PrivateInterruptEntry; 2] = [
+        |pe|::PrivateInterruptEntry {
+            has_bridge: true,
+            has_installed_interrupt: true,
+            has_handler: true,
+            handler_machine: 10u64,
+            handler_operation: 1u64,
+            psi_id: 77u64,
+            target_matches: true,
+            entry_control: |sw|::ENTRY_INTERRUPT_RETURN,
+            canonical_geometry: true,
+            protocol: |pe|::PROTO_ACK
+        },
+        |pe|::PrivateInterruptEntry {
+            has_bridge: true,
+            has_installed_interrupt: true,
+            has_handler: true,
+            handler_machine: 11u64,
+            handler_operation: 2u64,
+            psi_id: 77u64,
+            target_matches: true,
+            entry_control: |sw|::ENTRY_INTERRUPT_RETURN,
+            canonical_geometry: true,
+            protocol: |pe|::PROTO_FATAL_CONTEXT
+        }
+    ];
+    mutable scopes: [|pe|::ScopeKey; 4] = [
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 },
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 },
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 },
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 }
+    ];
+    let plan: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(contract, incoming, @reqs[..], @privates[..], @mutable scopes[..]);
+    assert_true(plan.status == |pe|::PLAN_OK);
+    assert_true(plan.installed_scope_count == 2u64);
+    assert_true(plan.installed_reserve_bytes == 1024u64);
+    // 1024 + 64 + 8 + 32 + 256 + 1024 = 2408.
+    assert_true(plan.stack_bytes == 2408u64);
+    assert_true(plan.installed_cpu == |pe|::CPU_REQ_X86_LONG_MODE_CPL0_NO_CET);
+
+    // Empty requirements -> zero scopes and CPU_REQ_NONE.
+    let empty_plan: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(contract, incoming, @reqs[0u64..0u64], @privates[0u64..0u64], @mutable scopes[..]);
+    assert_true(empty_plan.status == |pe|::PLAN_OK);
+    assert_true(empty_plan.installed_scope_count == 0u64);
+    assert_true(empty_plan.installed_cpu == |pe|::CPU_REQ_NONE);
+    assert_true(empty_plan.stack_bytes == 1384u64);
+}
+
+// 4. Physical entry rejections: non-root arrival, missing interrupt transition,
+//    bad transition geometry, and stack-demand overflow.
+machine test_physical_entry_rejections()
+    satisfies Stage03PhysicalEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    let incoming: |sw|::PhysicalIncomingStackRequirement = |sw|::PhysicalIncomingStackRequirement {
+        bytes_below_entry_rsp: 0u64,
+        readable_bytes_from_entry_rsp: 40u64,
+        caller_alignment: 16u64,
+        caller_rsp_bias: 8u64
+    };
+    let non_root_reqs: [|pe|::StackRequirementRow; 1] = [|pe|::StackRequirementRow { is_root: false, has_arrival: true, psi_id: 77u64, target_matches: true, arrival_semantic_entry: 2u64, arrival_adapter: 1u64, root_reserve_bytes: 128u64, installation_machine: 10u64, operation: 1u64 }];
+    let root_reqs: [|pe|::StackRequirementRow; 1] = [|pe|::StackRequirementRow { is_root: true, has_arrival: true, psi_id: 77u64, target_matches: true, arrival_semantic_entry: 2u64, arrival_adapter: 1u64, root_reserve_bytes: 128u64, installation_machine: 10u64, operation: 1u64 }];
+    let bad_privates: [|pe|::PrivateInterruptEntry; 1] = [|pe|::PrivateInterruptEntry { has_bridge: true, has_installed_interrupt: true, has_handler: true, handler_machine: 10u64, handler_operation: 1u64, psi_id: 77u64, target_matches: true, entry_control: |sw|::ENTRY_INTERRUPT_RETURN, canonical_geometry: false, protocol: |pe|::PROTO_ACK }];
+    mutable scopes: [|pe|::ScopeKey; 2] = [
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 },
+        |pe|::ScopeKey { machine: 0u64, operation: 0u64 }
+    ];
+
+    let r_non_root: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(
+        base_contract(),
+        incoming,
+        @non_root_reqs[..],
+        @bad_privates[0u64..0u64],
+        @mutable scopes[..]
+    );
+    assert_true(r_non_root.status == |pe|::ERR_BAD_ROOT_ARRIVAL);
+
+    let r_missing: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(
+        base_contract(),
+        incoming,
+        @root_reqs[..],
+        @bad_privates[0u64..0u64],
+        @mutable scopes[..]
+    );
+    assert_true(r_missing.status == |pe|::ERR_MISSING_TRANSITION);
+
+    let r_bad_geom: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(base_contract(), incoming, @root_reqs[..], @bad_privates[..], @mutable scopes[..]);
+    assert_true(r_bad_geom.status == |pe|::ERR_BAD_TRANSITION);
+
+    let overflow_contract: |pe|::PhysicalEntryContract = |pe|::PhysicalEntryContract {
+        object_format: |pe|::FORMAT_COFF,
+        arch: |sw|::ARCH_X86_64,
+        target_profile: |pe|::PROFILE_UEFI_X64,
+        program_profile: |pe|::PROFILE_UEFI_X64,
+        psi_id: 77u64,
+        selection_psi: 77u64,
+        demand_psi: 77u64,
+        adapter_id: 1u64,
+        selection_adapter: 1u64,
+        demand_entry: 1u64,
+        semantic_entry: 2u64,
+        contract_stack_alignment: 16u64,
+        guaranteed_available_bytes: 65536u64,
+        admission_reserve_bytes: 256u64,
+        arrival_admits_incoming: true,
+        has_finite_ceiling: true,
+        demand_ceiling_bytes: |pe|::U64_MAX,
+        bridge_frame_bytes: 64u64,
+        bridge_call_bias: 8u64,
+        switch_overhead_bytes: 32u64
+    };
+    let r_overflow: |pe|::PhysicalEntryPlanResult = |pe|::plan_physical_entry(
+        overflow_contract,
+        incoming,
+        @root_reqs[0u64..0u64],
+        @bad_privates[0u64..0u64],
+        @mutable scopes[..]
+    );
+    assert_true(r_overflow.status == |pe|::ERR_STACK_OVERFLOW);
+}

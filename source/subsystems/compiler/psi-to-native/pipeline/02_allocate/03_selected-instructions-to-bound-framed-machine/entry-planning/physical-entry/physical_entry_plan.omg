@@ -1,0 +1,379 @@
+// Native Stage 03 physical entry planning & installed CPU scope settlement.
+// 1:1 port of `entry-planning/src/physical/physical_entry.rs` using a
+// stack-inline u64 bitmask for <= 64 installed interrupt scopes.
+
+use physical_stack_switch.omg as sw;
+
+public const PLAN_OK: u64 = 0u64;
+public const ERR_BAD_TARGET: u64 = 1u64;
+public const ERR_CONTRACT_MISMATCH: u64 = 2u64;
+public const ERR_ARRIVAL_DEMAND: u64 = 3u64;
+public const ERR_STACK_OVERFLOW: u64 = 4u64;
+public const ERR_BAD_ROOT_ARRIVAL: u64 = 5u64;
+public const ERR_BAD_TRANSITION: u64 = 6u64;
+public const ERR_MISSING_TRANSITION: u64 = 7u64;
+
+public const FORMAT_COFF: u64 = 0u64;
+public const FORMAT_ELF: u64 = 1u64;
+public const PROFILE_UEFI_X64: u64 = 0u64;
+public const PROFILE_OTHER: u64 = 1u64;
+
+public const CPU_REQ_NONE: u64 = 0u64;
+public const CPU_REQ_X86_LONG_MODE_CPL0_NO_CET: u64 = 1u64;
+
+public const PROTO_ACK: u64 = 0u64;
+public const PROTO_FATAL_CONTEXT: u64 = 1u64;
+public const PROTO_OTHER: u64 = 2u64;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data PhysicalEntryContract [copy] {
+    object_format: u64;
+    arch: u64;
+    target_profile: u64;
+    program_profile: u64;
+    psi_id: u64;
+    selection_psi: u64;
+    demand_psi: u64;
+    adapter_id: u64;
+    selection_adapter: u64;
+    demand_entry: u64;
+    semantic_entry: u64;
+    contract_stack_alignment: u64;
+    guaranteed_available_bytes: u64;
+    admission_reserve_bytes: u64;
+    arrival_admits_incoming: bool;
+    has_finite_ceiling: bool;
+    demand_ceiling_bytes: u64;
+    bridge_frame_bytes: u64;
+    bridge_call_bias: u64;
+    switch_overhead_bytes: u64;
+}
+
+public data StackRequirementRow [copy] {
+    is_root: bool;
+    has_arrival: bool;
+    psi_id: u64;
+    target_matches: bool;
+    arrival_semantic_entry: u64;
+    arrival_adapter: u64;
+    root_reserve_bytes: u64;
+    installation_machine: u64;
+    operation: u64;
+}
+
+public data ScopeKey [copy] {
+    machine: u64;
+    operation: u64;
+}
+
+public data PrivateInterruptEntry [copy] {
+    has_bridge: bool;
+    has_installed_interrupt: bool;
+    has_handler: bool;
+    handler_machine: u64;
+    handler_operation: u64;
+    psi_id: u64;
+    target_matches: bool;
+    entry_control: u64;
+    canonical_geometry: bool;
+    protocol: u64;
+}
+
+public data PhysicalEntryPlanResult [copy] {
+    status: u64;
+    stack_bytes: u64;
+    alignment: u64;
+    minimum_stack_bytes: u64;
+    installed_reserve_bytes: u64;
+    installed_scope_count: u64;
+    installed_cpu: u64;
+}
+
+data ReserveScanState [copy] {
+    ok: bool;
+    max_reserve: u64;
+    scope_count: u64;
+}
+
+data ScopeLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+data ObserveState [copy] {
+    ok: bool;
+    mask: u64;
+    observed_count: u64;
+}
+
+data CheckedSum [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedSum {
+    match a <= U64_MAX - b {
+        true -> CheckedSum { ok: true, value: a + b },
+        false -> CheckedSum { ok: false, value: 0u64 }
+    }
+}
+
+machine find_scope_step(
+    scopes: @[ScopeKey],
+    count: u64,
+    machine_id: u64,
+    operation: u64,
+    idx: u64
+) -> ScopeLookup
+    terminates?
+{
+    match idx < count && idx < scopes.length {
+        false -> ScopeLookup { found: false, index: 0u64 },
+        true -> {
+            let s: ScopeKey = scopes[idx];
+            match s.machine == machine_id && s.operation == operation {
+                true -> ScopeLookup { found: true, index: idx },
+                false -> find_scope_step(scopes, count, machine_id, operation, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_reserves_and_scopes_step(
+    rows: @[StackRequirementRow],
+    contract: PhysicalEntryContract,
+    idx: u64,
+    out_scopes: @mutable [ScopeKey],
+    st: ReserveScanState
+) -> ReserveScanState
+    terminates?
+{
+    match st.ok && idx < rows.length {
+        false -> st,
+        true -> {
+            let row: StackRequirementRow = rows[idx];
+            match row.has_arrival {
+                false -> scan_reserves_and_scopes_step(rows, contract, idx + 1u64, out_scopes, st),
+                true -> {
+                    let valid_root: bool = row.is_root && row.arrival_semantic_entry == contract.semantic_entry && row.arrival_adapter == contract.adapter_id
+                        && row.psi_id == contract.psi_id && row.target_matches;
+                    match valid_root {
+                        false -> ReserveScanState {
+                                ok: false,
+                                max_reserve: st.max_reserve,
+                                scope_count: st.scope_count
+                            },
+                        true -> {
+                            let next_reserve: u64 = match row.root_reserve_bytes > st.max_reserve {
+                                true -> row.root_reserve_bytes,
+                                false -> st.max_reserve
+                            };
+                            let existing: ScopeLookup = find_scope_step(out_scopes, st.scope_count, row.installation_machine, row.operation, 0u64);
+                            let next_count: u64 = match existing.found {
+                                true -> st.scope_count,
+                                false ->
+                                    match st.scope_count < out_scopes.length && st.scope_count < 64u64 {
+                                        true -> {
+                                            out_scopes[st.scope_count] = ScopeKey { machine: row.installation_machine, operation: row.operation };
+                                            st.scope_count + 1u64
+                                        },
+                                        false -> st.scope_count
+                                    }
+                            };
+                            scan_reserves_and_scopes_step(
+                                rows,
+                                contract,
+                                idx + 1u64,
+                                out_scopes,
+                                ReserveScanState { ok: true, max_reserve: next_reserve, scope_count: next_count }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine observe_private_entries_step(
+    privates: @[PrivateInterruptEntry],
+    scopes: @[ScopeKey],
+    scope_count: u64,
+    expected_psi: u64,
+    idx: u64,
+    st: ObserveState
+) -> ObserveState
+    terminates?
+{
+    match st.ok && idx < privates.length {
+        false -> st,
+        true -> {
+            let p: PrivateInterruptEntry = privates[idx];
+            match !p.has_bridge || !p.has_installed_interrupt {
+                true -> observe_private_entries_step(privates, scopes, scope_count, expected_psi, idx + 1u64, st),
+                false ->
+                    match !p.has_handler {
+                        true -> ObserveState { ok: false, mask: st.mask, observed_count: st.observed_count },
+                        false -> {
+                            let found: ScopeLookup = find_scope_step(scopes, scope_count, p.handler_machine, p.handler_operation, 0u64);
+                            match found.found {
+                                false -> observe_private_entries_step(privates, scopes, scope_count, expected_psi, idx + 1u64, st),
+                                true -> {
+                                    let valid_transition: bool = p.target_matches && p.psi_id == expected_psi && p.entry_control == |sw|::ENTRY_INTERRUPT_RETURN
+                                        && p.canonical_geometry;
+                                    match valid_transition {
+                                        false -> ObserveState { ok: false, mask: st.mask, observed_count: st.observed_count },
+                                        true -> {
+                                            let proto_ok: bool = p.protocol == PROTO_ACK || p.protocol == PROTO_FATAL_CONTEXT;
+                                            let next_st: ObserveState = match proto_ok && found.index < 64u64 {
+                                                true -> {
+                                                    let bit: u64 = 1u64 << found.index;
+                                                    match (st.mask & bit) == 0u64 {
+                                                        true ->
+                                                            ObserveState {
+                                                                ok: true,
+                                                                mask: st.mask | bit,
+                                                                observed_count: match st.observed_count < U64_MAX {
+                                                                    true -> st.observed_count + 1u64,
+                                                                    false -> st.observed_count
+                                                                }
+                                                            },
+                                                        false -> st
+                                                    }
+                                                },
+                                                false -> st
+                                            };
+                                            observe_private_entries_step(privates, scopes, scope_count, expected_psi, idx + 1u64, next_st)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine reject_plan(
+    status: u64
+) -> PhysicalEntryPlanResult {
+    PhysicalEntryPlanResult {
+        status: status,
+        stack_bytes: 0u64,
+        alignment: 0u64,
+        minimum_stack_bytes: 0u64,
+        installed_reserve_bytes: 0u64,
+        installed_scope_count: 0u64,
+        installed_cpu: CPU_REQ_NONE
+    }
+}
+
+public machine plan_physical_entry(
+    contract: PhysicalEntryContract,
+    incoming: |sw|::PhysicalIncomingStackRequirement,
+    requirements: @[StackRequirementRow],
+    privates: @[PrivateInterruptEntry],
+    out_scopes: @mutable [ScopeKey]
+) -> PhysicalEntryPlanResult
+    terminates?
+{
+    match contract.object_format != FORMAT_COFF || contract.arch != |sw|::ARCH_X86_64 {
+        true -> reject_plan(ERR_BAD_TARGET),
+        false -> {
+            let contract_ok: bool = contract.target_profile == PROFILE_UEFI_X64 && contract.program_profile == PROFILE_UEFI_X64 && contract.selection_psi == contract.psi_id
+                && contract.selection_adapter == contract.adapter_id && contract.demand_psi == contract.psi_id && contract.demand_entry == contract.adapter_id;
+            match contract_ok {
+                false -> reject_plan(ERR_CONTRACT_MISMATCH),
+                true ->
+                    match !contract.arrival_admits_incoming || incoming.caller_alignment != contract.contract_stack_alignment {
+                        true -> reject_plan(ERR_ARRIVAL_DEMAND),
+                        false -> {
+                            let scanned: ReserveScanState = scan_reserves_and_scopes_step(
+                                requirements,
+                                contract,
+                                0u64,
+                                out_scopes,
+                                ReserveScanState { ok: true, max_reserve: 0u64, scope_count: 0u64 }
+                            );
+                            match scanned.ok {
+                                false -> reject_plan(ERR_BAD_ROOT_ARRIVAL),
+                                true ->
+                                    match !contract.has_finite_ceiling {
+                                        true -> reject_plan(ERR_STACK_OVERFLOW),
+                                        false -> {
+                                            let s1: CheckedSum = checked_add_u64(contract.demand_ceiling_bytes, contract.bridge_frame_bytes);
+                                            let s2: CheckedSum = match s1.ok {
+                                                true -> checked_add_u64(s1.value, contract.bridge_call_bias),
+                                                false -> s1
+                                            };
+                                            let s3: CheckedSum = match s2.ok {
+                                                true -> checked_add_u64(s2.value, contract.switch_overhead_bytes),
+                                                false -> s2
+                                            };
+                                            let s4: CheckedSum = match s3.ok {
+                                                true -> checked_add_u64(s3.value, contract.admission_reserve_bytes),
+                                                false -> s3
+                                            };
+                                            let s5: CheckedSum = match s4.ok {
+                                                true -> checked_add_u64(s4.value, scanned.max_reserve),
+                                                false -> s4
+                                            };
+                                            match !s5.ok {
+                                                true -> reject_plan(ERR_STACK_OVERFLOW),
+                                                false -> {
+                                                    let total_stack: u64 = s5.value;
+                                                    match scanned.scope_count == 0u64 {
+                                                        true ->
+                                                            PhysicalEntryPlanResult {
+                                                                status: PLAN_OK,
+                                                                stack_bytes: total_stack,
+                                                                alignment: contract.contract_stack_alignment,
+                                                                minimum_stack_bytes: contract.guaranteed_available_bytes,
+                                                                installed_reserve_bytes: scanned.max_reserve,
+                                                                installed_scope_count: 0u64,
+                                                                installed_cpu: CPU_REQ_NONE
+                                                            },
+                                                        false -> {
+                                                            let obs: ObserveState = observe_private_entries_step(
+                                                                privates,
+                                                                out_scopes,
+                                                                scanned.scope_count,
+                                                                contract.psi_id,
+                                                                0u64,
+                                                                ObserveState { ok: true, mask: 0u64, observed_count: 0u64 }
+                                                            );
+                                                            match !obs.ok {
+                                                                true -> reject_plan(ERR_BAD_TRANSITION),
+                                                                false ->
+                                                                    match obs.observed_count != scanned.scope_count {
+                                                                        true -> reject_plan(ERR_MISSING_TRANSITION),
+                                                                        false ->
+                                                                            PhysicalEntryPlanResult {
+                                                                                status: PLAN_OK,
+                                                                                stack_bytes: total_stack,
+                                                                                alignment: contract.contract_stack_alignment,
+                                                                                minimum_stack_bytes: contract.guaranteed_available_bytes,
+                                                                                installed_reserve_bytes: scanned.max_reserve,
+                                                                                installed_scope_count: scanned.scope_count,
+                                                                                installed_cpu: CPU_REQ_X86_LONG_MODE_CPL0_NO_CET
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
