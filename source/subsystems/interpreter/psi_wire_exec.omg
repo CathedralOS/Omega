@@ -1037,6 +1037,26 @@ public machine eval_simple_op(
             _ -> copy_fields(m, st, f, base, first_ca, fc, k + 1)
         }
     }
+    machine write_inline_opaque(
+        st: @mutable |pw_cod|::PsiExecState,
+        addr: u64,
+        size: u64,
+        value: u64
+    ) -> bool
+        terminates?
+    {
+        // The legacy boundary slot is sixteen bytes. Its inline carrier is
+        // stored in the first word, and the unused word is initialized.
+        transition size == 16 && addr <= |pw_cod|::PSI_MAX_MEM - 16 {
+            true -> {
+                |pw_cod|::mem_write_le(st, addr, 8, value);
+                |pw_cod|::mem_write_le(st, addr + 8, 8, 0);
+                true
+            },
+            _ -> false
+        }
+    }
+
     machine do_int_cast_widen(
         m: @|pw_cod|::PsiModule,
         st: @mutable |pw_cod|::PsiExecState,
@@ -1053,9 +1073,10 @@ public machine eval_simple_op(
         let is_sig: bool = (imm & 256) != 0;
         let src_w: u64 = imm & 255;
         let is_id: bool = !is_sig || src_w == 0 || src_w >= 64;
-        let agg_f: bool = |pw_cod|::get_val_agg(st, f, a0) != 0 || |pw_cod|::is_agg_ir_type_id(rty);
+        let agg_f: bool = |pw_cod|::get_val_agg(st, f, a0) != 0 || (|pw_cod|::is_agg_ir_type_id(rty) && !|pw_cod|::is_boundary_stub_m(m, rty));
         let ptr_f: u8 = |pw_cod|::get_val_ptr(st, f, a0);
         transition {
+            !agg_f && |pw_cod|::is_boundary_stub_m(m, rty) -> do_set(st, f, dst, v0),
             agg_f -> {
                 let vsz: u64 = |pw_cod|::get_val_agg_size(st, f, a0);
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
@@ -1152,6 +1173,7 @@ public machine eval_simple_op(
                         },
                     _ -> false
                 },
+            |pw_cod|::get_val_agg(st, f, a0) == 0 && |pw_cod|::is_boundary_stub_m(m, rty) -> write_inline_opaque(st, addr, exact_sz, v),
             is_agg ->
                 match exact_sz > 0 && addr <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - addr {
                     true -> {
@@ -1322,6 +1344,7 @@ public machine eval_simple_op(
                         },
                     _ -> false
                 },
+            !val_agg && |pw_cod|::is_boundary_stub_m(m, rty) -> write_inline_opaque(st, addr, exact_sz, v),
             is_agg ->
                 match exact_sz > 0 && addr <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - addr && v <= |pw_cod|::PSI_MAX_MEM
                         && exact_sz <= |pw_cod|::PSI_MAX_MEM - v {
@@ -1453,13 +1476,18 @@ public machine eval_simple_op(
         };
         let eaddr: u64 = |pw_cod|::add_addr(|pw_cod|::add_addr(base, f_off), off);
         transition in_bnd && extent > 0 && extent <= step && eaddr <= |pw_cod|::PSI_MAX_MEM && extent <= |pw_cod|::PSI_MAX_MEM - eaddr {
-            true -> {
-                match is_agg {
-                    true -> |pw_cod|::mem_copy_n(st, eaddr, v, extent),
-                    _ -> |pw_cod|::mem_write_le(st, eaddr, sz, v)
-                };
-                true
-            },
+            true ->
+                match {
+                    |pw_cod|::get_val_agg(st, f, a1) == 0 && |pw_cod|::is_boundary_stub_m(m, rty) -> write_inline_opaque(st, eaddr, dsz, v),
+                    is_agg -> {
+                        |pw_cod|::mem_copy_n(st, eaddr, v, extent);
+                        true
+                    },
+                    _ -> {
+                        |pw_cod|::mem_write_le(st, eaddr, sz, v);
+                        true
+                    }
+                },
             _ -> false
         }
     }
