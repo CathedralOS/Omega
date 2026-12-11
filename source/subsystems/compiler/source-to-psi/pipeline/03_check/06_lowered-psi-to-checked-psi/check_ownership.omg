@@ -3838,8 +3838,14 @@ public machine expire_nll_loans(
                 }
         };
         let ready: bool = active == |cst|::LOAN_ACTIVE && ccnt == 0 && !is_param_root && lu > 0 && lu <= idx;
-        let descriptor: bool = lval > 0 && lval < |psi|::MAX_VALS && |psi|::is_borrow_type(|psi|::strip_domains(prog, ir.vals[lval].type_id));
-        transition ready && !(descriptor && stored_descriptor_live(prog, ir, cs, lval, idx, 1)) {
+        let carrier_type: u16 = match lval > 0 && lval < |psi|::MAX_VALS {
+            true -> |psi|::strip_domains(prog, ir.vals[lval].type_id),
+            _ -> |psi|::TY_NONE
+        };
+        // Owned records can carry retained backing loans as well as descriptors.
+        let stored_loan_value: bool = |psi|::is_borrow_type(carrier_type) || |psi|::is_data_type(carrier_type);
+        let linear_carrier: bool = ready && |psi|::is_data_type(carrier_type) && type_has_linear(prog, carrier_type);
+        transition ready && !linear_carrier && !(stored_loan_value && stored_descriptor_live(prog, ir, cs, lval, idx, 1)) {
             true -> close_loan(prog, ir, idx, lid, car, cs),
             _ -> scan_once(prog, ir, idx, lid + 1, status, cs)
         }
