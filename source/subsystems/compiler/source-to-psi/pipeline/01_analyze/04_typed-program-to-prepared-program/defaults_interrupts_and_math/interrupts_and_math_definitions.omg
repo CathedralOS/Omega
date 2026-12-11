@@ -1,0 +1,218 @@
+// Stage 04 installed interrupt registrar target selection and generic mathematical definition cache.
+// Mirrors source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/{installed_interrupts.rs,mathematical_definitions.rs}.
+
+public const SPECIALIZATION_ABSENT: u32 = 4294967295u32;
+
+public const REGISTRAR_OUTCOME_SELECTED: u32 = 0u32;
+public const REGISTRAR_OUTCOME_DEFER_OPEN_CALLER: u32 = 1u32;
+public const REGISTRAR_OUTCOME_UNSERVED_OPEN_OPERAND: u32 = 2u32;
+public const REGISTRAR_OUTCOME_PREPARED_MISMATCH: u32 = 3u32;
+
+public const MATH_VALIDATION_OK: u32 = 0u32;
+public const MATH_VALIDATION_ARITY_MISMATCH: u32 = 1u32;
+public const MATH_VALIDATION_NON_TYPE_BINDER: u32 = 2u32;
+public const MATH_VALIDATION_UNCLOSED_TYPE: u32 = 3u32;
+
+public data InterruptRegistrarSelectionInput [copy] {
+    requirement_target: u32;
+    has_closed_target: bool;
+    closed_target: u32;
+    needs_closed: bool;
+    method_argument_count: u32;
+    has_prepared: bool;
+    prepared_target: u32;
+    caller_is_open: bool;
+}
+
+public data InterruptRegistrarSelectionOutcome [copy] {
+    status: u32;
+    selected_target: u32;
+}
+
+public data PropositionBinderCheckRow [copy] {
+    formal_is_type_binder: bool;
+    actual_is_type_argument: bool;
+    has_evidence_projection: bool;
+    has_closed_named_type: bool;
+}
+
+public data GeneratedDefinitionCacheEntry [copy] {
+    template_symbol: u32;
+    argument_start: u32;
+    argument_count: u32;
+    instance_symbol: u32;
+    has_deferred_formula: bool;
+    deferred_formula_handle: u32;
+}
+
+public data GeneratedDefinitionLookupOutcome [copy] {
+    found: bool;
+    instance_symbol: u32;
+    took_deferred_formula: bool;
+    deferred_formula_handle: u32;
+}
+
+// Decide the final registrar requirement target for an installed interrupt site,
+// handling closed specialization, open generic callers, and prepared consistency.
+public machine select_interrupt_registrar_target(
+    input: InterruptRegistrarSelectionInput
+) -> InterruptRegistrarSelectionOutcome {
+    match input.has_closed_target {
+        true -> finalize_target(input.closed_target, input.has_prepared, input.prepared_target),
+        false ->
+            match (input.needs_closed == false) && input.method_argument_count == 0u32 {
+                true -> finalize_target(input.requirement_target, input.has_prepared, input.prepared_target),
+                false ->
+                    match (input.has_prepared == false) && input.caller_is_open {
+                        true -> InterruptRegistrarSelectionOutcome {
+                                status: REGISTRAR_OUTCOME_DEFER_OPEN_CALLER,
+                                selected_target: SPECIALIZATION_ABSENT
+                            },
+                        false -> InterruptRegistrarSelectionOutcome {
+                                status: REGISTRAR_OUTCOME_UNSERVED_OPEN_OPERAND,
+                                selected_target: SPECIALIZATION_ABSENT
+                            }
+                    }
+            }
+    }
+
+    machine finalize_target(
+        selected_target: u32,
+        has_prepared: bool,
+        prepared_target: u32
+    ) -> InterruptRegistrarSelectionOutcome {
+        match has_prepared && prepared_target != selected_target {
+            true -> InterruptRegistrarSelectionOutcome {
+                    status: REGISTRAR_OUTCOME_PREPARED_MISMATCH,
+                    selected_target: SPECIALIZATION_ABSENT
+                },
+            false -> InterruptRegistrarSelectionOutcome {
+                    status: REGISTRAR_OUTCOME_SELECTED,
+                    selected_target: selected_target
+                }
+        }
+    }
+}
+
+// Validate generic mathematical definition binder arguments before cache lookup or cloning.
+public machine validate_proposition_binder_arguments(
+    expected_binder_count: u32,
+    rows: @[PropositionBinderCheckRow]
+) -> u32
+    terminates?
+{
+    match (expected_binder_count as u64) != rows.length {
+        true -> MATH_VALIDATION_ARITY_MISMATCH,
+        false -> scan_rows(rows, 0u64)
+    }
+
+    machine scan_rows(
+        rows: @[PropositionBinderCheckRow],
+        row_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition row_index >= rows.length {
+            true -> MATH_VALIDATION_OK,
+            false -> {
+                let row: PropositionBinderCheckRow = rows[row_index];
+                match (row.formal_is_type_binder == false) || (row.actual_is_type_argument == false) || row.has_evidence_projection {
+                    true -> MATH_VALIDATION_NON_TYPE_BINDER,
+                    false ->
+                        match row.has_closed_named_type {
+                            false -> MATH_VALIDATION_UNCLOSED_TYPE,
+                            true -> scan_rows(rows, row_index +% 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Look up an already-generated mathematical definition specialization by
+// `(template_symbol, actual_type_symbols)` and consume any deferred formula once.
+public machine lookup_cached_generated_definition(
+    cache_entries: @mutable [GeneratedDefinitionCacheEntry],
+    cached_argument_symbols: @[u32],
+    template_symbol: u32,
+    actual_type_symbols: @[u32]
+) -> GeneratedDefinitionLookupOutcome
+    terminates?
+{
+    scan_entries(cache_entries, cached_argument_symbols, template_symbol, actual_type_symbols, 0u64)
+
+    machine arguments_match(
+        cached_argument_symbols: @[u32],
+        cached_offset: u64,
+        actual_type_symbols: @[u32],
+        argument_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition argument_index >= actual_type_symbols.length {
+            true -> true,
+            false -> {
+                let cached_slot: u64 = cached_offset +% argument_index;
+                transition cached_slot >= cached_argument_symbols.length {
+                    true -> false,
+                    false ->
+                        match cached_argument_symbols[cached_slot] == actual_type_symbols[argument_index] {
+                            true -> arguments_match(cached_argument_symbols, cached_offset, actual_type_symbols, argument_index +% 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_entries(
+        cache_entries: @mutable [GeneratedDefinitionCacheEntry],
+        cached_argument_symbols: @[u32],
+        template_symbol: u32,
+        actual_type_symbols: @[u32],
+        entry_index: u64
+    ) -> GeneratedDefinitionLookupOutcome
+        terminates?
+    {
+        transition entry_index >= cache_entries.length {
+            true ->
+                GeneratedDefinitionLookupOutcome {
+                    found: false,
+                    instance_symbol: SPECIALIZATION_ABSENT,
+                    took_deferred_formula: false,
+                    deferred_formula_handle: SPECIALIZATION_ABSENT
+                },
+            false -> {
+                let entry: GeneratedDefinitionCacheEntry = cache_entries[entry_index];
+                let same_template: bool = entry.template_symbol == template_symbol && (entry.argument_count as u64) == actual_type_symbols.length;
+                match same_template && arguments_match(cached_argument_symbols, entry.argument_start as u64, actual_type_symbols, 0u64) {
+                    false -> scan_entries(cache_entries, cached_argument_symbols, template_symbol, actual_type_symbols, entry_index +% 1u64),
+                    true -> {
+                        let took_formula: bool = entry.has_deferred_formula;
+                        let formula_handle: u32 = entry.deferred_formula_handle;
+                        match took_formula {
+                            true -> {
+                                cache_entries[entry_index] = GeneratedDefinitionCacheEntry {
+                                    template_symbol: entry.template_symbol,
+                                    argument_start: entry.argument_start,
+                                    argument_count: entry.argument_count,
+                                    instance_symbol: entry.instance_symbol,
+                                    has_deferred_formula: false,
+                                    deferred_formula_handle: SPECIALIZATION_ABSENT
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                        GeneratedDefinitionLookupOutcome {
+                            found: true,
+                            instance_symbol: entry.instance_symbol,
+                            took_deferred_formula: took_formula,
+                            deferred_formula_handle: formula_handle
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use defaults_interrupts_and_math_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_defaults_interrupts_and_math" };
+    _ = builder.tests.group::<|defaults_interrupts_and_math_test|::Stage04DefaultsInterruptsAndMathTests::run>();
+}

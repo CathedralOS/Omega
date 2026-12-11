@@ -33,7 +33,12 @@ pub(crate) fn prepare(
         return Ok(());
     }
     let mut reads = reads(program, roots)?;
-    reads.sort_by_key(|read| (read.member.machine.arena_index(), read.binder.arena_index()));
+    if reads.is_empty() {
+        return Ok(());
+    }
+    reads.sort_unstable_by_key(|read| {
+        (read.member.machine.arena_index(), read.binder.arena_index())
+    });
     for member in reads.chunk_by(|left, right| left.member == right.member) {
         bind_member(program, member)?;
     }
@@ -102,15 +107,17 @@ fn reads(program: &TypedTrees, mut declarations: Vec<SymbolHandle>) -> Result<Ve
             });
         }
     }
-    reads
-        .sort_unstable_by_key(|read| (read.expression.arena_index(), read.expression.generation()));
-    if reads
-        .windows(2)
-        .any(|pair| pair[0].expression == pair[1].expression && pair[0].member != pair[1].member)
-    {
-        return Err("a default expression belongs to two selected implementations".into());
+    if reads.len() > 1 {
+        reads.sort_unstable_by_key(|read| {
+            (read.expression.arena_index(), read.expression.generation())
+        });
+        if reads.windows(2).any(|pair| {
+            pair[0].expression == pair[1].expression && pair[0].member != pair[1].member
+        }) {
+            return Err("a default expression belongs to two selected implementations".into());
+        }
+        reads.dedup_by_key(|read| read.expression);
     }
-    reads.dedup_by_key(|read| read.expression);
     Ok(reads)
 }
 

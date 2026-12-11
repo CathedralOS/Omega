@@ -1,0 +1,213 @@
+use default_arguments.omg;
+use interrupts_and_math_definitions.omg;
+
+public trait Stage04DefaultsInterruptsAndMathTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Enclosing default lookup walks nested declarations up to the nearest TraitDefault conformance row.
+public machine test_enclosing_default_member_lookup()
+    satisfies Stage04DefaultsInterruptsAndMathTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|default_arguments|::SymbolOwnershipRow; 3];
+    // Symbol 0: TraitDefault realization for trait 50, requirement 90.
+    rows[0u64] = |default_arguments|::SymbolOwnershipRow {
+        parent_symbol: |default_arguments|::DEFAULT_ABSENT,
+        has_conformance_realization: true,
+        is_trait_default: true,
+        declaring_trait_symbol: 50u32,
+        requirement_symbol: 90u32
+    };
+    // Symbol 1: nested helper machine inside Symbol 0.
+    rows[1u64] = |default_arguments|::SymbolOwnershipRow {
+        parent_symbol: 0u32,
+        has_conformance_realization: false,
+        is_trait_default: false,
+        declaring_trait_symbol: 0u32,
+        requirement_symbol: 0u32
+    };
+    // Symbol 2: non-default realization.
+    rows[2u64] = |default_arguments|::SymbolOwnershipRow {
+        parent_symbol: |default_arguments|::DEFAULT_ABSENT,
+        has_conformance_realization: true,
+        is_trait_default: false,
+        declaring_trait_symbol: 50u32,
+        requirement_symbol: 90u32
+    };
+
+    let matched: |default_arguments|::DefaultMemberMatch = |default_arguments|::find_enclosing_default_member(@rows[..], 1u32, 50u32);
+    assert_equal_bool(matched.found, true);
+    assert_equal_u32(matched.machine_symbol, 0u32);
+    assert_equal_u32(matched.requirement_symbol, 90u32);
+
+    let non_default: |default_arguments|::DefaultMemberMatch = |default_arguments|::find_enclosing_default_member(@rows[..], 2u32, 50u32);
+    assert_equal_bool(non_default.found, false);
+}
+
+// 2. Default read deduplication compacts duplicate reads and rejects conflicting member ownership.
+public machine test_default_read_deduplication_and_conflict()
+    satisfies Stage04DefaultsInterruptsAndMathTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable reads: [|default_arguments|::DefaultBinderRead; 3];
+    reads[0u64] = |default_arguments|::DefaultBinderRead {
+        expression_handle: 10u32,
+        machine_symbol: 1u32,
+        declaring_trait_symbol: 50u32,
+        requirement_symbol: 90u32,
+        binder_symbol: 7u32
+    };
+    reads[1u64] = |default_arguments|::DefaultBinderRead {
+        expression_handle: 10u32,
+        machine_symbol: 1u32,
+        declaring_trait_symbol: 50u32,
+        requirement_symbol: 90u32,
+        binder_symbol: 7u32
+    };
+    reads[2u64] = |default_arguments|::DefaultBinderRead {
+        expression_handle: 12u32,
+        machine_symbol: 1u32,
+        declaring_trait_symbol: 50u32,
+        requirement_symbol: 90u32,
+        binder_symbol: 8u32
+    };
+    mutable output: [|default_arguments|::DefaultBinderRead; 3];
+    let compacted: |default_arguments|::DefaultReadDeduplicationResult = |default_arguments|::deduplicate_sorted_default_reads(@reads[..], @mutable output[..]);
+    assert_equal_u32(compacted.status, |default_arguments|::DEDUP_STATUS_OK);
+    assert_equal_u32(compacted.unique_count, 2u32);
+
+    // Introduce conflicting member on duplicate expression handle 10.
+    reads[1u64] = |default_arguments|::DefaultBinderRead {
+        expression_handle: 10u32,
+        machine_symbol: 2u32,
+        declaring_trait_symbol: 50u32,
+        requirement_symbol: 90u32,
+        binder_symbol: 7u32
+    };
+    let conflict: |default_arguments|::DefaultReadDeduplicationResult = |default_arguments|::deduplicate_sorted_default_reads(@reads[..], @mutable output[..]);
+    assert_equal_u32(conflict.status, |default_arguments|::DEDUP_STATUS_CONFLICTING_MEMBERS);
+}
+
+// 3. Interrupt registrar selection distinguishes closed targets, open callers, and prepared mismatches.
+public machine test_interrupt_registrar_selection()
+    satisfies Stage04DefaultsInterruptsAndMathTests::run
+    crashes? Trap
+    terminates?
+{
+    let open_caller: |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput = |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput {
+        requirement_target: 100u32,
+        has_closed_target: false,
+        closed_target: |interrupts_and_math_definitions|::SPECIALIZATION_ABSENT,
+        needs_closed: true,
+        method_argument_count: 1u32,
+        has_prepared: false,
+        prepared_target: |interrupts_and_math_definitions|::SPECIALIZATION_ABSENT,
+        caller_is_open: true
+    };
+    let deferred: |interrupts_and_math_definitions|::InterruptRegistrarSelectionOutcome = |interrupts_and_math_definitions|::select_interrupt_registrar_target(open_caller);
+    assert_equal_u32(deferred.status, |interrupts_and_math_definitions|::REGISTRAR_OUTCOME_DEFER_OPEN_CALLER);
+
+    let mismatched: |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput = |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput {
+        requirement_target: 100u32,
+        has_closed_target: true,
+        closed_target: 105u32,
+        needs_closed: true,
+        method_argument_count: 1u32,
+        has_prepared: true,
+        prepared_target: 104u32,
+        caller_is_open: false
+    };
+    let mismatch_outcome: |interrupts_and_math_definitions|::InterruptRegistrarSelectionOutcome = |interrupts_and_math_definitions|::select_interrupt_registrar_target(mismatched);
+    assert_equal_u32(mismatch_outcome.status, |interrupts_and_math_definitions|::REGISTRAR_OUTCOME_PREPARED_MISMATCH);
+}
+
+// 4. Mathematical definition binder validation and cache lookup consume deferred formulas exactly once.
+public machine test_mathematical_definition_validation_and_cache()
+    satisfies Stage04DefaultsInterruptsAndMathTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checks: [|interrupts_and_math_definitions|::PropositionBinderCheckRow; 1];
+    checks[0u64] = |interrupts_and_math_definitions|::PropositionBinderCheckRow {
+        formal_is_type_binder: true,
+        actual_is_type_argument: true,
+        has_evidence_projection: false,
+        has_closed_named_type: true
+    };
+    assert_equal_u32(
+        |interrupts_and_math_definitions|::validate_proposition_binder_arguments(1u32, @checks[..]),
+        |interrupts_and_math_definitions|::MATH_VALIDATION_OK
+    );
+
+    mutable cache: [|interrupts_and_math_definitions|::GeneratedDefinitionCacheEntry; 1];
+    cache[0u64] = |interrupts_and_math_definitions|::GeneratedDefinitionCacheEntry {
+        template_symbol: 300u32,
+        argument_start: 0u32,
+        argument_count: 2u32,
+        instance_symbol: 301u32,
+        has_deferred_formula: true,
+        deferred_formula_handle: 777u32
+    };
+    mutable cached_symbols: [u32; 2];
+    cached_symbols[0u64] = 10u32;
+    cached_symbols[1u64] = 20u32;
+    mutable query_symbols: [u32; 2];
+    query_symbols[0u64] = 10u32;
+    query_symbols[1u64] = 20u32;
+
+    let first_hit: |interrupts_and_math_definitions|::GeneratedDefinitionLookupOutcome = |interrupts_and_math_definitions|::lookup_cached_generated_definition(
+        @mutable cache[..],
+        @cached_symbols[..],
+        300u32,
+        @query_symbols[..]
+    );
+    assert_equal_bool(first_hit.found, true);
+    assert_equal_u32(first_hit.instance_symbol, 301u32);
+    assert_equal_bool(first_hit.took_deferred_formula, true);
+    assert_equal_u32(first_hit.deferred_formula_handle, 777u32);
+
+    // Second lookup hits the same instance, with deferred formula already consumed.
+    let second_hit: |interrupts_and_math_definitions|::GeneratedDefinitionLookupOutcome = |interrupts_and_math_definitions|::lookup_cached_generated_definition(
+        @mutable cache[..],
+        @cached_symbols[..],
+        300u32,
+        @query_symbols[..]
+    );
+    assert_equal_bool(second_hit.found, true);
+    assert_equal_bool(second_hit.took_deferred_formula, false);
+}
