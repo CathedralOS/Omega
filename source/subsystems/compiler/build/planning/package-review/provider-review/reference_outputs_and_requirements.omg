@@ -1,0 +1,345 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/planning/package_review/provider_review/providers/reference_outputs.rs
+//   - source-rust/subsystems/compiler/build/planning/package_review/provider_review/providers/requirements.rs
+//
+// Pure reference-output lifetime elision, storage-path normalization, sorted
+// lifetime run grouping, retained data visibility, and requirement contract checks.
+
+public const REGION_KIND_PARAMETER: u8 = 0u8;
+public const REGION_KIND_ELIDED: u8 = 1u8;
+
+public const ELISION_INPUT: u8 = 0u8;
+public const ELISION_RESULT_NONE: u8 = 1u8;
+public const ELISION_RESULT_SINGLE: u8 = 2u8;
+public const ELISION_AMBIGUOUS: u8 = 3u8;
+
+public const REFERENCE_ACCESS_SHARED: u8 = 0u8;
+public const REFERENCE_ACCESS_MUTABLE: u8 = 1u8;
+public const REFERENCE_ACCESS_WRITE_ONLY: u8 = 2u8;
+
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 0u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 2u8;
+
+public const PATH_SEGMENT_FIELD: u8 = 0u8;
+public const PATH_SEGMENT_CASE: u8 = 1u8;
+public const PATH_SEGMENT_FIXED_INDEX: u8 = 2u8;
+public const PATH_SEGMENT_ALL_ELEMENTS: u8 = 3u8;
+public const PATH_SEGMENT_REFERENT: u8 = 4u8;
+
+public data ResultElisionDecision [copy] {
+    elision_kind: u8;
+    region_kind: u8;
+    region_identity: u64;
+}
+
+public data ResolvedElidedRegion [copy] {
+    resolved: bool;
+    region_kind: u8;
+    region_identity: u64;
+    next_elided_count: u64;
+}
+
+public data StoragePathSegment [copy] {
+    segment_kind: u8;
+    segment_identity: u64;
+}
+
+public data StoragePathNormalizationResult [copy] {
+    rewrote_fixed_index: bool;
+    segment_count: u64;
+}
+
+public data SortedSourcePathEntry [copy] {
+    source_set_key: u64;
+    result_path_key: u64;
+}
+
+public data ResultLifetimeGroupRange [copy] {
+    source_set_key: u64;
+    unique_result_count: u64;
+}
+
+public machine structural_access_from_reference_access(
+    reference_access: u8
+) -> u8
+    terminates?
+{
+    match reference_access == REFERENCE_ACCESS_SHARED {
+        true -> STRUCTURAL_ACCESS_SHARED_BORROW,
+        false ->
+            match reference_access == REFERENCE_ACCESS_MUTABLE {
+                true -> STRUCTURAL_ACCESS_MUTABLE_BORROW,
+                false -> STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+            }
+    }
+}
+
+public machine select_result_elision_mode(
+    next_elided_count: u64,
+    declared_matching_count: u64,
+    first_declared_region_identity: u64
+) -> ResultElisionDecision
+    requires next_elided_count <= 1000000u64
+    requires declared_matching_count <= 1000000u64
+    terminates?
+{
+    let total_candidates: u64 = next_elided_count + declared_matching_count;
+    match total_candidates == 0u64 {
+        true -> ResultElisionDecision {
+                elision_kind: ELISION_RESULT_NONE,
+                region_kind: REGION_KIND_ELIDED,
+                region_identity: 0u64
+            },
+        false ->
+            match total_candidates == 1u64 {
+                true ->
+                    match declared_matching_count == 1u64 {
+                        true ->
+                            ResultElisionDecision {
+                                elision_kind: ELISION_RESULT_SINGLE,
+                                region_kind: REGION_KIND_PARAMETER,
+                                region_identity: first_declared_region_identity
+                            },
+                        false -> ResultElisionDecision {
+                                elision_kind: ELISION_RESULT_SINGLE,
+                                region_kind: REGION_KIND_ELIDED,
+                                region_identity: 0u64
+                            }
+                    },
+                false -> ResultElisionDecision {
+                        elision_kind: ELISION_AMBIGUOUS,
+                        region_kind: REGION_KIND_ELIDED,
+                        region_identity: 0u64
+                    }
+            }
+    }
+}
+
+public machine resolve_elided_region(
+    decision: ResultElisionDecision,
+    next_elided_count: u64
+) -> ResolvedElidedRegion
+    requires next_elided_count <= 1000000u64
+    terminates?
+{
+    match decision.elision_kind == ELISION_INPUT || decision.elision_kind == ELISION_RESULT_NONE {
+        true ->
+            ResolvedElidedRegion {
+                resolved: true,
+                region_kind: REGION_KIND_ELIDED,
+                region_identity: next_elided_count,
+                next_elided_count: next_elided_count + 1u64
+            },
+        false ->
+            match decision.elision_kind == ELISION_RESULT_SINGLE {
+                true ->
+                    ResolvedElidedRegion {
+                        resolved: true,
+                        region_kind: decision.region_kind,
+                        region_identity: decision.region_identity,
+                        next_elided_count: next_elided_count
+                    },
+                false -> ResolvedElidedRegion {
+                        resolved: false,
+                        region_kind: REGION_KIND_ELIDED,
+                        region_identity: 0u64,
+                        next_elided_count: next_elided_count
+                    }
+            }
+    }
+}
+
+machine normalize_storage_path_loop(
+    raw_segments: @[StoragePathSegment],
+    segment_count: u64,
+    segment_index: u64,
+    normalized_out: @mutable [StoragePathSegment],
+    rewrote_any: bool
+) -> bool
+    requires segment_count <= raw_segments.length
+    requires segment_count <= normalized_out.length
+    requires segment_index <= segment_count
+    terminates?
+{
+    match segment_index == segment_count {
+        true -> rewrote_any,
+        false -> {
+            let segment: StoragePathSegment = raw_segments[segment_index];
+            match segment.segment_kind == PATH_SEGMENT_FIXED_INDEX {
+                true -> {
+                    normalized_out[segment_index] = StoragePathSegment {
+                        segment_kind: PATH_SEGMENT_ALL_ELEMENTS,
+                        segment_identity: 0u64
+                    };
+                    normalize_storage_path_loop(raw_segments, segment_count, segment_index + 1u64, normalized_out, true)
+                },
+                false -> {
+                    normalized_out[segment_index] = segment;
+                    normalize_storage_path_loop(raw_segments, segment_count, segment_index + 1u64, normalized_out, rewrote_any)
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_declared_storage_path(
+    raw_segments: @[StoragePathSegment],
+    segment_count: u64,
+    normalized_out: @mutable [StoragePathSegment]
+) -> StoragePathNormalizationResult
+    requires segment_count <= raw_segments.length
+    requires segment_count <= normalized_out.length
+    terminates?
+{
+    let rewrote_fixed_index: bool = normalize_storage_path_loop(raw_segments, segment_count, 0u64, normalized_out, false);
+    StoragePathNormalizationResult {
+        rewrote_fixed_index: rewrote_fixed_index,
+        segment_count: segment_count
+    }
+}
+
+public machine data_definition_is_retained(
+    is_public: bool,
+    has_private_owner: bool,
+    package_matches_private_owner: bool,
+    is_checked_shape: bool,
+    has_conformance_bounds: bool,
+    has_quotient: bool
+) -> bool
+    terminates?
+{
+    let visible: bool = is_public || (has_private_owner && package_matches_private_owner);
+    visible && is_checked_shape && !has_conformance_bounds && !has_quotient
+}
+
+public machine validate_checked_method_owner_and_receiver(
+    has_expected_service: bool,
+    published_matches_expected: bool,
+    published_declaration_matches_owner: bool,
+    has_published_application: bool,
+    has_declaring_receiver: bool,
+    receiver_application_matches: bool,
+    receiver_has_arguments: bool,
+    receiver_has_lifetime_arguments: bool,
+    has_schema_receiver_applications: bool,
+    has_extra_declaring_receiver: bool
+) -> bool
+    terminates?
+{
+    let owner_matches: bool = match has_expected_service {
+        true -> published_matches_expected,
+        false -> published_declaration_matches_owner
+    };
+    let exact_receiver: bool = match has_published_application {
+        true -> has_declaring_receiver && receiver_application_matches,
+        false ->
+            match has_declaring_receiver {
+                true -> !receiver_has_arguments && !receiver_has_lifetime_arguments,
+                false -> !has_schema_receiver_applications
+            }
+    };
+    owner_matches && exact_receiver && !has_extra_declaring_receiver
+}
+
+public machine validate_checked_method_scalar_contract(
+    completion_matches: bool,
+    same_stack_bytes_matches: bool,
+    terminates_matches: bool,
+    has_boundary_declaration: bool,
+    suspend_matches: bool,
+    block_matches: bool,
+    has_termination_premises: bool
+) -> bool
+    terminates?
+{
+    completion_matches && same_stack_bytes_matches && terminates_matches && has_boundary_declaration && suspend_matches && block_matches && !has_termination_premises
+}
+
+public machine validate_checked_requirement_axes_and_role(
+    declares_no_crash_route: bool,
+    has_authored_crash_routes: bool,
+    boundary_has_crash_routes: bool,
+    is_callable_role: bool,
+    is_provider_execution: bool,
+    has_conformance_bounds: bool,
+    is_default_method: bool,
+    has_normal_qualifications: bool,
+    has_root_introductions: bool,
+    has_result_reference_regions: bool
+) -> bool
+    terminates?
+{
+    let crash_axes_consistent: bool = declares_no_crash_route != has_authored_crash_routes && declares_no_crash_route == !boundary_has_crash_routes;
+    crash_axes_consistent && is_callable_role && is_provider_execution && !has_conformance_bounds && !is_default_method && !has_normal_qualifications
+        && !has_root_introductions && !has_result_reference_regions
+}
+
+machine group_sorted_result_paths_loop(
+    sorted_entries: @[SortedSourcePathEntry],
+    entry_count: u64,
+    entry_index: u64,
+    groups_out: @mutable [ResultLifetimeGroupRange],
+    group_count: u64,
+    last_path_key: u64
+) -> u64
+    requires entry_count <= sorted_entries.length
+    requires entry_count <= groups_out.length
+    requires entry_index <= entry_count
+    requires group_count <= entry_index
+    ensures result <= entry_count
+    terminates?
+{
+    match entry_index < entry_count {
+        false -> group_count,
+        true -> {
+            let entry: SortedSourcePathEntry = sorted_entries[entry_index];
+            match group_count > 0u64 && groups_out[group_count - 1u64].source_set_key == entry.source_set_key {
+                true ->
+                    match entry.result_path_key == last_path_key {
+                        true -> group_sorted_result_paths_loop(sorted_entries, entry_count, entry_index + 1u64, groups_out, group_count, last_path_key),
+                        false -> {
+                            let existing_group: ResultLifetimeGroupRange = groups_out[group_count - 1u64];
+                            match existing_group.unique_result_count < entry_count {
+                                true -> {
+                                    groups_out[group_count - 1u64] = ResultLifetimeGroupRange {
+                                        source_set_key: existing_group.source_set_key,
+                                        unique_result_count: existing_group.unique_result_count + 1u64
+                                    };
+                                    group_sorted_result_paths_loop(
+                                        sorted_entries,
+                                        entry_count,
+                                        entry_index + 1u64,
+                                        groups_out,
+                                        group_count,
+                                        entry.result_path_key
+                                    )
+                                },
+                                false -> group_count
+                            }
+                        }
+                    },
+                false -> {
+                    groups_out[group_count] = ResultLifetimeGroupRange {
+                        source_set_key: entry.source_set_key,
+                        unique_result_count: 1u64
+                    };
+                    group_sorted_result_paths_loop(sorted_entries, entry_count, entry_index + 1u64, groups_out, group_count + 1u64, entry.result_path_key)
+                }
+            }
+        }
+    }
+}
+
+public machine group_sorted_result_paths_by_source_set(
+    sorted_entries: @[SortedSourcePathEntry],
+    entry_count: u64,
+    groups_out: @mutable [ResultLifetimeGroupRange]
+) -> u64
+    requires entry_count <= sorted_entries.length
+    requires entry_count <= groups_out.length
+    ensures result <= entry_count
+    terminates?
+{
+    group_sorted_result_paths_loop(sorted_entries, entry_count, 0u64, groups_out, 0u64, 0u64)
+}

@@ -59,6 +59,12 @@ impl PolicySource<'_> {
             ));
         }
 
+        if !method_scalar_contract_matches(method, signature, boundary) {
+            return Err(unavailable(
+                "the selected requirement's complete exported contract",
+            ));
+        }
+
         let reach = &boundary.published_service_ceiling;
         let authority = reviewed_services(declarations.services, reach)?;
         let mut surface_reach = reach
@@ -78,6 +84,11 @@ impl PolicySource<'_> {
             }
             None => surface_reach == method.service_reach,
         };
+        if !ceiling_matches {
+            return Err(unavailable(
+                "the selected requirement's complete exported contract",
+            ));
+        }
 
         let invocation_contract = declarations
             .accepted
@@ -94,26 +105,15 @@ impl PolicySource<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         invocations.sort_unstable();
-        let invocations_match = invocations == method.synchronous_invocations;
-        if method.completion != boundary.completion
-            || method.admitted_same_stack_bytes != signature.admitted_same_stack_bytes
-            || method.terminates_guarantee != boundary.unconditional_termination
-            || !ceiling_matches
-            || !invocations_match
-            || boundary.declaration.as_ref().is_none_or(|declaration| {
-                method.may_suspend != declaration.source.published_may_suspend
-                    || method.may_block != declaration.source.published_may_block
-            })
-            || !method.termination_premises.is_empty()
-        {
+        if invocations != method.synchronous_invocations {
             return Err(unavailable(
                 "the selected requirement's complete exported contract",
             ));
         }
-        let declared_signature = if let Some(application) = self
+        let closed_application = self
             .typed()
-            .closed_requirement_application(signature.symbol)
-        {
+            .closed_requirement_application(signature.symbol);
+        let declared_signature = if let Some(application) = closed_application {
             self.typed()
                 .trait_machine_signature(application.template)
                 .map(|(_, signature)| signature)
@@ -131,10 +131,7 @@ impl PolicySource<'_> {
         // Static arguments can change the formal types while each call still
         // introduces its own loans. Render the whole applied signature in one
         // scope so an elided input and a result can refer to the same binder.
-        let (parameters, result, lifetime_count) = if let Some(application) = self
-            .typed()
-            .closed_requirement_application(signature.symbol)
-        {
+        let (parameters, result, lifetime_count) = if let Some(application) = closed_application {
             let scope = application
                 .trait_scope
                 .scope(self.typed())
@@ -380,28 +377,32 @@ impl PolicySource<'_> {
             declaration.execution,
             declaration.execution != CheckedBoundaryExecution::Provider
         );
-        let structural_positions: Vec<_> = boundary
-            .parameter_positions(terminal_psi::BoundaryParameterKind::Structural)
-            .collect();
+        let mut structural_positions: Option<Vec<usize>> = None;
         let source_parameters = source.state_signature_parameters(review_signature);
         for parameter in &boundary.structural_parameters {
-            let parameter_multiplicity_ok = matches!(
-                parameter.multiplicity,
-                terminal_psi::nonlinear_multiplicity_pair_pattern!()
-            ) || (parameter.access
-                == terminal_psi::StructuralAccess::Owned
-                && structural_positions
-                    .get(parameter.position as usize)
-                    .and_then(|&position| source_parameters.get(position))
-                    .is_some_and(|declared| {
-                        super::structural_data::multiplicity_retained(
-                            declarations.accepted,
-                            parameter.structural_type,
-                            parameter.multiplicity,
-                            declared.type_reference,
-                            private_owner,
-                        )
-                    }));
+            let parameter_multiplicity_ok =
+                matches!(
+                    parameter.multiplicity,
+                    terminal_psi::nonlinear_multiplicity_pair_pattern!()
+                ) || (parameter.access == terminal_psi::StructuralAccess::Owned && {
+                    let positions = structural_positions.get_or_insert_with(|| {
+                        boundary
+                            .parameter_positions(terminal_psi::BoundaryParameterKind::Structural)
+                            .collect()
+                    });
+                    positions
+                        .get(parameter.position as usize)
+                        .and_then(|&position| source_parameters.get(position))
+                        .is_some_and(|declared| {
+                            super::structural_data::multiplicity_retained(
+                                declarations.accepted,
+                                parameter.structural_type,
+                                parameter.multiplicity,
+                                declared.type_reference,
+                                private_owner,
+                            )
+                        })
+                });
             unretained!(parameter.multiplicity, !parameter_multiplicity_ok);
             unretained!(parameter.additional_input_qualifications);
         }
@@ -671,4 +672,19 @@ impl PolicySource<'_> {
             published_crash,
         }))
     }
+}
+
+fn method_scalar_contract_matches(
+    method: &ServiceMethod,
+    signature: &StateSignature,
+    boundary: &BoundaryMachineDeclaration,
+) -> bool {
+    method.completion == boundary.completion
+        && method.admitted_same_stack_bytes == signature.admitted_same_stack_bytes
+        && method.terminates_guarantee == boundary.unconditional_termination
+        && method.termination_premises.is_empty()
+        && boundary.declaration.as_ref().is_some_and(|declaration| {
+            method.may_suspend == declaration.source.published_may_suspend
+                && method.may_block == declaration.source.published_may_block
+        })
 }
