@@ -378,20 +378,23 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn content_carrier(
         &mut self,
-        alg: &ContentAlgebra,
+        algebra: &ContentAlgebra,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        if let Some(&c) = self.tables.content_carriers.get(alg) {
-            return Ok(c);
+        if let Some(&carrier_term) = self.tables.content_carriers.get(algebra) {
+            return Ok(carrier_term);
         }
-        let p = self.interned_keyed(
+        let parameter_declaration_index = self.interned_keyed(
             |s| &mut s.tables.content_parameters,
-            alg.parameter.clone(),
+            algebra.parameter.clone(),
             |s| Ok(s.type_zero),
         )?;
-        let param = self.constant(p);
-        let c = self.content_carrier_at(alg.kind, param, Level::Constant(0))?;
-        self.tables.content_carriers.insert(alg.clone(), c);
-        Ok(c)
+        let parameter_term = self.constant(parameter_declaration_index);
+        let carrier_term =
+            self.content_carrier_at(algebra.kind, parameter_term, Level::Constant(0))?;
+        self.tables
+            .content_carriers
+            .insert(algebra.clone(), carrier_term);
+        Ok(carrier_term)
     }
 
     pub(in crate::bounded_denotation) fn content_carrier_at(
