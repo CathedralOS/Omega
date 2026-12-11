@@ -375,13 +375,9 @@ pub(crate) fn boundary_call_write_effect_for_row(
         ) && !decl.source.published_may_suspend
             && (!decl.source.published_may_block || waits_without_storage)
     });
-    let non_escaping_header = declaration.published_service_ceiling.is_empty()
-        && declaration.fixed_service_reach.is_empty()
-        && declaration.published_synchronous_entries.is_empty()
-        && declaration.attachment.is_none()
-        && !declaration.service_reach_is_installation_bound;
     let inputs_read_only = is_plain_provider
-        && non_escaping_header
+        && has_closed_service_reach(declaration)
+        && !declaration.service_reach_is_installation_bound
         && !declaration
             .content_guarantees
             .iter()
@@ -421,6 +417,14 @@ pub(crate) fn boundary_call_write_effect_for_row(
     } else {
         ProviderWriteEffect::Opaque
     }
+}
+
+/// The boundary declares no service reach, synchronous entries, or attachment.
+pub(super) fn has_closed_service_reach(declaration: &BoundaryMachineDeclaration) -> bool {
+    declaration.published_service_ceiling.is_empty()
+        && declaration.fixed_service_reach.is_empty()
+        && declaration.published_synchronous_entries.is_empty()
+        && declaration.attachment.is_none()
 }
 
 /// If `module.interfaces.provider_selections` uniquely binds `declaration`
