@@ -12,10 +12,11 @@ pub(crate) fn check(relation: &Proposition, conclusion: &Proposition) -> Result<
         let lifted;
         let Some(Proposition::IntegerMathLessThan(strict_left, strict_right)) = (match relation {
             Proposition::IntegerMathLessThan(..) => Some(relation),
-            _ => {
+            Proposition::LessThan(..) => {
                 lifted = super::integer_math_normalization::lift_fixed_integer_relation(relation);
                 lifted.as_ref()
             }
+            _ => None,
         }) else {
             return Err(ProofError::RulePremiseMismatch(
                 "integer order discreteness",
@@ -33,15 +34,15 @@ pub(crate) fn check(relation: &Proposition, conclusion: &Proposition) -> Result<
             Proposition::LessThan(strict_left, strict_right),
         ) => {
             same_carrier(left, right)?;
-            ((right == strict_right && adjacent(left, false).as_ref() == Some(strict_left))
-                || (left == strict_left && adjacent(right, true).as_ref() == Some(strict_right)))
+            ((right == strict_right && is_adjacent(left, strict_left, false))
+                || (left == strict_left && is_adjacent(right, strict_right, true)))
             .then_some(())
             .ok_or(ProofError::IntegerOrderConclusionMismatch)
         }
         (Proposition::LessThan(left, right), Proposition::LessOrEqual(bound_left, bound_right)) => {
             same_carrier(left, right)?;
-            ((right == bound_right && adjacent(left, true).as_ref() == Some(bound_left))
-                || (left == bound_left && adjacent(right, false).as_ref() == Some(bound_right)))
+            ((right == bound_right && is_adjacent(left, bound_left, true))
+                || (left == bound_left && is_adjacent(right, bound_right, false)))
             .then_some(())
             .ok_or(ProofError::IntegerOrderConclusionMismatch)
         }
@@ -62,6 +63,59 @@ fn same_carrier(left: &ScalarTerm, right: &ScalarTerm) -> Result<(), ProofError>
         ))
 }
 
+fn is_adjacent(literal: &ScalarTerm, candidate: &ScalarTerm, increasing: bool) -> bool {
+    if literal.scalar_type() != candidate.scalar_type() {
+        return false;
+    }
+    if let (
+        ScalarTerm::Integer {
+            scalar_type,
+            value: lit_val,
+        },
+        ScalarTerm::Integer {
+            value: cand_val, ..
+        },
+    ) = (literal, candidate)
+    {
+        if !scalar_type.is_computational() || !scalar_type.admits(*cand_val) {
+            return false;
+        }
+        return match (*lit_val, *cand_val) {
+            (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
+                if increasing {
+                    a.checked_add(1) == Some(b)
+                } else {
+                    a.checked_sub(1) == Some(b)
+                }
+            }
+            (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
+                if increasing {
+                    a.checked_add(1) == Some(b)
+                } else {
+                    a.checked_sub(1) == Some(b)
+                }
+            }
+            _ => false,
+        };
+    }
+    let (Some((integer_type, value)), Some((cand_type, cand_value))) =
+        (literal.integer_big(), candidate.integer_big())
+    else {
+        return false;
+    };
+    if integer_type != cand_type || !integer_type.is_computational() {
+        return false;
+    }
+    let step = bignum::BigInt::from_i128(if increasing { 1 } else { -1 });
+    let expected = value.add(&step);
+    expected == cand_value
+        && ScalarTerm::integer_literal(integer_type, expected)
+            .ok()
+            .as_ref()
+            == Some(candidate)
+}
+
+#[cfg(test)]
 fn adjacent(literal: &ScalarTerm, increasing: bool) -> Option<ScalarTerm> {
     let (integer_type, value) = literal.integer_big()?;
     if !integer_type.is_computational() {
