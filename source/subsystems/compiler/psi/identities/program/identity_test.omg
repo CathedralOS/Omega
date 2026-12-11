@@ -4,8 +4,7 @@ use identity.omg as pid;
 
 public trait PsiProgramIdentityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,7 +28,6 @@ machine require_true(
 public machine test_vocabulary_marker_and_fingerprint_hex()
     satisfies PsiProgramIdentityTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|pid|::vocabulary_marker_is_current(143u16));
     require_true(!|pid|::vocabulary_marker_is_current(142u16));

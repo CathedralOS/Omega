@@ -43,22 +43,22 @@ public data ForeignRecordStorageResult [copy] {
 
 machine find_app_step(
     apps: @[TargetLayoutApplicationRow],
-    idx: u64,
+    app_index: u64,
     len: u64,
     app_id: u64,
     record_id: u64
 ) -> u64
-    requires idx <= len
+    requires app_index <= len
     requires len <= apps.length
-    terminates?
+    terminates by len - app_index
 {
-    transition idx == len {
+    transition app_index == len {
         true -> len,
         false -> {
-            let a: TargetLayoutApplicationRow = apps[idx];
+            let a: TargetLayoutApplicationRow = apps[app_index];
             transition a.application_id == app_id && a.record_id == record_id {
-                true -> idx,
-                false -> find_app_step(apps, idx + 1u64, len, app_id, record_id)
+                true -> app_index,
+                false -> find_app_step(apps, app_index + 1u64, len, app_id, record_id)
             }
         }
     }
@@ -66,20 +66,20 @@ machine find_app_step(
 
 machine find_target_row_step(
     rows: @[TargetLayoutRealizationRow],
-    idx: u64,
-    end: u64,
+    row_index: u64,
+    end_index: u64,
     target_tag: u64
 ) -> u64
-    requires idx <= end
-    requires end <= rows.length
-    terminates?
+    requires row_index <= end_index
+    requires end_index <= rows.length
+    terminates by end_index - row_index
 {
-    transition idx == end {
-        true -> end,
+    transition row_index == end_index {
+        true -> end_index,
         false -> {
-            transition rows[idx].target_tag == target_tag {
-                true -> idx,
-                false -> find_target_row_step(rows, idx + 1u64, end, target_tag)
+            transition rows[row_index].target_tag == target_tag {
+                true -> row_index,
+                false -> find_target_row_step(rows, row_index + 1u64, end_index, target_tag)
             }
         }
     }
@@ -93,7 +93,6 @@ machine lookup_target_realization(
 ) -> ForeignRecordStorageResult
     requires start <= end
     requires end <= rows.length
-    terminates?
 {
     let ridx: u64 = find_target_row_step(rows, start, end, target_tag);
     transition ridx < end {
@@ -131,7 +130,6 @@ public machine resolve_foreign_record_storage(
     target_tag: u64
 ) -> ForeignRecordStorageResult
     requires apps_len <= apps.length
-    terminates?
 {
     transition storage_kind == STORAGE_PACKED {
         true -> ForeignRecordStorageResult {
@@ -223,29 +221,29 @@ public data FieldStorageLookup [copy] {
 
 machine find_field_storage_step(
     fields: @[TargetFieldStorage],
-    idx: u64,
-    end: u64,
+    field_index: u64,
+    end_index: u64,
     field_id: u64
 ) -> FieldStorageLookup
-    requires idx <= end
-    requires end <= fields.length
-    terminates?
+    requires field_index <= end_index
+    requires end_index <= fields.length
+    terminates by end_index - field_index
 {
-    transition idx == end {
+    transition field_index == end_index {
         true -> FieldStorageLookup {
                 status: RES_ERR_MISSING_FIELD,
                 has_storage: false,
                 storage_tag: 0u64
             },
         false -> {
-            let f: TargetFieldStorage = fields[idx];
+            let f: TargetFieldStorage = fields[field_index];
             transition f.field_id == field_id {
                 true -> FieldStorageLookup {
                         status: RES_OK,
                         has_storage: true,
                         storage_tag: f.storage_tag
                     },
-                false -> find_field_storage_step(fields, idx + 1u64, end, field_id)
+                false -> find_field_storage_step(fields, field_index + 1u64, end_index, field_id)
             }
         }
     }
@@ -257,9 +255,7 @@ public machine resolve_foreign_field_storage(
     field_id: u64,
     decl_has_storage: bool,
     decl_storage_tag: u64
-) -> FieldStorageLookup
-    terminates?
-{
+) -> FieldStorageLookup {
     transition !rec_storage.has_fields {
         true -> FieldStorageLookup {
                 status: RES_OK,
@@ -298,20 +294,20 @@ public data OpaqueCarrierResult [copy] {
 
 machine find_opaque_step(
     opaque_ids: @[u64],
-    idx: u64,
+    opaque_index: u64,
     len: u64,
     decl_id: u64
 ) -> u64
-    requires idx <= len
+    requires opaque_index <= len
     requires len <= opaque_ids.length
-    terminates?
+    terminates by len - opaque_index
 {
-    transition idx == len {
+    transition opaque_index == len {
         true -> len,
         false -> {
-            transition opaque_ids[idx] == decl_id {
-                true -> idx,
-                false -> find_opaque_step(opaque_ids, idx + 1u64, len, decl_id)
+            transition opaque_ids[opaque_index] == decl_id {
+                true -> opaque_index,
+                false -> find_opaque_step(opaque_ids, opaque_index + 1u64, len, decl_id)
             }
         }
     }
@@ -325,7 +321,6 @@ public machine resolve_foreign_opaque_carrier(
     has_quotient_carrier: bool
 ) -> OpaqueCarrierResult
     requires len <= opaque_ids.length
-    terminates?
 {
     let idx: u64 = find_opaque_step(opaque_ids, 0u64, len, decl_id);
     transition idx < len {

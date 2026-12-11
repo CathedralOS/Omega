@@ -42,20 +42,20 @@ public data ForTargetResult [copy] {
 
 machine find_record_step(
     records: @[NativeRecordLayout],
-    idx: u64,
+    record_index: u64,
     len: u64,
     record_id: u64
 ) -> u64
-    requires idx <= len
+    requires record_index <= len
     requires len <= records.length
-    terminates?
+    terminates by len - record_index
 {
-    transition idx == len {
+    transition record_index == len {
         true -> NOT_FOUND,
         false -> {
-            transition records[idx].record_id == record_id {
-                true -> idx,
-                false -> find_record_step(records, idx + 1u64, len, record_id)
+            transition records[record_index].record_id == record_id {
+                true -> record_index,
+                false -> find_record_step(records, record_index + 1u64, len, record_id)
             }
         }
     }
@@ -67,7 +67,6 @@ public machine find_native_record(
     record_id: u64
 ) -> u64
     requires len <= records.length
-    terminates?
 {
     find_record_step(records, 0u64, len, record_id)
 }
@@ -81,16 +80,16 @@ machine realization_matches_target(
 
 machine select_realization_step(
     realizations: @[NativeLayoutRealization],
-    idx: u64,
-    end: u64,
+    realization_index: u64,
+    end_index: u64,
     target_tag: u64,
     matched_idx: u64,
     matched_count: u64
 ) -> ForTargetResult
-    requires idx <= end
-    requires end <= realizations.length
+    requires realization_index <= end_index
+    requires end_index <= realizations.length
     requires matched_count <= 2u64
-    terminates?
+    terminates by end_index - realization_index
 {
     transition matched_count == 2u64 {
         true -> ForTargetResult {
@@ -98,7 +97,7 @@ machine select_realization_step(
                 realization_index: NOT_FOUND
             },
         false -> {
-            transition idx == end {
+            transition realization_index == end_index {
                 true -> {
                     transition matched_count == 1u64 {
                         true -> ForTargetResult { status: FOR_TARGET_OK_SOME, realization_index: matched_idx },
@@ -109,9 +108,9 @@ machine select_realization_step(
                     }
                 },
                 false -> {
-                    transition realization_matches_target(realizations[idx], target_tag) {
-                        true -> select_realization_step(realizations, idx + 1u64, end, target_tag, idx, matched_count + 1u64),
-                        false -> select_realization_step(realizations, idx + 1u64, end, target_tag, matched_idx, matched_count)
+                    transition realization_matches_target(realizations[realization_index], target_tag) {
+                        true -> select_realization_step(realizations, realization_index + 1u64, end_index, target_tag, realization_index, matched_count + 1u64),
+                        false -> select_realization_step(realizations, realization_index + 1u64, end_index, target_tag, matched_idx, matched_count)
                     }
                 }
             }
@@ -124,9 +123,7 @@ public machine native_layout_for_target(
     record: NativeRecordLayout,
     realizations: @[NativeLayoutRealization],
     target_tag: u64
-) -> ForTargetResult
-    terminates?
-{
+) -> ForTargetResult {
     let start: u64 = record.realizations_start;
     let len: u64 = record.realizations_len;
     transition start <= realizations.length {

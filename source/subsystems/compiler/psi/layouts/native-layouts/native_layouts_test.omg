@@ -3,8 +3,7 @@ use record_storage.omg as rs;
 
 public trait PsiLayoutsNativeLayoutsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 machine native_layout_for_target_test()
     satisfies PsiLayoutsNativeLayoutsTests::run
     crashes? Trap
-    terminates?
 {
     mutable realizations: [|nl|::NativeLayoutRealization; 3];
     realizations[0u64] = |nl|::NativeLayoutRealization {
@@ -110,7 +108,6 @@ machine native_layout_for_target_test()
 machine foreign_record_storage_and_opaque_carrier_test()
     satisfies PsiLayoutsNativeLayoutsTests::run
     crashes? Trap
-    terminates?
 {
     mutable tfields: [|rs|::TargetFieldStorage; 2];
     tfields[0u64] = |rs|::TargetFieldStorage { field_id: 1u64, storage_tag: 700u64 };

@@ -137,21 +137,21 @@ public machine terminator_external_reach(
 machine collect_boundary_ops_step(
     block_id: u32,
     ops: @[|dc|::CallOperationSummary],
-    idx: u64,
+    op_index: u64,
     ops_len: u64,
     out: @mutable [BoundaryInvocationRecord],
     out_len: u64
 ) -> u64
-    requires idx <= ops_len
+    requires op_index <= ops_len
     requires ops_len <= ops.length
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by ops_len - op_index
 {
-    transition idx == ops_len || out_len == out.length {
+    transition op_index == ops_len || out_len == out.length {
         true -> out_len,
         false -> {
-            let op: |dc|::CallOperationSummary = ops[idx];
+            let op: |dc|::CallOperationSummary = ops[op_index];
             transition op.kind == |dc|::OP_BOUNDARY_CALL {
                 true -> {
                     out[out_len] = BoundaryInvocationRecord {
@@ -167,9 +167,9 @@ machine collect_boundary_ops_step(
                         completion_kind: COMPLETION_NORMAL,
                         external_completion_kind: 0u8
                     };
-                    collect_boundary_ops_step(block_id, ops, idx + 1u64, ops_len, out, out_len + 1u64)
+                    collect_boundary_ops_step(block_id, ops, op_index + 1u64, ops_len, out, out_len + 1u64)
                 },
-                false -> collect_boundary_ops_step(block_id, ops, idx + 1u64, ops_len, out, out_len)
+                false -> collect_boundary_ops_step(block_id, ops, op_index + 1u64, ops_len, out, out_len)
             }
         }
     }
@@ -183,7 +183,6 @@ public machine collect_block_boundary_invocations(
     out: @mutable [BoundaryInvocationRecord]
 ) -> u64
     requires ops_len <= ops.length
-    terminates?
 {
     let after_ops: u64 = collect_boundary_ops_step(block_id, ops, 0u64, ops_len, out, 0u64);
     transition term.kind == TERM_EXTERNAL_COMPLETION && after_ops < out.length {
@@ -215,21 +214,21 @@ machine op_is_module_invocation(
 
 machine collect_module_ops_step(
     ops: @[|dc|::CallOperationSummary],
-    idx: u64,
+    op_index: u64,
     ops_len: u64,
     out: @mutable [ModuleInvocationRecord],
     out_len: u64
 ) -> u64
-    requires idx <= ops_len
+    requires op_index <= ops_len
     requires ops_len <= ops.length
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by ops_len - op_index
 {
-    transition idx == ops_len || out_len == out.length {
+    transition op_index == ops_len || out_len == out.length {
         true -> out_len,
         false -> {
-            let op: |dc|::CallOperationSummary = ops[idx];
+            let op: |dc|::CallOperationSummary = ops[op_index];
             transition op_is_module_invocation(op.kind) {
                 true -> {
                     out[out_len] = ModuleInvocationRecord {
@@ -243,9 +242,9 @@ machine collect_module_ops_step(
                         static_reach_binding: op.static_reach_binding,
                         structural_arg_len: |dc|::call_structural_arg_len(op)
                     };
-                    collect_module_ops_step(ops, idx + 1u64, ops_len, out, out_len + 1u64)
+                    collect_module_ops_step(ops, op_index + 1u64, ops_len, out, out_len + 1u64)
                 },
-                false -> collect_module_ops_step(ops, idx + 1u64, ops_len, out, out_len)
+                false -> collect_module_ops_step(ops, op_index + 1u64, ops_len, out, out_len)
             }
         }
     }
@@ -264,7 +263,7 @@ machine collect_cleanup_step(
     requires cleanup_len <= 1000000u64
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by cleanup_len - ordinal
 {
     transition ordinal == cleanup_len || out_len == out.length {
         true -> out_len,
@@ -302,7 +301,6 @@ public machine collect_block_module_invocations(
     requires ops_len <= ops.length
     requires cleanup_len <= cleanups.length
     requires cleanup_len <= 1000000u64
-    terminates?
 {
     let after_ops: u64 = collect_module_ops_step(ops, 0u64, ops_len, out, 0u64);
     let after_term: u64 = append_term_invocation(term, out, after_ops);

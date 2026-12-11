@@ -13,15 +13,13 @@ public trait MachineOperationsTests {
     machine run(
         buffers: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(buffers: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(buffers: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable buffers: TestBufs;
     Test(@mutable buffers);
@@ -47,7 +45,6 @@ public machine operands_and_fields_test(
 )
     satisfies MachineOperationsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|operands|::store_disposition_required_access(|operands|::STORE_VACANT) == |operands|::ACCESS_MUTABLE_BORROW);
     require_true(|operands|::store_disposition_required_access(|operands|::STORE_REPLACE_DISCARDABLE) == |operands|::ACCESS_WRITE_ONLY_BORROW);
@@ -105,7 +102,6 @@ public machine operation_result_test(
 )
     satisfies MachineOperationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable plain_unrestricted: |operation_result|::StructuralOperationResult;
     plain_unrestricted.multiplicity = |operation_result|::MULT_UNRESTRICTED;
@@ -139,7 +135,6 @@ public machine process_exit_reach_test(
 )
     satisfies MachineOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Machine 1 (isolated, cycles to Machine 2) -> cannot end process.
     mutable machine_one: |instructions|::MachineProcessSummary;
