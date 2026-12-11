@@ -1,0 +1,11 @@
+// Build plan for Stage 06 storage structure (shape resolution, referent-prefix
+// extraction, post-call content boundaries, and snapshot authentication).
+
+use structure_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_storage_structure" };
+    _ = builder.tests.group::<|test_mod|::Stage06StorageStructureTests::run>();
+}
