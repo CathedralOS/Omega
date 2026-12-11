@@ -1,0 +1,8 @@
+use lock_order_execution_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lock_order_execution_and_preemption" };
+    _ = builder.tests.group::<|tests|::LockOrderExecutionTests::run>();
+}
