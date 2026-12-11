@@ -1,0 +1,430 @@
+// Covered foreign-call invocation intervals, invocation instruction custody,
+// mutable relocation window verification, and structural borrow-lane checks.
+// 1:1 port of native-artifact/src/physical/derivation/foreign_calls.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const ARCH_AARCH64: u64 = 0u64;
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+
+public const PARAM_SCALAR: u64 = 0u64;
+public const PARAM_STRUCTURAL: u64 = 1u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public const MULT_AFFINE: u64 = 0u64;
+public const MULT_UNRESTRICTED: u64 = 1u64;
+
+public const LANE_OK: u64 = 0u64;
+public const LANE_UNSUPPORTED: u64 = 1u64;
+public const LANE_ERR: u64 = 2u64;
+
+public data AttributionSpanRow [copy] {
+    code_offset: u64;
+    byte_count: u64;
+    text_offset: u64;
+}
+
+public data ByteSpan [copy] {
+    offset: u64;
+    byte_count: u64;
+}
+
+public data MutableRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data StructuralArgCheck [copy] {
+    slot_id: u64;
+    access: u64;
+    has_nonempty_field_only_segments: bool;
+    decl_position: u64;
+    decl_access: u64;
+    decl_multiplicity: u64;
+    operand_word_size: u64;
+    operand_shape_size: u64;
+    operand_shape_align: u64;
+}
+
+machine spans_intersect(
+    left_start: u64,
+    left_end: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool {
+    left_start < right_end && right_start < left_end
+}
+
+machine validate_intervals_loop(
+    function_text_offset: u64,
+    rows: @[AttributionSpanRow],
+    index: u64,
+    has_prev: bool,
+    prev_end: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true -> true,
+        false -> {
+            let row: AttributionSpanRow = rows[index];
+            let bounds_ok: bool = row.byte_count > 0u64 && row.text_offset >= function_text_offset && row.text_offset - function_text_offset == row.code_offset
+                && row.code_offset <= MAX_U64 - row.byte_count && row.text_offset <= MAX_U64 - row.byte_count && (!has_prev || prev_end < row.code_offset);
+            match bounds_ok {
+                false -> false,
+                true -> validate_intervals_loop(function_text_offset, rows, index + 1u64, true, row.code_offset + row.byte_count)
+            }
+        }
+    }
+}
+
+public machine validate_covered_invocation_intervals(
+    function_text_offset: u64,
+    rows: @[AttributionSpanRow]
+) -> bool {
+    match rows.length == 0u64 {
+        true -> false,
+        false -> validate_intervals_loop(function_text_offset, rows, 0u64, false, 0u64)
+    }
+}
+
+machine intervals_contain_loop(
+    spans: @[ByteSpan],
+    offset: u64,
+    end: u64,
+    index: u64
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    match index >= spans.length {
+        true -> false,
+        false -> {
+            let s: ByteSpan = spans[index];
+            let contains: bool = s.offset <= offset && s.offset <= MAX_U64 - s.byte_count && end <= s.offset + s.byte_count;
+            match contains {
+                true -> true,
+                false -> intervals_contain_loop(spans, offset, end, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine intervals_contain_span(
+    spans: @[ByteSpan],
+    offset: u64,
+    count: u64
+) -> bool {
+    match count > 0u64 && offset <= MAX_U64 - count {
+        false -> false,
+        true -> intervals_contain_loop(spans, offset, offset + count, 0u64)
+    }
+}
+
+machine intervals_intersect_loop(
+    spans: @[ByteSpan],
+    offset: u64,
+    end: u64,
+    index: u64
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    match index >= spans.length {
+        true -> false,
+        false -> {
+            let s: ByteSpan = spans[index];
+            let hit: bool = s.offset <= MAX_U64 - s.byte_count && spans_intersect(s.offset, s.offset + s.byte_count, offset, end);
+            match hit {
+                true -> true,
+                false -> intervals_intersect_loop(spans, offset, end, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine intervals_intersect_span(
+    spans: @[ByteSpan],
+    offset: u64,
+    count: u64
+) -> bool {
+    match offset <= MAX_U64 - count {
+        false -> false,
+        true -> intervals_intersect_loop(spans, offset, offset + count, 0u64)
+    }
+}
+
+public machine require_invocation_instruction(
+    spans: @[ByteSpan],
+    has_placed: bool,
+    placed_offset: u64,
+    placed_count: u64,
+    has_import_locator: bool,
+    architecture: u64,
+    foreign_text_offset: u64,
+    object_bytes: @[u8]
+) -> bool {
+    match has_placed {
+        true -> intervals_contain_span(spans, placed_offset, placed_count),
+        false ->
+            match has_import_locator {
+                false -> false,
+                true ->
+                    match architecture == ARCH_X86_64 {
+                        true ->
+                            match foreign_text_offset >= 1u64 {
+                                false -> false,
+                                true -> {
+                                    let off: u64 = foreign_text_offset - 1u64;
+                                    match object_bytes.length >= 5u64 && off <= object_bytes.length - 5u64 {
+                                        false -> false,
+                                        true -> {
+                                            let instr_ok: bool = object_bytes[off] == 0xe8u8 && object_bytes[off + 1u64] == 0u8 && object_bytes[off + 2u64] == 0u8
+                                                && object_bytes[off + 3u64] == 0u8 && object_bytes[off + 4u64] == 0u8;
+                                            instr_ok && intervals_contain_span(spans, off, 5u64)
+                                        }
+                                    }
+                                }
+                            },
+                        false ->
+                            match architecture == ARCH_AARCH64 {
+                                true ->
+                                    match foreign_text_offset % 4u64 == 0u64 && object_bytes.length >= 4u64 && foreign_text_offset <= object_bytes.length - 4u64 {
+                                        false -> false,
+                                        true -> {
+                                            let instr_ok: bool = object_bytes[foreign_text_offset] == 0x00u8 && object_bytes[foreign_text_offset + 1u64] == 0x00u8
+                                                && object_bytes[foreign_text_offset + 2u64] == 0x00u8 && object_bytes[foreign_text_offset + 3u64] == 0x94u8;
+                                            instr_ok && intervals_contain_span(spans, foreign_text_offset, 4u64)
+                                        }
+                                    },
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_mutable_ranges_loop(
+    spans: @[ByteSpan],
+    mutables: @[MutableRange],
+    index: u64
+) -> bool
+    requires index <= mutables.length
+    terminates by mutables.length - index
+{
+    match index >= mutables.length {
+        true -> true,
+        false -> {
+            let m: MutableRange = mutables[index];
+            match m.end >= m.start && intervals_contain_span(spans, m.start, m.end - m.start) {
+                false -> false,
+                true -> validate_mutable_ranges_loop(spans, mutables, index + 1u64)
+            }
+        }
+    }
+}
+
+machine offset_in_mutables_loop(
+    offset: u64,
+    mutables: @[MutableRange],
+    index: u64
+) -> bool
+    requires index <= mutables.length
+    terminates by mutables.length - index
+{
+    match index >= mutables.length {
+        true -> false,
+        false -> {
+            let m: MutableRange = mutables[index];
+            match offset >= m.start && offset < m.end {
+                true -> true,
+                false -> offset_in_mutables_loop(offset, mutables, index + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_single_span_bytes_loop(
+    span_offset: u64,
+    span_len: u64,
+    machine_bytes: @[u8],
+    object_bytes: @[u8],
+    image_bytes: @[u8],
+    mutables: @[MutableRange],
+    byte_index: u64
+) -> bool
+    requires span_offset <= object_bytes.length
+        && span_len <= object_bytes.length - span_offset
+        && object_bytes.length == machine_bytes.length
+        && object_bytes.length == image_bytes.length
+        && byte_index <= span_len
+    terminates by span_len - byte_index
+{
+    match byte_index >= span_len {
+        true -> true,
+        false -> {
+            let abs: u64 = span_offset + byte_index;
+            match machine_bytes[abs] == object_bytes[abs] {
+                false -> false,
+                true ->
+                    match object_bytes[abs] == image_bytes[abs] {
+                        true -> verify_single_span_bytes_loop(span_offset, span_len, machine_bytes, object_bytes, image_bytes, mutables, byte_index + 1u64),
+                        false ->
+                            match offset_in_mutables_loop(abs, mutables, 0u64) {
+                                false -> false,
+                                true ->
+                                    verify_single_span_bytes_loop(span_offset, span_len, machine_bytes, object_bytes, image_bytes, mutables, byte_index + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine verify_all_spans_loop(
+    spans: @[ByteSpan],
+    machine_bytes: @[u8],
+    object_bytes: @[u8],
+    image_bytes: @[u8],
+    mutables: @[MutableRange],
+    index: u64
+) -> bool
+    requires object_bytes.length == machine_bytes.length && object_bytes.length == image_bytes.length && index <= spans.length
+    terminates by spans.length - index
+{
+    match index >= spans.length {
+        true -> true,
+        false -> {
+            let s: ByteSpan = spans[index];
+            match s.offset <= object_bytes.length && s.byte_count <= object_bytes.length - s.offset {
+                false -> false,
+                true ->
+                    match verify_single_span_bytes_loop(s.offset, s.byte_count, machine_bytes, object_bytes, image_bytes, mutables, 0u64) {
+                        false -> false,
+                        true -> verify_all_spans_loop(spans, machine_bytes, object_bytes, image_bytes, mutables, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_covered_bytes(
+    spans: @[ByteSpan],
+    machine_bytes: @[u8],
+    object_bytes: @[u8],
+    image_bytes: @[u8],
+    mutables: @[MutableRange]
+) -> bool {
+    match object_bytes.length == machine_bytes.length && object_bytes.length == image_bytes.length {
+        false -> false,
+        true ->
+            match validate_mutable_ranges_loop(spans, mutables, 0u64) {
+                false -> false,
+                true -> verify_all_spans_loop(spans, machine_bytes, object_bytes, image_bytes, mutables, 0u64)
+            }
+    }
+}
+
+machine caller_has_slot_loop(
+    caller_slots: @[u64],
+    slot_id: u64,
+    index: u64
+) -> bool
+    requires index <= caller_slots.length
+    terminates by caller_slots.length - index
+{
+    match index >= caller_slots.length {
+        true -> false,
+        false ->
+            match caller_slots[index] == slot_id {
+                true -> true,
+                false -> caller_has_slot_loop(caller_slots, slot_id, index + 1u64)
+            }
+    }
+}
+
+machine count_structural_params_loop(
+    param_order: @[u64],
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= param_order.length && acc <= index
+    terminates by param_order.length - index
+{
+    match index >= param_order.length {
+        true -> acc,
+        false -> {
+            let next: u64 = match param_order[index] == PARAM_STRUCTURAL {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_structural_params_loop(param_order, index + 1u64, next)
+        }
+    }
+}
+
+machine validate_structural_args_loop(
+    args: @[StructuralArgCheck],
+    caller_slots: @[u64],
+    pointer_size: u64,
+    pointer_align: u64,
+    index: u64
+) -> u64
+    requires index <= args.length
+    terminates by args.length - index
+{
+    match index >= args.length {
+        true -> LANE_OK,
+        false -> {
+            let a: StructuralArgCheck = args[index];
+            match a.decl_position == index && a.access == a.decl_access {
+                false -> LANE_ERR,
+                true -> {
+                    let is_borrow: bool = a.decl_access == ACCESS_SHARED_BORROW || a.decl_access == ACCESS_MUTABLE_BORROW || a.decl_access == ACCESS_WRITE_ONLY_BORROW;
+                    let lane_supported: bool = is_borrow && a.decl_multiplicity == MULT_UNRESTRICTED && a.has_nonempty_field_only_segments && caller_has_slot_loop(
+                        caller_slots,
+                        a.slot_id,
+                        0u64
+                    );
+                    match lane_supported {
+                        false -> LANE_UNSUPPORTED,
+                        true ->
+                            match a.operand_shape_size == pointer_size && a.operand_shape_align == pointer_align && a.operand_word_size == pointer_size {
+                                false -> LANE_ERR,
+                                true -> validate_structural_args_loop(args, caller_slots, pointer_size, pointer_align, index + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_structural_parameter_lane(
+    args: @[StructuralArgCheck],
+    caller_slots: @[u64],
+    param_order: @[u64],
+    plan_param_count: u64,
+    callback_present: bool,
+    pointer_size: u64,
+    pointer_align: u64
+) -> u64 {
+    match args.length == 0u64 {
+        true -> LANE_OK,
+        false ->
+            match callback_present {
+                true -> LANE_UNSUPPORTED,
+                false ->
+                    match plan_param_count == param_order.length && count_structural_params_loop(param_order, 0u64, 0u64) == args.length {
+                        false -> LANE_ERR,
+                        true -> validate_structural_args_loop(args, caller_slots, pointer_size, pointer_align, 0u64)
+                    }
+            }
+    }
+}

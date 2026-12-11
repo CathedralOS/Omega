@@ -31,7 +31,6 @@ use crate::physical::normalized_foreign_call_import_field;
 use crate::physical::normalized_foreign_call_relocation;
 use crate::physical::normalized_foreign_callback_relocation;
 use calling_conventions::NativePlace;
-use calling_conventions::ValuePlacement;
 use calling_conventions::validate_boundary_entry_plan;
 use image_emission::{ObjectCodeAttribution, ObjectForeignCall, ObjectFunction};
 use machine_code::CallbackAddressDestination;
@@ -481,41 +480,43 @@ pub(super) fn derive_normalized_foreign_child(
 
     let mut ordinal_cursor = callback_ordinals.iter().copied();
     for callback in callbacks {
-        let expected_placement = match callback.destination.clone() {
-            CallbackAddressDestination::Register(register) => ValuePlacement {
-                shape: callback.target.application.shape,
-                locations: vec![calling_conventions::ValueLocation::Register {
-                    register,
-                    value_byte_offset: 0,
-                    byte_size: callback.target.application.shape.byte_size,
-                }],
-            },
-            CallbackAddressDestination::OutgoingStack { byte_offset } => ValuePlacement {
-                shape: callback.target.application.shape,
-                locations: vec![calling_conventions::ValueLocation::Stack {
-                    stack_byte_offset: byte_offset,
-                    value_byte_offset: 0,
-                    byte_size: callback.target.application.shape.byte_size,
-                    alignment: callback.target.application.shape.alignment,
-                }],
-            },
-            CallbackAddressDestination::RecordField {
-                root_register,
-                placements,
-            } => {
-                if callback.target.field_placements.as_ref() != Some(&placements) {
-                    return Err("normalized foreign D41 child changed its callback target custody");
+        let placement_matches = callback.target.application.placement.shape
+            == callback.target.application.shape
+            && match &callback.destination {
+                CallbackAddressDestination::Register(register) => {
+                    callback.target.application.placement.locations.as_slice()
+                        == [calling_conventions::ValueLocation::Register {
+                            register: *register,
+                            value_byte_offset: 0,
+                            byte_size: callback.target.application.shape.byte_size,
+                        }]
                 }
-                ValuePlacement {
-                    shape: callback.target.application.shape,
-                    locations: vec![calling_conventions::ValueLocation::Register {
-                        register: root_register,
-                        value_byte_offset: 0,
-                        byte_size: callback.target.application.shape.byte_size,
-                    }],
+                CallbackAddressDestination::OutgoingStack { byte_offset } => {
+                    callback.target.application.placement.locations.as_slice()
+                        == [calling_conventions::ValueLocation::Stack {
+                            stack_byte_offset: *byte_offset,
+                            value_byte_offset: 0,
+                            byte_size: callback.target.application.shape.byte_size,
+                            alignment: callback.target.application.shape.alignment,
+                        }]
                 }
-            }
-        };
+                CallbackAddressDestination::RecordField {
+                    root_register,
+                    placements,
+                } => {
+                    if callback.target.field_placements.as_ref() != Some(placements) {
+                        return Err(
+                            "normalized foreign D41 child changed its callback target custody",
+                        );
+                    }
+                    callback.target.application.placement.locations.as_slice()
+                        == [calling_conventions::ValueLocation::Register {
+                            register: *root_register,
+                            value_byte_offset: 0,
+                            byte_size: callback.target.application.shape.byte_size,
+                        }]
+                }
+            };
         let callback_ordinal = usize::try_from(callback.target.application.native_ordinal)
             .map_err(|_| "normalized foreign D41 callback ordinal does not fit this target")?;
         if matches!(callback.target.destination, NativePlace::Parameter(_))
@@ -532,7 +533,7 @@ pub(super) fn derive_normalized_foreign_child(
                 != Some(callback.target.placement_index)
             || callback.target.registrar_application_commitment == [0; 32]
             || callback.target.application.shape != pointer_shape
-            || callback.target.application.placement != expected_placement
+            || !placement_matches
             || foreign
                 .binding
                 .boundary_entry_plan
@@ -547,6 +548,7 @@ pub(super) fn derive_normalized_foreign_child(
                 .callback_materializations
                 .iter()
                 .filter(|row| row.destination == callback.target.destination)
+                .take(2)
                 .count()
                 != 1
         {
@@ -649,17 +651,14 @@ pub(super) fn derive_normalized_foreign_child(
         }
     };
 
-    let matching_image_calls = object
-        .foreign_calls()
-        .iter()
-        .filter(|candidate| {
-            candidate.machine == foreign.machine && candidate.owner == foreign.owner
-        })
-        .collect::<Vec<_>>();
-    let [image_call] = matching_image_calls.as_slice() else {
+    let mut matching_image_calls = object.foreign_calls().iter().filter(|candidate| {
+        candidate.machine == foreign.machine && candidate.owner == foreign.owner
+    });
+    let (Some(image_call), None) = (matching_image_calls.next(), matching_image_calls.next())
+    else {
         return Err("normalized foreign D41 child does not rejoin one final-image call");
     };
-    if *image_call != foreign {
+    if image_call != foreign {
         return Err("normalized foreign D41 call custody changed before final-image emission");
     }
 
@@ -738,24 +737,26 @@ pub(super) fn derive_normalized_foreign_child(
                     "normalized foreign D41 child changed import owner, symbol, addend, kind, or span",
                 );
             }
-            let overlapping_fields = plan
-                .unresolved_normalized_foreign_calls
-                .iter()
-                .filter(|candidate| {
-                    usize::try_from(candidate.resolution.field_section_offset).is_ok_and(|offset| {
-                        intervals.overlaps_object_span(
-                            offset,
-                            usize::from(candidate.resolution.field_byte_width),
+            let mut overlapping_fields =
+                plan.unresolved_normalized_foreign_calls
+                    .iter()
+                    .filter(|candidate| {
+                        usize::try_from(candidate.resolution.field_section_offset).is_ok_and(
+                            |offset| {
+                                intervals.overlaps_object_span(
+                                    offset,
+                                    usize::from(candidate.resolution.field_byte_width),
+                                )
+                            },
                         )
-                    })
-                })
-                .collect::<Vec<_>>();
-            let [sole_field] = overlapping_fields.as_slice() else {
+                    });
+            let (Some(sole_field), None) = (overlapping_fields.next(), overlapping_fields.next())
+            else {
                 return Err(
                     "normalized foreign invocation interval does not contain exactly one import field",
                 );
             };
-            if !std::ptr::eq(*sole_field, field_record)
+            if !std::ptr::eq(sole_field, field_record)
                 || !intervals.contains_object_span(field_offset, field_byte_width)
             {
                 return Err(
@@ -788,7 +789,7 @@ pub(super) fn derive_normalized_foreign_child(
             } else {
                 let expected_origin =
                     invocation_relocation_origin(function.symbol, invocation_site);
-                let import_records = object
+                let mut import_records = object
                     .relocations()
                     .records()
                     .map(|(_, relocation)| relocation)
@@ -807,9 +808,10 @@ pub(super) fn derive_normalized_foreign_child(
                                     import.locator.as_ref() == locator
                                         && import.symbol == relocation.symbol_handle
                                 })
-                    })
-                    .collect::<Vec<_>>();
-                let [import_relocation] = import_records.as_slice() else {
+                    });
+                let (Some(import_relocation), None) =
+                    (import_records.next(), import_records.next())
+                else {
                     return Err(
                         "normalized foreign D41 child changed import owner, symbol, addend, kind, or span",
                     );
@@ -905,14 +907,13 @@ pub(super) fn derive_normalized_foreign_child(
                 )
             }
         } else {
-            let matching_imports = object
+            let mut matching_imports = object
                 .object()
                 .layout
                 .normalized_imports
                 .iter()
-                .filter(|import| import.locator.as_ref() == locator)
-                .collect::<Vec<_>>();
-            let [import] = matching_imports.as_slice() else {
+                .filter(|import| import.locator.as_ref() == locator);
+            let (Some(import), None) = (matching_imports.next(), matching_imports.next()) else {
                 return Err("normalized foreign D41 child does not rejoin one object import");
             };
             let overlapping_relocations = object
@@ -925,19 +926,22 @@ pub(super) fn derive_normalized_foreign_child(
                 })
                 .collect::<Vec<_>>();
             let expected_origin = invocation_relocation_origin(function.symbol, invocation_site);
-            let matching_import_relocations = overlapping_relocations
-                .iter()
-                .copied()
-                .filter(|relocation| {
-                    relocation.origin == expected_origin
-                        && relocation.offset == foreign.text_offset
-                        && relocation.byte_width == 4
-                        && relocation.symbol_handle == import.symbol
-                        && relocation.addend == 0
-                        && relocation.kind == expected_kind
-                })
-                .collect::<Vec<_>>();
-            let [relocation] = matching_import_relocations.as_slice() else {
+            let mut matching_import_relocations =
+                overlapping_relocations
+                    .iter()
+                    .copied()
+                    .filter(|relocation| {
+                        relocation.origin == expected_origin
+                            && relocation.offset == foreign.text_offset
+                            && relocation.byte_width == 4
+                            && relocation.symbol_handle == import.symbol
+                            && relocation.addend == 0
+                            && relocation.kind == expected_kind
+                    });
+            let (Some(relocation), None) = (
+                matching_import_relocations.next(),
+                matching_import_relocations.next(),
+            ) else {
                 return Err(
                     "normalized foreign D41 child changed import owner, symbol, addend, kind, or span",
                 );
@@ -1038,6 +1042,7 @@ pub(super) fn derive_normalized_foreign_child(
         object.text_bytes(),
         image,
         &mutable_intervals,
+        placement.seal_digests,
     )?;
 
     let realization = foreign.binding.clone();
@@ -1325,6 +1330,7 @@ impl CoveredInvocationIntervals {
         object_bytes: &[u8],
         final_image_bytes: &[u8],
         mutable_offsets: &[(usize, usize)],
+        seal_digests: bool,
     ) -> Result<CoveredByteDigests, &'static str> {
         for &(start, end) in mutable_offsets {
             let count = end
@@ -1334,8 +1340,9 @@ impl CoveredInvocationIntervals {
                 return Err("foreign mutable interval crosses uncovered bytes");
             }
         }
-        let mut object_digest = wire::crypto::blake3::Hasher::new();
-        let mut final_image_digest = wire::crypto::blake3::Hasher::new();
+        let mut object_digest = seal_digests.then(wire::crypto::blake3::Hasher::new);
+        let mut final_image_digest =
+            (seal_digests && !mutable_offsets.is_empty()).then(wire::crypto::blake3::Hasher::new);
         for (machine_span, object_span) in self.machine.iter().zip(&self.object) {
             let before_machine = span(machine_bytes, *machine_span)?;
             let before_object = span(object_bytes, *object_span)?;
@@ -1343,27 +1350,43 @@ impl CoveredInvocationIntervals {
             if before_machine != before_object {
                 return Err("normalized foreign call changed before object custody");
             }
-            for (byte_index, (before, after)) in before_object.iter().zip(after_image).enumerate() {
-                let offset = object_span
-                    .offset()
-                    .checked_add(byte_index)
-                    .ok_or("normalized foreign covered byte offset overflow")?;
-                if before != after
-                    && !mutable_offsets
-                        .iter()
-                        .any(|(start, end)| offset >= *start && offset < *end)
-                {
+            if mutable_offsets.is_empty() {
+                if before_object != after_image {
                     return Err(
                         "normalized foreign bytes changed outside their exact relocation set",
                     );
                 }
+            } else {
+                for (byte_index, (before, after)) in
+                    before_object.iter().zip(after_image).enumerate()
+                {
+                    let offset = object_span
+                        .offset()
+                        .checked_add(byte_index)
+                        .ok_or("normalized foreign covered byte offset overflow")?;
+                    if before != after
+                        && !mutable_offsets
+                            .iter()
+                            .any(|(start, end)| offset >= *start && offset < *end)
+                    {
+                        return Err(
+                            "normalized foreign bytes changed outside their exact relocation set",
+                        );
+                    }
+                }
             }
-            object_digest.update(before_object);
-            final_image_digest.update(after_image);
+            if let Some(hasher) = &mut object_digest {
+                hasher.update(before_object);
+            }
+            if let Some(hasher) = &mut final_image_digest {
+                hasher.update(after_image);
+            }
         }
+        let object = object_digest.map_or([0; 32], |hasher| hasher.finalize().into());
+        let final_image = final_image_digest.map_or(object, |hasher| hasher.finalize().into());
         Ok(CoveredByteDigests {
-            object: object_digest.finalize().into(),
-            final_image: final_image_digest.finalize().into(),
+            object,
+            final_image,
         })
     }
 }
