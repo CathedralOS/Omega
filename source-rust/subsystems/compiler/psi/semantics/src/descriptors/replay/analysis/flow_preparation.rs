@@ -111,7 +111,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 if !step.derivations.contains(&edge) {
                     step.derivations.push(edge);
                 }
-                rules.captures.insert((position, source, destination));
+                rules.insert_capture(position, source, destination);
                 continue;
             }
             // A block input can borrow an indexed element without a local
@@ -138,7 +138,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 if !step.derivations.contains(&edge) {
                     step.derivations.push(edge.clone());
                 }
-                rules.captures.insert((position, edge.0, edge.1));
+                rules.insert_capture(position, edge.0, edge.1);
             }
         }
         Ok(flow)
