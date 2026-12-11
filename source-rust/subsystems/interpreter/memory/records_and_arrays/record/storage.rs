@@ -956,6 +956,50 @@ impl ConstructorStorage {
         }
         Ok(())
     }
+    pub(crate) fn stage_atomic_field(
+        &mut self,
+        execution: &TerminalExecution<'_>,
+        declaration: &terminal_psi::StructuralFieldDeclaration,
+        argument: &terminal_psi::StructuralArgument,
+        child: &ConstructorValue<'_>,
+        destination: StructuralScalarRuntimeField,
+        transfers_custody: bool,
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::storage::primitive_storage::{
+            PrimitiveStorageEndpoint, scalar_field_projection,
+        };
+
+        let expected = terminal_semantics::inline_carrier_declaration(
+            execution.structural_types().values(),
+            declaration,
+        )
+        .ok_or(malformed())?;
+        if !transfers_custody
+            || argument.access != terminal_psi::StructuralAccess::Owned
+            || child.structural_type() != expected.id
+            || !matches!(expected.shape, StructuralTypeShape::AtomicCell(_))
+        {
+            return Err(malformed());
+        }
+        let (prefix, endpoint) =
+            scalar_field_projection(&argument.path).unwrap_or((&argument.path, &[]));
+        let (parent, view) = execution.resolve_live_view_projection(
+            argument.place,
+            prefix,
+            terminal_psi::StructuralAccess::Owned,
+        )?;
+        let (source, scalar) = execution.atomic_cell_storage(&parent, view, endpoint)?;
+        let resident =
+            execution.read_primitive_storage(argument.place, source, scalar, scalar, false)?;
+        if !resident.satisfies_field(&declaration.field_type) {
+            return Err(malformed());
+        }
+        self.stage_scalar_endpoint(
+            &PrimitiveStorageEndpoint::ScalarField(destination),
+            resident,
+        )
+    }
+
     pub(crate) fn stage(
         &mut self,
         execution: &TerminalExecution,

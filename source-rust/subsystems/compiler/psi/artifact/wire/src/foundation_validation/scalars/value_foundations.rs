@@ -413,7 +413,7 @@ pub(crate) fn validate_establish_structural_case(
         if declaration.id != field.field || declaration.relevance.is_erased() {
             return malformed("structural case establishment has an invalid field binding");
         }
-        validate_constructor_field(module, machine, field, &declaration.field_type)?;
+        validate_constructor_field(module, machine, field, declaration, &declaration.field_type)?;
     }
     Ok(())
 }
@@ -574,7 +574,7 @@ pub(crate) fn validate_establish_record(
         let expected = packages
             .field_type(machine.id, operation.id, field.field)
             .unwrap_or(&declaration.field_type);
-        validate_constructor_field(module, machine, field, expected)?;
+        validate_constructor_field(module, machine, field, declaration, expected)?;
     }
     Ok(())
 }
@@ -583,6 +583,7 @@ fn validate_constructor_field(
     module: &TerminalModule,
     machine: &TerminalMachine,
     field: &RecordFieldInitializer,
+    declaration: &StructuralFieldDeclaration,
     field_type: &StructuralFieldType,
 ) -> Result<(), CodecError> {
     match (&field.value, field_type) {
@@ -600,6 +601,25 @@ fn validate_constructor_field(
                 != scalar_field_requires_initialization_evidence(field_type)
             {
                 return malformed("constructor field range obligation differs");
+            }
+        }
+        (RecordFieldValue::Structural(argument), field_type)
+            if field_type.atomic_cell_type().is_some()
+                && argument.access == StructuralAccess::Owned =>
+        {
+            let types = module.types.structural_types.iter();
+            let expected =
+                terminal_semantics::inline_carrier_declaration(types.clone(), declaration).filter(
+                    |carrier| {
+                        matches!(carrier.shape, StructuralTypeShape::AtomicCell(cell)
+                        if Some(cell) == field_type.atomic_cell_type())
+                    },
+                );
+            let selected = super::super::structural_place_type(machine, argument.place)
+                .and_then(|root| canonical_static_projection(types, root, &argument.path))
+                .map(|(_, carrier)| carrier.id);
+            if expected.is_none() || expected.map(|carrier| carrier.id) != selected {
+                return malformed("atomic constructor operand differs from its field carrier");
             }
         }
         (RecordFieldValue::Structural(argument), field_type)

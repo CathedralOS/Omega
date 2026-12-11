@@ -1,3 +1,4 @@
+// Expected exit: 0.
 // An atomic cell as a case payload mutates through the shared sum borrow:
 // `choice.counter.fetch_add` under `requires choice in Choice::Cell` — the
 // discriminator's payload is lent, not copied.
@@ -23,7 +24,7 @@ requires choice in Choice::Cell
     transition { _ -> (resident) }
 }
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
-machine main(main: @mutable Main) {
+machine main(main: @mutable Main) crashes? Trap {
     let choice: Choice = make();
     let first: u32 in |numeric_policy|::Wrapping = increment(@choice, 5);
     let second: u32 in |numeric_policy|::Wrapping = increment(@choice, 8);
@@ -35,11 +36,11 @@ machine main(main: @mutable Main) {
     machine done(main: @mutable Main) {
         main.hits = main.hits + 1;
     }
-    machine bad(main: @mutable Main) { }
+    machine bad(main: @mutable Main) crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() crashes? Trap {
     mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

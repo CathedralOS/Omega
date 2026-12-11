@@ -490,12 +490,27 @@ impl TerminalExecution<'_> {
                     }
                     let transfers_custody =
                         self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?;
-                    if declaration.field_type
-                        != StructuralFieldType::Structural(child.structural_type())
-                    {
-                        return Err(malformed());
+                    if declaration.field_type.atomic_cell_type().is_some() {
+                        storage.stage_atomic_field(
+                            self,
+                            declaration,
+                            argument,
+                            &child,
+                            StructuralScalarRuntimeField {
+                                parent: member_root.clone(),
+                                namespace,
+                                field: binding.field,
+                            },
+                            transfers_custody,
+                        )?;
+                    } else {
+                        if declaration.field_type
+                            != StructuralFieldType::Structural(child.structural_type())
+                        {
+                            return Err(malformed());
+                        }
+                        storage.stage(self, argument, &child, &member, transfers_custody)?;
                     }
-                    storage.stage(self, argument, &child, &member, transfers_custody)?;
                     claim_operands.push((argument, member.path));
                 }
             }
