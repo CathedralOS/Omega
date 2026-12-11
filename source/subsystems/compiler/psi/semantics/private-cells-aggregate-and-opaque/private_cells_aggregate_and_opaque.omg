@@ -1,0 +1,383 @@
+// Private-cell local aggregate establishment/dispatch and opaque provider
+// normal-return framing, ported 1:1 from
+// `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/private_cells/{aggregate.rs,opaque_calls.rs}`.
+
+public const STATUS_NONE: u64 = 0u64;
+public const STATUS_OK: u64 = 1u64;
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_ESTABLISH_RECORD: u64 = 1u64;
+public const OP_ESTABLISH_STRUCTURAL_CASE: u64 = 2u64;
+public const OP_ESTABLISH_SCALAR_CASE: u64 = 3u64;
+
+public const DISPATCH_NONE: u64 = 0u64;
+public const DISPATCH_SELECTED: u64 = 1u64;
+public const DISPATCH_FORK: u64 = 2u64;
+
+public const RESULT_UNIT: u64 = 0u64;
+public const RESULT_SCALAR: u64 = 1u64;
+public const RESULT_STRUCTURAL: u64 = 2u64;
+
+public const RETURN_NONE: u64 = 0u64;
+public const RETURN_MAY_BLOCK: u64 = 1u64;
+public const RETURN_GUARANTEED: u64 = 2u64;
+public const RETURN_UNKNOWN_SERVICE_EFFECTS: u64 = 3u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_BORROWED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+
+public data EstablishPlan [copy] {
+    status: u64;
+    has_variant_tag: bool;
+    variant_tag: u64;
+    initialized_fields: u64;
+}
+
+public data CaseEdgeSpec [copy] {
+    case_id: u64;
+    payload_field_count: u64;
+    dest_param_count: u64;
+}
+
+public data DispatchOutcome [copy] {
+    kind: u64;
+    selected_arm: u64;
+    fork_arm_count: u64;
+    projected_payload_fields: u64;
+}
+
+public data OpaqueCallSpec [copy] {
+    is_callable_role: bool;
+    is_provider_exec: bool;
+    has_required_contract: bool;
+    scalar_arity_matches: bool;
+    structural_arity_matches: bool;
+    reference_outputs_empty: bool;
+    local_root_introductions_empty: bool;
+    published_sync_entries_empty: bool;
+    result_kind: u64;
+    result_plain_or_affine: bool;
+    result_ref_regions_empty: bool;
+    result_no_code_cleanup_and_no_linear: bool;
+    result_has_borrowed_storage: bool;
+    fixed_service_reach_empty: bool;
+    published_service_ceiling_empty: bool;
+    pending_provider: bool;
+    unconditional_termination: bool;
+    requires_and_crashes_empty: bool;
+    may_suspend_or_block: bool;
+}
+
+public data StructuralParamPair [copy] {
+    formal_access: u64;
+    actual_access: u64;
+    has_borrowed_storage: bool;
+    located: bool;
+}
+
+public data OpaqueReturnOutcome [copy] {
+    kind: u64;
+    clobbered_loans: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// Mirrors `aggregate.rs::establish`: establishes record, structural case, or
+// scalar case directly without materializing an intermediate field Vec.
+public machine plan_establish_aggregate(
+    op_kind: u64,
+    result_case: u64,
+    initialized_fields: u64,
+    all_paths_valid: bool
+) -> EstablishPlan {
+    transition (!all_paths_valid) {
+        true -> EstablishPlan {
+                status: STATUS_NONE,
+                has_variant_tag: false,
+                variant_tag: 0u64,
+                initialized_fields: 0u64
+            },
+        false -> {
+            transition (op_kind == OP_ESTABLISH_RECORD) {
+                true -> EstablishPlan {
+                        status: STATUS_OK,
+                        has_variant_tag: false,
+                        variant_tag: 0u64,
+                        initialized_fields: initialized_fields
+                    },
+                false -> {
+                    transition (op_kind == OP_ESTABLISH_STRUCTURAL_CASE || op_kind == OP_ESTABLISH_SCALAR_CASE) {
+                        true -> EstablishPlan {
+                                status: STATUS_OK,
+                                has_variant_tag: true,
+                                variant_tag: result_case,
+                                initialized_fields: initialized_fields
+                            },
+                        false -> EstablishPlan {
+                                status: STATUS_NONE,
+                                has_variant_tag: false,
+                                variant_tag: 0u64,
+                                initialized_fields: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_case_arm_loop(
+    cases: @[CaseEdgeSpec; 8],
+    count: u64,
+    idx: u64,
+    target_case: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> 8u64,
+        false -> {
+            transition (cases[idx].case_id == target_case) {
+                true -> idx,
+                false -> find_case_arm_loop(cases, count, idx + 1u64, target_case, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine count_admitted_arms_loop(
+    cases: @[CaseEdgeSpec; 8],
+    count: u64,
+    admitted_mask: u64,
+    idx: u64,
+    first_arm: u64,
+    admitted_count: u64,
+    rem: u64
+) -> DispatchOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> {
+            transition (admitted_count == 0u64) {
+                true -> DispatchOutcome {
+                        kind: DISPATCH_NONE,
+                        selected_arm: 0u64,
+                        fork_arm_count: 0u64,
+                        projected_payload_fields: 0u64
+                    },
+                false -> {
+                    transition (admitted_count > 1u64) {
+                        true -> DispatchOutcome {
+                                kind: DISPATCH_FORK,
+                                selected_arm: first_arm,
+                                fork_arm_count: admitted_count,
+                                projected_payload_fields: 0u64
+                            },
+                        false -> DispatchOutcome {
+                                kind: DISPATCH_SELECTED,
+                                selected_arm: first_arm,
+                                fork_arm_count: 1u64,
+                                projected_payload_fields: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let bit: u64 = 1u64 << (idx & 7u64);
+            let is_admitted: bool = admitted_mask == 0u64 || (admitted_mask & bit) != 0u64;
+            let next_first: u64 = select_u64(is_admitted && admitted_count == 0u64, idx, first_arm);
+            let inc: u64 = select_u64(is_admitted, 1u64, 0u64) & 1u64;
+            count_admitted_arms_loop(cases, count, admitted_mask, idx + 1u64, next_first, (admitted_count & 15u64) + inc, rem - 1u64)
+        }
+    }
+}
+
+machine finalize_selected_arm(
+    cases: @[CaseEdgeSpec; 8],
+    arm_idx: u64,
+    has_location: bool
+) -> DispatchOutcome {
+    transition (arm_idx >= 8u64) {
+        true -> DispatchOutcome {
+                kind: DISPATCH_NONE,
+                selected_arm: 0u64,
+                fork_arm_count: 0u64,
+                projected_payload_fields: 0u64
+            },
+        false -> {
+            let edge: CaseEdgeSpec = cases[arm_idx];
+            transition (edge.payload_field_count != edge.dest_param_count) {
+                true -> DispatchOutcome {
+                        kind: DISPATCH_NONE,
+                        selected_arm: 0u64,
+                        fork_arm_count: 0u64,
+                        projected_payload_fields: 0u64
+                    },
+                false -> {
+                    let projected: u64 = select_u64(has_location, edge.payload_field_count, 0u64);
+                    DispatchOutcome {
+                        kind: DISPATCH_SELECTED,
+                        selected_arm: arm_idx,
+                        fork_arm_count: 1u64,
+                        projected_payload_fields: projected
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `aggregate.rs::dispatch` (explicit selected_arm, zero-initialized
+// first case, known tag, or fork across admitted tags; payload projection
+// skipped when `payload_field_count == 0` or `has_location == false`).
+public machine dispatch_structural_case(
+    cases: @[CaseEdgeSpec; 8],
+    count: u64,
+    has_selected_arm: bool,
+    selected_arm: u64,
+    has_known_tag: bool,
+    known_tag: u64,
+    admitted_mask: u64,
+    has_location: bool
+) -> DispatchOutcome {
+    let capped: u64 = min_u64(count, 8u64);
+    transition (has_selected_arm) {
+        true -> {
+            transition (selected_arm >= capped) {
+                true -> DispatchOutcome {
+                        kind: DISPATCH_NONE,
+                        selected_arm: 0u64,
+                        fork_arm_count: 0u64,
+                        projected_payload_fields: 0u64
+                    },
+                false -> finalize_selected_arm(cases, selected_arm, has_location)
+            }
+        },
+        false -> {
+            transition (has_known_tag) {
+                true -> {
+                    let arm: u64 = find_case_arm_loop(cases, capped, 0u64, known_tag, capped);
+                    finalize_selected_arm(cases, arm, has_location)
+                },
+                false -> {
+                    let scan: DispatchOutcome = count_admitted_arms_loop(cases, capped, admitted_mask, 0u64, 0u64, 0u64, capped);
+                    transition (scan.kind == DISPATCH_SELECTED) {
+                        true -> finalize_selected_arm(cases, scan.selected_arm, has_location),
+                        false -> scan
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `opaque_calls.rs::returns_without_escaping_loans` with cheap O(1)
+// slice checks evaluated before structural borrowed-storage traversal.
+public machine returns_without_escaping_loans(
+    spec: OpaqueCallSpec
+) -> bool {
+    let cheap_ok: bool = spec.is_callable_role && spec.is_provider_exec && !spec.has_required_contract && spec.scalar_arity_matches && spec.structural_arity_matches
+        && spec.reference_outputs_empty && spec.local_root_introductions_empty && spec.published_sync_entries_empty;
+    transition (!cheap_ok) {
+        true -> false,
+        false -> {
+            transition (spec.result_kind == RESULT_STRUCTURAL) {
+                true -> {
+                    spec.result_plain_or_affine && spec.result_ref_regions_empty && spec.result_no_code_cleanup_and_no_linear && !spec.result_has_borrowed_storage
+                },
+                false -> true
+            }
+        }
+    }
+}
+
+// Mirrors `opaque_calls.rs::returns_without_new_authority`.
+public machine returns_without_new_authority(
+    spec: OpaqueCallSpec
+) -> bool {
+    returns_without_escaping_loans(spec) && spec.fixed_service_reach_empty && spec.published_service_ceiling_empty
+}
+
+machine scan_opaque_loans_loop(
+    params: @[StructuralParamPair; 8],
+    count: u64,
+    idx: u64,
+    unknown_effects: bool,
+    loans: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> loans,
+        false -> {
+            let p: StructuralParamPair = params[idx];
+            transition (p.formal_access != p.actual_access || p.has_borrowed_storage) {
+                true -> 255u64,
+                false -> {
+                    let is_loan: bool = !unknown_effects && p.formal_access != ACCESS_OWNED;
+                    transition (is_loan && !p.located) {
+                        true -> 255u64,
+                        false -> {
+                            let inc: u64 = select_u64(is_loan, 1u64, 0u64) & 1u64;
+                            scan_opaque_loans_loop(params, count, idx + 1u64, unknown_effects, (loans & 15u64) + inc, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `opaque_calls.rs::normal_return`.
+public machine frame_opaque_normal_return(
+    spec: OpaqueCallSpec,
+    params: @[StructuralParamPair; 8],
+    param_count: u64
+) -> OpaqueReturnOutcome {
+    transition (!returns_without_escaping_loans(spec)) {
+        true -> OpaqueReturnOutcome { kind: RETURN_NONE, clobbered_loans: 0u64 },
+        false -> {
+            let unknown_effects: bool = !spec.pending_provider && (!spec.fixed_service_reach_empty || !spec.published_service_ceiling_empty);
+            let capped: u64 = min_u64(param_count, 8u64);
+            let loans: u64 = scan_opaque_loans_loop(params, capped, 0u64, unknown_effects, 0u64, capped);
+            transition (loans == 255u64) {
+                true -> OpaqueReturnOutcome { kind: RETURN_NONE, clobbered_loans: 0u64 },
+                false -> {
+                    transition (unknown_effects) {
+                        true -> OpaqueReturnOutcome { kind: RETURN_UNKNOWN_SERVICE_EFFECTS, clobbered_loans: 0u64 },
+                        false -> {
+                            let guaranteed: bool = spec.unconditional_termination && spec.requires_and_crashes_empty && !spec.may_suspend_or_block;
+                            transition (guaranteed) {
+                                true -> OpaqueReturnOutcome { kind: RETURN_GUARANTEED, clobbered_loans: loans },
+                                false -> OpaqueReturnOutcome { kind: RETURN_MAY_BLOCK, clobbered_loans: loans }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
