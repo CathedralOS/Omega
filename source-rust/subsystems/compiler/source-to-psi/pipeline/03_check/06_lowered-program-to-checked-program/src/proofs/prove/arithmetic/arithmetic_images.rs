@@ -407,8 +407,8 @@ impl<'a> Prover<'a> {
             let mut target_values = Vec::new();
             collect_term_values(target, &mut target_values);
             let mut transport = None;
-            let mut checked_roots: std::collections::HashMap<&ScalarTerm, Option<usize>, _> =
-                std::collections::HashMap::with_hasher(CandidateHash::default());
+            let mut checked_roots: CandidateMap<&ScalarTerm, Option<usize>> =
+                CandidateMap::default();
             let mut witnesses: Vec<(IntegerAffineWitness, _)> = Vec::new();
             for pass in 0..2 {
                 let exchanged;

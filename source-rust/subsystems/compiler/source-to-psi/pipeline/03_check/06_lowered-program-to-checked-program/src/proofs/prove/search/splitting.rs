@@ -457,38 +457,44 @@ impl<'a> Prover<'a> {
             Some(value) => (true, value),
             None => (false, goal_left.integer_value()?),
         };
-        let mut bounded = std::collections::BTreeSet::new();
+        let mut bounded = Vec::new();
         for fact in &self.facts {
             let relation = fact.proposition();
             if math_order_with_closed_endpoint(relation).is_some() {
                 relation.visit_value_ids(|id| {
-                    bounded.insert(id);
+                    bounded.push(id);
                 });
             }
         }
         if bounded.is_empty() {
             return None;
         }
-        let mut operands = std::collections::BTreeSet::new();
+        bounded.sort_unstable();
+        bounded.dedup();
+        let mut operands = Vec::new();
         for subject in self.definition_closure(proposition_subjects(goal)) {
             subject.visit_value_ids(|id| {
-                operands.insert(id);
+                operands.push(id);
                 true
             });
         }
+        operands.sort_unstable();
+        operands.dedup();
         // A call's published result equality names its operands even when its
         // result has no executable arithmetic definition in the caller.
         let mut related = operands.clone();
         for fact in &self.facts {
             let equation = fact.proposition();
             if matches!(equation, Proposition::IntegerMathEqual(..))
-                && equation.any_value_id(|id| operands.contains(&id))
+                && equation.any_value_id(|id| operands.binary_search(&id).is_ok())
             {
                 equation.visit_value_ids(|id| {
-                    related.insert(id);
+                    related.push(id);
                 });
             }
         }
+        related.sort_unstable();
+        related.dedup();
         let candidates = self.facts.iter().filter_map(|fact| {
             let Proposition::LessOrEqual(left, right) = fact.proposition() else {
                 return None;
@@ -502,7 +508,7 @@ impl<'a> Prover<'a> {
                 return None;
             };
             let endpoint = endpoint.integer_value()?;
-            (bounded.contains(id) && related.contains(id))
+            (bounded.binary_search(id).is_ok() && related.binary_search(id).is_ok())
                 .then_some((integer, left, right, endpoint))
         });
         // Spend at most one pair of branches. Prefer the requested limit when

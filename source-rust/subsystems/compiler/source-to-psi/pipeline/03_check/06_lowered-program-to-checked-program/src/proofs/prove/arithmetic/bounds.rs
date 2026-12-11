@@ -341,8 +341,7 @@ impl<'a> Prover<'a> {
             has_cycle: bool,
         }
 
-        let mut state: std::collections::HashMap<(ValueId, usize), u8, CandidateHash> =
-            std::collections::HashMap::with_hasher(CandidateHash::default());
+        let mut state: CandidateMap<(ValueId, usize), u8> = CandidateMap::default();
         state.insert((root, root_direction.index()), 1);
         let mut stack = vec![Frame {
             value: root,

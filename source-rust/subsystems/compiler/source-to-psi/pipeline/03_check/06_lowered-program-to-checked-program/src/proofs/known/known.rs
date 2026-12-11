@@ -760,20 +760,65 @@ impl<'source> Known<'source> {
                         if matches!(premise.as_ref(), Proposition::Disjunction(_))
                 )
             });
-            let mut fact_hashes: std::collections::HashMap<u64, usize, arena::BuildIndexHasher> =
-                std::collections::HashMap::with_capacity_and_hasher(
-                    facts.len(),
-                    arena::BuildIndexHasher,
-                );
+            struct FactHashIndex {
+                slots: Vec<Option<(u64, usize)>>,
+                len: usize,
+            }
+            impl FactHashIndex {
+                fn with_capacity(count: usize) -> Self {
+                    let cap = (count.saturating_mul(2)).next_power_of_two().max(16);
+                    Self {
+                        slots: vec![None; cap],
+                        len: 0,
+                    }
+                }
+                fn grow(&mut self) {
+                    let new_cap = (self.slots.len() * 2).max(16);
+                    let old = std::mem::replace(&mut self.slots, vec![None; new_cap]);
+                    let mask = new_cap - 1;
+                    for entry in old.into_iter().flatten() {
+                        let mut slot = entry.0 as usize & mask;
+                        while self.slots[slot].is_some() {
+                            slot = (slot + 1) & mask;
+                        }
+                        self.slots[slot] = Some(entry);
+                    }
+                }
+                fn insert_if_absent(&mut self, hash: u64, value: usize) {
+                    if (self.len + 1) * 10 >= self.slots.len() * 7 {
+                        self.grow();
+                    }
+                    let mask = self.slots.len() - 1;
+                    let mut slot = hash as usize & mask;
+                    while let Some((existing_hash, _)) = self.slots[slot] {
+                        if existing_hash == hash {
+                            return;
+                        }
+                        slot = (slot + 1) & mask;
+                    }
+                    self.slots[slot] = Some((hash, value));
+                    self.len += 1;
+                }
+                fn get(&self, hash: u64) -> Option<usize> {
+                    let mask = self.slots.len() - 1;
+                    let mut slot = hash as usize & mask;
+                    while let Some((existing_hash, value)) = self.slots[slot] {
+                        if existing_hash == hash {
+                            return Some(value);
+                        }
+                        slot = (slot + 1) & mask;
+                    }
+                    None
+                }
+            }
+            let mut fact_hashes = FactHashIndex::with_capacity(facts.len());
             for (index, fact) in facts.iter().enumerate() {
                 if !has_disjunction_premise
                     && matches!(fact.proposition(), Proposition::Disjunction(_))
                 {
                     continue;
                 }
-                fact_hashes
-                    .entry(hash_builder.hash_one(fact.proposition()))
-                    .or_insert(index);
+                fact_hashes.insert_if_absent(hash_builder.hash_one(fact.proposition()), index);
             }
             let mut next_pending = Vec::new();
             loop {
@@ -786,7 +831,7 @@ impl<'source> Known<'source> {
                         continue;
                     };
                     let premise_hash = hash_builder.hash_one(premise.as_ref());
-                    let premise_index = match fact_hashes.get(&premise_hash).copied() {
+                    let premise_index = match fact_hashes.get(premise_hash) {
                         Some(index) if facts[index].proposition() == premise.as_ref() => {
                             Some(index)
                         }
@@ -805,7 +850,7 @@ impl<'source> Known<'source> {
                         // as a second such clause relates it to a new value.
                         None if holds_by_reflexivity(premise) => {
                             let index = facts.len();
-                            fact_hashes.entry(premise_hash).or_insert(index);
+                            fact_hashes.insert_if_absent(premise_hash, index);
                             let proposition = Cow::Owned(premise.as_ref().clone());
                             facts.push(Fact {
                                 proposition,
@@ -818,7 +863,7 @@ impl<'source> Known<'source> {
                         None => {
                             if let Some(proof) = prove_closed_premise(context, premise) {
                                 let index = facts.len();
-                                fact_hashes.entry(premise_hash).or_insert(index);
+                                fact_hashes.insert_if_absent(premise_hash, index);
                                 let proposition = Cow::Owned(premise.as_ref().clone());
                                 facts.push(Fact {
                                     proposition,
@@ -854,8 +899,7 @@ impl<'source> Known<'source> {
                             || !matches!(fact.proposition(), Proposition::Disjunction(_))
                         {
                             fact_hashes
-                                .entry(hash_builder.hash_one(fact.proposition()))
-                                .or_insert(index);
+                                .insert_if_absent(hash_builder.hash_one(fact.proposition()), index);
                         }
                         if let Proposition::Implication { premise, .. } = fact.proposition() {
                             if !has_disjunction_premise
@@ -865,9 +909,10 @@ impl<'source> Known<'source> {
                                 for (i, existing) in facts[..before].iter().enumerate() {
                                     if matches!(existing.proposition(), Proposition::Disjunction(_))
                                     {
-                                        fact_hashes
-                                            .entry(hash_builder.hash_one(existing.proposition()))
-                                            .or_insert(i);
+                                        fact_hashes.insert_if_absent(
+                                            hash_builder.hash_one(existing.proposition()),
+                                            i,
+                                        );
                                     }
                                 }
                             }

@@ -5,17 +5,16 @@
 
 use super::super::{Fact, ProofNode, ProofRule, Proposition, Prover, ScalarTerm, node};
 use proof_admission::{float_integer_conversion_substitution, float_integer_equality_subject};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub(in crate::proofs::prove) struct Equalities {
-    subjects: BTreeMap<ScalarTerm, usize>,
-    preconditions: BTreeMap<Proposition, usize>,
+    subjects: Vec<(ScalarTerm, usize)>,
+    preconditions: Vec<(Proposition, usize)>,
 }
 impl Equalities {
     pub(in crate::proofs::prove) fn new(facts: &[Fact]) -> Self {
-        let mut subjects = BTreeMap::new();
-        let mut preconditions = BTreeMap::new();
+        let mut subjects: Vec<(ScalarTerm, usize)> = Vec::new();
+        let mut preconditions: Vec<(Proposition, usize)> = Vec::new();
         for (index, fact) in facts.iter().enumerate() {
             if let Proposition::IeeeFloatIntegerExact { source, target } = fact.proposition()
                 && let Ok(carrier) = semantic_vocabulary::fixed_integer_type(*target)
@@ -23,11 +22,17 @@ impl Equalities {
                     semantic_vocabulary::float_integer_preconditions(source.clone(), carrier)
             {
                 for row in rows {
-                    preconditions.entry(row).or_insert(index);
+                    if let Err(pos) =
+                        preconditions.binary_search_by(|(existing, _)| existing.cmp(&row))
+                    {
+                        preconditions.insert(pos, (row, index));
+                    }
                 }
             }
-            if let Some(subject) = float_integer_equality_subject(fact.proposition()) {
-                subjects.entry(subject.clone()).or_insert(index);
+            if let Some(subject) = float_integer_equality_subject(fact.proposition())
+                && let Err(pos) = subjects.binary_search_by(|(existing, _)| existing.cmp(subject))
+            {
+                subjects.insert(pos, (subject.clone(), index));
             }
         }
         Self {
@@ -36,7 +41,16 @@ impl Equalities {
         }
     }
     fn get(&self, subject: &ScalarTerm) -> Option<usize> {
-        self.subjects.get(subject).copied()
+        self.subjects
+            .binary_search_by(|(existing, _)| existing.cmp(subject))
+            .ok()
+            .map(|pos| self.subjects[pos].1)
+    }
+    fn precondition(&self, goal: &Proposition) -> Option<usize> {
+        self.preconditions
+            .binary_search_by(|(existing, _)| existing.cmp(goal))
+            .ok()
+            .map(|pos| self.preconditions[pos].1)
     }
 }
 
@@ -45,7 +59,7 @@ impl Prover<'_> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        if let Some(&index) = self.float_integer_equalities.preconditions.get(goal) {
+        if let Some(index) = self.float_integer_equalities.precondition(goal) {
             return Some(node(
                 goal.clone(),
                 ProofRule::FloatIntegerConversion {
