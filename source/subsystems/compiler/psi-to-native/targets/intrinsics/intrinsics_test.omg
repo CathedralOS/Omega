@@ -13,15 +13,13 @@ public trait NativeIntrinsicsTests {
     machine run(
         bufs: @mutable IntrinsicsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data IntrinsicsTestFn = machine(bufs: @mutable IntrinsicsTestBufs) crashes? Trap terminates?;
+public data IntrinsicsTestFn = machine(bufs: @mutable IntrinsicsTestBufs) crashes? Trap;
 
 public machine with_intrinsics_bufs<const Test: IntrinsicsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IntrinsicsTestBufs;
     Test(@mutable bufs);
@@ -48,23 +46,21 @@ machine require_true(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: [u8; 32],
         b: [u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -77,7 +73,6 @@ public machine test_retired_tag_and_identity_encodings(
 )
     satisfies NativeIntrinsicsTests::run
     crashes? Trap
-    terminates?
 {
     mutable out: [u8; 80];
     // Tag 16 is retired; StaticInterrupt uses 17 and EmptyRunRelease uses 18.

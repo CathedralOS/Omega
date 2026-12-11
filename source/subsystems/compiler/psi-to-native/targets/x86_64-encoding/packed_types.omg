@@ -235,6 +235,49 @@ public const OP_VPSRLW_IMM_YMM: u16 = 231u16;
 public const OP_VPBLENDD_YMM: u16 = 232u16;
 public const OP_VPBROADCASTQ_YMM_LOAD: u16 = 233u16;
 public const OP_VBROADCASTI128_LOAD: u16 = 234u16;
+public const OP_CRYPTO: u16 = 235u16;
+public const OP_VMOVNTDQ_STORE: u16 = 236u16;
+public const OP_VMOVNTPS_YMM_STORE: u16 = 237u16;
+public const OP_VPMADDUBSW: u16 = 238u16;
+public const OP_VCVTPH2PS: u16 = 239u16;
+public const OP_VCVTPS2PH: u16 = 240u16;
+public const OP_VINSERTI128_HI: u16 = 241u16;
+public const OP_VPMADDUBSW_YMM: u16 = 242u16;
+public const OP_VCVTPH2PS_YMM: u16 = 243u16;
+public const OP_VCVTPS2PH_YMM: u16 = 244u16;
+public const OP_VPSRLD_IMM_YMM: u16 = 245u16;
+public const OP_VPMINSD_YMM: u16 = 246u16;
+public const OP_VPMAXSD_YMM: u16 = 247u16;
+public const OP_VPGATHERDD_YMM: u16 = 248u16;
+public const OP_VGATHERDPS_YMM: u16 = 249u16;
+public const OP_VPERMD_YMM: u16 = 250u16;
+public const OP_VPALIGNR_YMM: u16 = 251u16;
+public const OP_VPERM2I128_YMM: u16 = 252u16;
+public const OP_VPMINSW_YMM: u16 = 253u16;
+public const OP_VPMAXSW_YMM: u16 = 254u16;
+public const OP_VPCMPGTW_YMM: u16 = 255u16;
+public const OP_VPMOVZXBD_YMM: u16 = 256u16;
+public const OP_VPSHUFB_YMM: u16 = 257u16;
+public const OP_VPSLLW_IMM_YMM: u16 = 258u16;
+public const OP_VPMULLW_YMM: u16 = 259u16;
+public const OP_VPMULHW_YMM: u16 = 260u16;
+public const OP_VPMULHRSW_YMM: u16 = 261u16;
+public const OP_VPCMPEQW_YMM: u16 = 262u16;
+public const OP_VPBROADCASTB_YMM_XMM: u16 = 263u16;
+public const OP_VPBROADCASTW_YMM_XMM: u16 = 264u16;
+public const OP_VPBROADCASTD_YMM_XMM: u16 = 265u16;
+public const OP_VPBROADCASTQ_YMM_XMM: u16 = 266u16;
+public const OP_VMINPS_YMM: u16 = 267u16;
+public const OP_VMAXPS_YMM: u16 = 268u16;
+public const OP_VCMPPS_YMM: u16 = 269u16;
+public const OP_VPSIGNB_YMM: u16 = 270u16;
+public const OP_VPCMPGTB_YMM: u16 = 271u16;
+public const OP_VPDPBUSD_YMM: u16 = 272u16;
+public const OP_VPANDN_YMM: u16 = 273u16;
+public const OP_VPCMPEQD_YMM: u16 = 274u16;
+public const OP_VPSLLD_IMM_YMM: u16 = 275u16;
+public const OP_VCVTDQ2PS_YMM: u16 = 276u16;
+public const OP_VCVTTPS2DQ_YMM: u16 = 277u16;
 
 public data PackedInstruction [copy] {
     op: u16;
@@ -401,6 +444,40 @@ public machine insn_movabs(
         imm8: 0u8,
         disp: 0i32,
         imm64: immediate
+    }
+}
+
+public machine insn_crypto(
+    operation: u8,
+    destination_xmm: u8,
+    source_xmm: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_CRYPTO,
+        r0: destination_xmm,
+        r1: source_xmm,
+        r2: 0u8,
+        imm8: operation,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_gather(
+    op: u16,
+    destination_ymm: u8,
+    base_gpr: u8,
+    indices_ymm: u8,
+    mask_ymm: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: destination_ymm,
+        r1: base_gpr,
+        r2: indices_ymm,
+        imm8: mask_ymm,
+        disp: 0i32,
+        imm64: 0u64
     }
 }
 

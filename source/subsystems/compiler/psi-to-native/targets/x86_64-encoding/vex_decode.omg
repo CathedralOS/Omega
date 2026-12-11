@@ -3,6 +3,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use packed_types.omg as pt;
+use vex_encode.omg as ve;
 
 machine u8_to_i32_signed(
     b: u8
@@ -46,10 +47,19 @@ machine decode_vex256_map1_pp1_rrr(
         248u8 -> |pt|::OP_VPSUBB_YMM,
         239u8 -> |pt|::OP_VPXOR_YMM,
         219u8 -> |pt|::OP_VPAND_YMM,
+        223u8 -> |pt|::OP_VPANDN_YMM,
         235u8 -> |pt|::OP_VPOR_YMM,
         218u8 -> |pt|::OP_VPMINUB_YMM,
         222u8 -> |pt|::OP_VPMAXUB_YMM,
+        234u8 -> |pt|::OP_VPMINSW_YMM,
+        238u8 -> |pt|::OP_VPMAXSW_YMM,
+        100u8 -> |pt|::OP_VPCMPGTB_YMM,
+        101u8 -> |pt|::OP_VPCMPGTW_YMM,
         116u8 -> |pt|::OP_VPCMPEQB_YMM,
+        117u8 -> |pt|::OP_VPCMPEQW_YMM,
+        118u8 -> |pt|::OP_VPCMPEQD_YMM,
+        213u8 -> |pt|::OP_VPMULLW_YMM,
+        229u8 -> |pt|::OP_VPMULHW_YMM,
         97u8 -> |pt|::OP_VPUNPCKLWD_YMM,
         105u8 -> |pt|::OP_VPUNPCKHWD_YMM,
         98u8 -> |pt|::OP_VPUNPCKLDQ_YMM,
@@ -64,6 +74,42 @@ machine decode_vex256_map1_pp1_rrr(
         250u8 -> |pt|::OP_VPSUBD_YMM,
         107u8 -> |pt|::OP_VPACKSSDW_YMM,
         103u8 -> |pt|::OP_VPACKUSWB_YMM,
+        _ -> 0u16
+    }
+}
+
+machine decode_vex256_map2_pp1_rrr(
+    opcode: u8
+) -> u16 {
+    match opcode {
+        0u8 -> |pt|::OP_VPSHUFB_YMM,
+        4u8 -> |pt|::OP_VPMADDUBSW_YMM,
+        8u8 -> |pt|::OP_VPSIGNB_YMM,
+        11u8 -> |pt|::OP_VPMULHRSW_YMM,
+        54u8 -> |pt|::OP_VPERMD_YMM,
+        57u8 -> |pt|::OP_VPMINSD_YMM,
+        61u8 -> |pt|::OP_VPMAXSD_YMM,
+        64u8 -> |pt|::OP_VPMULLD_YMM,
+        80u8 -> |pt|::OP_VPDPBUSD_YMM,
+        152u8 -> |pt|::OP_VFMADD132PS_YMM,
+        184u8 -> |pt|::OP_VFMADD231PS_YMM,
+        _ -> 0u16
+    }
+}
+
+machine decode_vex256_map2_pp1_unary(
+    opcode: u8
+) -> u16 {
+    match opcode {
+        19u8 -> |pt|::OP_VCVTPH2PS_YMM,
+        24u8 -> |pt|::OP_VBROADCASTSS_YMM,
+        35u8 -> |pt|::OP_VPMOVSXWD_YMM,
+        48u8 -> |pt|::OP_VPMOVZXBW_YMM,
+        49u8 -> |pt|::OP_VPMOVZXBD_YMM,
+        88u8 -> |pt|::OP_VPBROADCASTD_YMM_XMM,
+        89u8 -> |pt|::OP_VPBROADCASTQ_YMM_XMM,
+        120u8 -> |pt|::OP_VPBROADCASTB_YMM_XMM,
+        121u8 -> |pt|::OP_VPBROADCASTW_YMM_XMM,
         _ -> 0u16
     }
 }
@@ -146,22 +192,23 @@ machine decode_vex128_map2_pp1_rrr(
     opcode: u8
 ) -> u16 {
     match opcode {
+        0u8 -> |pt|::OP_VPSHUFB,
+        2u8 -> |pt|::OP_VPHADDD,
+        4u8 -> |pt|::OP_VPMADDUBSW,
         11u8 -> |pt|::OP_VPMULHRSW,
-        56u8 -> |pt|::OP_VPMINSB,
-        60u8 -> |pt|::OP_VPMAXSB,
-        58u8 -> |pt|::OP_VPMINUW,
-        62u8 -> |pt|::OP_VPMAXUW,
-        57u8 -> |pt|::OP_VPMINSD,
-        61u8 -> |pt|::OP_VPMAXSD,
-        59u8 -> |pt|::OP_VPMINUD,
-        63u8 -> |pt|::OP_VPMAXUD,
         41u8 -> |pt|::OP_VPCMPEQQ,
         55u8 -> |pt|::OP_VPCMPGTQ,
-        0u8 -> |pt|::OP_VPSHUFB,
+        56u8 -> |pt|::OP_VPMINSB,
+        57u8 -> |pt|::OP_VPMINSD,
+        58u8 -> |pt|::OP_VPMINUW,
+        59u8 -> |pt|::OP_VPMINUD,
+        60u8 -> |pt|::OP_VPMAXSB,
+        61u8 -> |pt|::OP_VPMAXSD,
+        62u8 -> |pt|::OP_VPMAXUW,
+        63u8 -> |pt|::OP_VPMAXUD,
         64u8 -> |pt|::OP_VPMULLD,
-        2u8 -> |pt|::OP_VPHADDD,
-        184u8 -> |pt|::OP_VFMADD231PS,
         152u8 -> |pt|::OP_VFMADD132PS,
+        184u8 -> |pt|::OP_VFMADD231PS,
         _ -> 0u16
     }
 }
@@ -170,8 +217,9 @@ machine decode_vex128_map2_pp1_unary(
     opcode: u8
 ) -> u16 {
     match opcode {
-        29u8 -> |pt|::OP_VPABSW,
+        19u8 -> |pt|::OP_VCVTPH2PS,
         28u8 -> |pt|::OP_VPABSB,
+        29u8 -> |pt|::OP_VPABSW,
         30u8 -> |pt|::OP_VPABSD,
         35u8 -> |pt|::OP_VPMOVSXWD,
         48u8 -> |pt|::OP_VPMOVZXBW,
@@ -179,57 +227,142 @@ machine decode_vex128_map2_pp1_unary(
     }
 }
 
-public machine decode_vex(
+machine encoded_prefix_matches(
+    bytes: @[u8],
+    expected: @[u8; 15],
+    length: u64,
+    byte_index: u64
+) -> bool
+    requires length <= 15u64 && length <= bytes.length && byte_index <= length
+    terminates by length - byte_index
+{
+    transition byte_index < length {
+        true ->
+            match bytes[byte_index] == expected[byte_index] {
+                true -> encoded_prefix_matches(bytes, expected, length, byte_index + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine try_decode_gather(
     bytes: @[u8]
 ) -> |pt|::DecodedInsn {
-    transition bytes.length >= 3u64 && bytes[0u64] == 197u8 && bytes[1u64] == 248u8 && bytes[2u64] == 119u8 {
-        true -> |pt|::DecodedInsn {
-                ok: true,
-                insn: |pt|::insn_none(|pt|::OP_VZEROUPPER),
-                consumed: 3u64
-            },
-        _ -> {
-            transition bytes.length < 4u64 {
-                true -> |pt|::decoded_fail(),
-                _ -> {
-                    let lead: u8 = bytes[0u64];
-                    transition lead == 197u8 {
-                        true -> {
-                            let b1: u8 = bytes[1u64];
-                            let is_256: bool = (b1 & 4u8) != 0u8;
-                            let r_hi: u8 = match (b1 & 128u8) == 0u8 {
-                                true -> 8u8,
-                                _ -> 0u8
-                            };
-                            let vvvv: u8 = (~(b1 >> 3u8)) & 15u8;
-                            let pp: u8 = b1 & 3u8;
-                            decode_after_vex(bytes, 1u8, r_hi, 0u8, false, is_256, vvvv, pp, 2u64)
-                        },
-                        _ -> {
-                            transition lead == 196u8 && bytes.length >= 5u64 {
+    transition bytes.length >= 6u64 && bytes[0u64] == 196u8 {
+        false -> |pt|::decoded_fail(),
+        true -> {
+            let prefix_regs: u8 = bytes[1u64];
+            let prefix_ops: u8 = bytes[2u64];
+            let opcode: u8 = bytes[3u64];
+            transition (prefix_regs & 31u8) == 2u8 && (prefix_ops & 135u8) == 5u8 && (opcode == 144u8 || opcode == 146u8) {
+                false -> |pt|::decoded_fail(),
+                true -> {
+                    let modrm: u8 = bytes[4u64];
+                    let sib: u8 = bytes[5u64];
+                    let dst_hi: u8 = match (prefix_regs & 128u8) == 0u8 {
+                        true -> 8u8,
+                        _ -> 0u8
+                    };
+                    let base_hi: u8 = match (prefix_regs & 32u8) == 0u8 {
+                        true -> 8u8,
+                        _ -> 0u8
+                    };
+                    let idx_hi: u8 = match (prefix_regs & 64u8) == 0u8 {
+                        true -> 8u8,
+                        _ -> 0u8
+                    };
+                    let destination_ymm: u8 = dst_hi | ((modrm >> 3u8) & 7u8);
+                    let base_gpr: u8 = base_hi | (sib & 7u8);
+                    let indices_ymm: u8 = idx_hi | ((sib >> 3u8) & 7u8);
+                    let mask_ymm: u8 = (~(prefix_ops >> 3u8)) & 15u8;
+                    let canonical: |pt|::EncodedInsn = |ve|::encode_gather(opcode, destination_ymm, base_gpr, indices_ymm, mask_ymm);
+                    let canon_len: u64 = canonical.len as u64;
+                    transition canonical.ok && canon_len <= 15u64 && canon_len <= bytes.length {
+                        true ->
+                            match encoded_prefix_matches(bytes, @canonical.bytes, canon_len, 0u64) {
                                 true -> {
-                                    let b1: u8 = bytes[1u64];
-                                    let b2: u8 = bytes[2u64];
-                                    let map: u8 = b1 & 31u8;
-                                    let r_hi: u8 = match (b1 & 128u8) == 0u8 {
-                                        true -> 8u8,
-                                        _ -> 0u8
+                                    let op_code: u16 = match opcode == 144u8 {
+                                        true -> |pt|::OP_VPGATHERDD_YMM,
+                                        _ -> |pt|::OP_VGATHERDPS_YMM
                                     };
-                                    let b_hi: u8 = match (b1 & 32u8) == 0u8 {
-                                        true -> 8u8,
-                                        _ -> 0u8
-                                    };
-                                    let w: bool = (b2 >> 7u8) != 0u8;
-                                    let is_256: bool = (b2 & 4u8) != 0u8;
-                                    let vvvv: u8 = (~(b2 >> 3u8)) & 15u8;
-                                    let pp: u8 = b2 & 3u8;
-                                    let non_canonical: bool = (b1 & 64u8) == 0u8 || (map == 1u8 && !w && b_hi == 0u8);
-                                    transition non_canonical {
-                                        true -> |pt|::decoded_fail(),
-                                        _ -> decode_after_vex(bytes, map, r_hi, b_hi, w, is_256, vvvv, pp, 3u64)
+                                    |pt|::DecodedInsn {
+                                        ok: true,
+                                        insn: |pt|::insn_gather(op_code, destination_ymm, base_gpr, indices_ymm, mask_ymm),
+                                        consumed: canon_len
                                     }
                                 },
                                 _ -> |pt|::decoded_fail()
+                            },
+                        _ -> |pt|::decoded_fail()
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_vex(
+    bytes: @[u8]
+) -> |pt|::DecodedInsn {
+    let gather_res: |pt|::DecodedInsn = try_decode_gather(bytes);
+    transition gather_res.ok {
+        true -> gather_res,
+        _ -> decode_vex_non_gather(bytes)
+    }
+
+    machine decode_vex_non_gather(
+        bytes: @[u8]
+    ) -> |pt|::DecodedInsn {
+        transition bytes.length >= 3u64 && bytes[0u64] == 197u8 && bytes[1u64] == 248u8 && bytes[2u64] == 119u8 {
+            true -> |pt|::DecodedInsn {
+                    ok: true,
+                    insn: |pt|::insn_none(|pt|::OP_VZEROUPPER),
+                    consumed: 3u64
+                },
+            _ -> {
+                transition bytes.length < 4u64 {
+                    true -> |pt|::decoded_fail(),
+                    _ -> {
+                        let lead: u8 = bytes[0u64];
+                        transition lead == 197u8 {
+                            true -> {
+                                let b1: u8 = bytes[1u64];
+                                let is_256: bool = (b1 & 4u8) != 0u8;
+                                let r_hi: u8 = match (b1 & 128u8) == 0u8 {
+                                    true -> 8u8,
+                                    _ -> 0u8
+                                };
+                                let vvvv: u8 = (~(b1 >> 3u8)) & 15u8;
+                                let pp: u8 = b1 & 3u8;
+                                decode_after_vex(bytes, 1u8, r_hi, 0u8, false, is_256, vvvv, pp, 2u64)
+                            },
+                            _ -> {
+                                transition lead == 196u8 && bytes.length >= 5u64 {
+                                    true -> {
+                                        let b1: u8 = bytes[1u64];
+                                        let b2: u8 = bytes[2u64];
+                                        let map: u8 = b1 & 31u8;
+                                        let r_hi: u8 = match (b1 & 128u8) == 0u8 {
+                                            true -> 8u8,
+                                            _ -> 0u8
+                                        };
+                                        let b_hi: u8 = match (b1 & 32u8) == 0u8 {
+                                            true -> 8u8,
+                                            _ -> 0u8
+                                        };
+                                        let w: bool = (b2 >> 7u8) != 0u8;
+                                        let is_256: bool = (b2 & 4u8) != 0u8;
+                                        let vvvv: u8 = (~(b2 >> 3u8)) & 15u8;
+                                        let pp: u8 = b2 & 3u8;
+                                        let non_canonical: bool = (b1 & 64u8) == 0u8 || (map == 1u8 && !w && b_hi == 0u8);
+                                        transition non_canonical {
+                                            true -> |pt|::decoded_fail(),
+                                            _ -> decode_after_vex(bytes, map, r_hi, b_hi, w, is_256, vvvv, pp, 3u64)
+                                        }
+                                    },
+                                    _ -> |pt|::decoded_fail()
+                                }
                             }
                         }
                     }
@@ -282,144 +415,243 @@ public machine decode_vex(
         requires tail <= bytes.length
     {
         transition map == 1u8 && pp == 0u8 && !w {
-            true -> {
-                transition opcode == 88u8 {
-                    true -> |pt|::DecodedInsn {
-                            ok: true,
-                            insn: |pt|::insn_rrr(|pt|::OP_VADDPS_YMM, reg, vvvv, rm),
-                            consumed: tail
-                        },
+            true -> decode_reg_256_map1_pp0(bytes, opcode, reg, vvvv, rm, tail),
+            _ -> {
+                transition map == 1u8 && pp == 1u8 && !w {
+                    true -> decode_reg_256_map1_pp1(bytes, opcode, reg, vvvv, rm, tail),
                     _ -> {
-                        transition opcode == 92u8 {
+                        transition map == 1u8 && pp == 2u8 && !w && opcode == 91u8 && vvvv == 0u8 {
                             true -> |pt|::DecodedInsn {
                                     ok: true,
-                                    insn: |pt|::insn_rrr(|pt|::OP_VSUBPS_YMM, reg, vvvv, rm),
+                                    insn: |pt|::insn_rr(|pt|::OP_VCVTTPS2DQ_YMM, reg, rm),
                                     consumed: tail
                                 },
                             _ -> {
-                                transition opcode == 89u8 {
-                                    true -> |pt|::DecodedInsn {
-                                            ok: true,
-                                            insn: |pt|::insn_rrr(|pt|::OP_VMULPS_YMM, reg, vvvv, rm),
-                                            consumed: tail
-                                        },
-                                    _ -> {
-                                        transition opcode == 40u8 && vvvv == 0u8 {
-                                            true -> |pt|::DecodedInsn {
-                                                    ok: true,
-                                                    insn: |pt|::insn_rr(|pt|::OP_VMOVAPS_YMM_REG, reg, rm),
-                                                    consumed: tail
-                                                },
-                                            _ -> |pt|::decoded_fail()
-                                        }
-                                    }
+                                transition map == 2u8 && pp == 1u8 && !w {
+                                    true -> decode_reg_256_map2_pp1(opcode, reg, vvvv, rm, tail),
+                                    _ -> decode_reg_256_map3(bytes, map, pp, w, opcode, reg, vvvv, rm, tail)
                                 }
                             }
                         }
                     }
                 }
-            },
+            }
+        }
+    }
+
+    machine decode_reg_256_map1_pp0(
+        bytes: @[u8],
+        opcode: u8,
+        reg: u8,
+        vvvv: u8,
+        rm: u8,
+        tail: u64
+    ) -> |pt|::DecodedInsn
+        requires tail <= bytes.length
+    {
+        let rrr_op: u16 = match opcode {
+            88u8 -> |pt|::OP_VADDPS_YMM,
+            89u8 -> |pt|::OP_VMULPS_YMM,
+            92u8 -> |pt|::OP_VSUBPS_YMM,
+            93u8 -> |pt|::OP_VMINPS_YMM,
+            95u8 -> |pt|::OP_VMAXPS_YMM,
+            _ -> 0u16
+        };
+        transition rrr_op != 0u16 {
+            true -> |pt|::DecodedInsn {
+                    ok: true,
+                    insn: |pt|::insn_rrr(rrr_op, reg, vvvv, rm),
+                    consumed: tail
+                },
             _ -> {
-                transition map == 1u8 && pp == 1u8 && !w {
-                    true -> {
-                        let op_id: u16 = decode_vex256_map1_pp1_rrr(opcode);
-                        transition op_id != 0u16 {
+                transition opcode == 194u8 && tail < bytes.length && bytes[tail] < 32u8 {
+                    true -> |pt|::DecodedInsn {
+                            ok: true,
+                            insn: |pt|::insn_rrri(|pt|::OP_VCMPPS_YMM, reg, vvvv, rm, bytes[tail]),
+                            consumed: tail + 1u64
+                        },
+                    _ -> {
+                        transition opcode == 40u8 && vvvv == 0u8 {
                             true -> |pt|::DecodedInsn {
                                     ok: true,
-                                    insn: |pt|::insn_rrr(op_id, reg, vvvv, rm),
+                                    insn: |pt|::insn_rr(|pt|::OP_VMOVAPS_YMM_REG, reg, rm),
                                     consumed: tail
                                 },
                             _ -> {
-                                transition tail < bytes.length {
-                                    true -> {
-                                        let count: u8 = bytes[tail];
-                                        transition opcode == 113u8 && reg == 2u8 && count < 16u8 {
-                                            true ->
-                                                |pt|::DecodedInsn {
-                                                    ok: true,
-                                                    insn: |pt|::insn_rri(|pt|::OP_VPSRLW_IMM_YMM, vvvv, rm, count),
-                                                    consumed: tail + 1u64
-                                                },
-                                            _ -> {
-                                                transition opcode == 113u8 && reg == 4u8 && count < 16u8 {
-                                                    true ->
-                                                        |pt|::DecodedInsn {
-                                                            ok: true,
-                                                            insn: |pt|::insn_rri(|pt|::OP_VPSRAW_IMM_YMM, vvvv, rm, count),
-                                                            consumed: tail + 1u64
-                                                        },
-                                                    _ -> {
-                                                        transition opcode == 114u8 && reg == 4u8 && count < 32u8 {
-                                                            true ->
-                                                                |pt|::DecodedInsn {
-                                                                    ok: true,
-                                                                    insn: |pt|::insn_rri(|pt|::OP_VPSRAD_IMM_YMM, vvvv, rm, count),
-                                                                    consumed: tail + 1u64
-                                                                },
-                                                            _ -> |pt|::decoded_fail()
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
+                                transition opcode == 91u8 && vvvv == 0u8 {
+                                    true -> |pt|::DecodedInsn {
+                                            ok: true,
+                                            insn: |pt|::insn_rr(|pt|::OP_VCVTDQ2PS_YMM, reg, rm),
+                                            consumed: tail
+                                        },
                                     _ -> |pt|::decoded_fail()
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_reg_256_map1_pp1(
+        bytes: @[u8],
+        opcode: u8,
+        reg: u8,
+        vvvv: u8,
+        rm: u8,
+        tail: u64
+    ) -> |pt|::DecodedInsn
+        requires tail <= bytes.length
+    {
+        let op_id: u16 = decode_vex256_map1_pp1_rrr(opcode);
+        transition op_id != 0u16 {
+            true -> |pt|::DecodedInsn {
+                    ok: true,
+                    insn: |pt|::insn_rrr(op_id, reg, vvvv, rm),
+                    consumed: tail
+                },
+            _ -> {
+                transition tail < bytes.length {
+                    true -> {
+                        let count: u8 = bytes[tail];
+                        let shift_op: u16 = match opcode == 113u8 && reg == 2u8 && count < 16u8 {
+                            true -> |pt|::OP_VPSRLW_IMM_YMM,
+                            _ ->
+                                match opcode == 113u8 && reg == 4u8 && count < 16u8 {
+                                    true -> |pt|::OP_VPSRAW_IMM_YMM,
+                                    _ ->
+                                        match opcode == 113u8 && reg == 6u8 && count < 16u8 {
+                                            true -> |pt|::OP_VPSLLW_IMM_YMM,
+                                            _ ->
+                                                match opcode == 114u8 && reg == 2u8 && count < 32u8 {
+                                                    true -> |pt|::OP_VPSRLD_IMM_YMM,
+                                                    _ ->
+                                                        match opcode == 114u8 && reg == 4u8 && count < 32u8 {
+                                                            true -> |pt|::OP_VPSRAD_IMM_YMM,
+                                                            _ ->
+                                                                match opcode == 114u8 && reg == 6u8 && count < 32u8 {
+                                                                    true -> |pt|::OP_VPSLLD_IMM_YMM,
+                                                                    _ -> 0u16
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        };
+                        transition shift_op != 0u16 {
+                            true -> |pt|::DecodedInsn {
+                                    ok: true,
+                                    insn: |pt|::insn_rri(shift_op, vvvv, rm, count),
+                                    consumed: tail + 1u64
+                                },
+                            _ -> |pt|::decoded_fail()
+                        }
                     },
+                    _ -> |pt|::decoded_fail()
+                }
+            }
+        }
+    }
+
+    machine decode_reg_256_map2_pp1(
+        opcode: u8,
+        reg: u8,
+        vvvv: u8,
+        rm: u8,
+        tail: u64
+    ) -> |pt|::DecodedInsn {
+        let rrr_op: u16 = decode_vex256_map2_pp1_rrr(opcode);
+        transition rrr_op != 0u16 {
+            true -> |pt|::DecodedInsn {
+                    ok: true,
+                    insn: |pt|::insn_rrr(rrr_op, reg, vvvv, rm),
+                    consumed: tail
+                },
+            _ -> {
+                let un_op: u16 = decode_vex256_map2_pp1_unary(opcode);
+                transition un_op != 0u16 && vvvv == 0u8 {
+                    true -> |pt|::DecodedInsn {
+                            ok: true,
+                            insn: |pt|::insn_rr(un_op, reg, rm),
+                            consumed: tail
+                        },
+                    _ -> |pt|::decoded_fail()
+                }
+            }
+        }
+    }
+
+    machine decode_reg_256_map3(
+        bytes: @[u8],
+        map: u8,
+        pp: u8,
+        w: bool,
+        opcode: u8,
+        reg: u8,
+        vvvv: u8,
+        rm: u8,
+        tail: u64
+    ) -> |pt|::DecodedInsn
+        requires tail <= bytes.length
+    {
+        transition map == 3u8 && pp == 1u8 && tail < bytes.length {
+            true -> {
+                let imm: u8 = bytes[tail];
+                let end_off: u64 = tail + 1u64;
+                transition !w && opcode == 25u8 && vvvv == 0u8 && imm == 1u8 {
+                    true -> |pt|::DecodedInsn {
+                            ok: true,
+                            insn: |pt|::insn_rr(|pt|::OP_VEXTRACTF128_HI, rm, reg),
+                            consumed: end_off
+                        },
                     _ -> {
-                        transition map == 2u8 && pp == 1u8 && !w {
-                            true -> {
-                                transition opcode == 24u8 && vvvv == 0u8 {
+                        transition !w && opcode == 56u8 && imm == 1u8 {
+                            true -> |pt|::DecodedInsn {
+                                    ok: true,
+                                    insn: |pt|::insn_rrr(|pt|::OP_VINSERTI128_HI, reg, vvvv, rm),
+                                    consumed: end_off
+                                },
+                            _ -> {
+                                transition !w && opcode == 29u8 && vvvv == 0u8 && imm == 0u8 {
                                     true -> |pt|::DecodedInsn {
                                             ok: true,
-                                            insn: |pt|::insn_rr(|pt|::OP_VBROADCASTSS_YMM, reg, rm),
-                                            consumed: tail
+                                            insn: |pt|::insn_rr(|pt|::OP_VCVTPS2PH_YMM, rm, reg),
+                                            consumed: end_off
                                         },
                                     _ -> {
-                                        transition opcode == 184u8 {
+                                        transition !w && opcode == 2u8 {
                                             true ->
                                                 |pt|::DecodedInsn {
                                                     ok: true,
-                                                    insn: |pt|::insn_rrr(|pt|::OP_VFMADD231PS_YMM, reg, vvvv, rm),
-                                                    consumed: tail
+                                                    insn: |pt|::insn_rrri(|pt|::OP_VPBLENDD_YMM, reg, vvvv, rm, imm),
+                                                    consumed: end_off
                                                 },
                                             _ -> {
-                                                transition opcode == 152u8 {
+                                                transition !w && opcode == 15u8 {
                                                     true ->
                                                         |pt|::DecodedInsn {
                                                             ok: true,
-                                                            insn: |pt|::insn_rrr(|pt|::OP_VFMADD132PS_YMM, reg, vvvv, rm),
-                                                            consumed: tail
+                                                            insn: |pt|::insn_rrri(|pt|::OP_VPALIGNR_YMM, reg, vvvv, rm, imm),
+                                                            consumed: end_off
                                                         },
                                                     _ -> {
-                                                        transition opcode == 64u8 {
+                                                        transition !w && opcode == 70u8 {
                                                             true ->
                                                                 |pt|::DecodedInsn {
                                                                     ok: true,
-                                                                    insn: |pt|::insn_rrr(|pt|::OP_VPMULLD_YMM, reg, vvvv, rm),
-                                                                    consumed: tail
+                                                                    insn: |pt|::insn_rrri(|pt|::OP_VPERM2I128_YMM, reg, vvvv, rm, imm),
+                                                                    consumed: end_off
                                                                 },
                                                             _ -> {
-                                                                transition opcode == 48u8 && vvvv == 0u8 {
+                                                                transition w && opcode == 0u8 && vvvv == 0u8 {
                                                                     true ->
                                                                         |pt|::DecodedInsn {
                                                                             ok: true,
-                                                                            insn: |pt|::insn_rr(|pt|::OP_VPMOVZXBW_YMM, reg, rm),
-                                                                            consumed: tail
+                                                                            insn: |pt|::insn_rri(|pt|::OP_VPERMQ_YMM, reg, rm, imm),
+                                                                            consumed: end_off
                                                                         },
-                                                                    _ -> {
-                                                                        transition opcode == 35u8 && vvvv == 0u8 {
-                                                                            true ->
-                                                                                |pt|::DecodedInsn {
-                                                                                    ok: true,
-                                                                                    insn: |pt|::insn_rr(|pt|::OP_VPMOVSXWD_YMM, reg, rm),
-                                                                                    consumed: tail
-                                                                                },
-                                                                            _ -> |pt|::decoded_fail()
-                                                                        }
-                                                                    }
+                                                                    _ -> |pt|::decoded_fail()
                                                                 }
                                                             }
                                                         }
@@ -429,48 +661,12 @@ public machine decode_vex(
                                         }
                                     }
                                 }
-                            },
-                            _ -> {
-                                transition map == 3u8 && pp == 1u8 && tail < bytes.length {
-                                    true -> {
-                                        let imm: u8 = bytes[tail];
-                                        transition !w && opcode == 25u8 && vvvv == 0u8 && imm == 1u8 {
-                                            true ->
-                                                |pt|::DecodedInsn {
-                                                    ok: true,
-                                                    insn: |pt|::insn_rr(|pt|::OP_VEXTRACTF128_HI, rm, reg),
-                                                    consumed: tail + 1u64
-                                                },
-                                            _ -> {
-                                                transition !w && opcode == 2u8 {
-                                                    true ->
-                                                        |pt|::DecodedInsn {
-                                                            ok: true,
-                                                            insn: |pt|::insn_rrri(|pt|::OP_VPBLENDD_YMM, reg, vvvv, rm, imm),
-                                                            consumed: tail + 1u64
-                                                        },
-                                                    _ -> {
-                                                        transition w && opcode == 0u8 && vvvv == 0u8 {
-                                                            true ->
-                                                                |pt|::DecodedInsn {
-                                                                    ok: true,
-                                                                    insn: |pt|::insn_rri(|pt|::OP_VPERMQ_YMM, reg, rm, imm),
-                                                                    consumed: tail + 1u64
-                                                                },
-                                                            _ -> |pt|::decoded_fail()
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    _ -> |pt|::decoded_fail()
-                                }
                             }
                         }
                     }
                 }
-            }
+            },
+            _ -> |pt|::decoded_fail()
         }
     }
 
@@ -950,7 +1146,16 @@ public machine decode_vex(
                                                     insn: |pt|::insn_rrri(|pt|::OP_VPINSRQ, reg, vvvv, rm, imm),
                                                     consumed: end_off
                                                 },
-                                            _ -> |pt|::decoded_fail()
+                                            _ -> {
+                                                transition !w && opcode == 29u8 && vvvv == 0u8 && imm == 0u8 {
+                                                    true -> |pt|::DecodedInsn {
+                                                            ok: true,
+                                                            insn: |pt|::insn_rr(|pt|::OP_VCVTPS2PH, rm, reg),
+                                                            consumed: end_off
+                                                        },
+                                                    _ -> |pt|::decoded_fail()
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1083,7 +1288,17 @@ public machine decode_vex(
                                                     insn: |pt|::insn_mem(|pt|::OP_VMOVUPS_YMM_STORE, rm, reg, disp),
                                                     consumed: consumed
                                                 },
-                                            _ -> |pt|::decoded_fail()
+                                            _ -> {
+                                                transition map == 1u8 && pp == 0u8 && opcode == 43u8 {
+                                                    true ->
+                                                        |pt|::DecodedInsn {
+                                                            ok: true,
+                                                            insn: |pt|::insn_mem(|pt|::OP_VMOVNTPS_YMM_STORE, rm, reg, disp),
+                                                            consumed: consumed
+                                                        },
+                                                    _ -> |pt|::decoded_fail()
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1137,7 +1352,17 @@ public machine decode_vex(
                                                                     insn: |pt|::insn_mem(|pt|::OP_VMOVD_STORE, rm, reg, disp),
                                                                     consumed: consumed
                                                                 },
-                                                            _ -> |pt|::decoded_fail()
+                                                            _ -> {
+                                                                transition map == 1u8 && pp == 1u8 && opcode == 231u8 {
+                                                                    true ->
+                                                                        |pt|::DecodedInsn {
+                                                                            ok: true,
+                                                                            insn: |pt|::insn_mem(|pt|::OP_VMOVNTDQ_STORE, rm, reg, disp),
+                                                                            consumed: consumed
+                                                                        },
+                                                                    _ -> |pt|::decoded_fail()
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

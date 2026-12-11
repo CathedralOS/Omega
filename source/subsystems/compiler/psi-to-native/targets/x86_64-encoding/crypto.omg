@@ -1,0 +1,180 @@
+// Legacy register-to-register AES-NI and SHA-NI instruction encoding and decoding.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/crypto.rs` 1:1.
+
+use packed_types.omg as pt;
+
+public const CRYPTO_AES_ENCRYPT_ROUND: u8 = 0u8;
+public const CRYPTO_AES_ENCRYPT_LAST_ROUND: u8 = 1u8;
+public const CRYPTO_AES_DECRYPT_ROUND: u8 = 2u8;
+public const CRYPTO_AES_DECRYPT_LAST_ROUND: u8 = 3u8;
+public const CRYPTO_SHA256_ROUNDS2: u8 = 4u8;
+public const CRYPTO_SHA256_MESSAGE1: u8 = 5u8;
+public const CRYPTO_SHA256_MESSAGE2: u8 = 6u8;
+
+public data CryptoInstruction [copy] {
+    operation: u8;
+    destination_xmm: u8;
+    source_xmm: u8;
+}
+
+public data DecodedCryptoInsn [copy] {
+    ok: bool;
+    insn: CryptoInstruction;
+    consumed: u64;
+}
+
+public machine decoded_crypto_fail(
+) -> DecodedCryptoInsn {
+    DecodedCryptoInsn {
+        ok: false,
+        insn: CryptoInstruction { operation: 0u8, destination_xmm: 0u8, source_xmm: 0u8 },
+        consumed: 0u64
+    }
+}
+
+machine crypto_opcode(
+    operation: u8
+) -> u8 {
+    match operation {
+        0u8 -> 220u8,
+        1u8 -> 221u8,
+        2u8 -> 222u8,
+        3u8 -> 223u8,
+        4u8 -> 203u8,
+        5u8 -> 204u8,
+        6u8 -> 205u8,
+        _ -> 0u8
+    }
+}
+
+public machine encode_crypto_instruction(
+    insn: CryptoInstruction
+) -> |pt|::EncodedInsn {
+    let opcode: u8 = crypto_opcode(insn.operation);
+    match insn.destination_xmm < 16u8 && insn.source_xmm < 16u8 && opcode != 0u8 {
+        false -> |pt|::encoded_fail(),
+        true -> {
+            let aes_prefix: bool = insn.operation <= CRYPTO_AES_DECRYPT_LAST_ROUND;
+            let rex_r: u8 = match insn.destination_xmm >= 8u8 {
+                true -> 4u8,
+                _ -> 0u8
+            };
+            let rex_b: u8 = match insn.source_xmm >= 8u8 {
+                true -> 1u8,
+                _ -> 0u8
+            };
+            let rex: u8 = 64u8 | rex_r | rex_b;
+            let dst_low: u8 = insn.destination_xmm & 7u8;
+            let src_low: u8 = insn.source_xmm & 7u8;
+            let modrm: u8 = 192u8 | (dst_low << 3u8) | src_low;
+            mutable bytes: [u8; 15];
+            let after_aes: u64 = match aes_prefix {
+                true -> {
+                    bytes[0u64] = 102u8;
+                    1u64
+                },
+                _ -> 0u64
+            };
+            let offset: u64 = match rex != 64u8 {
+                true -> {
+                    bytes[after_aes] = rex;
+                    after_aes + 1u64
+                },
+                _ -> after_aes
+            };
+            bytes[offset] = 15u8;
+            bytes[offset + 1u64] = 56u8;
+            bytes[offset + 2u64] = opcode;
+            bytes[offset + 3u64] = modrm;
+            |pt|::EncodedInsn { ok: true, len: (offset + 4u64) as u8, bytes: bytes }
+        }
+    }
+}
+
+public machine decode_crypto_instruction(
+    bytes: @[u8]
+) -> DecodedCryptoInsn {
+    match bytes.length < 4u64 {
+        true -> decoded_crypto_fail(),
+        false -> {
+            let aes_prefix: bool = bytes[0u64] == 102u8;
+            let after_prefix: u64 = match aes_prefix {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let maybe_rex: u8 = bytes[after_prefix];
+            let has_rex: bool = maybe_rex == 65u8 || maybe_rex == 68u8 || maybe_rex == 69u8;
+            let rex: u8 = match has_rex {
+                true -> maybe_rex,
+                _ -> 0u8
+            };
+            let op_offset: u64 = match has_rex {
+                true -> after_prefix + 1u64,
+                _ -> after_prefix
+            };
+            match bytes.length >= op_offset + 4u64 {
+                false -> decoded_crypto_fail(),
+                true -> {
+                    let b0: u8 = bytes[op_offset];
+                    let b1: u8 = bytes[op_offset + 1u64];
+                    let opcode: u8 = bytes[op_offset + 2u64];
+                    let modrm: u8 = bytes[op_offset + 3u64];
+                    match b0 == 15u8 && b1 == 56u8 && (modrm >> 6u8) == 3u8 {
+                        false -> decoded_crypto_fail(),
+                        true -> decode_crypto_op(aes_prefix, rex, opcode, modrm, op_offset + 4u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_crypto_op(
+        aes_prefix: bool,
+        rex: u8,
+        opcode: u8,
+        modrm: u8,
+        consumed: u64
+    ) -> DecodedCryptoInsn {
+        let operation: u8 = match aes_prefix {
+            true ->
+                match opcode {
+                    220u8 -> CRYPTO_AES_ENCRYPT_ROUND,
+                    221u8 -> CRYPTO_AES_ENCRYPT_LAST_ROUND,
+                    222u8 -> CRYPTO_AES_DECRYPT_ROUND,
+                    223u8 -> CRYPTO_AES_DECRYPT_LAST_ROUND,
+                    _ -> 255u8
+                },
+            _ ->
+                match opcode {
+                    203u8 -> CRYPTO_SHA256_ROUNDS2,
+                    204u8 -> CRYPTO_SHA256_MESSAGE1,
+                    205u8 -> CRYPTO_SHA256_MESSAGE2,
+                    _ -> 255u8
+                }
+        };
+        match operation == 255u8 {
+            true -> decoded_crypto_fail(),
+            false -> {
+                let dst_hi: u8 = match (rex & 4u8) != 0u8 {
+                    true -> 8u8,
+                    _ -> 0u8
+                };
+                let src_hi: u8 = match (rex & 1u8) != 0u8 {
+                    true -> 8u8,
+                    _ -> 0u8
+                };
+                let destination_xmm: u8 = dst_hi | ((modrm >> 3u8) & 7u8);
+                let source_xmm: u8 = src_hi | (modrm & 7u8);
+                DecodedCryptoInsn {
+                    ok: true,
+                    insn: CryptoInstruction {
+                        operation: operation,
+                        destination_xmm: destination_xmm,
+                        source_xmm: source_xmm
+                    },
+                    consumed: consumed
+                }
+            }
+        }
+    }
+}

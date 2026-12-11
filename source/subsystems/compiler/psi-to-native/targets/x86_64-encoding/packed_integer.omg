@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/packed_integer.rs` 1:1.
 
 use packed_types.omg as pt;
+use crypto.omg as cr;
 use sse.omg;
 use vex_encode.omg as ve;
 use vex_decode.omg as vd;
@@ -9,23 +10,49 @@ use vex_decode.omg as vd;
 public machine encode_instruction(
     insn: |pt|::PackedInstruction
 ) -> |pt|::EncodedInsn {
-    let spec: |pt|::VexSpec = |ve|::vex_spec_of(insn);
-    transition spec.ok {
-        true -> |ve|::encode_vex_spec(spec),
-        _ -> |sse|::encode_sse_or_special(insn)
+    transition insn.op == |pt|::OP_CRYPTO {
+        true -> |cr|::encode_crypto_instruction(|cr|::CryptoInstruction { operation: insn.imm8, destination_xmm: insn.r0, source_xmm: insn.r1 }),
+        _ -> {
+            transition insn.op == |pt|::OP_VPGATHERDD_YMM {
+                true -> |ve|::encode_gather(144u8, insn.r0, insn.r1, insn.r2, insn.imm8),
+                _ -> {
+                    transition insn.op == |pt|::OP_VGATHERDPS_YMM {
+                        true -> |ve|::encode_gather(146u8, insn.r0, insn.r1, insn.r2, insn.imm8),
+                        _ -> {
+                            let spec: |pt|::VexSpec = |ve|::vex_spec_of(insn);
+                            transition spec.ok {
+                                true -> |ve|::encode_vex_spec(spec),
+                                _ -> |sse|::encode_sse_or_special(insn)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 public machine decode_instruction(
     bytes: @[u8]
 ) -> |pt|::DecodedInsn {
-    transition bytes.length == 0u64 {
-        true -> |pt|::decoded_fail(),
+    let crypto_res: |cr|::DecodedCryptoInsn = |cr|::decode_crypto_instruction(bytes);
+    transition crypto_res.ok {
+        true ->
+            |pt|::DecodedInsn {
+                ok: true,
+                insn: |pt|::insn_crypto(crypto_res.insn.operation, crypto_res.insn.destination_xmm, crypto_res.insn.source_xmm),
+                consumed: crypto_res.consumed
+            },
         _ -> {
-            let lead: u8 = bytes[0u64];
-            transition lead == 196u8 || lead == 197u8 {
-                true -> |vd|::decode_vex(bytes),
-                _ -> |sse|::decode_sse_or_special(bytes)
+            transition bytes.length == 0u64 {
+                true -> |pt|::decoded_fail(),
+                _ -> {
+                    let lead: u8 = bytes[0u64];
+                    transition lead == 196u8 || lead == 197u8 {
+                        true -> |vd|::decode_vex(bytes),
+                        _ -> |sse|::decode_sse_or_special(bytes)
+                    }
+                }
             }
         }
     }
