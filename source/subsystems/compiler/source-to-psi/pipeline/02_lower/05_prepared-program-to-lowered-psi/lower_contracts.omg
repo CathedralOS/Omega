@@ -5497,7 +5497,7 @@ public machine emit_recast_reborrow_est(
 }
 
 // Seed erased OP_ASSUME data invariants for nested record members of a record place `pid` of type `did`.
-machine emit_sub_record_assume(
+public machine emit_sub_record_assume(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     pid: u64,
