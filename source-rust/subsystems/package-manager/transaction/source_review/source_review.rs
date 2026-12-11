@@ -32,10 +32,11 @@ pub(super) fn prepare(
     let mut report = String::new();
     for custody in candidate.custodies() {
         let expected = subject.and_then(|subject| {
-            subject
-                .packages()
-                .iter()
-                .find(|source| source.key() == custody.key())
+            let packages = subject.packages();
+            packages
+                .binary_search_by(|source| source.key().cmp(custody.key()))
+                .ok()
+                .map(|index| &packages[index])
         });
         let baseline = match (subject, expected) {
             (Some(subject), Some(expected)) => {

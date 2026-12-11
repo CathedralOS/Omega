@@ -76,6 +76,9 @@ impl PendingPackageChange {
             let key = package.key();
             if requested.binary_search(&key.identity().digest()).is_ok() {
                 keys.push(key.clone());
+                if keys.len() == requested.len() {
+                    break;
+                }
             }
         }
         if keys.len() != requested.len() {
@@ -198,7 +201,9 @@ impl PendingPackageChange {
                     "refresh-count",
                     CanonicalSourceClosureSubjectLimits::default().maximum_packages,
                 )?;
-                let mut keys = Vec::with_capacity(count);
+                let mut keys = Vec::new();
+                keys.try_reserve_exact(count)
+                    .map_err(|_| "package proposal allocation failed".to_owned())?;
                 for _ in 0..count {
                     let key = read_digest(reader.field("refresh-key")?)?;
                     if keys.last().is_some_and(|last| last >= &key) {
@@ -214,7 +219,10 @@ impl PendingPackageChange {
         let proposed_build = reader.section("proposed-build", MAX_BUILD_DECLARATION_BYTES)?;
         let count_requests =
             reader.count("build-requests", super::restricted_build::MAX_REQUESTS)?;
-        let mut build_requests = Vec::with_capacity(count_requests);
+        let mut build_requests = Vec::new();
+        build_requests
+            .try_reserve_exact(count_requests)
+            .map_err(|_| "package proposal allocation failed".to_owned())?;
         for _ in 0..count_requests {
             let key = read_digest(reader.field("build-request")?)?;
             if build_requests.last().is_some_and(|(last, _)| last >= &key) {
