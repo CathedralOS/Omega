@@ -1,0 +1,220 @@
+// 1:1 port of `bounded_denotation/arithmetic/bounds.rs`:
+// Binary bound endpoint resolution, clamp_nonneg / clamp_range / wrap_range
+// numeral evaluation, and direct saturating / wrapping additive bound gates.
+
+public const PROP_TRUTH: u64 = 0u64;
+public const PROP_EQUAL: u64 = 1u64;
+public const PROP_LE: u64 = 2u64;
+public const PROP_OTHER: u64 = 3u64;
+
+public const ENDPOINT_REJECTED: u64 = 0u64;
+public const ENDPOINT_LITERAL_REFL: u64 = 1u64;
+public const ENDPOINT_CARRIER_BOUND: u64 = 2u64;
+public const ENDPOINT_EQUAL_LE: u64 = 3u64;
+public const ENDPOINT_DIRECT_LE: u64 = 4u64;
+
+public const CLAMP_PATH_FAST_ID: u64 = 1u64;
+public const CLAMP_PATH_CLAMPED_LO: u64 = 2u64;
+public const CLAMP_PATH_CLAMPED_HI: u64 = 3u64;
+
+public const WRAP_PATH_REJECTED: u64 = 0u64;
+public const WRAP_PATH_FAST_ID: u64 = 1u64;
+public const WRAP_PATH_REM_NONNEG: u64 = 2u64;
+public const WRAP_PATH_REM_ADJUST: u64 = 3u64;
+
+public data ClampOutcome [copy] {
+    value: i64;
+    path: u64;
+}
+
+public data WrapOutcome [copy] {
+    value: i64;
+    path: u64;
+}
+
+machine clamp_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+        true -> {
+            a + b
+        },
+        false -> 0i64
+    }
+}
+
+machine clamp_sub_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+        true -> {
+            a - b
+        },
+        false -> 0i64
+    }
+}
+
+machine clamp_rem_i64(
+    a: i64,
+    m: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && m >= 1i64 && m <= 1000000i64 {
+        true -> {
+            a % m
+        },
+        false -> 0i64
+    }
+}
+
+machine select_i64(
+    cond: bool,
+    when_true: i64,
+    when_false: i64
+) -> i64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+public machine binary_bound_right_lower(
+    right_antitone: bool,
+    lower: bool
+) -> bool {
+    transition right_antitone {
+        true -> {
+            !lower
+        },
+        false -> lower
+    }
+}
+
+public machine resolve_bound_endpoint(
+    op_is_literal: bool,
+    prop_kind: u64,
+    op_matches_type: bool,
+    side_matches_op: bool,
+    other_is_typed_lit: bool,
+    sides_distinct: bool
+) -> u64 {
+    transition op_is_literal {
+        true -> {
+            transition prop_kind == PROP_TRUTH {
+                true -> ENDPOINT_LITERAL_REFL,
+                false -> ENDPOINT_REJECTED
+            }
+        },
+        false -> {
+            transition prop_kind == PROP_TRUTH && op_matches_type {
+                true -> ENDPOINT_CARRIER_BOUND,
+                false -> {
+                    transition prop_kind == PROP_EQUAL && side_matches_op && other_is_typed_lit {
+                        true -> ENDPOINT_EQUAL_LE,
+                        false -> {
+                            transition prop_kind == PROP_LE && sides_distinct && side_matches_op && other_is_typed_lit {
+                                true -> ENDPOINT_DIRECT_LE,
+                                false -> ENDPOINT_REJECTED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine clamp_nonneg_numeral(
+    x: i64
+) -> ClampOutcome {
+    transition x >= 0i64 {
+        true -> ClampOutcome { value: x, path: CLAMP_PATH_FAST_ID },
+        false -> ClampOutcome { value: 0i64, path: CLAMP_PATH_CLAMPED_LO }
+    }
+}
+
+public machine clamp_range_numeral(
+    lo: i64,
+    hi: i64,
+    x: i64
+) -> ClampOutcome {
+    transition x >= lo && x <= hi {
+        true -> ClampOutcome { value: x, path: CLAMP_PATH_FAST_ID },
+        false -> {
+            transition x < lo {
+                true -> ClampOutcome { value: lo, path: CLAMP_PATH_CLAMPED_LO },
+                false -> ClampOutcome { value: hi, path: CLAMP_PATH_CLAMPED_HI }
+            }
+        }
+    }
+}
+
+public machine wrap_range_numeral(
+    lo: i64,
+    modulus: i64,
+    x: i64
+) -> WrapOutcome {
+    transition modulus <= 0i64 {
+        true -> WrapOutcome { value: 0i64, path: WRAP_PATH_REJECTED },
+        false -> {
+            let hi_plus_1: i64 = clamp_add_i64(lo, modulus);
+            transition x >= lo && x < hi_plus_1 {
+                true -> WrapOutcome { value: x, path: WRAP_PATH_FAST_ID },
+                false -> {
+                    let diff: i64 = clamp_sub_i64(x, lo);
+                    let rem_trunc: i64 = clamp_rem_i64(diff, modulus);
+                    transition rem_trunc >= 0i64 {
+                        true -> WrapOutcome {
+                                value: clamp_add_i64(lo, rem_trunc),
+                                path: WRAP_PATH_REM_NONNEG
+                            },
+                        false -> {
+                            let adj: i64 = clamp_add_i64(rem_trunc, modulus);
+                            WrapOutcome { value: clamp_add_i64(lo, adj), path: WRAP_PATH_REM_ADJUST }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine direct_saturating_binary_admissible(
+    is_sub: bool,
+    is_unsigned_sub: bool,
+    lo: i64,
+    hi: i64,
+    left_ep: i64,
+    right_ep: i64,
+    goal_val: i64
+) -> bool {
+    let raw_val: i64 = select_i64(is_sub, clamp_sub_i64(left_ep, right_ep), clamp_add_i64(left_ep, right_ep));
+    transition is_unsigned_sub {
+        true -> {
+            let out: ClampOutcome = clamp_nonneg_numeral(raw_val);
+            out.value == goal_val
+        },
+        false -> {
+            let out: ClampOutcome = clamp_range_numeral(lo, hi, raw_val);
+            out.value == goal_val
+        }
+    }
+}
+
+public machine direct_wrapping_additive_admissible(
+    subtract: bool,
+    lower: bool,
+    lo: i64,
+    hi: i64,
+    left_lo: i64,
+    left_hi: i64,
+    right_lo: i64,
+    right_hi: i64,
+    goal_val: i64
+) -> bool {
+    let min_val: i64 = select_i64(subtract, clamp_sub_i64(left_lo, right_hi), clamp_add_i64(left_lo, right_lo));
+    let max_val: i64 = select_i64(subtract, clamp_sub_i64(left_hi, right_lo), clamp_add_i64(left_hi, right_hi));
+    let target: i64 = select_i64(lower, min_val, max_val);
+    min_val >= lo && max_val <= hi && target == goal_val
+}

@@ -1,0 +1,79 @@
+use arithmetic_bounds.omg as ab;
+
+public trait BoundedArithmeticBoundsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_endpoint_resolution_and_antitone_polarity()
+    satisfies BoundedArithmeticBoundsTests::run
+    crashes? Trap
+{
+    assert_true(|ab|::binary_bound_right_lower(false, true));
+    assert_true(!|ab|::binary_bound_right_lower(true, true));
+    assert_true(|ab|::binary_bound_right_lower(true, false));
+
+    assert_true(|ab|::resolve_bound_endpoint(true, |ab|::PROP_TRUTH, true, false, false, false) == |ab|::ENDPOINT_LITERAL_REFL);
+    assert_true(|ab|::resolve_bound_endpoint(true, |ab|::PROP_LE, true, true, true, true) == |ab|::ENDPOINT_REJECTED);
+    assert_true(|ab|::resolve_bound_endpoint(false, |ab|::PROP_TRUTH, true, false, false, false) == |ab|::ENDPOINT_CARRIER_BOUND);
+    assert_true(|ab|::resolve_bound_endpoint(false, |ab|::PROP_EQUAL, true, true, true, false) == |ab|::ENDPOINT_EQUAL_LE);
+    assert_true(|ab|::resolve_bound_endpoint(false, |ab|::PROP_LE, true, true, true, true) == |ab|::ENDPOINT_DIRECT_LE);
+    assert_true(|ab|::resolve_bound_endpoint(false, |ab|::PROP_LE, true, true, true, false) == |ab|::ENDPOINT_REJECTED);
+}
+
+public machine test_clamp_and_wrap_numeral_evaluation()
+    satisfies BoundedArithmeticBoundsTests::run
+    crashes? Trap
+{
+    let cn_pos: |ab|::ClampOutcome = |ab|::clamp_nonneg_numeral(7i64);
+    assert_true(cn_pos.value == 7i64 && cn_pos.path == |ab|::CLAMP_PATH_FAST_ID);
+    let cn_neg: |ab|::ClampOutcome = |ab|::clamp_nonneg_numeral(-4i64);
+    assert_true(cn_neg.value == 0i64 && cn_neg.path == |ab|::CLAMP_PATH_CLAMPED_LO);
+
+    let cr_in: |ab|::ClampOutcome = |ab|::clamp_range_numeral(-128i64, 127i64, 42i64);
+    assert_true(cr_in.value == 42i64 && cr_in.path == |ab|::CLAMP_PATH_FAST_ID);
+    let cr_lo: |ab|::ClampOutcome = |ab|::clamp_range_numeral(-128i64, 127i64, -200i64);
+    assert_true(cr_lo.value == -128i64 && cr_lo.path == |ab|::CLAMP_PATH_CLAMPED_LO);
+    let cr_hi: |ab|::ClampOutcome = |ab|::clamp_range_numeral(-128i64, 127i64, 300i64);
+    assert_true(cr_hi.value == 127i64 && cr_hi.path == |ab|::CLAMP_PATH_CLAMPED_HI);
+
+    let wr_in: |ab|::WrapOutcome = |ab|::wrap_range_numeral(-128i64, 256i64, 10i64);
+    assert_true(wr_in.value == 10i64 && wr_in.path == |ab|::WRAP_PATH_FAST_ID);
+    let wr_hi: |ab|::WrapOutcome = |ab|::wrap_range_numeral(-128i64, 256i64, 130i64);
+    assert_true(wr_hi.value == -126i64 && wr_hi.path == |ab|::WRAP_PATH_REM_NONNEG);
+    let wr_lo: |ab|::WrapOutcome = |ab|::wrap_range_numeral(-128i64, 256i64, -130i64);
+    assert_true(wr_lo.value == 126i64 && wr_lo.path == |ab|::WRAP_PATH_REM_ADJUST);
+    let wr_bad: |ab|::WrapOutcome = |ab|::wrap_range_numeral(0i64, 0i64, 5i64);
+    assert_true(wr_bad.path == |ab|::WRAP_PATH_REJECTED);
+}
+
+public machine test_direct_saturating_and_wrapping_additive_gates()
+    satisfies BoundedArithmeticBoundsTests::run
+    crashes? Trap
+{
+    assert_true(|ab|::direct_saturating_binary_admissible(true, true, 0i64, 255i64, 3i64, 10i64, 0i64));
+    assert_true(!|ab|::direct_saturating_binary_admissible(true, true, 0i64, 255i64, 3i64, 10i64, 1i64));
+    assert_true(|ab|::direct_saturating_binary_admissible(false, false, -128i64, 127i64, 100i64, 50i64, 127i64));
+    assert_true(|ab|::direct_saturating_binary_admissible(true, false, -128i64, 127i64, -100i64, 50i64, -128i64));
+
+    assert_true(|ab|::direct_wrapping_additive_admissible(false, true, 0i64, 255i64, 10i64, 100i64, 20i64, 50i64, 30i64));
+    assert_true(|ab|::direct_wrapping_additive_admissible(false, false, 0i64, 255i64, 10i64, 100i64, 20i64, 50i64, 150i64));
+    assert_true(!|ab|::direct_wrapping_additive_admissible(false, false, 0i64, 255i64, 10i64, 220i64, 20i64, 50i64, 270i64));
+    assert_true(|ab|::direct_wrapping_additive_admissible(true, true, -128i64, 127i64, 10i64, 40i64, 5i64, 20i64, -10i64));
+    assert_true(|ab|::direct_wrapping_additive_admissible(true, false, -128i64, 127i64, 10i64, 40i64, 5i64, 20i64, 35i64));
+}
