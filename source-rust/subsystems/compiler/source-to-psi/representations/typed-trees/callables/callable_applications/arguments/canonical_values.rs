@@ -67,13 +67,15 @@ impl crate::source_state::TypedTrees {
         {
             return Err("a literal cannot enter a domain-qualified const parameter without a cast");
         }
-        let literal = argument.const_literal.clone().or_else(|| {
-            argument
-                .type_reference
-                .is_valid()
-                .then(|| self.static_const_literal_from_type_reference(argument.type_reference))
-                .flatten()
-        });
+        let owned_literal;
+        let literal = if let Some(literal) = &argument.const_literal {
+            Some(literal)
+        } else if argument.type_reference.is_valid() {
+            owned_literal = self.static_const_literal_from_type_reference(argument.type_reference);
+            owned_literal.as_ref()
+        } else {
+            None
+        };
         if let Some(literal) = literal {
             let landed_type = primitive
                 .computational_integer()
@@ -89,7 +91,9 @@ impl crate::source_state::TypedTrees {
             {
                 return Err("a static integer is outside its declared carrier");
             }
-            return Ok(ExpressionNode::Integer(literal.with_landing(landing)));
+            return Ok(ExpressionNode::Integer(
+                literal.clone().with_landing(landing),
+            ));
         }
         if primitive == PrimitiveType::Bool
             && !has_declared_domains
@@ -101,8 +105,9 @@ impl crate::source_state::TypedTrees {
             if let Some(declaration) = self.const_declaration_by_symbol(argument.symbol) {
                 let carrier_matches = match expected_carrier {
                     Some(carrier) => {
-                        self.normalized_type_identity(declaration.declared_type)
-                            == self.normalized_type_identity(carrier)
+                        declaration.declared_type == carrier
+                            || self.normalized_type_identity(declaration.declared_type)
+                                == self.normalized_type_identity(carrier)
                     }
                     None => {
                         matches!(
@@ -127,7 +132,10 @@ impl crate::source_state::TypedTrees {
                 crate::source_state::types::TypeReferenceNode::ConstExpression(value) => {
                     if let ExpressionNode::Boolean(value) = self.expression_table.expression(*value)
                     {
-                        Some(CanonicalConstValue::boolean(*value))
+                        if primitive == PrimitiveType::Bool {
+                            return Ok(ExpressionNode::Boolean(*value));
+                        }
+                        return Err("a static scalar does not have its binder's carrier");
                     } else if !has_declared_domains {
                         let decoded = match expected_carrier {
                             Some(carrier) => self
@@ -423,8 +431,9 @@ impl crate::source_state::TypedTrees {
             && !path.static_application.is_valid()
             && let Some(declaration) = self.const_declaration_by_symbol(path.symbol)
         {
-            if self.normalized_type_identity(declaration.declared_type)
-                != self.normalized_type_identity(declared_type)
+            if declaration.declared_type != declared_type
+                && self.normalized_type_identity(declaration.declared_type)
+                    != self.normalized_type_identity(declared_type)
             {
                 return Err("a static aggregate constant has another declared carrier");
             }
@@ -486,15 +495,21 @@ impl crate::source_state::TypedTrees {
             return Err("a static aggregate literal does not supply every declared field");
         }
         let mut fields = Vec::with_capacity(declared_members.len());
-        for member in declared_members {
+        for (index, member) in declared_members.iter().enumerate() {
             let Some(declared) = member.as_field() else {
                 return Err("a static aggregate carrier has non-field members");
             };
             let written = written_fields
-                .iter()
-                .find(|field| {
+                .get(index)
+                .filter(|field| {
                     (field.field_symbol.is_valid() && field.field_symbol == declared.symbol)
                         || field.name.as_str() == declared.name.as_str()
+                })
+                .or_else(|| {
+                    written_fields.iter().find(|field| {
+                        (field.field_symbol.is_valid() && field.field_symbol == declared.symbol)
+                            || field.name.as_str() == declared.name.as_str()
+                    })
                 })
                 .ok_or("a static aggregate literal is missing a declared field")?;
             let value = self
@@ -1068,10 +1083,10 @@ impl crate::source_state::TypedTrees {
                         }
                     }
                     BinaryOperator::Equal | BinaryOperator::NotEqual => {
-                        if let (Ok(left), Ok(right)) = (
-                            self.eval_closed_const_boolean(binary.left, depth + 1),
-                            self.eval_closed_const_boolean(binary.right, depth + 1),
-                        ) {
+                        if let Ok(left) = self.eval_closed_const_boolean(binary.left, depth + 1)
+                            && let Ok(right) =
+                                self.eval_closed_const_boolean(binary.right, depth + 1)
+                        {
                             return Ok(if binary.operator == BinaryOperator::Equal {
                                 left == right
                             } else {
@@ -1175,8 +1190,9 @@ impl crate::source_state::TypedTrees {
         let declaration = self
             .const_declaration_by_symbol(argument.symbol)
             .ok_or("a static aggregate has no evaluated declaration")?;
-        if self.normalized_type_identity(declaration.declared_type)
-            != self.normalized_type_identity(declared_type)
+        if declaration.declared_type != declared_type
+            && self.normalized_type_identity(declaration.declared_type)
+                != self.normalized_type_identity(declared_type)
         {
             return Err("a static aggregate has another declared carrier");
         }
@@ -1361,7 +1377,12 @@ impl crate::source_state::TypedTrees {
             }
             Ok(())
         })?;
-        let mut fields = Vec::new();
+        let mut fields = Vec::with_capacity(
+            scopes
+                .iter()
+                .map(|scope| self.trait_machine_signatures(scope.declaration).len())
+                .sum(),
+        );
         for scope in scopes {
             for requirement in self.trait_machine_signatures(scope.declaration) {
                 let requirement_text =
@@ -1443,7 +1464,12 @@ impl crate::source_state::TypedTrees {
             }
             Ok(())
         })?;
-        let mut fields = Vec::new();
+        let mut fields = Vec::with_capacity(
+            scopes
+                .iter()
+                .map(|scope| self.trait_machine_signatures(scope.declaration).len())
+                .sum(),
+        );
         for scope in scopes {
             for requirement in self.trait_machine_signatures(scope.declaration) {
                 let (_, row, applied) = self
@@ -1513,7 +1539,6 @@ impl crate::source_state::TypedTrees {
             .or_else(|| self.machine_holding_state(selected.symbol))
             .ok_or("a callable application requires its selected declaration")?;
         let declaration = machine.symbol;
-        let name = machine.name.clone();
         let parameters = self.machine_callable_parameters(machine);
         let application = selected.application.as_deref();
         if application.is_some_and(|application| application.member.is_valid())
@@ -1529,6 +1554,7 @@ impl crate::source_state::TypedTrees {
         {
             return Err("a callable application requires its complete admitted tuple and premises");
         }
+        let name = machine.name.clone();
         let Some(application) = application else {
             let reference = self.type_reference_table.insert(TypeReferenceNode::Named {
                 symbol: declaration,
