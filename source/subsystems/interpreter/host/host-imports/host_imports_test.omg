@@ -1,5 +1,6 @@
 use numerics_and_io.omg as nio;
 use native_provider_codecs.omg as npc;
+use native_provider_original_homes.omg as npoh;
 use native_provider_reference_outputs.omg as npro;
 use native_provider_shapes.omg as nps;
 use clock_and_wasm_host.omg as cwh;
@@ -1486,4 +1487,242 @@ public machine test_native_provider_reference_outputs_and_pointer_plan()
     require_true(|npro|::classify_pointer_output_region(true, true, 0u64, 16u64, 16u64, 8u64) == |npro|::POINTER_REGION_INCOMPATIBLE);
     require_true(|npro|::classify_pointer_output_region(false, false, 4u64, 4u64, 16u64, 8u64) == |npro|::POINTER_REGION_OVERLAP);
     require_true(|npro|::classify_pointer_output_region(false, false, 8u64, 4u64, 16u64, 8u64) == |npro|::POINTER_REGION_DISJOINT);
+}
+
+public machine test_native_provider_original_homes_and_parameter_admission()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+{
+    // 1. Host address provenance rules (host address or null only).
+    let host_ok: |npoh|::HostAddressCheck = |npoh|::classify_host_address_argument(true, true, 28672u64);
+    require_true(host_ok.status == |npoh|::HOST_ADDRESS_OK && host_ok.address == 28672u64);
+    let null_ok: |npoh|::HostAddressCheck = |npoh|::classify_host_address_argument(true, false, 0u64);
+    require_true(null_ok.status == |npoh|::HOST_ADDRESS_OK && null_ok.address == 0u64);
+    let interp_rejected: |npoh|::HostAddressCheck = |npoh|::classify_host_address_argument(true, false, 28672u64);
+    require_true(interp_rejected.status == |npoh|::HOST_ADDRESS_NOT_HOST_PROVENANCE);
+    let non_carrier: |npoh|::HostAddressCheck = |npoh|::classify_host_address_argument(false, true, 28672u64);
+    require_true(non_carrier.status == |npoh|::HOST_ADDRESS_INVALID_CARRIER);
+
+    // 2. O(path_len + dims) repetition-aware pointer-slot resolution.
+    // Path shape: [field 10, fixed_index 0 (dim 0: len 100000, stride 256), fixed_index 0 (dim 1: len 16, stride 16), field 20]
+    let template_path: [u64; 4] = [10u64, 0u64, 0u64, 20u64];
+    let actual_path: [u64; 4] = [10u64, 4096u64, 7u64, 20u64];
+    let dims: [|npoh|::PointerRepetitionDimension; 2] = [
+        |npoh|::PointerRepetitionDimension {
+            path_position: 1u64,
+            element_length: 100000u64,
+            byte_stride: 256u64
+        },
+        |npoh|::PointerRepetitionDimension {
+            path_position: 2u64,
+            element_length: 16u64,
+            byte_stride: 16u64
+        }
+    ];
+    let matched: |npoh|::ReferenceSlotOffsetResult = |npoh|::resolve_reference_slot_offset(
+        8u64,
+        8u64,
+        30000000u64,
+        @template_path[..],
+        @actual_path[..],
+        4u64,
+        4u64,
+        @dims[..],
+        2u64
+    );
+    // Expected: 8 + 4096*256 + 7*16 = 8 + 1048576 + 112 = 1048696.
+    require_true(matched.status == |npoh|::REFERENCE_SLOT_MATCHED && matched.byte_offset == 1048696u64);
+
+    // Out-of-bounds array index -> NO_MATCH.
+    let oob_path: [u64; 4] = [10u64, 4096u64, 16u64, 20u64];
+    let oob: |npoh|::ReferenceSlotOffsetResult = |npoh|::resolve_reference_slot_offset(
+        8u64,
+        8u64,
+        30000000u64,
+        @template_path[..],
+        @oob_path[..],
+        4u64,
+        4u64,
+        @dims[..],
+        2u64
+    );
+    require_true(oob.status == |npoh|::REFERENCE_SLOT_NO_MATCH);
+
+    // Misaligned pointer slot (base 4 -> offset 4 % 8 != 0) -> INVALID_SLOT.
+    let misaligned: |npoh|::ReferenceSlotOffsetResult = |npoh|::resolve_reference_slot_offset(
+        4u64,
+        8u64,
+        30000000u64,
+        @template_path[..],
+        @actual_path[..],
+        4u64,
+        4u64,
+        @dims[..],
+        2u64
+    );
+    require_true(misaligned.status == |npoh|::REFERENCE_SLOT_INVALID_SLOT);
+
+    // Zero-length dimension stops expansion cleanly -> NO_MATCH even if a later dim would be bad.
+    let zero_dims: [|npoh|::PointerRepetitionDimension; 2] = [
+        |npoh|::PointerRepetitionDimension {
+            path_position: 1u64,
+            element_length: 0u64,
+            byte_stride: 256u64
+        },
+        |npoh|::PointerRepetitionDimension {
+            path_position: 99u64,
+            element_length: 4u64,
+            byte_stride: 16u64
+        }
+    ];
+    let zero_res: |npoh|::ReferenceSlotOffsetResult = |npoh|::resolve_reference_slot_offset(
+        8u64,
+        8u64,
+        1024u64,
+        @template_path[..],
+        @actual_path[..],
+        4u64,
+        4u64,
+        @zero_dims[..],
+        2u64
+    );
+    require_true(zero_res.status == |npoh|::REFERENCE_SLOT_NO_MATCH);
+
+    // 3. Byte-loan window contiguity and empty-typed anchor gate.
+    let contiguous: [u64; 4] = [16u64, 17u64, 18u64, 19u64];
+    let byte_ok: |npoh|::ByteLoanWindowResult = |npoh|::verify_byte_loan_window(@contiguous[..], 4u64, 0u64, true, 32u64);
+    require_true(byte_ok.status == |npoh|::BYTE_LOAN_OK && byte_ok.base_offset == 16u64);
+    let non_contiguous: [u64; 4] = [16u64, 17u64, 19u64, 20u64];
+    require_true(|npoh|::verify_byte_loan_window(@non_contiguous[..], 4u64, 0u64, true, 32u64).status == |npoh|::BYTE_LOAN_NON_CONTIGUOUS);
+    require_true(|npoh|::verify_byte_loan_window(@contiguous[..], 0u64, 12u64, true, 32u64).status == |npoh|::BYTE_LOAN_EMPTY_TYPED_REQUIRES_ANCHOR);
+    let empty_raw: |npoh|::ByteLoanWindowResult = |npoh|::verify_byte_loan_window(@contiguous[..], 0u64, 12u64, false, 32u64);
+    require_true(empty_raw.status == |npoh|::BYTE_LOAN_OK && empty_raw.base_offset == 12u64);
+    require_true(|npoh|::verify_byte_loan_window(@contiguous[..], 0u64, 40u64, false, 32u64).status == |npoh|::BYTE_LOAN_OUT_OF_BOUNDS);
+
+    // 4. O(P) parameter ordinal bijection and kind-index assignment.
+    // Formal kinds: [Scalar (0), Structural (0), Scalar (1), Structural (1)]
+    // Native ordinals permuted: row 0 -> (native 2, formal 1), row 1 -> (native 0, formal 3),
+    //                           row 2 -> (native 3, formal 0), row 3 -> (native 1, formal 2)
+    let native_ords: [u64; 4] = [2u64, 0u64, 3u64, 1u64];
+    let formal_ords: [u64; 4] = [1u64, 3u64, 0u64, 2u64];
+    let param_kinds: [u8; 4] = [
+        |npoh|::PARAMETER_KIND_SCALAR,
+        |npoh|::PARAMETER_KIND_STRUCTURAL,
+        |npoh|::PARAMETER_KIND_SCALAR,
+        |npoh|::PARAMETER_KIND_STRUCTURAL
+    ];
+    mutable formal_by_native: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable kind_by_native: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable scratch_seen: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable scratch_kind: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let ord_status: u8 = |npoh|::validate_native_parameter_ordinals(
+        @native_ords[..],
+        @formal_ords[..],
+        @param_kinds[..],
+        4u64,
+        @mutable formal_by_native[..],
+        @mutable kind_by_native[..],
+        @mutable scratch_seen[..],
+        @mutable scratch_kind[..]
+    );
+    require_true(ord_status == |npoh|::ORDINALS_OK);
+    // native 0 -> formal 3 (Structural #1); native 1 -> formal 2 (Scalar #1);
+    // native 2 -> formal 1 (Structural #0); native 3 -> formal 0 (Scalar #0)
+    require_true(formal_by_native[0u64] == 3u64 && kind_by_native[0u64] == 1u64);
+    require_true(formal_by_native[1u64] == 2u64 && kind_by_native[1u64] == 1u64);
+    require_true(formal_by_native[2u64] == 1u64 && kind_by_native[2u64] == 0u64);
+    require_true(formal_by_native[3u64] == 0u64 && kind_by_native[3u64] == 0u64);
+
+    // Duplicate native ordinal rejected.
+    let dup_native: [u64; 4] = [2u64, 2u64, 3u64, 1u64];
+    require_true(|npoh|::validate_native_parameter_ordinals(
+        @dup_native[..],
+        @formal_ords[..],
+        @param_kinds[..],
+        4u64,
+        @mutable formal_by_native[..],
+        @mutable kind_by_native[..],
+        @mutable scratch_seen[..],
+        @mutable scratch_kind[..]
+    ) == |npoh|::ORDINALS_DUPLICATE_NATIVE);
+
+    // 5. Physical parameter transport checks.
+    require_true(|npoh|::validate_native_parameter_transport(
+        |npoh|::PARAMETER_KIND_SCALAR,
+        |npoh|::ACCESS_OWNED,
+        false,
+        |npoh|::SHAPE_CLASS_INTEGER,
+        4u64,
+        4u64,
+        false,
+        4u64,
+        4u64,
+        4u64,
+        4u64
+    ));
+    require_true(!|npoh|::validate_native_parameter_transport(
+        |npoh|::PARAMETER_KIND_SCALAR,
+        |npoh|::ACCESS_OWNED,
+        false,
+        |npoh|::SHAPE_CLASS_INTEGER,
+        4u64,
+        4u64,
+        true,
+        4u64,
+        4u64,
+        4u64,
+        4u64
+    ));
+    require_true(|npoh|::validate_native_parameter_transport(
+        |npoh|::PARAMETER_KIND_STRUCTURAL,
+        |npoh|::ACCESS_SHARED_BORROW,
+        true,
+        |npoh|::SHAPE_CLASS_REFERENCE,
+        16u64,
+        8u64,
+        false,
+        16u64,
+        8u64,
+        0u64,
+        0u64
+    ));
+    require_true(!|npoh|::validate_native_parameter_transport(
+        |npoh|::PARAMETER_KIND_STRUCTURAL,
+        |npoh|::ACCESS_WRITE_ONLY_BORROW,
+        false,
+        |npoh|::SHAPE_CLASS_REFERENCE,
+        8u64,
+        8u64,
+        false,
+        8u64,
+        8u64,
+        0u64,
+        0u64
+    ));
+    require_true(|npoh|::validate_native_parameter_transport(
+        |npoh|::PARAMETER_KIND_STRUCTURAL,
+        |npoh|::ACCESS_MUTABLE_BORROW,
+        false,
+        |npoh|::SHAPE_CLASS_REFERENCE,
+        8u64,
+        8u64,
+        false,
+        8u64,
+        8u64,
+        0u64,
+        0u64
+    ));
+    require_true(|npoh|::validate_native_parameter_transport(
+        |npoh|::PARAMETER_KIND_STRUCTURAL,
+        |npoh|::ACCESS_OWNED,
+        false,
+        |npoh|::SHAPE_CLASS_RECORD,
+        24u64,
+        8u64,
+        false,
+        24u64,
+        8u64,
+        24u64,
+        8u64
+    ));
 }
