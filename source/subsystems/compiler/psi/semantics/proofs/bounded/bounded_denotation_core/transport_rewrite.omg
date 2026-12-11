@@ -1,0 +1,287 @@
+public data TermNodeKind [copy] {
+    case Atom;
+    case CastId;
+    case Apply2;
+    case WrapRangeInBounds;
+}
+
+public data TermNode [copy] {
+    kind: TermNodeKind;
+    child_a: u64;
+    child_b: u64;
+    lo: i64;
+    modulus: i64;
+    x: i64;
+}
+
+public data RewriteHit [copy] {
+    found: bool;
+    from_node: u64;
+    to_node: u64;
+    steps_used: u64;
+}
+
+public data CtxBoolEq [copy] {
+    is_two_carrier: bool;
+    lhs_is_lit: bool;
+    rhs_is_lit: bool;
+    lhs_atom: u64;
+    rhs_atom: u64;
+}
+
+public data SplitAtomResult [copy] {
+    found: bool;
+    atom: u64;
+}
+
+machine mark_visited_bit(
+    visited: @mutable [u64],
+    node_id: u64
+) -> bool {
+    let word: u64 = node_id >> 6u8;
+    let bit: u8 = (node_id & 63u64) as u8;
+    let mask: u64 = 1u64 << bit;
+    match word >= visited.length {
+        true -> false,
+        false ->
+            match (visited[word] & mask) != 0u64 {
+                true -> false,
+                false -> {
+                    visited[word] = visited[word] | mask;
+                    true
+                }
+            }
+    }
+}
+
+machine run_rewrite_stack(
+    nodes: @[TermNode],
+    visited: @mutable [u64],
+    work_node: @mutable [u64],
+    work_phase: @mutable [u8],
+    work_len: u64,
+    steps: u64,
+    fuel: u64
+) -> RewriteHit
+    terminates by fuel
+{
+    match fuel == 0u64 || work_len == 0u64 {
+        true -> RewriteHit {
+                found: false,
+                from_node: 0u64,
+                to_node: 0u64,
+                steps_used: steps
+            },
+        false -> {
+            let top: u64 = work_len - 1u64;
+            match top >= work_node.length || top >= work_phase.length {
+                true -> RewriteHit {
+                        found: false,
+                        from_node: 0u64,
+                        to_node: 0u64,
+                        steps_used: steps
+                    },
+                false -> {
+                    let nid: u64 = work_node[top];
+                    let phase: u8 = work_phase[top];
+                    match nid >= nodes.length {
+                        true -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, fuel - 1u64),
+                        false -> {
+                            let n: TermNode = nodes[nid];
+                            // phase 0 = Enter, phase 1 = Post (check rewrite after children)
+                            match phase == 0u8 {
+                                true ->
+                                    match !mark_visited_bit(visited, nid) {
+                                        true -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, fuel - 1u64),
+                                        false -> {
+                                            let next_steps: u64 = match steps <= 4294967295u64 {
+                                                true -> steps + 1u64,
+                                                false -> steps
+                                            };
+                                            match n.kind {
+                                                TermNodeKind::Atom -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, next_steps, fuel - 1u64),
+                                                TermNodeKind::CastId ->
+                                                    match work_node.length < 2u64 || top > work_node.length - 2u64 || work_phase.length < 2u64
+                                                            || top > work_phase.length - 2u64 {
+                                                        true -> RewriteHit {
+                                                                found: false,
+                                                                from_node: 0u64,
+                                                                to_node: 0u64,
+                                                                steps_used: next_steps
+                                                            },
+                                                        false -> {
+                                                            work_node[top] = nid;
+                                                            work_phase[top] = 1u8;
+                                                            work_node[top + 1u64] = n.child_a;
+                                                            work_phase[top + 1u64] = 0u8;
+                                                            run_rewrite_stack(nodes, visited, work_node, work_phase, top + 2u64, next_steps, fuel - 1u64)
+                                                        }
+                                                    },
+                                                TermNodeKind::Apply2 ->
+                                                    match work_node.length < 2u64 || top > work_node.length - 2u64 || work_phase.length < 2u64
+                                                            || top > work_phase.length - 2u64 {
+                                                        true -> RewriteHit {
+                                                                found: false,
+                                                                from_node: 0u64,
+                                                                to_node: 0u64,
+                                                                steps_used: next_steps
+                                                            },
+                                                        false -> {
+                                                            work_node[top] = n.child_b;
+                                                            work_phase[top] = 0u8;
+                                                            work_node[top + 1u64] = n.child_a;
+                                                            work_phase[top + 1u64] = 0u8;
+                                                            run_rewrite_stack(nodes, visited, work_node, work_phase, top + 2u64, next_steps, fuel - 1u64)
+                                                        }
+                                                    },
+                                                TermNodeKind::WrapRangeInBounds ->
+                                                    match work_node.length < 2u64 || top > work_node.length - 2u64 || work_phase.length < 2u64
+                                                            || top > work_phase.length - 2u64 {
+                                                        true -> RewriteHit {
+                                                                found: false,
+                                                                from_node: 0u64,
+                                                                to_node: 0u64,
+                                                                steps_used: next_steps
+                                                            },
+                                                        false -> {
+                                                            work_node[top] = nid;
+                                                            work_phase[top] = 1u8;
+                                                            work_node[top + 1u64] = n.child_a;
+                                                            work_phase[top + 1u64] = 0u8;
+                                                            run_rewrite_stack(nodes, visited, work_node, work_phase, top + 2u64, next_steps, fuel - 1u64)
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match n.kind {
+                                        TermNodeKind::CastId -> RewriteHit {
+                                                found: true,
+                                                from_node: nid,
+                                                to_node: n.child_a,
+                                                steps_used: steps
+                                            },
+                                        TermNodeKind::WrapRangeInBounds ->
+                                            match n.modulus > 0i64 && n.lo >= -1000000000i64 && n.lo <= 1000000000i64 && n.modulus <= 1000000000i64
+                                                    && n.x >= n.lo && n.x < n.lo + n.modulus {
+                                                true -> RewriteHit {
+                                                        found: true,
+                                                        from_node: nid,
+                                                        to_node: n.child_a,
+                                                        steps_used: steps
+                                                    },
+                                                false -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, fuel - 1u64)
+                                            },
+                                        _ -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_transport_rewrite(
+    nodes: @[TermNode],
+    root: u64,
+    visited: @mutable [u64],
+    work_node: @mutable [u64],
+    work_phase: @mutable [u8]
+) -> RewriteHit {
+    match work_node.length == 0u64 || work_phase.length == 0u64 {
+        true -> RewriteHit {
+                found: false,
+                from_node: 0u64,
+                to_node: 0u64,
+                steps_used: 0u64
+            },
+        false -> {
+            work_node[0u64] = root;
+            work_phase[0u64] = 0u8;
+            run_rewrite_stack(nodes, visited, work_node, work_phase, 1u64, 0u64, 128u64)
+        }
+    }
+}
+
+machine ctx_has_lit(
+    ctx: @[CtxBoolEq],
+    atom: u64,
+    index: u64
+) -> bool
+    requires index <= ctx.length
+    terminates by ctx.length - index
+{
+    match index == ctx.length {
+        true -> false,
+        false -> {
+            let e: CtxBoolEq = ctx[index];
+            let fixes: bool = e.is_two_carrier && ((e.lhs_atom == atom && e.rhs_is_lit) || (e.rhs_atom == atom && e.lhs_is_lit));
+            match fixes {
+                true -> true,
+                false -> ctx_has_lit(ctx, atom, index + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_split_atom(
+    ctx: @[CtxBoolEq],
+    index: u64
+) -> SplitAtomResult
+    requires index <= ctx.length
+    terminates by ctx.length - index
+{
+    match index == ctx.length {
+        true -> SplitAtomResult { found: false, atom: 0u64 },
+        false -> {
+            let e: CtxBoolEq = ctx[index];
+            match !e.is_two_carrier {
+                true -> scan_split_atom(ctx, index + 1u64),
+                false ->
+                    match e.lhs_is_lit && !e.rhs_is_lit {
+                        true ->
+                            match !ctx_has_lit(ctx, e.rhs_atom, 0u64) {
+                                true -> SplitAtomResult { found: true, atom: e.rhs_atom },
+                                false -> scan_split_atom(ctx, index + 1u64)
+                            },
+                        false ->
+                            match e.rhs_is_lit && !e.lhs_is_lit {
+                                true ->
+                                    match !ctx_has_lit(ctx, e.lhs_atom, 0u64) {
+                                        true -> SplitAtomResult { found: true, atom: e.lhs_atom },
+                                        false -> scan_split_atom(ctx, index + 1u64)
+                                    },
+                                false ->
+                                    match !e.lhs_is_lit && !ctx_has_lit(ctx, e.lhs_atom, 0u64) {
+                                        true -> SplitAtomResult { found: true, atom: e.lhs_atom },
+                                        false ->
+                                            match !e.rhs_is_lit && !ctx_has_lit(ctx, e.rhs_atom, 0u64) {
+                                                true -> SplitAtomResult { found: true, atom: e.rhs_atom },
+                                                false -> scan_split_atom(ctx, index + 1u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine pick_two_split_atom(
+    ctx: @[CtxBoolEq],
+    goal_atom: u64,
+    has_goal_atom: bool
+) -> SplitAtomResult {
+    let from_ctx: SplitAtomResult = scan_split_atom(ctx, 0u64);
+    match from_ctx.found {
+        true -> from_ctx,
+        false ->
+            match has_goal_atom && !ctx_has_lit(ctx, goal_atom, 0u64) {
+                true -> SplitAtomResult { found: true, atom: goal_atom },
+                false -> SplitAtomResult { found: false, atom: 0u64 }
+            }
+    }
+}

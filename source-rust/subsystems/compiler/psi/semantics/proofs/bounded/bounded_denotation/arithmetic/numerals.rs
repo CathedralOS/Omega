@@ -123,20 +123,16 @@ impl Denotation {
         if let Some(first) = vals.first_mut() {
             *first = Some(BigInt::zero());
         }
+        let one = BigInt::from_u64(1);
         for index in pos.negate as usize + 1..self.declarations.len() {
             let Ok(decl_pos) = u32::try_from(index) else {
                 break;
             };
-            let Declaration {
-                level_arity,
-                ty,
-                body,
-                ..
-            } = self.declarations[index].clone();
-            let Some(body) = body else {
+            let decl = &self.declarations[index];
+            let Some(body) = decl.body else {
                 continue;
             };
-            if level_arity != 0 || !self.arena.structurally_equal(ty, int) {
+            if decl.level_arity != 0 || !self.arena.structurally_equal(decl.ty, int) {
                 continue;
             }
             let Term::Apply { function, argument } = self.arena.get(body) else {
@@ -164,18 +160,15 @@ impl Denotation {
             let Some(pv) = (pre as usize)
                 .checked_sub(base)
                 .and_then(|o| vals.get(o))
-                .cloned()
-                .flatten()
+                .and_then(Option::as_ref)
             else {
                 continue;
             };
-            let positive = !pv.is_negative() && pv != BigInt::zero();
+            let positive = !pv.is_negative() && !pv.is_zero();
             let val = match ctor {
-                NumeralCtor::Double if positive => Some(pv.add(&pv)),
-                NumeralCtor::Odd if !pv.is_negative() => {
-                    Some(pv.add(&pv).add(&BigInt::from_u64(1)))
-                }
-                NumeralCtor::Negate if positive => Some(BigInt::zero().sub(&pv)),
+                NumeralCtor::Double if positive => Some(pv.add(pv)),
+                NumeralCtor::Odd if !pv.is_negative() => Some(pv.add(pv).add(&one)),
+                NumeralCtor::Negate if positive => Some(pv.negate()),
                 _ => None,
             };
             self.tables

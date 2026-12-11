@@ -1,0 +1,8 @@
+use bounded_denotation_core_test.omg as bdctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_bounded_denotation_core" };
+    _ = builder.tests.group::<|bdctest|::BoundedDenotationCoreTests::run>();
+}

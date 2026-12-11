@@ -1,7 +1,6 @@
 use super::*;
 
 impl Denotation {
-
     pub(super) fn simplify_two_expr(&mut self, mut term: TermHandle) -> TermHandle {
         for _ in 0..8 {
             let next = match self.arena.get(term) {
@@ -85,7 +84,11 @@ impl Denotation {
             .any(|&(h_ty, _)| self.arena.structurally_equal(h_ty, ty))
     }
 
-    pub(super) fn ctx_has_two_lit(&self, ctx: &[(TermHandle, TermHandle)], atom: TermHandle) -> bool {
+    pub(super) fn ctx_has_two_lit(
+        &self,
+        ctx: &[(TermHandle, TermHandle)],
+        atom: TermHandle,
+    ) -> bool {
         ctx.iter().any(|&(h_ty, _)| {
             self.identity_parts(h_ty).is_some_and(|(c, l, r)| {
                 self.arena.structurally_equal(c, self.two)
@@ -158,16 +161,6 @@ impl Denotation {
         goal: TermHandle,
         rem: &mut u64,
     ) -> Option<TermHandle> {
-        let mut candidates = Vec::new();
-        let mut add = |s: &Self, term: TermHandle| {
-            if !s.ctx_has_two_lit(ctx, term)
-                && !candidates
-                    .iter()
-                    .any(|&c| s.arena.structurally_equal(c, term))
-            {
-                candidates.push(term);
-            }
-        };
         for &(h_ty, _) in ctx {
             let Some((c, l, r)) = self.identity_parts(h_ty) else {
                 continue;
@@ -175,26 +168,27 @@ impl Denotation {
             if !self.arena.structurally_equal(c, self.two) {
                 continue;
             }
-            if self.two_literal_bool(l).is_some() || self.two_literal_bool(r).is_some() {
-                let expr = if self.two_literal_bool(l).is_some() {
-                    r
-                } else {
-                    l
-                };
-                if let Some(atom) = self.first_boolean_atom(expr, rem) {
-                    add(self, atom);
+            let l_is_lit = self.two_literal_bool(l).is_some();
+            let r_is_lit = self.two_literal_bool(r).is_some();
+            if l_is_lit || r_is_lit {
+                let expr = if l_is_lit { r } else { l };
+                if let Some(atom) = self.first_boolean_atom(expr, rem)
+                    && !self.ctx_has_two_lit(ctx, atom)
+                {
+                    return Some(atom);
                 }
                 continue;
             }
-            if let Some(atom) = self.first_boolean_atom(l, rem) {
-                add(self, atom);
+            if let Some(atom) = self.first_boolean_atom(l, rem)
+                && !self.ctx_has_two_lit(ctx, atom)
+            {
+                return Some(atom);
             }
-            if let Some(atom) = self.first_boolean_atom(r, rem) {
-                add(self, atom);
+            if let Some(atom) = self.first_boolean_atom(r, rem)
+                && !self.ctx_has_two_lit(ctx, atom)
+            {
+                return Some(atom);
             }
-        }
-        if let Some(atom) = candidates.into_iter().next() {
-            return Some(atom);
         }
         if let Some(atom) = self.first_boolean_atom(goal, rem)
             && !self.ctx_has_two_lit(ctx, atom)
@@ -1334,7 +1328,12 @@ impl Denotation {
         Ok(Some(res))
     }
 
-    pub(super) fn swap_tagged_sum(&mut self, z: TermHandle, o: TermHandle, ev: TermHandle) -> TermHandle {
+    pub(super) fn swap_tagged_sum(
+        &mut self,
+        z: TermHandle,
+        o: TermHandle,
+        ev: TermHandle,
+    ) -> TermHandle {
         let swapped = self.tagged_sum(o, z);
         let (tag, payload) = (self.fst(ev), self.snd(ev));
         let h0 = self.var(0);
