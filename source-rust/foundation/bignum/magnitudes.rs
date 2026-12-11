@@ -1,4 +1,29 @@
 use std::cmp::Ordering;
+use std::ops::Deref;
+
+const INLINE_DIVISOR_LIMBS: usize = 8;
+
+enum NormalizedDivisor<'a> {
+    Borrowed(&'a [u64]),
+    Inline {
+        limbs: [u64; INLINE_DIVISOR_LIMBS],
+        len: usize,
+    },
+    Heap(Vec<u64>),
+}
+
+impl Deref for NormalizedDivisor<'_> {
+    type Target = [u64];
+
+    #[inline]
+    fn deref(&self) -> &[u64] {
+        match self {
+            Self::Borrowed(limbs) => limbs,
+            Self::Inline { limbs, len } => &limbs[..*len],
+            Self::Heap(limbs) => limbs.as_slice(),
+        }
+    }
+}
 
 pub(super) fn cmp_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Ordering {
     if left_limbs.len() != right_limbs.len() {
@@ -296,21 +321,37 @@ fn div_rem_knuth(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>, Vec<u64>) {
     let shift = divisor[n - 1].leading_zeros();
 
     // D1. Normalize divisor so its leading bit is set (`v[n - 1] >= 2^63`),
-    // and shift dividend left by the same amount into `u` of length `m + n + 1`.
-    let mut v = Vec::with_capacity(n);
+    // borrowing `divisor` directly when already normalized (`shift == 0`) and
+    // keeping up to 8-limb shifted divisors on the stack. Shift dividend left
+    // by the same amount into `u` of length `m + n + 1`.
+    let v = if shift == 0 {
+        NormalizedDivisor::Borrowed(divisor)
+    } else if n <= INLINE_DIVISOR_LIMBS {
+        let inv_shift = 64 - shift;
+        let mut limbs = [0u64; INLINE_DIVISOR_LIMBS];
+        let mut carry = 0u64;
+        for (dst, &limb) in limbs[..n].iter_mut().zip(divisor) {
+            *dst = (limb << shift) | carry;
+            carry = limb >> inv_shift;
+        }
+        NormalizedDivisor::Inline { limbs, len: n }
+    } else {
+        let inv_shift = 64 - shift;
+        let mut limbs = Vec::with_capacity(n);
+        let mut carry = 0u64;
+        for &limb in divisor {
+            limbs.push((limb << shift) | carry);
+            carry = limb >> inv_shift;
+        }
+        NormalizedDivisor::Heap(limbs)
+    };
     let mut u = Vec::with_capacity(m + n + 1);
     if shift == 0 {
-        v.extend_from_slice(divisor);
         u.extend_from_slice(dividend);
         u.push(0);
     } else {
         let inv_shift = 64 - shift;
         let mut carry = 0u64;
-        for &limb in divisor {
-            v.push((limb << shift) | carry);
-            carry = limb >> inv_shift;
-        }
-        carry = 0;
         for &limb in dividend {
             u.push((limb << shift) | carry);
             carry = limb >> inv_shift;

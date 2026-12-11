@@ -598,4 +598,24 @@ fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
     }
     let pow308 = super::pow10(308);
     assert_eq!(pow308.to_string(), format!("1{}", "0".repeat(308)));
+
+    // 5. Verify Knuth division across borrowed (shift=0), inline (n <= 8), and heap (n > 8) divisor paths.
+    for (divisor_len, top_limb) in [
+        (3usize, 1u64 << 63),      // borrowed (shift == 0)
+        (8usize, 0x0012_3456u64),  // inline stack ceiling (n == 8, shift > 0)
+        (10usize, 0x0000_0007u64), // heap spill (n > 8, shift > 0)
+        (11usize, u64::MAX),       // heap-sized but borrowed (shift == 0)
+    ] {
+        let mut divisor_limbs = vec![0x9e37_79b9_7f4a_7c15u64; divisor_len - 1];
+        divisor_limbs.push(top_limb);
+        let mut dividend_limbs = vec![0x517c_c1b7_2722_0a95u64; divisor_len + 4];
+        dividend_limbs.push(0x0fed_cba9_8765_4321u64);
+        let (q_limbs, r_limbs) = div_rem_magnitudes(&dividend_limbs, &divisor_limbs);
+        let dividend = BigInt::from_canonical_words(false, dividend_limbs).unwrap();
+        let divisor = BigInt::from_canonical_words(false, divisor_limbs).unwrap();
+        let q = BigInt::from_canonical_words(false, q_limbs).unwrap();
+        let r = BigInt::from_canonical_words(false, r_limbs).unwrap();
+        assert_eq!(q.mul(&divisor).add(&r), dividend);
+        assert!(r < divisor);
+    }
 }
