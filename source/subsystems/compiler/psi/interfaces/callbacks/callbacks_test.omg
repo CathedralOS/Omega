@@ -4,16 +4,15 @@ use result_regions.omg as rr;
 
 public trait PsiInterfacesCallbacksTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {
         },
         false -> {
@@ -25,7 +24,6 @@ machine expect(
 machine callback_roster_and_interrupt_test()
     satisfies PsiInterfacesCallbacksTests::run
     crashes? Trap
-    terminates?
 {
     let empty_req: |cd|::CallbackRequirementDeclaration = |cd|::default_callback_requirement();
     expect(!|cd|::callback_requirement_is_complete(empty_req));
@@ -150,7 +148,6 @@ machine callback_roster_and_interrupt_test()
 machine calling_abi_validation_test()
     satisfies PsiInterfacesCallbacksTests::run
     crashes? Trap
-    terminates?
 {
     let identities: [|cp|::IdentityTextEntry; 5] = [
         |cp|::IdentityTextEntry { present: true, non_empty: true, digest: 1001u64 },
@@ -246,7 +243,6 @@ machine calling_abi_validation_test()
 machine reference_result_regions_test()
     satisfies PsiInterfacesCallbacksTests::run
     crashes? Trap
-    terminates?
 {
     let segs: [u64; 6] = [10u64, 20u64, 10u64, 30u64, 10u64, 20u64];
     let regions: [|rr|::ReferenceRegionRow; 3] = [

@@ -7,17 +7,16 @@ use providers.omg as prov;
 
 public trait PsiInterfacesProviderContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> {
         },
         _ -> {
@@ -31,7 +30,6 @@ machine require_true(
 machine exact_application_and_scoped_demands_test()
     satisfies PsiInterfacesProviderContractsTests::run
     crashes? Trap
-    terminates?
 {
     mutable args: [|app|::BoundaryApplicationArg; 2];
     args[0u64] = |app|::arg_type(1u32, 4u32);
@@ -91,7 +89,6 @@ machine exact_application_and_scoped_demands_test()
 machine family_tuple_fingerprint_test()
     satisfies PsiInterfacesProviderContractsTests::run
     crashes? Trap
-    terminates?
 {
     mutable pool: [u8; 8];
     pool[0u64] = 65u8; // "A"
@@ -162,7 +159,6 @@ machine family_tuple_fingerprint_test()
 machine external_provider_and_numeric_intrinsic_test()
     satisfies PsiInterfacesProviderContractsTests::run
     crashes? Trap
-    terminates?
 {
     mutable p: |ext|::ExternalProviderSummary = |ext|::ExternalProviderSummary {
         has_sealed_intrinsic: false,
@@ -217,7 +213,6 @@ machine external_provider_and_numeric_intrinsic_test()
 machine numeric_intrinsic_signature_validation_test()
     satisfies PsiInterfacesProviderContractsTests::run
     crashes? Trap
-    terminates?
 {
     let f64_ty: |ni|::ScalarTypeTag = |ni|::ScalarTypeTag {
         kind: |ni|::ScalarTypeKind::IeeeFloat,
@@ -314,7 +309,6 @@ machine numeric_intrinsic_signature_validation_test()
 machine provider_records_and_ordering_test()
     satisfies PsiInterfacesProviderContractsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_sig: |prov|::ProviderSignature = |prov|::provider_signature_empty();
     let empty_ref: |prov|::ProviderRefinement = |prov|::provider_refinement_empty();

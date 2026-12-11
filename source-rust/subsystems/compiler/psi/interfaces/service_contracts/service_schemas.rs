@@ -30,7 +30,9 @@ impl TerminalServiceSchema {
         let mut rows = Vec::with_capacity(existing.len() + incoming.len());
         rows.extend(existing.iter().map(|row| (true, row)));
         rows.extend(incoming.iter().map(|row| (false, row)));
-        rows.sort_unstable_by_key(|(_, row)| (row.declaration, row.application));
+        if !rows.is_sorted_by_key(|(_, row)| (row.declaration, row.application)) {
+            rows.sort_unstable_by_key(|(_, row)| (row.declaration, row.application));
+        }
         let mut joined = Vec::with_capacity(rows.len());
         let mut start = 0;
         while start < rows.len() {
@@ -165,11 +167,17 @@ impl TerminalProviderExport {
             }
             provided.push((requirement, member.boundary));
         }
-        provided.sort_unstable();
+        if !provided.is_sorted() {
+            provided.sort_unstable();
+        }
         let mut required = schema.surface.methods.iter().collect::<Vec<_>>();
-        required.sort_unstable_by_key(|method| {
-            schema.surface.identity_text(method.requirement_identity)
-        });
+        if !required
+            .is_sorted_by_key(|method| schema.surface.identity_text(method.requirement_identity))
+        {
+            required.sort_unstable_by_key(|method| {
+                schema.surface.identity_text(method.requirement_identity)
+            });
+        }
         for ((identity, boundary), method) in provided.into_iter().zip(required) {
             if identity != schema.surface.identity_text(method.requirement_identity) {
                 return Err("exported members differ from the closed requirement record");

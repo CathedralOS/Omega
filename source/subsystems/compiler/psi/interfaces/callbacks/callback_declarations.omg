@@ -154,25 +154,25 @@ public machine callback_application_is_admitted_boundary(
 
 public machine count_admitted_interrupt_callbacks_step(
     callbacks: @[TerminalCallbackApplication],
-    idx: u64,
+    callback_index: u64,
     end: u64,
-    acc: u64
+    admitted_count: u64
 ) -> u64
-    requires idx <= end
+    requires callback_index <= end
     requires end <= callbacks.length
-    requires acc <= idx
-    terminates?
+    requires admitted_count <= callback_index
+    terminates by end - callback_index
 {
-    transition idx == end {
-        true -> acc,
+    transition callback_index == end {
+        true -> admitted_count,
         false -> {
-            let app: TerminalCallbackApplication = callbacks[idx];
-            transition app.entry_admitted {
-                false -> count_admitted_interrupt_callbacks_step(callbacks, idx + 1u64, end, acc),
+            let application: TerminalCallbackApplication = callbacks[callback_index];
+            transition application.entry_admitted {
+                false -> count_admitted_interrupt_callbacks_step(callbacks, callback_index + 1u64, end, admitted_count),
                 true -> {
-                    transition acc < end {
-                        true -> count_admitted_interrupt_callbacks_step(callbacks, idx + 1u64, end, acc + 1u64),
-                        false -> acc
+                    transition admitted_count < end {
+                        true -> count_admitted_interrupt_callbacks_step(callbacks, callback_index + 1u64, end, admitted_count + 1u64),
+                        false -> admitted_count
                     }
                 }
             }
@@ -181,12 +181,11 @@ public machine count_admitted_interrupt_callbacks_step(
 }
 
 public machine count_admitted_interrupt_callbacks(
-    reg: TerminalInstalledInterruptRegistration,
+    registration: TerminalInstalledInterruptRegistration,
     callbacks: @[TerminalCallbackApplication]
 ) -> u64
-    requires reg.callbacks_start <= callbacks.length
-    requires reg.callbacks_len <= callbacks.length - reg.callbacks_start
-    terminates?
+    requires registration.callbacks_start <= callbacks.length
+    requires registration.callbacks_len <= callbacks.length - registration.callbacks_start
 {
-    count_admitted_interrupt_callbacks_step(callbacks, reg.callbacks_start, reg.callbacks_start + reg.callbacks_len, 0u64)
+    count_admitted_interrupt_callbacks_step(callbacks, registration.callbacks_start, registration.callbacks_start + registration.callbacks_len, 0u64)
 }
