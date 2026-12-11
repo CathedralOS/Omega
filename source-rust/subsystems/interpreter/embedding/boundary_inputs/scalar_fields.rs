@@ -157,6 +157,106 @@ pub(crate) mod entry {
         Ok(())
     }
 
+    fn inspect_type_contents_requirement(
+        types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        current: StructuralTypeId,
+        pending: &mut Vec<StructuralTypeId>,
+    ) -> bool {
+        let Some(declaration) = types.get(&current) else {
+            return true;
+        };
+        match &declaration.shape {
+            StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::TypeParameter
+            | StructuralTypeShape::AtomicCell(_) => return true,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_) => return false,
+            StructuralTypeShape::FixedArray { element, length } => {
+                if length.literal() != Some(0) {
+                    pending.push(*element);
+                }
+                return false;
+            }
+            StructuralTypeShape::ElementView { element, .. } => {
+                pending.push(*element);
+                return false;
+            }
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {}
+        }
+        for field in declaration
+            .shape
+            .fields()
+            .filter(|field| !field.relevance.is_erased())
+        {
+            match field.field_type {
+                StructuralFieldType::BoundedInteger(_) | StructuralFieldType::RefinedScalar(_) => {
+                    return true;
+                }
+                StructuralFieldType::Structural(child) => pending.push(child),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn record_single_type_requirement(
+        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
+        structural_type: StructuralTypeId,
+        required: bool,
+    ) {
+        if let Err(insert_index) =
+            contents_requirement_by_type.binary_search_by_key(&structural_type, |(id, _)| *id)
+        {
+            contents_requirement_by_type.insert(insert_index, (structural_type, required));
+        }
+    }
+
+    fn merge_non_requiring_types(
+        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
+        visited: &[StructuralTypeId],
+    ) {
+        if visited.len() <= 1 {
+            if let Some(&structural_type) = visited.first() {
+                record_single_type_requirement(
+                    contents_requirement_by_type,
+                    structural_type,
+                    false,
+                );
+            }
+            return;
+        }
+        let mut merged = Vec::with_capacity(contents_requirement_by_type.len() + visited.len());
+        let mut existing_index = 0usize;
+        let mut visited_index = 0usize;
+        while existing_index < contents_requirement_by_type.len() && visited_index < visited.len() {
+            let existing = contents_requirement_by_type[existing_index];
+            let candidate = visited[visited_index];
+            match existing.0.cmp(&candidate) {
+                std::cmp::Ordering::Less => {
+                    merged.push(existing);
+                    existing_index += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    merged.push((candidate, false));
+                    visited_index += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    merged.push(existing);
+                    existing_index += 1;
+                    visited_index += 1;
+                }
+            }
+        }
+        merged.extend_from_slice(&contents_requirement_by_type[existing_index..]);
+        merged.extend(visited[visited_index..].iter().map(|&id| (id, false)));
+        *contents_requirement_by_type = merged;
+    }
+
     fn requires_contents(
         types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
         root: StructuralTypeId,
@@ -167,75 +267,41 @@ pub(crate) mod entry {
         {
             return contents_requirement_by_type[entry_index].1;
         }
-        let mut pending = vec![root];
-        let mut visited = Vec::new();
+        let mut pending = Vec::new();
+        if inspect_type_contents_requirement(types, root, &mut pending) {
+            record_single_type_requirement(contents_requirement_by_type, root, true);
+            return true;
+        }
+        if pending.is_empty() {
+            record_single_type_requirement(contents_requirement_by_type, root, false);
+            return false;
+        }
+        let mut visited = vec![root];
         let mut required = false;
-        'search: while let Some(current) = pending.pop() {
+        while let Some(current) = pending.pop() {
             if let Ok(entry_index) =
                 contents_requirement_by_type.binary_search_by_key(&current, |(id, _)| *id)
             {
                 if contents_requirement_by_type[entry_index].1 {
                     required = true;
-                    break 'search;
+                    break;
                 }
                 continue;
             }
             match visited.binary_search(&current) {
                 Ok(_) => continue,
-                Err(index) => visited.insert(index, current),
+                Err(insert_index) => visited.insert(insert_index, current),
             }
-            let Some(declaration) = types.get(&current) else {
+            if inspect_type_contents_requirement(types, current, &mut pending) {
                 required = true;
-                break 'search;
-            };
-            match &declaration.shape {
-                StructuralTypeShape::Reference { .. }
-                | StructuralTypeShape::BorrowingOpaque { .. }
-                | StructuralTypeShape::TypeParameter
-                | StructuralTypeShape::AtomicCell(_) => {
-                    required = true;
-                    break 'search;
-                }
-                StructuralTypeShape::Opaque
-                | StructuralTypeShape::PrimitiveScalar(_)
-                | StructuralTypeShape::ByteSequence(_) => {
-                    continue;
-                }
-                StructuralTypeShape::FixedArray { element, length } => {
-                    if length.literal() != Some(0) {
-                        pending.push(*element);
-                    }
-                    continue;
-                }
-                StructuralTypeShape::ElementView { element, .. } => {
-                    pending.push(*element);
-                    continue;
-                }
-                StructuralTypeShape::Record { .. }
-                | StructuralTypeShape::Sum { .. }
-                | StructuralTypeShape::Mixed { .. }
-                | StructuralTypeShape::TargetSum { .. } => {}
-            }
-            for field in declaration
-                .shape
-                .fields()
-                .filter(|field| !field.relevance.is_erased())
-            {
-                match field.field_type {
-                    StructuralFieldType::BoundedInteger(_)
-                    | StructuralFieldType::RefinedScalar(_) => {
-                        required = true;
-                        break 'search;
-                    }
-                    StructuralFieldType::Structural(child) => pending.push(child),
-                    _ => {}
-                }
+                break;
             }
         }
-        if let Err(insert_index) =
-            contents_requirement_by_type.binary_search_by_key(&root, |(id, _)| *id)
-        {
-            contents_requirement_by_type.insert(insert_index, (root, required));
+        if required {
+            record_single_type_requirement(contents_requirement_by_type, root, true);
+        } else {
+            // Every visited type in this closed subgraph cannot reach a required leaf.
+            merge_non_requiring_types(contents_requirement_by_type, &visited);
         }
         required
     }

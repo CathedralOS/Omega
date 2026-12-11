@@ -12,6 +12,38 @@ use semantic_vocabulary::CanonicalStructuralPathSegment;
 use std::sync::Arc;
 use terminal_psi::StructuralAccess;
 
+/// Advances a strictly-ascending slice cursor to `target_path`, taking an O(1)
+/// fast path when lockstep and galloping via `partition_point` over gaps.
+fn advance_sorted_by_path<'entry, Entry, PathOf>(
+    remaining: &mut &'entry [Entry],
+    target_path: &[CanonicalStructuralPathSegment],
+    entry_path: PathOf,
+) -> Option<&'entry Entry>
+where
+    PathOf: Fn(&Entry) -> &[CanonicalStructuralPathSegment],
+{
+    if let Some((first, tail)) = remaining.split_first() {
+        match entry_path(first).cmp(target_path) {
+            std::cmp::Ordering::Equal => {
+                *remaining = tail;
+                return Some(first);
+            }
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    let skip_count = remaining.partition_point(|entry| entry_path(entry) < target_path);
+    *remaining = &remaining[skip_count..];
+    if let Some((first, tail)) = remaining.split_first()
+        && entry_path(first) == target_path
+    {
+        *remaining = tail;
+        Some(first)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn stage(
     execution: &TerminalExecution,
     buffer: &TerminalBoundaryStructuralBuffer,
@@ -35,6 +67,7 @@ pub(crate) fn stage(
             &binding.normal_qualifications,
         )?;
     }
+    let mut remaining_buffer_values = buffer.values.as_slice();
     for scalar in &binding.scalars {
         if binding.access == StructuralAccess::MutableBorrow {
             execution.validate_scalar_loan_restoration(
@@ -51,11 +84,10 @@ pub(crate) fn stage(
             scalar.shared,
         )?;
         let expected = if binding.direct_original {
-            let value = buffer
-                .values
-                .binary_search_by(|value| value.path.cmp(&scalar.path))
-                .ok()
-                .and_then(|position| buffer.values.get(position))
+            let value =
+                advance_sorted_by_path(&mut remaining_buffer_values, &scalar.path, |value| {
+                    value.path.as_slice()
+                })
                 .ok_or(malformed())?;
             let TerminalStorageContents::Scalar { value, .. } = &value.contents else {
                 return Err(malformed());
@@ -110,9 +142,16 @@ pub(crate) fn stage(
     if visible.len() != buffer.values.len() {
         return Err(malformed());
     }
-    let changed_case = visible.iter().any(|leaf| matches!(leaf.kind, StorageLeafKind::Case { case, .. }
-    if binding.original.binary_search_by(|value| value.path.cmp(&leaf.path)).ok()
-        .is_none_or(|position| binding.original[position].contents != TerminalStorageContents::Case(case))));
+    let mut remaining_original_values = binding.original.as_slice();
+    let changed_case = visible.iter().any(|leaf| {
+        let StorageLeafKind::Case { case, .. } = leaf.kind else {
+            return false;
+        };
+        advance_sorted_by_path(&mut remaining_original_values, &leaf.path, |value| {
+            value.path.as_slice()
+        })
+        .is_none_or(|value| value.contents != TerminalStorageContents::Case(case))
+    });
     if changed_case && !binding.normal_qualifications.is_empty() {
         let changed = visible
             .iter()
@@ -130,6 +169,7 @@ pub(crate) fn stage(
         )?;
     }
     let mut staged = ConstructorStorage::new(execution.account.as_ref());
+    let mut remaining_scalars = binding.scalars.as_slice();
     for (leaf, value) in visible.into_iter().zip(&buffer.values) {
         leaf.validate_value(value).map_err(|reason| {
             TerminalInterpretError::StructuralArgumentPreparation {
@@ -142,11 +182,10 @@ pub(crate) fn stage(
                 StorageLeafKind::Scalar { destination, .. },
                 TerminalStorageContents::Scalar { value, .. },
             ) => {
-                let original = binding
-                    .scalars
-                    .binary_search_by(|original| original.path.cmp(&leaf.path))
-                    .ok()
-                    .map(|position| &binding.scalars[position]);
+                let original =
+                    advance_sorted_by_path(&mut remaining_scalars, &leaf.path, |original| {
+                        original.path.as_slice()
+                    });
                 if let Some(original) = original
                     && original.restriction.as_ref().is_some_and(|field| {
                         !satisfies_source_restriction(value, field, original.storage.encoding)
@@ -179,25 +218,54 @@ pub(crate) fn stage(
         }
     }
     if changed_case {
+        let mut remaining_new_leaves = leaves.as_slice();
         for old in &binding.leaves {
             let retained = match &old.kind {
-            StorageLeafKind::Opaque { declaration, .. } => leaves.iter().any(|leaf| leaf.path == old.path && matches!(&leaf.kind, StorageLeafKind::Opaque { declaration: current, .. } if current == declaration)),
-            StorageLeafKind::ByteField { declaration, .. } => leaves.iter().any(|leaf| leaf.path == old.path && matches!(&leaf.kind, StorageLeafKind::ByteField { declaration: current, .. } if current == declaration)),
-            _ => true,
-        };
+                StorageLeafKind::Opaque { declaration, .. } => advance_sorted_by_path(
+                    &mut remaining_new_leaves,
+                    &old.path,
+                    |leaf| leaf.path.as_slice(),
+                )
+                .is_some_and(|leaf| {
+                    matches!(&leaf.kind, StorageLeafKind::Opaque { declaration: current, .. } if current == declaration)
+                }),
+                StorageLeafKind::ByteField { declaration, .. } => advance_sorted_by_path(
+                    &mut remaining_new_leaves,
+                    &old.path,
+                    |leaf| leaf.path.as_slice(),
+                )
+                .is_some_and(|leaf| {
+                    matches!(&leaf.kind, StorageLeafKind::ByteField { declaration: current, .. } if current == declaration)
+                }),
+                _ => true,
+            };
             if !retained {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "case replacement cannot yet transfer or remove opaque child storage",
                 ));
             }
         }
+        let mut remaining_old_leaves = binding.leaves.as_slice();
+        let mut byte_array_value_cursor = 0usize;
         for leaf in &leaves {
             match &leaf.kind {
                 StorageLeafKind::Opaque {
                     destination,
                     declaration,
                 } => {
-                    if !binding.leaves.iter().any(|old| old.path == leaf.path && matches!(&old.kind, StorageLeafKind::Opaque { declaration: original, .. } if original == declaration)) { return Err(TerminalInterpretError::UnsupportedSemanticVariant("case replacement cannot establish new opaque child storage")); }
+                    let matched = advance_sorted_by_path(
+                        &mut remaining_old_leaves,
+                        &leaf.path,
+                        |old| old.path.as_slice(),
+                    )
+                    .is_some_and(|old| {
+                        matches!(&old.kind, StorageLeafKind::Opaque { declaration: original, .. } if original == declaration)
+                    });
+                    if !matched {
+                        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                            "case replacement cannot establish new opaque child storage",
+                        ));
+                    }
                     staged.retain_replacement_subtree(execution, destination)?;
                 }
                 StorageLeafKind::ByteField {
@@ -205,7 +273,19 @@ pub(crate) fn stage(
                     field,
                     declaration,
                 } => {
-                    if !binding.leaves.iter().any(|old| old.path == leaf.path && matches!(&old.kind, StorageLeafKind::ByteField { declaration: original, .. } if original == declaration)) { return Err(TerminalInterpretError::UnsupportedSemanticVariant("case replacement lacks a semantic codec for new byte fields")); }
+                    let matched = advance_sorted_by_path(
+                        &mut remaining_old_leaves,
+                        &leaf.path,
+                        |old| old.path.as_slice(),
+                    )
+                    .is_some_and(|old| {
+                        matches!(&old.kind, StorageLeafKind::ByteField { declaration: original, .. } if original == declaration)
+                    });
+                    if !matched {
+                        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                            "case replacement lacks a semantic codec for new byte fields",
+                        ));
+                    }
                     let namespace = if matches!(
                         leaf.path.iter().rev().nth(1),
                         Some(CanonicalStructuralPathSegment::Case(_))
@@ -228,9 +308,13 @@ pub(crate) fn stage(
                     length,
                 } => {
                     let prefix_length = leaf.path.len();
-                    let start_index = buffer
-                        .values
+                    let relative_start = buffer.values[byte_array_value_cursor..]
                         .partition_point(|value| value.path.as_slice() <= leaf.path.as_slice());
+                    let start_index = byte_array_value_cursor + relative_start;
+                    let byte_count = usize::try_from(*length).map_err(|_| malformed())?;
+                    byte_array_value_cursor = start_index
+                        .saturating_add(byte_count)
+                        .min(buffer.values.len());
                     let values = (0..*length).map(|element_index| {
                         let offset = usize::try_from(element_index).map_err(|_| malformed())?;
                         let value_index = start_index.checked_add(offset).ok_or(malformed())?;
@@ -256,7 +340,7 @@ pub(crate) fn stage(
                         u8::try_from(*byte).map_err(|_| malformed())
                     });
                     let bytes = ByteSequenceStorage::from_values(
-                        usize::try_from(*length).map_err(|_| malformed())?,
+                        byte_count,
                         values,
                         execution.account.as_ref(),
                     )?;
