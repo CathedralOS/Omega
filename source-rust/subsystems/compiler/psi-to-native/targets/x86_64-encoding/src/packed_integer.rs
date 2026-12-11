@@ -1033,6 +1033,18 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpgatherddYmm {
+        destination_ymm: u8,
+        base_gpr: u8,
+        indices_ymm: u8,
+        mask_ymm: u8,
+    },
+    VgatherdpsYmm {
+        destination_ymm: u8,
+        base_gpr: u8,
+        indices_ymm: u8,
+        mask_ymm: u8,
+    },
     VpermdYmm {
         destination_ymm: u8,
         indices_ymm: u8,
