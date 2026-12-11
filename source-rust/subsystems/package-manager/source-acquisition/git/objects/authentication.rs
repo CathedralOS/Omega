@@ -18,7 +18,7 @@ use crate::source_acquisition::git::executable::GitExecutor;
 use crate::source_acquisition::identity::GitObjectIdAlgorithm;
 
 use super::identity::{
-    decode_git_object_id, git_object_algorithm, git_object_identity, git_object_invalid,
+    decode_git_object_id_into, git_object_algorithm, git_object_identity, git_object_invalid,
     is_object_id, verify_git_object_identity,
 };
 use super::{GitTreeEntry, GitTreeEntryKind};
@@ -120,6 +120,13 @@ pub(crate) fn authenticate_git_tree(
 pub(crate) fn authenticate_git_tree_graph(
     expected_tree: &str,
     entries: &[GitTreeEntry],
+) -> Result<(), SourceResolveError> {
+    authenticate_git_tree_graph_iter(expected_tree, entries)
+}
+
+pub(super) fn authenticate_git_tree_graph_iter<'a>(
+    expected_tree: &str,
+    entries: impl IntoIterator<Item = &'a GitTreeEntry>,
 ) -> Result<(), SourceResolveError> {
     let algorithm = git_object_algorithm(expected_tree)?;
     let mut root = AuthenticatedGitDirectory::default();
@@ -268,7 +275,7 @@ fn authenticate_git_directory(
         payload.push(b' ');
         payload.extend_from_slice(name);
         payload.push(0);
-        payload.extend_from_slice(&decode_git_object_id(oid, algorithm)?);
+        decode_git_object_id_into(oid, algorithm, &mut payload)?;
     }
     git_object_identity(b"tree", &payload, algorithm)
 }

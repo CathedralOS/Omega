@@ -15,7 +15,7 @@ use crate::source_acquisition::git::executable::GitExecutor;
 use crate::source_acquisition::limits::{LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT};
 
 use super::AuthenticatedGitTreeGraph;
-use super::authentication::{authenticate_git_tree, authenticate_git_tree_graph};
+use super::authentication::{authenticate_git_tree, authenticate_git_tree_graph_iter};
 use super::batch::read_git_blobs_batch;
 use super::tree::{git_path_from_bytes, validate_git_path};
 use super::{GitTreeEntry, GitTreeEntryKind};
@@ -119,23 +119,26 @@ impl GitTreeProjectionPlan {
         let declaration_paths = select_declarations(graph, request)?;
         let (member_tree_oid, member_rows) = project_member(graph, request, limits)?;
 
-        let mut selected_paths = Vec::with_capacity(declaration_paths.len() + member_rows.len());
-        selected_paths.extend(declaration_paths.iter().cloned());
+        let mut selected_paths: Vec<&[u8]> =
+            Vec::with_capacity(declaration_paths.len() + member_rows.len());
+        selected_paths.extend(declaration_paths.iter().map(Vec::as_slice));
         selected_paths.extend(
             member_rows
                 .iter()
                 .filter(|row| !matches!(&row.projected.kind, GitTreeEntryKind::Tree))
-                .map(|row| row.source_path.clone()),
+                .map(|row| row.source_path.as_slice()),
         );
         if selected_paths.len() > 1 {
-            selected_paths.sort_unstable();
+            if !selected_paths.is_sorted() {
+                selected_paths.sort_unstable();
+            }
             selected_paths.dedup();
         }
         let selected_payload_rows = selected_paths
             .into_iter()
             .map(|path| {
                 graph
-                    .entry(&path)
+                    .entry(path)
                     .expect("selected paths came from authenticated graph")
                     .clone()
             })
@@ -172,7 +175,9 @@ impl GitTreeProjectionPlan {
         )?;
 
         let mut opened = self.selected_payload_rows;
-        if opened.len() > 1 {
+        if opened.len() > 1
+            && !opened.is_sorted_by(|left, right| left.relative_bytes <= right.relative_bytes)
+        {
             opened.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
         }
         let declarations = self
@@ -211,17 +216,30 @@ pub(super) fn select_regular_files(
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
     let request = GitTreeProjectionRequest::new(exact_paths, Vec::new());
     validate_request_paths(&request)?;
-    let paths = select_declarations(graph, &request)?;
-    if paths.len() > limits.max_entries {
+    let mut selected = Vec::with_capacity(request.declaration_paths.len());
+    for path in &request.declaration_paths {
+        let entry = graph.entry(path).ok_or_else(|| {
+            git_tree_invalid(
+                path,
+                "requested declaration path is absent from the Git tree",
+            )
+        })?;
+        entry.validate_source_entry()?;
+        if !matches!(&entry.kind, GitTreeEntryKind::File { .. }) {
+            return Err(git_tree_invalid(
+                path,
+                "requested declaration path is not a regular file",
+            ));
+        }
+        selected.push(entry);
+    }
+    if selected.len() > limits.max_entries {
         return Err(too_many_files(limits.max_entries));
     }
     let mut total_bytes = 0_u64;
-    paths
+    selected
         .into_iter()
-        .map(|path| {
-            let entry = graph
-                .entry(&path)
-                .expect("selected declaration path came from authenticated graph");
+        .map(|entry| {
             total_bytes = total_bytes
                 .checked_add(entry.size)
                 .ok_or(too_many_bytes(limits.max_bytes))?;
@@ -355,11 +373,7 @@ fn project_member(
         });
     }
 
-    let projected_entries = rows
-        .iter()
-        .map(|row| row.projected.clone())
-        .collect::<Vec<_>>();
-    authenticate_git_tree_graph(&tree_oid, &projected_entries)?;
+    authenticate_git_tree_graph_iter(&tree_oid, rows.iter().map(|row| &row.projected))?;
     Ok((tree_oid, rows))
 }
 

@@ -81,10 +81,11 @@ impl GitTreeEntry {
         &self,
     ) -> Result<(), crate::source_acquisition::error::SourceResolveError> {
         self.validate_blob_entry()?;
-        if self
-            .relative_bytes
-            .split(|byte| *byte == b'/')
-            .any(|component| component.eq_ignore_ascii_case(b".gitmodules"))
+        if self.relative_bytes.len() >= b".gitmodules".len()
+            && self
+                .relative_bytes
+                .split(|byte| *byte == b'/')
+                .any(|component| component.eq_ignore_ascii_case(b".gitmodules"))
         {
             return Err(
                 crate::source_acquisition::error::SourceResolveError::GitSubmodulesUnsupported {
