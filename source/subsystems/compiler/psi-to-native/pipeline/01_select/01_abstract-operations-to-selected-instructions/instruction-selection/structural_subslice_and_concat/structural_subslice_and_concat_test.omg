@@ -1,0 +1,119 @@
+use structural_subslice_and_concat.omg as sc;
+
+public trait StructuralSubsliceAndConcatTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_concatenation_establish_and_spans()
+    satisfies StructuralSubsliceAndConcatTests::run
+    crashes? Trap
+{
+    let est: |sc|::ByteConcatEstablishPlan = |sc|::plan_byte_concatenation_establish(true, 128u64, false, true, true);
+    assert_true(est.valid);
+    assert_true(est.slot_bytes == 136u64 && est.slot_align == 8u64);
+    assert_true(est.length_offset == 0u64 && est.payload_offset == 8u64);
+
+    // Duplicate pointer registration rejected.
+    let dup: |sc|::ByteConcatEstablishPlan = |sc|::plan_byte_concatenation_establish(true, 128u64, true, true, true);
+    assert_true(!dup.valid);
+
+    assert_true(|sc|::plan_concat_operand_pointer(false, true, false) == |sc|::CONCAT_PTR_FIELD_PAYLOAD);
+    assert_true(|sc|::plan_concat_operand_pointer(true, false, true) == |sc|::CONCAT_PTR_PROJECTED_BACKING);
+    assert_true(|sc|::plan_concat_operand_pointer(true, true, true) == |sc|::CONCAT_PTR_VIEW_OFFSET);
+    assert_true(|sc|::plan_concat_operand_pointer(true, true, false) == |sc|::CONCAT_PTR_DIRECT_BACKING);
+
+    // Bounded owned byte sequence shifts span offset by +8 (skipping length word).
+    let owned_span: |sc|::ConcatSpanOffsetPlan = |sc|::plan_concat_operand_span_offset(true, true, 16u64, 0u64);
+    assert_true(owned_span.valid && owned_span.byte_offset == 24u64);
+
+    let view_span: |sc|::ConcatSpanOffsetPlan = |sc|::plan_concat_operand_span_offset(true, false, 16u64, 0u64);
+    assert_true(view_span.valid && view_span.byte_offset == 16u64);
+
+    let field_span: |sc|::ConcatSpanOffsetPlan = |sc|::plan_concat_operand_span_offset(false, false, 0u64, 40u64);
+    assert_true(field_span.valid && field_span.byte_offset == 40u64);
+}
+
+public machine test_byte_and_element_subslice_plans()
+    satisfies StructuralSubsliceAndConcatTests::run
+    crashes? Trap
+{
+    // ElementView subslice of an existing parent element view: scales stride (12B align 8 -> 16)
+    // and adds parent offset + materializes 16B descriptor.
+    let ev_spec: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+        is_element_view: true,
+        source_matches_kind: true,
+        same_element_type: true,
+        has_view_access: true,
+        projected_quals_ok: true,
+        already_registered: false,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 12u64,
+        elem_align: 8u64,
+        source_path_is_empty: true,
+        has_parent_view: true,
+        requires_descriptor: true
+    };
+    let ev_plan: |sc|::SubsliceCreatePlan = |sc|::plan_subslice_create(ev_spec);
+    assert_true(ev_plan.valid);
+    assert_true(ev_plan.needs_stride_scale && ev_plan.element_stride == 16u64);
+    assert_true(ev_plan.reuses_parent_view && ev_plan.emits_offset_add);
+    assert_true(ev_plan.materializes_descriptor && ev_plan.descriptor_slot_bytes == 16u64);
+
+    // ByteSequence subslice with non-empty path does not reuse parent view or scale stride.
+    let bs_spec: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+        is_element_view: false,
+        source_matches_kind: true,
+        same_element_type: false,
+        has_view_access: true,
+        projected_quals_ok: true,
+        already_registered: false,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 0u64,
+        elem_align: 0u64,
+        source_path_is_empty: false,
+        has_parent_view: true,
+        requires_descriptor: false
+    };
+    let bs_plan: |sc|::SubsliceCreatePlan = |sc|::plan_subslice_create(bs_spec);
+    assert_true(bs_plan.valid);
+    assert_true(!bs_plan.needs_stride_scale && !bs_plan.reuses_parent_view);
+    assert_true(!bs_plan.materializes_descriptor && bs_plan.descriptor_slot_bytes == 0u64);
+
+    // Mismatched element type rejected.
+    let bad_ev: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+        is_element_view: true,
+        source_matches_kind: true,
+        same_element_type: false,
+        has_view_access: true,
+        projected_quals_ok: true,
+        already_registered: false,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 8u64,
+        elem_align: 8u64,
+        source_path_is_empty: true,
+        has_parent_view: false,
+        requires_descriptor: false
+    };
+    assert_true(!|sc|::plan_subslice_create(bad_ev).valid);
+}

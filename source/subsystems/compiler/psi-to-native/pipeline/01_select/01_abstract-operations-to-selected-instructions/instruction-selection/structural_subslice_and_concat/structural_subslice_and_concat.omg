@@ -1,0 +1,169 @@
+// 1:1 port of instruction-selection structural byte concatenation and byte/element subslice
+// lowering (`selection/structural/views_and_bytes/{byte_concatenation.rs,subslice.rs}`).
+
+public const CONCAT_PTR_FIELD_PAYLOAD: u64 = 0u64;
+public const CONCAT_PTR_PROJECTED_BACKING: u64 = 1u64;
+public const CONCAT_PTR_VIEW_OFFSET: u64 = 2u64;
+public const CONCAT_PTR_DIRECT_BACKING: u64 = 3u64;
+
+public data ByteConcatEstablishPlan [copy] {
+    valid: bool;
+    slot_bytes: u64;
+    slot_align: u64;
+    length_offset: u64;
+    payload_offset: u64;
+}
+
+public data ConcatSpanOffsetPlan [copy] {
+    valid: bool;
+    byte_offset: u64;
+}
+
+public data SubsliceCreateSpec [copy] {
+    is_element_view: bool;
+    source_matches_kind: bool;
+    same_element_type: bool;
+    has_view_access: bool;
+    projected_quals_ok: bool;
+    already_registered: bool;
+    has_scalar_result: bool;
+    has_quals_or_claims: bool;
+    indices_are_u64: bool;
+    elem_bytes: u64;
+    elem_align: u64;
+    source_path_is_empty: bool;
+    has_parent_view: bool;
+    requires_descriptor: bool;
+}
+
+public data SubsliceCreatePlan [copy] {
+    valid: bool;
+    needs_stride_scale: bool;
+    element_stride: u64;
+    reuses_parent_view: bool;
+    emits_offset_add: bool;
+    materializes_descriptor: bool;
+    descriptor_slot_bytes: u64;
+}
+
+public machine plan_byte_concatenation_establish(
+    capacity_valid: bool,
+    capacity: u64,
+    pointer_exists: bool,
+    left_len_is_u64: bool,
+    right_len_is_u64: bool
+) -> ByteConcatEstablishPlan {
+    let ok: bool = capacity_valid && !pointer_exists && left_len_is_u64 && right_len_is_u64 && capacity <= 4294967287u64;
+    match ok {
+        true -> ByteConcatEstablishPlan {
+                valid: true,
+                slot_bytes: capacity + 8u64,
+                slot_align: 8u64,
+                length_offset: 0u64,
+                payload_offset: 8u64
+            },
+        false -> ByteConcatEstablishPlan {
+                valid: false,
+                slot_bytes: 0u64,
+                slot_align: 0u64,
+                length_offset: 0u64,
+                payload_offset: 0u64
+            }
+    }
+}
+
+public machine plan_concat_operand_pointer(
+    is_whole: bool,
+    path_is_empty: bool,
+    has_active_view: bool
+) -> u64 {
+    match !is_whole {
+        true -> CONCAT_PTR_FIELD_PAYLOAD,
+        false ->
+            match !path_is_empty {
+                true -> CONCAT_PTR_PROJECTED_BACKING,
+                false ->
+                    match has_active_view {
+                        true -> CONCAT_PTR_VIEW_OFFSET,
+                        false -> CONCAT_PTR_DIRECT_BACKING
+                    }
+            }
+    }
+}
+
+public machine plan_concat_operand_span_offset(
+    is_whole: bool,
+    is_bounded_owned: bool,
+    geometry_offset: u64,
+    field_offset: u64
+) -> ConcatSpanOffsetPlan {
+    match !is_whole {
+        true -> ConcatSpanOffsetPlan { valid: true, byte_offset: field_offset },
+        false ->
+            match is_bounded_owned {
+                true ->
+                    match geometry_offset <= 4294967287u64 {
+                        true -> ConcatSpanOffsetPlan { valid: true, byte_offset: geometry_offset + 8u64 },
+                        false -> ConcatSpanOffsetPlan { valid: false, byte_offset: 0u64 }
+                    },
+                false -> ConcatSpanOffsetPlan { valid: true, byte_offset: geometry_offset }
+            }
+    }
+}
+
+public machine plan_subslice_create(
+    spec: SubsliceCreateSpec
+) -> SubsliceCreatePlan {
+    let invalid: SubsliceCreatePlan = SubsliceCreatePlan {
+        valid: false,
+        needs_stride_scale: false,
+        element_stride: 0u64,
+        reuses_parent_view: false,
+        emits_offset_add: false,
+        materializes_descriptor: false,
+        descriptor_slot_bytes: 0u64
+    };
+    let kind_ok: bool = match spec.is_element_view {
+        true -> spec.same_element_type && spec.has_view_access && spec.projected_quals_ok,
+        false -> spec.source_matches_kind && spec.has_view_access && spec.projected_quals_ok
+    };
+    let common_ok: bool = kind_ok && !spec.already_registered && !spec.has_scalar_result && !spec.has_quals_or_claims && spec.indices_are_u64;
+    match !common_ok {
+        true -> invalid,
+        false -> {
+            let reuses_parent: bool = spec.source_path_is_empty && spec.has_parent_view;
+            let desc_bytes: u64 = match spec.requires_descriptor {
+                true -> 16u64,
+                false -> 0u64
+            };
+            match !spec.is_element_view {
+                true ->
+                    SubsliceCreatePlan {
+                        valid: true,
+                        needs_stride_scale: false,
+                        element_stride: 0u64,
+                        reuses_parent_view: reuses_parent,
+                        emits_offset_add: reuses_parent,
+                        materializes_descriptor: spec.requires_descriptor,
+                        descriptor_slot_bytes: desc_bytes
+                    },
+                false ->
+                    match spec.elem_align == 0u64 || spec.elem_align > 65536u64 || spec.elem_bytes == 0u64 || spec.elem_bytes > 1073741824u64 {
+                        true -> invalid,
+                        false -> {
+                            let stride: u64 = ((spec.elem_bytes + (spec.elem_align - 1u64)) / spec.elem_align) * spec.elem_align;
+                            SubsliceCreatePlan {
+                                valid: true,
+                                needs_stride_scale: true,
+                                element_stride: stride,
+                                reuses_parent_view: reuses_parent,
+                                emits_offset_add: reuses_parent,
+                                materializes_descriptor: spec.requires_descriptor,
+                                descriptor_slot_bytes: desc_bytes
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
