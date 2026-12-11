@@ -34,7 +34,18 @@ impl CallableApplication {
         if row.0 == 0 {
             return Ok(row);
         }
-        let services = program.service_reach_rows.services(row).to_vec();
+        let services = program.service_reach_rows.services(row);
+        if services.is_empty()
+            || services.iter().all(|&id| {
+                program
+                    .service_reaches
+                    .definition(id)
+                    .is_some_and(|definition| definition.application.is_none())
+            })
+        {
+            return Ok(row);
+        }
+        let services = services.to_vec();
         let applied = services
             .into_iter()
             .map(|service| self.service_reach(program, service))
@@ -60,6 +71,9 @@ impl CallableApplication {
             .authored_service_reach_rows_for(declared)
             .cloned()
             .collect::<Vec<_>>();
+        if rows.is_empty() {
+            return Ok(());
+        }
         for row in &mut rows {
             row.owner = applied;
             for target in &mut row.targets {
@@ -82,11 +96,14 @@ impl CallableApplication {
         program: &mut TypedTrees,
         declared: HandleSpan<signature::AuthoredInvocation>,
     ) -> Result<HandleSpan<signature::AuthoredInvocation>, &'static str> {
-        let mut invocations = program
+        let slice = program
             .signature_invokes
             .span(declared)
-            .ok_or("callable invocation span is stale")?
-            .to_vec();
+            .ok_or("callable invocation span is stale")?;
+        if slice.is_empty() {
+            return Ok(HandleSpan::empty());
+        }
+        let mut invocations = slice.to_vec();
         for invocation in &mut invocations {
             invocation.target = match invocation.target {
                 signature::AuthoredInvocationTarget::Parameter { ordinal, symbol } => {
@@ -134,7 +151,7 @@ impl CallableApplication {
                     ),
             );
             let selected_lifetime_telescope = declared.symbol == self.lifetime_declaration;
-            if !selected_lifetime_telescope {
+            if !selected_lifetime_telescope && !declared.lifetime_parameters.is_empty() {
                 let candidate = self
                     .symbols
                     .iter()
@@ -263,33 +280,28 @@ impl CallableApplication {
                     .collect::<Result<Vec<_>, _>>()?;
             }
             let mut runtime_parameters = Vec::new();
-            for (declared, applied_parameter) in program
-                .state_signature_type_parameters(declared)
-                .iter()
-                .cloned()
-                .zip(
-                    program
-                        .state_signature_type_parameters(&applied)
-                        .iter()
-                        .cloned(),
-                )
-                .collect::<Vec<_>>()
-            {
-                if !self.runtime_values.contains(&declared.symbol) {
-                    continue;
+            if !self.runtime_values.is_empty() {
+                for (declared_parameter, applied_parameter) in program
+                    .state_signature_type_parameters(declared)
+                    .iter()
+                    .zip(program.state_signature_type_parameters(&applied).iter())
+                {
+                    if !self.runtime_values.contains(&declared_parameter.symbol) {
+                        continue;
+                    }
+                    let data::TypeParameterKind::Value { type_reference } = applied_parameter.kind
+                    else {
+                        return Err("runtime requirement projection is not a Value binder");
+                    };
+                    runtime_parameters.push(signature::StateParameter {
+                        symbol: applied_parameter.symbol,
+                        name: applied_parameter.name.clone(),
+                        type_reference,
+                        is_const: false,
+                        is_mutable: false,
+                        relevance: language_core::BindingRelevance::Relevant,
+                    });
                 }
-                let data::TypeParameterKind::Value { type_reference } = applied_parameter.kind
-                else {
-                    return Err("runtime requirement projection is not a Value binder");
-                };
-                runtime_parameters.push(signature::StateParameter {
-                    symbol: applied_parameter.symbol,
-                    name: applied_parameter.name,
-                    type_reference,
-                    is_const: false,
-                    is_mutable: false,
-                    relevance: language_core::BindingRelevance::Relevant,
-                });
             }
             let ordinary_parameters = self.parameters(program, (&parameters).into())?;
             if runtime_parameters.is_empty() {
@@ -303,20 +315,22 @@ impl CallableApplication {
                 applied.parameters = program.state_parameters.insert_many(runtime_parameters);
             }
             applied.return_type = self.type_reference(program, declared.return_type)?;
-            applied.contracts = HandleSpan::empty();
-            for mut contract in program.state_signature_contracts(declared).to_vec() {
-                if let signature::SignatureContractKind::EnsuresForResultCase {
-                    result_data,
-                    result_case,
-                } = &mut contract.kind
-                {
-                    *result_data = self.symbol(*result_data);
-                    *result_case = self.symbol(*result_case);
+            if declared.contracts.is_empty() {
+                applied.contracts = HandleSpan::empty();
+            } else {
+                let mut contracts = program.state_signature_contracts(declared).to_vec();
+                for contract in &mut contracts {
+                    if let signature::SignatureContractKind::EnsuresForResultCase {
+                        result_data,
+                        result_case,
+                    } = &mut contract.kind
+                    {
+                        *result_data = self.symbol(*result_data);
+                        *result_case = self.symbol(*result_case);
+                    }
+                    contract.facts = self.facts(program, contract.facts)?;
                 }
-                contract.facts = self.facts(program, contract.facts)?;
-                program
-                    .signature_contracts
-                    .append_to_span(&mut applied.contracts, contract);
+                applied.contracts = program.signature_contracts.insert_many(contracts);
             }
             applied.service_reach_row =
                 self.applied_reach_row(program, declared.service_reach_row)?;
@@ -423,28 +437,34 @@ impl CallableApplication {
         program: &mut TypedTrees,
         declared: arena::RootRows<'_, signature::StateParameter>,
     ) -> Result<HandleSpan<signature::StateParameter>, &'static str> {
-        let mut parameters = HandleSpan::empty();
+        if declared.is_empty() {
+            return Ok(HandleSpan::empty());
+        }
         let previous_symbols = self.symbols.len();
-        for parameter in declared {
-            if parameter.symbol.is_valid() && self.symbol(parameter.symbol) == parameter.symbol {
-                let kind = program.symbols.get(parameter.symbol).kind;
-                let fresh = program.symbols.insert_generated_root_from(
-                    parameter.symbol,
-                    kind,
-                    parameter.name.as_str(),
-                );
-                self.symbols.push((parameter.symbol, fresh));
+        let result = (|| {
+            for parameter in declared {
+                if parameter.symbol.is_valid() && self.symbol(parameter.symbol) == parameter.symbol
+                {
+                    let kind = program.symbols.get(parameter.symbol).kind;
+                    let fresh = program.symbols.insert_generated_root_from(
+                        parameter.symbol,
+                        kind,
+                        parameter.name.as_str(),
+                    );
+                    self.symbols.push((parameter.symbol, fresh));
+                }
             }
-        }
-        for mut parameter in declared.iter().cloned() {
-            parameter.symbol = self.symbol(parameter.symbol);
-            parameter.type_reference = self.type_reference(program, parameter.type_reference)?;
-            program
-                .state_parameters
-                .append_to_span(&mut parameters, parameter);
-        }
+            let mut applied = Vec::with_capacity(declared.len());
+            for mut parameter in declared.iter().cloned() {
+                parameter.symbol = self.symbol(parameter.symbol);
+                parameter.type_reference =
+                    self.type_reference(program, parameter.type_reference)?;
+                applied.push(parameter);
+            }
+            Ok(program.state_parameters.insert_many(applied))
+        })();
         self.symbols.truncate(previous_symbols);
-        Ok(parameters)
+        result
     }
 
     pub fn facts(
@@ -452,18 +472,22 @@ impl CallableApplication {
         program: &mut TypedTrees,
         declared: HandleSpan<domain::ProofFact>,
     ) -> Result<HandleSpan<domain::ProofFact>, &'static str> {
+        if declared.is_empty() {
+            return Ok(HandleSpan::empty());
+        }
         let original = program.proof_facts.span_or_empty(declared).to_vec();
         if original.len() != declared.len() {
             return Err("applied callable has a stale proof-fact span");
         }
-        let mut copied = Vec::with_capacity(original.len());
+        let mut copied_facts = Vec::with_capacity(original.len());
+        let mut copied_spans = Vec::new();
         for (offset, fact) in original.into_iter().enumerate() {
+            let offset_u32 =
+                u32::try_from(offset).map_err(|_| "applied proof-fact offset overflow")?;
             let source_index = declared
                 .start()
                 .arena_index()
-                .checked_add(
-                    u32::try_from(offset).map_err(|_| "applied proof-fact offset overflow")?,
-                )
+                .checked_add(offset_u32)
                 .ok_or("applied proof-fact handle overflow")?;
             let source_fact = Handle::from_parts(source_index, declared.start().generation());
             let span = program.proof_fact_source_span(source_fact);
@@ -607,25 +631,22 @@ impl CallableApplication {
                     domain::ProofFact::Proposition(application)
                 }
             };
-            copied.push((fact, span));
-        }
-        let facts = program
-            .proof_facts
-            .insert_many(copied.iter().map(|(fact, _)| fact.clone()));
-        for (offset, (_, source_span)) in copied.into_iter().enumerate() {
-            if let Some(source_span) = source_span {
-                let index = facts
-                    .start()
-                    .arena_index()
-                    .checked_add(
-                        u32::try_from(offset).map_err(|_| "applied proof-fact offset overflow")?,
-                    )
-                    .ok_or("applied proof-fact handle overflow")?;
-                program.set_proof_fact_source_span(
-                    Handle::from_parts(index, facts.start().generation()),
-                    source_span,
-                );
+            copied_facts.push(fact);
+            if let Some(source_span) = span {
+                copied_spans.push((offset_u32, source_span));
             }
+        }
+        let facts = program.proof_facts.insert_many(copied_facts);
+        for (offset_u32, source_span) in copied_spans {
+            let index = facts
+                .start()
+                .arena_index()
+                .checked_add(offset_u32)
+                .ok_or("applied proof-fact handle overflow")?;
+            program.set_proof_fact_source_span(
+                Handle::from_parts(index, facts.start().generation()),
+                source_span,
+            );
         }
         Ok(facts)
     }

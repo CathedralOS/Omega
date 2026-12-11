@@ -1,0 +1,95 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/signature_substitution/`.
+
+use signature_substitution.omg as ss;
+
+public trait SignatureSubstitutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_symbol_shadowing_lifetime_owner_and_fresh_binders()
+    satisfies SignatureSubstitutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Innermost (later) symbol entry shadows outer entry.
+    let map: [|ss|::SymbolMapEntry; 3] = [
+        |ss|::SymbolMapEntry { original: 10u32, replacement: 100u32 },
+        |ss|::SymbolMapEntry { original: 20u32, replacement: 200u32 },
+        |ss|::SymbolMapEntry { original: 10u32, replacement: 101u32 }
+    ];
+    require_true(|ss|::substitute_symbol_rev(@map[..], 10u32) == 101u32);
+    require_true(|ss|::substitute_symbol_rev(@map[..], 20u32) == 200u32);
+    require_true(|ss|::substitute_symbol_rev(@map[..], 30u32) == 30u32);
+
+    // Rigid lifetime owner keeps declared owner for generated copies of retained static contracts.
+    require_true(|ss|::rigid_lifetime_declaration_owner(10u32, 50u32, true, true, 10u32, 7u32, 50u32) == 7u32);
+    require_true(|ss|::rigid_lifetime_declaration_owner(10u32, 50u32, true, false, 10u32, 7u32, 50u32) == 50u32);
+    require_true(|ss|::rigid_lifetime_declaration_owner(10u32, 0u32, false, true, 10u32, 7u32, 50u32) == 0u32);
+
+    // Fresh binder decision: skip bound types/static args; override runtime values to SYM_PARAMETER.
+    let types: [u32; 1] = [10u32];
+    let static_args: [u32; 1] = [20u32];
+    let rt_vals: [u32; 1] = [30u32];
+    let d_bound_t: |ss|::FreshBinderDecision = |ss|::decide_fresh_binder(10u32, |ss|::SYM_TYPE_PARAM, @types[..], @static_args[..], @rt_vals[..]);
+    let d_bound_s: |ss|::FreshBinderDecision = |ss|::decide_fresh_binder(20u32, |ss|::SYM_TYPE_PARAM, @types[..], @static_args[..], @rt_vals[..]);
+    let d_rt: |ss|::FreshBinderDecision = |ss|::decide_fresh_binder(30u32, |ss|::SYM_TYPE_PARAM, @types[..], @static_args[..], @rt_vals[..]);
+    let d_fresh: |ss|::FreshBinderDecision = |ss|::decide_fresh_binder(40u32, |ss|::SYM_TYPE_PARAM, @types[..], @static_args[..], @rt_vals[..]);
+
+    require_true(!d_bound_t.needs_fresh);
+    require_true(!d_bound_s.needs_fresh);
+    require_true(d_rt.needs_fresh && d_rt.target_kind == |ss|::SYM_PARAMETER);
+    require_true(d_fresh.needs_fresh && d_fresh.target_kind == |ss|::SYM_TYPE_PARAM);
+}
+
+machine test_reach_rows_runtime_promotion_and_fact_offsets()
+    satisfies SignatureSubstitutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let plain_rows: [|ss|::ServiceReachRowEntry; 2] = [
+        |ss|::ServiceReachRowEntry { exists: true, has_application: false },
+        |ss|::ServiceReachRowEntry { exists: true, has_application: false }
+    ];
+    let applied_rows: [|ss|::ServiceReachRowEntry; 2] = [
+        |ss|::ServiceReachRowEntry { exists: true, has_application: false },
+        |ss|::ServiceReachRowEntry { exists: true, has_application: true }
+    ];
+    let missing_rows: [|ss|::ServiceReachRowEntry; 2] = [
+        |ss|::ServiceReachRowEntry { exists: true, has_application: true },
+        |ss|::ServiceReachRowEntry { exists: false, has_application: false }
+    ];
+    require_true(|ss|::classify_reach_row_substitution(0u32, @applied_rows[..]) == |ss|::REACH_UNCHANGED);
+    require_true(|ss|::classify_reach_row_substitution(5u32, @plain_rows[..]) == |ss|::REACH_UNCHANGED);
+    require_true(|ss|::classify_reach_row_substitution(5u32, @applied_rows[..]) == |ss|::REACH_SUBSTITUTE);
+    require_true(|ss|::classify_reach_row_substitution(5u32, @missing_rows[..]) == |ss|::REACH_MISSING_ERR);
+
+    // Runtime parameter promotion accepts Value binders and refuses Type/Const binders.
+    require_true(|ss|::validate_runtime_parameter_promotion(false, |ss|::PARAM_TYPE) == |ss|::PROMOTE_SKIP);
+    require_true(|ss|::validate_runtime_parameter_promotion(true, |ss|::PARAM_VALUE) == |ss|::PROMOTE_OK);
+    require_true(|ss|::validate_runtime_parameter_promotion(true, |ss|::PARAM_CONST) == |ss|::PROMOTE_ERR);
+
+    // Checked proof-fact arena index arithmetic.
+    let ok_idx: |ss|::CheckedOffsetResult = |ss|::compute_checked_fact_index(100u32, 5u64);
+    let ovf_idx: |ss|::CheckedOffsetResult = |ss|::compute_checked_fact_index(4294967295u32, 1u64);
+    let big_off: |ss|::CheckedOffsetResult = |ss|::compute_checked_fact_index(0u32, 4294967296u64);
+    require_true(ok_idx.ok && ok_idx.index == 105u32);
+    require_true(!ovf_idx.ok);
+    require_true(!big_off.ok);
+}
