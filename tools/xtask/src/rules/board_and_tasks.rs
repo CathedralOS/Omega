@@ -29,28 +29,36 @@ fn is_task_segment(seg: &str) -> bool {
 fn extract_task_ids(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let prev_bad =
-            i > 0 && (is_ident_byte(bytes[i - 1]) || matches!(bytes[i - 1], b'/' | b'.' | b'-'));
-        if !prev_bad && (bytes[i].is_ascii_uppercase() || bytes[i].is_ascii_digit()) {
-            let start = i;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_uppercase() || bytes[i].is_ascii_digit() || bytes[i] == b'-')
+    let mut byte_index = 0;
+    while byte_index < bytes.len() {
+        let has_invalid_prefix = byte_index > 0
+            && (is_ident_byte(bytes[byte_index - 1])
+                || matches!(bytes[byte_index - 1], b'/' | b'.' | b'-'));
+        if !has_invalid_prefix
+            && (bytes[byte_index].is_ascii_uppercase() || bytes[byte_index].is_ascii_digit())
+        {
+            let start = byte_index;
+            while byte_index < bytes.len()
+                && (bytes[byte_index].is_ascii_uppercase()
+                    || bytes[byte_index].is_ascii_digit()
+                    || bytes[byte_index] == b'-')
             {
-                i += 1;
+                byte_index += 1;
             }
-            let candidate = &text[start..i];
-            let next_bad = (i < bytes.len() && (is_ident_byte(bytes[i]) || bytes[i] == b'-'))
-                || (i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_lowercase());
-            if !next_bad {
+            let candidate = &text[start..byte_index];
+            let has_invalid_suffix = (byte_index < bytes.len()
+                && (is_ident_byte(bytes[byte_index]) || bytes[byte_index] == b'-'))
+                || (byte_index + 1 < bytes.len()
+                    && bytes[byte_index] == b'.'
+                    && bytes[byte_index + 1].is_ascii_lowercase());
+            if !has_invalid_suffix {
                 let segments: Vec<&str> = candidate.split('-').collect();
                 if segments.len() >= 2 && segments.iter().all(|s| is_task_segment(s)) {
                     out.push(candidate.to_owned());
                 }
             }
         } else {
-            i += 1;
+            byte_index += 1;
         }
     }
     out
@@ -217,8 +225,8 @@ pub(super) fn tasks_board_violations(head_text: &str) -> Vec<String> {
     let mut violations = Vec::new();
     let head_lines: Vec<&str> = head_text.lines().collect();
     let mut in_items = false;
-    for (idx, line) in head_lines.iter().enumerate() {
-        let line_no = idx + 1;
+    for (line_index, line) in head_lines.iter().enumerate() {
+        let line_number = line_index + 1;
         if *line == "## Priority (human-set only)" {
             in_items = true;
         }
@@ -230,11 +238,11 @@ pub(super) fn tasks_board_violations(head_text: &str) -> Vec<String> {
             && !line.starts_with("  Acceptance: ")
         {
             violations.push(format!(
-                "{TASKS_BOARD}:{line_no}: wrapped continuation or over-indented line; write each bullet and Acceptance gate on a single discrete line"
+                "{TASKS_BOARD}:{line_number}: wrapped continuation or over-indented line; write each bullet and Acceptance gate on a single discrete line"
             ));
         } else if in_items && !is_tasks_item_line(line) {
             violations.push(format!(
-                "{TASKS_BOARD}:{line_no}: unexpected line in item section; use only `## Section`, `- **ITEM.** ...`, `  - ...`, or `  Acceptance: ...`"
+                "{TASKS_BOARD}:{line_number}: unexpected line in item section; use only `## Section`, `- **ITEM.** ...`, `  - ...`, or `  Acceptance: ...`"
             ));
         }
         if line
@@ -243,7 +251,7 @@ pub(super) fn tasks_board_violations(head_text: &str) -> Vec<String> {
             .starts_with("landed:")
         {
             violations.push(format!(
-                "{TASKS_BOARD}:{line_no}: status-history phrase 'Landed:'; delete completed clauses outright instead of recording status prose"
+                "{TASKS_BOARD}:{line_number}: status-history phrase 'Landed:'; delete completed clauses outright instead of recording status prose"
             ));
         }
     }
