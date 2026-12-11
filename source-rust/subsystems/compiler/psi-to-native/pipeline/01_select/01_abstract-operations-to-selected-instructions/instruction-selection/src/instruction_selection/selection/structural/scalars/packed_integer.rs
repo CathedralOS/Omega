@@ -722,6 +722,7 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating
                 | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
                 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
+                | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16
                 | PackedIntegerBinaryOperation::WrappingMulI16x16
                 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
                 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8

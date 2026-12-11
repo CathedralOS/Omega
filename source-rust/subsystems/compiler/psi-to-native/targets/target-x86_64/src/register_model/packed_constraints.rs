@@ -101,6 +101,7 @@ use crate::register_model::{
     X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG, X86_64_PACKED_SHUFFLE_I16X8,
     X86_64_PACKED_SHUFFLE_I16X8_REG, X86_64_PACKED_SHUFFLE_U32X4, X86_64_PACKED_SHUFFLE_U32X4_REG,
     X86_64_PACKED_SPLAT_F32X8_REG, X86_64_PACKED_SQRT_F32X4, X86_64_PACKED_SQRT_F32X4_REG,
+    X86_64_PACKED_INSERT_HIGH_128_OF_256_REG,
     X86_64_PACKED_SQRT_F64X2, X86_64_PACKED_SQRT_F64X2_REG, X86_64_PACKED_STORE_32,
     X86_64_PACKED_STORE_64, X86_64_PACKED_STORE_128, X86_64_PACKED_STORE_256,
     X86_64_PACKED_STORE32_INDEXED, X86_64_PACKED_SUB_F32X4, X86_64_PACKED_SUB_F32X4_REG,
@@ -375,6 +376,7 @@ enum PackedRegShape {
     Vec256Ternary,
     Vec256Dot,
     Vec128ToVec256,
+    Vec128PairToVec256,
     Vec256ToVec128,
     Deinterleave3MemToRegs,
     Deinterleave4MemToRegs,
@@ -1038,6 +1040,11 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
         NONE,
     ),
     reg(
+        X86_64_PACKED_INSERT_HIGH_128_OF_256_REG,
+        PackedRegShape::Vec128PairToVec256,
+        NONE,
+    ),
+    reg(
         X86_64_PACKED_ADD_F32X8_REG,
         PackedRegShape::Vec256Binary,
         NONE,
@@ -1278,6 +1285,11 @@ fn shape_operands(shape: PackedRegShape) -> Vec<RegisterOperandConstraint> {
         PackedRegShape::Vec128ToVec256 => vec![
             allocatable(0, Access::Use, VECTOR128),
             allocatable(1, Access::Def, VECTOR256),
+        ],
+        PackedRegShape::Vec128PairToVec256 => vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            allocatable(2, Access::Def, VECTOR256),
         ],
         PackedRegShape::Vec256ToVec128 => vec![
             allocatable(0, Access::Use, VECTOR256),

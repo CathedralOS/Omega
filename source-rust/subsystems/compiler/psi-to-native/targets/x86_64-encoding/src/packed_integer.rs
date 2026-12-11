@@ -940,6 +940,11 @@ pub enum Instruction {
         destination_xmm: u8,
         source_ymm: u8,
     },
+    Vinserti128Hi {
+        destination_ymm: u8,
+        low_ymm: u8,
+        high_xmm: u8,
+    },
     Vhaddps {
         destination_xmm: u8,
         left_xmm: u8,

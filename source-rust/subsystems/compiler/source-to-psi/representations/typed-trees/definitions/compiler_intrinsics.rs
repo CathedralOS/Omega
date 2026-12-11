@@ -1436,7 +1436,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpGtI16x16
             | PackedIntegerPrimitive::BitAndI16x16
             | PackedIntegerPrimitive::BitAndNotI16x16
-            | PackedIntegerPrimitive::AbsDiffI16x16 => (i16_atom, 16),
+            | PackedIntegerPrimitive::AbsDiffI16x16
+            | PackedIntegerPrimitive::ConcatPairI16x8ToI16x16 => (i16_atom, 16),
             PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
             | PackedIntegerPrimitive::WrappingAddI32x8
             | PackedIntegerPrimitive::WrappingSubI32x8

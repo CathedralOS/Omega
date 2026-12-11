@@ -122,6 +122,20 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (3, 1, false, 0x38) => {
+                        let (&imm, tail) = after_modrm.split_first()?;
+                        if imm != 1 {
+                            return None;
+                        }
+                        (
+                            Self::Vinserti128Hi {
+                                destination_ymm: reg,
+                                low_ymm: vvvv,
+                                high_xmm: rm,
+                            },
+                            tail,
+                        )
+                    }
                     (1, 1, false, 0xfd) => (
                         Self::VpaddwYmm {
                             destination_ymm: reg,

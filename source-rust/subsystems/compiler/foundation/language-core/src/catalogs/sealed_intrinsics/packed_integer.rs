@@ -290,6 +290,7 @@ pub enum PackedIntegerPrimitive {
     BitAndI16x16,
     BitAndNotI16x16,
     AbsDiffI16x16,
+    ConcatPairI16x8ToI16x16,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -312,7 +313,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 287] = [
+    pub const ALL: [Self; 288] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -600,6 +601,7 @@ impl PackedIntegerPrimitive {
         Self::BitAndI16x16,
         Self::BitAndNotI16x16,
         Self::AbsDiffI16x16,
+        Self::ConcatPairI16x8ToI16x16,
     ];
 
     packed_integer_mnemonics! {
@@ -893,6 +895,7 @@ impl PackedIntegerPrimitive {
             Self::BitAndI16x16 => "vpand_i16x16",
             Self::BitAndNotI16x16 => "vpandn_i16x16",
             Self::AbsDiffI16x16 => "abs_diff_i16x16",
+            Self::ConcatPairI16x8ToI16x16 => "vinserti128_i16x16",
     }
 
     pub fn inputs(self) -> usize {
@@ -1044,6 +1047,7 @@ impl PackedIntegerPrimitive {
             | Self::NarrowPairInLanesI16x16ToU8x32Saturating
             | Self::BroadcastPairI16x4ToI16x16
             | Self::ConcatPairU8x16ToU8x32
+            | Self::ConcatPairI16x8ToI16x16
             | Self::CmpGeU16x8
             | Self::CmpGtU16x8
             | Self::SubHalvingU16x8

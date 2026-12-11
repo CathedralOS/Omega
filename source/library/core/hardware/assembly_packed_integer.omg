@@ -1440,6 +1440,14 @@ public machine vinserti128_u8x32<'low, 'high>(
 ) -> [u8; 32]
     reaches none;
 
+// Join two eight-lane i16 halves into one 256-bit value in linear order [low, high].
+// x86-64 lowers to `vinserti128 ymm, ymm, xmm, 1`; AArch64 uses paired 128-bit NEON halves.
+public machine vinserti128_i16x16<'low, 'high>(
+    low: @'low[i16; 8],
+    high: @'high[i16; 8]
+) -> [i16; 16]
+    reaches none;
+
 // Zero-extend the low eight bytes of each 128-bit lane to 16-bit lanes:
 // result[0..8] = source[0..8], result[8..16] = source[16..24].
 public machine vpunpcklbw_zero_u8x32<'input>(

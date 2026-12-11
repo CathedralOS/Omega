@@ -1391,6 +1391,22 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(1),
             }),
+            Self::Vinserti128Hi {
+                destination_ymm,
+                low_ymm,
+                high_xmm,
+            } => Some(VexSpec {
+                is_256: true,
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: low_ymm,
+                opcode: 0x38,
+                reg: destination_ymm,
+                rm: high_xmm,
+                mem_disp: None,
+                imm8: Some(1),
+            }),
             Self::Vhaddps {
                 destination_xmm,
                 left_xmm,

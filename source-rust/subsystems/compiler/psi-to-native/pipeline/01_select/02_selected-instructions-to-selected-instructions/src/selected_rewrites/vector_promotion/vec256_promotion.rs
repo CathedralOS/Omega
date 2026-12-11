@@ -77,6 +77,7 @@ pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
             | SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
             | SelectedInstructionKind::PackedBlendHalvesI256Reg
+            | SelectedInstructionKind::PackedInsertHigh128Of256Reg
             | SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
             | SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
             | SelectedInstructionKind::PackedExtractLow128Of256Reg

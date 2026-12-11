@@ -133,6 +133,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedExtractLow128Of256Reg
             | Kind::PackedExtractHigh128Of256Reg
             | Kind::PackedBlendHalvesI256Reg
+            | Kind::PackedInsertHigh128Of256Reg
             | Kind::PackedWidenLowInLanesU8x32Reg
             | Kind::PackedWidenHighInLanesU8x32Reg
     )
@@ -325,6 +326,26 @@ fn spec(
                     imm: 0xf0,
                 }],
                 vec![lhs_id, rhs_id],
+                vec![dst_id],
+                vec![0, 1],
+                vec![2],
+            ))
+        }
+        Kind::PackedInsertHigh128Of256Reg => {
+            check_alt(physical, alternative, Family::PackedInsertHigh128Of256Reg)?;
+            let &[lo_id, hi_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let low_ymm = resolve_xmm(physical, lo_id)?;
+            let high_xmm = resolve_xmm(physical, hi_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            Ok(pure(
+                vec![Insn::Vinserti128Hi {
+                    destination_ymm,
+                    low_ymm,
+                    high_xmm,
+                }],
+                vec![lo_id, hi_id],
                 vec![dst_id],
                 vec![0, 1],
                 vec![2],

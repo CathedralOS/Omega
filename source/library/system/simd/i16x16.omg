@@ -42,26 +42,9 @@ public machine from_halves(
     lo: @|simd|::Lanes<i16, 8>,
     hi: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 16> {
-    |simd|::Lanes {
-        values: [
-            lo.values[0],
-            lo.values[1],
-            lo.values[2],
-            lo.values[3],
-            lo.values[4],
-            lo.values[5],
-            lo.values[6],
-            lo.values[7],
-            hi.values[0],
-            hi.values[1],
-            hi.values[2],
-            hi.values[3],
-            hi.values[4],
-            hi.values[5],
-            hi.values[6],
-            hi.values[7]
-        ]
-    }
+    mutable values: [i16; 16];
+    asm { vinserti128_i16x16 values, lo.values, hi.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine load(

@@ -407,6 +407,9 @@ fn build_x86_64_selected_constraint_keys(
             packed_unary_256_clobber_ymm0_3_reg: Some(
                 crate::X86_64_PACKED_UNARY_256_CLOBBER_YMM0_3_REG,
             ),
+            packed_insert_high_128_of_256_reg: Some(
+                crate::X86_64_PACKED_INSERT_HIGH_128_OF_256_REG,
+            ),
             packed_sub_f32x4_reg: Some(crate::X86_64_PACKED_SUB_F32X4_REG),
             packed_mul_f32x4_reg: Some(crate::X86_64_PACKED_MUL_F32X4_REG),
             packed_fma_f32x4_reg: Some(crate::X86_64_PACKED_FMA_F32X4_REG),

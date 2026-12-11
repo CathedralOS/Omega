@@ -507,6 +507,7 @@ impl SelectedInstructionKind {
             | Self::PackedUnpackHighQuadwordsI16x16Reg
             | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | Self::PackedBlendHalvesI256Reg
+            | Self::PackedInsertHigh128Of256Reg
             | Self::PackedExtractLow128Of256Reg
             | Self::PackedExtractHigh128Of256Reg
             | Self::PackedWidenLowInLanesU8x32Reg
@@ -1460,6 +1461,7 @@ impl SelectedInstructionKind {
             | Self::PackedUnpackHighQuadwordsI16x16Reg
             | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | Self::PackedBlendHalvesI256Reg
+            | Self::PackedInsertHigh128Of256Reg
             | Self::PackedExtractLow128Of256Reg
             | Self::PackedExtractHigh128Of256Reg
             | Self::PackedWidenLowInLanesU8x32Reg
