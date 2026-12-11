@@ -1,0 +1,145 @@
+use reference_ends.omg as re;
+
+public trait ReferenceEndsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_block_graph_cycles_and_dead_tail_cutoff()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Dense 1..=3 with cycle 1 -> 2 -> 1 and exit 2 -> 3 (at non-zero ordinal -> block 3 unsafe).
+    let ids: [u64; 3] = [1u64, 2u64, 3u64];
+    let edges: [|re|::FlowEdgeSpec; 3] = [
+        |re|::FlowEdgeSpec {
+            src_block_id: 1u64,
+            src_ord: 2u64,
+            dst_block_id: 2u64,
+            dst_ord: 0u64
+        },
+        |re|::FlowEdgeSpec {
+            src_block_id: 2u64,
+            src_ord: 1u64,
+            dst_block_id: 1u64,
+            dst_ord: 0u64
+        },
+        |re|::FlowEdgeSpec {
+            src_block_id: 2u64,
+            src_ord: 1u64,
+            dst_block_id: 3u64,
+            dst_ord: 2u64
+        }
+    ];
+    mutable in_cycle: [bool; 3] = [false, false, false];
+    mutable unsafe_blk: [bool; 3] = [false, false, false];
+    mutable reached: [bool; 3] = [false, false, false];
+    let gr: |re|::BlockGraphResult = |re|::analyze_block_graph(@ids[..], @edges[..], @mutable in_cycle[..], @mutable unsafe_blk[..], @mutable reached[..]);
+    assert_true(gr.dense && !gr.is_acyclic);
+    assert_true(in_cycle[0u64] && in_cycle[1u64] && !in_cycle[2u64]);
+    assert_true(!unsafe_blk[0u64] && !unsafe_blk[1u64] && unsafe_blk[2u64]);
+
+    // Dead-tail cutoff admission inside cyclic block requires no derivation and whole_def before non-def touch.
+    let ok_cyc: |re|::DeadTailCheck = |re|::DeadTailCheck {
+        ineligible: false,
+        block_unsafe: false,
+        block_in_cycle: true,
+        has_derivation: false,
+        has_whole_def: true,
+        first_whole_def: 1u64,
+        has_non_def_touch: true,
+        first_non_def_touch: 3u64,
+        single_plain_fallthrough_next: true,
+        next_predecessor_count: 1u64
+    };
+    let bad_cyc: |re|::DeadTailCheck = |re|::DeadTailCheck {
+        ineligible: false,
+        block_unsafe: false,
+        block_in_cycle: true,
+        has_derivation: false,
+        has_whole_def: true,
+        first_whole_def: 3u64,
+        has_non_def_touch: true,
+        first_non_def_touch: 1u64,
+        single_plain_fallthrough_next: true,
+        next_predecessor_count: 1u64
+    };
+    assert_true(|re|::dead_tail_cutoff_admitted(ok_cyc));
+    assert_true(!|re|::dead_tail_cutoff_admitted(bad_cyc));
+}
+
+public machine test_live_dep_propagation_and_kahn_ordering()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Live dependency chain: child 2 -> parent 1 -> parent 0.
+    let chain_deps: [|re|::DepPair; 2] = [
+        |re|::DepPair { child_idx: 2u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
+    ];
+    mutable live: [bool; 3] = [false, false, true];
+    |re|::propagate_live_deps(@chain_deps[..], @mutable live[..], 3u64);
+    assert_true(live[0u64] && live[1u64] && live[2u64]);
+
+    // Ordering: child 2 must end before parent 1, parent 1 before parent 0 -> [2, 1, 0].
+    mutable sel: [bool; 3] = [true, true, true];
+    mutable indeg: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable emitted: [bool; 3] = [false, false, false];
+    mutable out: [u64; 3] = [0u64, 0u64, 0u64];
+    let ord_ok: |re|::OrderResult = |re|::order_reference_ends(
+        3u64,
+        @mutable sel[..],
+        @chain_deps[..],
+        @mutable indeg[..],
+        @mutable emitted[..],
+        @mutable out[..]
+    );
+    assert_true(ord_ok.status == |re|::ERR_OK && ord_ok.emitted_count == 3u64);
+    assert_true(out[0u64] == 2u64 && out[1u64] == 1u64 && out[2u64] == 0u64);
+
+    // Parent pruning: if child 2 is NOT selected, parents 1 and 0 are pruned too -> 0 emitted.
+    mutable sel_prune: [bool; 3] = [true, true, false];
+    let ord_prune: |re|::OrderResult = |re|::order_reference_ends(
+        3u64,
+        @mutable sel_prune[..],
+        @chain_deps[..],
+        @mutable indeg[..],
+        @mutable emitted[..],
+        @mutable out[..]
+    );
+    assert_true(ord_prune.status == |re|::ERR_OK && ord_prune.emitted_count == 0u64);
+
+    // Cyclic ancestry: 0 -> 1 and 1 -> 0 -> ERR_CYCLIC_ANCESTRY.
+    let cyc_deps: [|re|::DepPair; 2] = [
+        |re|::DepPair { child_idx: 0u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
+    ];
+    mutable sel_cyc: [bool; 2] = [true, true];
+    let ord_cyc: |re|::OrderResult = |re|::order_reference_ends(
+        2u64,
+        @mutable sel_cyc[..],
+        @cyc_deps[..],
+        @mutable indeg[..],
+        @mutable emitted[..],
+        @mutable out[..]
+    );
+    assert_true(ord_cyc.status == |re|::ERR_CYCLIC_ANCESTRY);
+}
