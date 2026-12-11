@@ -1,0 +1,180 @@
+use float_integer_conversion.omg as fic;
+
+public trait FloatIntegerConversionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_integer_float_exact_and_closed_conversion()
+    satisfies FloatIntegerConversionTests::run
+    crashes? Trap
+{
+    // Carrier-wide exactness: u24 & i25 fit in binary32 (prec=24), u25 does not; i32 fits in binary64 (prec=53)
+    let u24: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: false, bits: 24u32 };
+    let i25: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: true, bits: 25u32 };
+    let u25: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: false, bits: 25u32 };
+    let u64_c: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: false, bits: 64u32 };
+    let i8_c: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: true, bits: 8u32 };
+
+    require_true(|fic|::check_integer_float_exact(u24, false, 0u64, |fic|::FMT_BINARY32));
+    require_true(|fic|::check_integer_float_exact(i25, false, 0u64, |fic|::FMT_BINARY32));
+    require_true(!|fic|::check_integer_float_exact(u25, false, 0u64, |fic|::FMT_BINARY32));
+    require_true(|fic|::check_integer_float_exact(u25, false, 0u64, |fic|::FMT_BINARY64));
+
+    // Per-literal exactness: 2^24 = 16777216 is exact in f32 (1 sig bit), 16777217 is NOT (25 sig bits)
+    require_true(|fic|::check_integer_float_exact(u64_c, true, 16777216u64, |fic|::FMT_BINARY32));
+    require_true(!|fic|::check_integer_float_exact(u64_c, true, 16777217u64, |fic|::FMT_BINARY32));
+    require_true(|fic|::check_integer_float_exact(u64_c, true, 16777217u64, |fic|::FMT_BINARY64));
+
+    // Closed f32 -> i8 exactness:
+    // +0.0 (0x00000000) -> exact; -0.0 (0x80000000) -> rejected!
+    require_true(|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 0u64, i8_c));
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 2147483648u64, i8_c));
+    // -128.0f32 (0xC3000000 = 3271557120) -> exact in i8; 128.0f32 (0x43000000 = 1124073472) -> out of i8 range!
+    require_true(|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 3271557120u64, i8_c));
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 1124073472u64, i8_c));
+    // 1.5f32 (0x3FC00000 = 1069547520) -> fractional, rejected; +Inf (0x7F800000) & NaN (0x7FC00000) -> rejected
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 1069547520u64, i8_c));
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 2139095040u64, i8_c));
+    require_true(!|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY32, 2143289344u64, i8_c));
+
+    // Closed f64 -> i8: 42.0f64 (0x4045000000000000 = 4631107791820423168) -> exact
+    require_true(|fic|::closed_ieee_float_integer_exact(|fic|::FMT_BINARY64, 4631107791820423168u64, i8_c));
+
+    // Finite nonzero eligibility rejects +0.0, -0.0, Inf, NaN, accepts 1.5f32 & 42.0f64
+    require_true(!|fic|::ieee_bits_is_finite_nonzero(|fic|::FMT_BINARY32, 0u64));
+    require_true(!|fic|::ieee_bits_is_finite_nonzero(|fic|::FMT_BINARY32, 2147483648u64));
+    require_true(!|fic|::ieee_bits_is_finite_nonzero(|fic|::FMT_BINARY32, 2139095040u64));
+    require_true(|fic|::ieee_bits_is_finite_nonzero(|fic|::FMT_BINARY32, 1069547520u64));
+    require_true(|fic|::ieee_bits_is_finite_nonzero(|fic|::FMT_BINARY64, 4631107791820423168u64));
+}
+
+public machine test_mini_float_oracle_embeddings_and_specials()
+    satisfies FloatIntegerConversionTests::run
+    crashes? Trap
+{
+    // +0.0 (enc 0) and -0.0 (enc 16) have distinct IEEE sign bits yet compare equal!
+    let pzero: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(0u8);
+    let nzero: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(16u8);
+    require_true(pzero.f32_bits == 0u32);
+    require_true(nzero.f32_bits == 2147483648u32);
+    require_true(pzero.f64_bits == 0u64);
+    require_true(nzero.f64_bits == 9223372036854775808u64);
+    let rz: |fic|::MiniRelations = |fic|::mini_compare(pzero.class, nzero.class);
+    require_true(rz.equal && !rz.not_equal && rz.less_or_equal && rz.greater_or_equal);
+
+    // 1.0 is enc = 0_01_00 = 4 (quarters = 4 => 4/4 = 1.0 => f32 0x3F800000 = 1065353216)
+    let one: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(4u8);
+    require_true(one.class.kind == |fic|::CLASS_FINITE && one.class.quarters == 4i8);
+    require_true(one.f32_bits == 1065353216u32);
+    require_true(one.f64_bits == 4607182418800017408u64);
+
+    // +Inf (enc 12 = 0_11_00) and -Inf (enc 28 = 1_11_00) and qNaN (enc 14 = 0_11_10)
+    let pinf: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(12u8);
+    let ninf: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(28u8);
+    let qnan: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(14u8);
+    require_true(pinf.class.kind == |fic|::CLASS_INF && !pinf.class.negative);
+    require_true(pinf.f32_bits == 2139095040u32);
+    require_true(ninf.class.kind == |fic|::CLASS_INF && ninf.class.negative);
+    require_true(qnan.class.kind == |fic|::CLASS_NAN && qnan.class.quiet);
+
+    let r_inf: |fic|::MiniRelations = |fic|::mini_compare(ninf.class, pinf.class);
+    require_true(r_inf.less && r_inf.less_or_equal && r_inf.not_equal);
+
+    let r_nan: |fic|::MiniRelations = |fic|::mini_compare(qnan.class, qnan.class);
+    require_true(!r_nan.equal && r_nan.not_equal && !r_nan.less && !r_nan.less_or_equal);
+}
+
+machine verify_chain_soundness_inner(
+    a_cls: |fic|::MiniFloatClass,
+    b_cls: |fic|::MiniFloatClass,
+    c_enc: u8,
+    fuel: u8
+) -> bool
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u8 || c_enc >= 32u8 {
+        true -> true,
+        _ -> {
+            let c_val: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(c_enc);
+            let ab: |fic|::MiniRelations = |fic|::mini_compare(a_cls, b_cls);
+            let bc: |fic|::MiniRelations = |fic|::mini_compare(b_cls, c_val.class);
+            let ac: |fic|::MiniRelations = |fic|::mini_compare(a_cls, c_val.class);
+            let ch0: |fic|::ChainCheck = |fic|::check_ordered_chain(ab, bc, ac, false, false);
+            let ch1: |fic|::ChainCheck = |fic|::check_ordered_chain(ab, bc, ac, false, true);
+            let ch2: |fic|::ChainCheck = |fic|::check_ordered_chain(ab, bc, ac, true, false);
+            let ch3: |fic|::ChainCheck = |fic|::check_ordered_chain(ab, bc, ac, true, true);
+            let ok0: bool = !(ch0.left_holds && ch0.right_holds) || ch0.conclusion_holds;
+            let ok1: bool = !(ch1.left_holds && ch1.right_holds) || ch1.conclusion_holds;
+            let ok2: bool = !(ch2.left_holds && ch2.right_holds) || ch2.conclusion_holds;
+            let ok3: bool = !(ch3.left_holds && ch3.right_holds) || ch3.conclusion_holds;
+            match ok0 && ok1 && ok2 && ok3 {
+                false -> false,
+                _ -> verify_chain_soundness_inner(a_cls, b_cls, c_enc +% 1u8, fuel - 1u8)
+            }
+        }
+    }
+}
+
+machine verify_chain_soundness_mid(
+    a_cls: |fic|::MiniFloatClass,
+    b_enc: u8,
+    fuel: u8
+) -> bool
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u8 || b_enc >= 32u8 {
+        true -> true,
+        _ -> {
+            let b_val: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(b_enc);
+            match verify_chain_soundness_inner(a_cls, b_val.class, 0u8, 32u8) {
+                false -> false,
+                _ -> verify_chain_soundness_mid(a_cls, b_enc +% 1u8, fuel - 1u8)
+            }
+        }
+    }
+}
+
+machine verify_chain_soundness_outer(
+    a_enc: u8,
+    fuel: u8
+) -> bool
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u8 || a_enc >= 32u8 {
+        true -> true,
+        _ -> {
+            let a_val: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(a_enc);
+            match verify_chain_soundness_mid(a_val.class, 0u8, 32u8) {
+                false -> false,
+                _ -> verify_chain_soundness_outer(a_enc +% 1u8, fuel - 1u8)
+            }
+        }
+    }
+}
+
+public machine test_exhaustive_mini_float_order_chains()
+    satisfies FloatIntegerConversionTests::run
+    crashes? Trap
+{
+    // Exhaustively verifies all 32 x 32 x 32 = 32,768 triples x 4 order chain laws!
+    require_true(verify_chain_soundness_outer(0u8, 32u8));
+}
