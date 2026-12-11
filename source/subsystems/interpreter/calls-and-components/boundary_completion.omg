@@ -1,0 +1,136 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/instructions/calls/calls.rs
+//   - source-rust/subsystems/interpreter/instructions/calls/component_calls.rs
+//
+// Boundary-effect dispatch & completion contracts (layout snapshot vs guest
+// memory vs host buffers, captured-reference completion, owned-root retirement),
+// component invocation yield rules, and pure-scalar direct call validation.
+
+public const EFFECT_DISPATCH_LAYOUT_SNAPSHOT: u8 = 0u8;
+public const EFFECT_DISPATCH_WASM_GUEST_MEMORY: u8 = 1u8;
+public const EFFECT_DISPATCH_HOST_BUFFERS: u8 = 2u8;
+
+public const RETURNED_EFFECT_NORMAL: u8 = 0u8;
+public const RETURNED_EFFECT_CRASH: u8 = 1u8;
+public const RETURNED_EFFECT_REFERENCE: u8 = 2u8;
+public const RETURNED_EFFECT_CAPTURED_REFERENCE: u8 = 3u8;
+
+public const COMPLETION_ACTION_COMMIT_NORMAL: u8 = 0u8;
+public const COMPLETION_ACTION_YIELD_CRASH: u8 = 1u8;
+public const COMPLETION_ACTION_COMMIT_CAPTURED_REFERENCE: u8 = 2u8;
+public const COMPLETION_ACTION_REJECT_UNSUPPORTED: u8 = 3u8;
+public const COMPLETION_ACTION_MALFORMED: u8 = 4u8;
+
+public const COMPONENT_INVOKE_COMPLETED: u8 = 0u8;
+public const COMPONENT_INVOKE_SPONSOR_EXHAUSTED: u8 = 1u8;
+public const COMPONENT_INVOKE_HOST_PENDING: u8 = 2u8;
+public const COMPONENT_INVOKE_AWAITING_EFFECT: u8 = 3u8;
+public const COMPONENT_INVOKE_OTHER: u8 = 4u8;
+
+public const COMPONENT_FLOW_CONTINUE: u8 = 0u8;
+public const COMPONENT_FLOW_YIELD: u8 = 1u8;
+public const COMPONENT_FLOW_REJECT: u8 = 2u8;
+
+public const RETIRE_ACCESS_OWNED: u8 = 0u8;
+public const RETIRE_ACCESS_BORROWED: u8 = 1u8;
+
+public const RETIRE_MULT_UNRESTRICTED: u8 = 0u8;
+public const RETIRE_MULT_AFFINE: u8 = 1u8;
+public const RETIRE_MULT_LINEAR: u8 = 2u8;
+
+public data BoundaryCompletionInput [copy] {
+    returned_kind: u8;
+    is_provider_reference: bool;
+    has_invocation_owned_region: bool;
+    has_capture_candidate: bool;
+    reference_result_expected: bool;
+}
+
+public data PureScalarCalleeCheck [copy] {
+    structural_parameter_count: u64;
+    entry_claim_count: u64;
+    content_entry_claim_count: u64;
+    result_is_scalar: bool;
+}
+
+public machine select_boundary_effect_dispatch(
+    is_layout_snapshot: bool,
+    uses_wasm_guest_memory: bool
+) -> u8 {
+    match is_layout_snapshot {
+        true -> EFFECT_DISPATCH_LAYOUT_SNAPSHOT,
+        false ->
+            match uses_wasm_guest_memory {
+                true -> EFFECT_DISPATCH_WASM_GUEST_MEMORY,
+                false -> EFFECT_DISPATCH_HOST_BUFFERS
+            }
+    }
+}
+
+public machine classify_boundary_effect_completion(
+    completion_input: BoundaryCompletionInput
+) -> u8 {
+    match completion_input.returned_kind == RETURNED_EFFECT_CRASH {
+        true -> COMPLETION_ACTION_YIELD_CRASH,
+        false ->
+            match completion_input.returned_kind == RETURNED_EFFECT_REFERENCE && !completion_input.is_provider_reference && !completion_input.has_invocation_owned_region {
+                true -> COMPLETION_ACTION_REJECT_UNSUPPORTED,
+                false ->
+                    match completion_input.has_capture_candidate && completion_input.returned_kind != RETURNED_EFFECT_CAPTURED_REFERENCE {
+                        true -> COMPLETION_ACTION_REJECT_UNSUPPORTED,
+                        false ->
+                            match completion_input.returned_kind == RETURNED_EFFECT_CAPTURED_REFERENCE {
+                                true ->
+                                    match completion_input.reference_result_expected {
+                                        true -> COMPLETION_ACTION_COMMIT_CAPTURED_REFERENCE,
+                                        false -> COMPLETION_ACTION_MALFORMED
+                                    },
+                                false -> COMPLETION_ACTION_COMMIT_NORMAL
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_component_invoke_flow(
+    invoke_status: u8,
+    has_suspension_crossing: bool
+) -> u8 {
+    match invoke_status == COMPONENT_INVOKE_COMPLETED {
+        true -> COMPONENT_FLOW_CONTINUE,
+        false ->
+            match invoke_status == COMPONENT_INVOKE_SPONSOR_EXHAUSTED || invoke_status == COMPONENT_INVOKE_HOST_PENDING {
+                true -> COMPONENT_FLOW_YIELD,
+                false ->
+                    match invoke_status == COMPONENT_INVOKE_AWAITING_EFFECT {
+                        true ->
+                            match has_suspension_crossing {
+                                true -> COMPONENT_FLOW_YIELD,
+                                false -> COMPONENT_FLOW_REJECT
+                            },
+                        false -> COMPONENT_FLOW_REJECT
+                    }
+            }
+    }
+}
+
+public machine should_retire_boundary_root_argument(
+    argument_path_is_empty: bool,
+    parameter_access: u8,
+    parameter_multiplicity: u8
+) -> bool {
+    argument_path_is_empty && parameter_access == RETIRE_ACCESS_OWNED && parameter_multiplicity != RETIRE_MULT_UNRESTRICTED
+}
+
+public machine pure_scalar_callee_admitted(
+    callee_check: PureScalarCalleeCheck
+) -> bool {
+    callee_check.structural_parameter_count == 0u64 && callee_check.entry_claim_count == 0u64 && callee_check.content_entry_claim_count == 0u64
+        && callee_check.result_is_scalar
+}
+
+public machine should_record_boundary_effect(
+    is_layout_snapshot: bool
+) -> bool {
+    !is_layout_snapshot
+}

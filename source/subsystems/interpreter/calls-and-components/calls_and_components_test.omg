@@ -1,3 +1,4 @@
+use boundary_completion.omg as bc;
 use call_dispatch.omg as cd;
 use component_contents_and_scalars.omg as ccs;
 use component_dispatch.omg as comp;
@@ -224,4 +225,80 @@ machine test_component_contents_rehome_and_scalar_loans()
     };
     assert_true(|ccs|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_shared_ok) == |ccs|::ESTABLISH_OK);
     assert_true(|ccs|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_mut_conflict) == |ccs|::ESTABLISH_MALFORMED);
+}
+
+machine test_boundary_completion_and_component_invoke_flow()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+{
+    assert_true(|bc|::select_boundary_effect_dispatch(true, true) == |bc|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
+    assert_true(|bc|::select_boundary_effect_dispatch(false, true) == |bc|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
+    assert_true(|bc|::select_boundary_effect_dispatch(false, false) == |bc|::EFFECT_DISPATCH_HOST_BUFFERS);
+    assert_true(!|bc|::should_record_boundary_effect(true));
+    assert_true(|bc|::should_record_boundary_effect(false));
+
+    let crash_completion: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
+        returned_kind: |bc|::RETURNED_EFFECT_CRASH,
+        is_provider_reference: false,
+        has_invocation_owned_region: false,
+        has_capture_candidate: true,
+        reference_result_expected: true
+    };
+    let unowned_ref_completion: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
+        returned_kind: |bc|::RETURNED_EFFECT_REFERENCE,
+        is_provider_reference: false,
+        has_invocation_owned_region: false,
+        has_capture_candidate: false,
+        reference_result_expected: false
+    };
+    let missing_captured_ref: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
+        returned_kind: |bc|::RETURNED_EFFECT_NORMAL,
+        is_provider_reference: false,
+        has_invocation_owned_region: false,
+        has_capture_candidate: true,
+        reference_result_expected: true
+    };
+    let captured_ref_ok: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
+        returned_kind: |bc|::RETURNED_EFFECT_CAPTURED_REFERENCE,
+        is_provider_reference: false,
+        has_invocation_owned_region: false,
+        has_capture_candidate: true,
+        reference_result_expected: true
+    };
+    let captured_ref_unexpected: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
+        returned_kind: |bc|::RETURNED_EFFECT_CAPTURED_REFERENCE,
+        is_provider_reference: false,
+        has_invocation_owned_region: false,
+        has_capture_candidate: false,
+        reference_result_expected: false
+    };
+    assert_true(|bc|::classify_boundary_effect_completion(crash_completion) == |bc|::COMPLETION_ACTION_YIELD_CRASH);
+    assert_true(|bc|::classify_boundary_effect_completion(unowned_ref_completion) == |bc|::COMPLETION_ACTION_REJECT_UNSUPPORTED);
+    assert_true(|bc|::classify_boundary_effect_completion(missing_captured_ref) == |bc|::COMPLETION_ACTION_REJECT_UNSUPPORTED);
+    assert_true(|bc|::classify_boundary_effect_completion(captured_ref_ok) == |bc|::COMPLETION_ACTION_COMMIT_CAPTURED_REFERENCE);
+    assert_true(|bc|::classify_boundary_effect_completion(captured_ref_unexpected) == |bc|::COMPLETION_ACTION_MALFORMED);
+
+    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_COMPLETED, false) == |bc|::COMPONENT_FLOW_CONTINUE);
+    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_SPONSOR_EXHAUSTED, false) == |bc|::COMPONENT_FLOW_YIELD);
+    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_AWAITING_EFFECT, true) == |bc|::COMPONENT_FLOW_YIELD);
+    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_AWAITING_EFFECT, false) == |bc|::COMPONENT_FLOW_REJECT);
+
+    assert_true(|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_AFFINE));
+    assert_true(!|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_UNRESTRICTED));
+    assert_true(!|bc|::should_retire_boundary_root_argument(false, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_LINEAR));
+
+    let pure_ok: |bc|::PureScalarCalleeCheck = |bc|::PureScalarCalleeCheck {
+        structural_parameter_count: 0u64,
+        entry_claim_count: 0u64,
+        content_entry_claim_count: 0u64,
+        result_is_scalar: true
+    };
+    let pure_with_claims: |bc|::PureScalarCalleeCheck = |bc|::PureScalarCalleeCheck {
+        structural_parameter_count: 0u64,
+        entry_claim_count: 1u64,
+        content_entry_claim_count: 0u64,
+        result_is_scalar: true
+    };
+    assert_true(|bc|::pure_scalar_callee_admitted(pure_ok));
+    assert_true(!|bc|::pure_scalar_callee_admitted(pure_with_claims));
 }
