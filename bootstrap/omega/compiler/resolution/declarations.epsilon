@@ -7,6 +7,7 @@ machine OmegaScalarCompiler::declaration_count(@mutable self, kind: OmegaDeclara
         OmegaDeclarationKind::Data -> return self.parser.data_count
         OmegaDeclarationKind::Machine -> return self.parser.machine_count
         OmegaDeclarationKind::Service -> return self.parser.boundary_trait_count
+        OmegaDeclarationKind::OrdinaryTrait -> return self.parser.ordinary_trait_count
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.boundary_machine_count
         OmegaDeclarationKind::Implementation -> return self.parser.implementation_count
         OmegaDeclarationKind::Const -> return self.parser.const_count
@@ -20,6 +21,7 @@ machine OmegaScalarCompiler::declaration_name(
         OmegaDeclarationKind::Alias -> alias_name()
         OmegaDeclarationKind::Data -> record_name()
         OmegaDeclarationKind::Service -> service_name()
+        OmegaDeclarationKind::OrdinaryTrait -> return self.parser.ordinary_traits[index].name
         OmegaDeclarationKind::BoundaryMachine -> boundary_machine_name()
         OmegaDeclarationKind::Implementation -> implementation_name()
         OmegaDeclarationKind::Machine -> machine_name()
@@ -76,6 +78,7 @@ machine OmegaScalarCompiler::declaration_public(
         OmegaDeclarationKind::Alias -> alias_visibility()
         OmegaDeclarationKind::Data -> record_visibility()
         OmegaDeclarationKind::Service -> service_visibility()
+        OmegaDeclarationKind::OrdinaryTrait -> return self.parser.ordinary_traits[index].is_public
         OmegaDeclarationKind::BoundaryMachine -> boundary_machine_visibility()
         OmegaDeclarationKind::Implementation -> implementation_visibility()
         OmegaDeclarationKind::Machine -> machine_visibility()

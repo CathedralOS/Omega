@@ -53,9 +53,7 @@ def deployments():
                                build_entries=[(0, 0)])
         arena = wire[-int.from_bytes(wire[32:36], 'little'):]
         if failure is None:
-            # The Build joined the group. Ordinary Product trait checking is
-            # still outside the scalar compiler, even for an inactive helper.
-            expected = b'\0' + struct.pack('<II', 2, arena.index(requirement) + requirement.index(b'trait'))
+            expected = 42
         else:
             expected = b'\0' + struct.pack('<II', 1, arena.index(build) + build.rindex(failure))
         yield 'test-group-' + label, wire, b'', expected

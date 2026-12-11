@@ -283,6 +283,7 @@ data OmegaDeclarationKind {
     case BoundaryMachine;
     case Implementation;
     case Const;
+    case OrdinaryTrait;
 }
 
 data OmegaRootKind {
