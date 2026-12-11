@@ -197,6 +197,7 @@ impl<'a> FormatterTokenStream<'a> {
                     if blank_line_before {
                         code_token_flags |= FLAG_BLANK_BEFORE;
                     }
+                    let pushed_index = code_tokens.len();
                     code_tokens.push(CodeToken {
                         kind: code_token_kind,
                         text: token_text,
@@ -208,6 +209,21 @@ impl<'a> FormatterTokenStream<'a> {
                         inline_comment_count: pending_inline_comment_count,
                         one_based_trailing_comment_index: 0,
                     });
+                    if code_token_kind
+                        == TokenKind::Punctuation(
+                            source_syntax::tokens::PunctuationKind::ColonColon,
+                        )
+                        && pushed_index >= 3
+                        && code_tokens[pushed_index - 3].kind
+                            == TokenKind::Punctuation(source_syntax::tokens::PunctuationKind::Pipe)
+                        && code_tokens[pushed_index - 2].kind == TokenKind::Identifier
+                        && code_tokens[pushed_index - 1].kind
+                            == TokenKind::Punctuation(source_syntax::tokens::PunctuationKind::Pipe)
+                    {
+                        code_tokens[pushed_index - 3].flags |= FLAG_MODULE_ALIAS_PART;
+                        code_tokens[pushed_index - 2].flags |= FLAG_MODULE_ALIAS_PART;
+                        code_tokens[pushed_index - 1].flags |= FLAG_MODULE_ALIAS_PART;
+                    }
                     first_pending_leading_comment_index = 0;
                     pending_leading_comment_count = 0;
                     first_pending_inline_comment_index = 0;
@@ -219,9 +235,6 @@ impl<'a> FormatterTokenStream<'a> {
             }
         }
 
-        // Precompute `|alias|::` module qualifier flag directly in `CodeToken::flags`.
-        mark_module_alias_tokens(&mut code_tokens);
-
         Self {
             code_tokens,
             comments,
@@ -231,29 +244,5 @@ impl<'a> FormatterTokenStream<'a> {
             end_of_file_inline_comment_count: pending_inline_comment_count,
             source_byte_length: source.len(),
         }
-    }
-}
-
-fn mark_module_alias_tokens(code_tokens: &mut [CodeToken<'_>]) {
-    use source_syntax::tokens::PunctuationKind;
-    let mut opening_pipe_index = 0usize;
-    while opening_pipe_index + 3 < code_tokens.len() {
-        let alias_name_token_index = opening_pipe_index + 1;
-        let closing_pipe_token_index = opening_pipe_index + 2;
-        let path_separator_token_index = opening_pipe_index + 3;
-        if code_tokens[opening_pipe_index].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && code_tokens[alias_name_token_index].kind == TokenKind::Identifier
-            && code_tokens[closing_pipe_token_index].kind
-                == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && code_tokens[path_separator_token_index].kind
-                == TokenKind::Punctuation(PunctuationKind::ColonColon)
-        {
-            code_tokens[opening_pipe_index].flags |= FLAG_MODULE_ALIAS_PART;
-            code_tokens[alias_name_token_index].flags |= FLAG_MODULE_ALIAS_PART;
-            code_tokens[closing_pipe_token_index].flags |= FLAG_MODULE_ALIAS_PART;
-            opening_pipe_index = path_separator_token_index;
-            continue;
-        }
-        opening_pipe_index += 1;
     }
 }

@@ -71,16 +71,20 @@ impl<'a> Printer<'a> {
     }
 
     fn push_newline(&mut self) {
-        while self.output.ends_with(' ') {
-            self.output.pop();
-        }
+        let trimmed_len = self.output.trim_end_matches(' ').len();
+        self.output.truncate(trimmed_len);
         self.output.push('\n');
         self.output_line_start_byte_offset = self.output.len();
     }
 
-    fn push_indent(&mut self, indent: usize) {
-        for _ in 0..indent {
-            self.output.push(' ');
+    fn push_indent(&mut self, mut indent: usize) {
+        const SPACES: &str = "                                                                ";
+        while indent >= SPACES.len() {
+            self.output.push_str(SPACES);
+            indent -= SPACES.len();
+        }
+        if indent > 0 {
+            self.output.push_str(&SPACES[..indent]);
         }
     }
 
