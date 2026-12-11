@@ -2,15 +2,13 @@ use git_request_and_command_policy.omg as gp;
 
 public trait GitRequestAndCommandPolicyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_single_pass_git_revision_validation()
     satisfies GitRequestAndCommandPolicyTests::run
     crashes? Trap
-    terminates?
 {
     mutable buf: [u8; 64] = |gp|::zero64();
 
@@ -107,7 +104,6 @@ public machine test_single_pass_git_revision_validation()
 public machine test_transport_policy_zero_alloc_config()
     satisfies GitRequestAndCommandPolicyTests::run
     crashes? Trap
-    terminates?
 {
     let https_pol: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_HTTPS, false);
     assert_true(https_pol.allow_https == |gp|::ALLOW_ALWAYS);
@@ -133,7 +129,6 @@ public machine test_transport_policy_zero_alloc_config()
 public machine test_command_and_cache_reconciliation_precedence()
     satisfies GitRequestAndCommandPolicyTests::run
     crashes? Trap
-    terminates?
 {
     // Cleanup failure outranks budget expiry
     assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_CLEANUP_FAILED, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_CLEANUP_FAILED);

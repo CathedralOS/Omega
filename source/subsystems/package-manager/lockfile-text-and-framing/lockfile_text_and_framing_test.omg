@@ -3,15 +3,13 @@ use lock_acceptance_and_budget.omg as lab;
 
 public trait LockfileTextAndFramingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 public machine test_framed_writer_doubling_and_reader_roundtrip()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap
-    terminates?
 {
     // Build "sec 3\nabc\n" via FramedWriter (10 bytes total) with section_terminator=true.
     mutable w: |tf|::FramedWriter = |tf|::writer_new(64u64, true);
@@ -191,7 +188,6 @@ public machine test_framed_writer_doubling_and_reader_roundtrip()
 public machine test_acceptance_row_schema_and_ordering()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap
-    terminates?
 {
     let r0: |lab|::AcceptanceStreamRow = |lab|::AcceptanceStreamRow {
         kind: 0u64,
@@ -295,7 +291,6 @@ public machine test_acceptance_row_schema_and_ordering()
 public machine test_lock_budget_and_cached_occurrence_writer()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |lab|::LockTextBudget = |lab|::LockTextBudget {
         remaining_owned_bytes: 1000u64,

@@ -2,15 +2,13 @@ use compilation_text.omg as ct;
 
 public trait CompilationTextTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -47,7 +45,6 @@ machine empty_perm(
 public machine test_compiler_identity_and_occurrence_coordinate_binding()
     satisfies CompilationTextTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ct|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
     assert_true(|ct|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
@@ -231,7 +228,6 @@ public machine test_compiler_identity_and_occurrence_coordinate_binding()
 public machine test_semantic_bindings_permissions_and_budget_bounds()
     satisfies CompilationTextTests::run
     crashes? Trap
-    terminates?
 {
     let b0: |ct|::SemanticBindingRow = empty_binding();
     let p0: |ct|::PermissionRow = empty_perm();
@@ -482,7 +478,6 @@ public machine test_semantic_bindings_permissions_and_budget_bounds()
 public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     satisfies CompilationTextTests::run
     crashes? Trap
-    terminates?
 {
     // "0a1bff" -> [0x0a, 0x1b, 0xff]
     let valid_hex: [u8; 64] = [

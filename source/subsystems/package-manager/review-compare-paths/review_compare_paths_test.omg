@@ -2,15 +2,13 @@ use bfs_paths_and_role_change.omg as bpr;
 
 public trait ReviewComparePathsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -35,7 +33,6 @@ machine empty_edge(
 public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
     satisfies ReviewComparePathsTests::run
     crashes? Trap
-    terminates?
 {
     let e0: |bpr|::EdgeRow = empty_edge();
     let pkgs: [u64; 16] = [
@@ -172,7 +169,6 @@ public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
 public machine test_path_limits_unreachable_and_step_reversal()
     satisfies ReviewComparePathsTests::run
     crashes? Trap
-    terminates?
 {
     let e0: |bpr|::EdgeRow = empty_edge();
     let pkgs: [u64; 16] = [
@@ -265,7 +261,6 @@ public machine test_path_limits_unreachable_and_step_reversal()
 public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
     satisfies ReviewComparePathsTests::run
     crashes? Trap
-    terminates?
 {
     // Same fingerprint -> O(1) fast path skips deep same_source_graph check!
     let same: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(

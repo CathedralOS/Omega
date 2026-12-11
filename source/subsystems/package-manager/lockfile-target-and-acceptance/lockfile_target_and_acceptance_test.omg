@@ -3,15 +3,13 @@ use lockfile_target_validation.omg as ltv;
 
 public trait LockfileTargetAndAcceptanceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -63,7 +61,6 @@ machine empty_target(
 public machine test_policy_occurrence_and_acceptance_projection()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
-    terminates?
 {
     // DomainIssuance requires no initial/update decision or present audit; change audit always true.
     assert_true(|oa|::row_initial_requires_decision(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
@@ -210,7 +207,6 @@ public machine test_policy_occurrence_and_acceptance_projection()
 public machine test_lock_target_validation_and_lazy_identity_index()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
-    terminates?
 {
     let c0: |ltv|::CatalogInputRow = |ltv|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
     // Precedence check: entry 0 has_preparation=1, entry 1 has_member=0 -> WorkspaceRootInput wins!
@@ -517,7 +513,6 @@ public machine test_lock_target_validation_and_lazy_identity_index()
 public machine test_package_lock_multi_target_validation_and_lookup()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
-    terminates?
 {
     let t0: |ltv|::LockTargetSummary = empty_target();
     let limits: |ltv|::PackageLockLimits = |ltv|::PackageLockLimits {

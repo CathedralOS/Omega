@@ -3,15 +3,13 @@ use git_tree_projection.omg as pr;
 
 public trait GitTreeObjectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -85,7 +83,6 @@ machine empty_row(
 public machine test_portable_git_path_and_symlink_containment()
     satisfies GitTreeObjectsTests::run
     crashes? Trap
-    terminates?
 {
     // Valid path "src/a.om" (depth 1)
     let ok_p: |gp|::GitPath32 = gpath(115u8, 114u8, 99u8, 47u8, 97u8, 46u8, 111u8, 109u8, 8u64);
@@ -115,7 +112,6 @@ public machine test_portable_git_path_and_symlink_containment()
 public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
     satisfies GitTreeObjectsTests::run
     crashes? Trap
-    terminates?
 {
     let r0: |gp|::GitEntryRow = |gp|::GitEntryRow {
         path: gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64),
@@ -162,7 +158,6 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
 public machine test_member_projection_uses_partition_point_and_prefix_break()
     satisfies GitTreeObjectsTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted repository graph with 6 entries across 3 subtrees: a/*, m/*, z/*
     let e0: |gp|::GitEntryRow = |gp|::GitEntryRow {

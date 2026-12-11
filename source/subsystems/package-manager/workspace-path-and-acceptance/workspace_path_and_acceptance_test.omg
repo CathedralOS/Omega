@@ -2,15 +2,13 @@ use workspace_path_and_acceptance.omg as wpa;
 
 public trait WorkspacePathAndAcceptanceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -105,7 +103,6 @@ machine empty_pkg(
 public machine test_normalize_member_path_sibling_and_escape_rules()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap
-    terminates?
 {
     // requester = "pkgs/a" (6 bytes), location = "../b" (4 bytes) -> ["pkgs", "b"]
     mutable req: [u8; 64] = zero64();
@@ -159,7 +156,6 @@ public machine test_normalize_member_path_sibling_and_escape_rules()
 public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap
-    terminates?
 {
     mutable cur: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
     mutable acc: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
@@ -213,7 +209,6 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
 public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap
-    terminates?
 {
     mutable hex: [u8; 64] = [
         48u8,

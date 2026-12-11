@@ -3,15 +3,13 @@ use immutable_resolution.omg as ir;
 
 public trait SourceAcquisitionIdentityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -395,7 +393,6 @@ machine str_bad_traversal(
 public machine test_github_and_gitlab_normalization_and_zero_rescan()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let p_https: |gl|::ParsedGitLocator = |gl|::parse_git_locator(str_github_https());
     assert_true(p_https.err == |gl|::ID_OK);
@@ -421,7 +418,6 @@ public machine test_github_and_gitlab_normalization_and_zero_rescan()
 public machine test_generic_git_port_and_rejection_rules()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let gen: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(str_generic_ssh_port());
     assert_true(gen.err == |gl|::ID_OK);
@@ -445,7 +441,6 @@ public machine test_generic_git_port_and_rejection_rules()
 public machine test_git_object_id_and_zero_alloc_resolution()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let sha1_hex: [u8; 64] = [
         48u8,

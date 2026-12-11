@@ -2,15 +2,13 @@ use git_resolution_issuance_and_pins.omg as grip;
 
 public trait GitResolutionIssuanceAndPinsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_rev_parse_trim_in_place_and_target_selection()
     satisfies GitResolutionIssuanceAndPinsTests::run
     crashes? Trap
-    terminates?
 {
     // "  abc123\r\n" (10 bytes) -> start=2, len=6, 0 extra heap allocs
     mutable out: [u8; 64] = [
@@ -107,7 +104,6 @@ public machine test_rev_parse_trim_in_place_and_target_selection()
 public machine test_validate_pending_git_source_custody_and_request()
     satisfies GitResolutionIssuanceAndPinsTests::run
     crashes? Trap
-    terminates?
 {
     // Whole-repo (materialized_tree == tree): skips 3rd OID scan!
     let whole: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
@@ -187,7 +183,6 @@ public machine test_validate_pending_git_source_custody_and_request()
 public machine test_git_acquisition_pin_transport_fail_fast()
     satisfies GitResolutionIssuanceAndPinsTests::run
     crashes? Trap
-    terminates?
 {
     // Transport mismatch fails fast with 0 string/lineage comparisons
     let fast_miss: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(1u64, 2u64, true, true, true, true);

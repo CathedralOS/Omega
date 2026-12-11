@@ -3,15 +3,13 @@ use snapshot_metadata_and_custody.omg as sm;
 
 public trait CapturedTreeAndSnapshotTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -75,7 +73,6 @@ machine p32_from(
 public machine test_entry_path_validation_and_sorted_insert_fast_path()
     satisfies CapturedTreeAndSnapshotTests::run
     crashes? Trap
-    terminates?
 {
     // Valid canonical paths
     let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
@@ -109,7 +106,6 @@ public machine test_entry_path_validation_and_sorted_insert_fast_path()
 public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
     satisfies CapturedTreeAndSnapshotTests::run
     crashes? Trap
-    terminates?
 {
     // Nested file without explicit parent dir fails tree_verify_parents.
     let nested: |ct|::Path32 = p32_from(100u8, 47u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
@@ -144,7 +140,6 @@ public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
 public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     satisfies CapturedTreeAndSnapshotTests::run
     crashes? Trap
-    terminates?
 {
     let id64: [u8; 64] = [
         48u8,

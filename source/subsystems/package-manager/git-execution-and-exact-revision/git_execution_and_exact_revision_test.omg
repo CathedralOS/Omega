@@ -2,15 +2,13 @@ use git_execution_and_exact_revision.omg as ger;
 
 public trait GitExecutionAndExactRevisionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -94,7 +92,6 @@ machine zero64(
 public machine test_lexically_canonical_unix_path_zero_alloc()
     satisfies GitExecutionAndExactRevisionTests::run
     crashes? Trap
-    terminates?
 {
     mutable p: [u8; 64] = zero64();
     // "" and "/" are canonical
@@ -152,7 +149,6 @@ public machine test_lexically_canonical_unix_path_zero_alloc()
 public machine test_resolver_backend_open_canonical_skip_and_phases()
     satisfies GitExecutionAndExactRevisionTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ger|::phase_root_kind(|ger|::PHASE_REPO_INIT) == |ger|::ROOT_MUTABLE);
     assert_true(|ger|::phase_root_kind(|ger|::PHASE_FETCH) == |ger|::ROOT_MUTABLE);
@@ -175,7 +171,6 @@ public machine test_resolver_backend_open_canonical_skip_and_phases()
 public machine test_exact_revision_selection_and_fetch_decision_matrix()
     satisfies GitExecutionAndExactRevisionTests::run
     crashes? Trap
-    terminates?
 {
     // Both commit and tree present with matching format -> reuse cached without fetching
     let reuse: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, true, true, true, true, true, |ger|::ACQ_OFFLINE);

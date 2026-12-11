@@ -538,3 +538,53 @@ fn empty_singleton_and_multi_entry_collections_encode_canonically() {
         bset_single
     );
 }
+
+#[test]
+fn bulk_byte_containers_preserve_wire_format_sharing_and_limits() {
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct ByteBundle {
+        vec_bytes: Vec<u8>,
+        boxed_bytes: Box<[u8]>,
+        shared_first: Arc<[u8]>,
+        shared_second: Arc<[u8]>,
+        digest: [u8; 32],
+        empty: [u8; 0],
+        cow_bytes: std::borrow::Cow<'static, [u8]>,
+    }
+
+    let limits = RecordLimits::default();
+    let shared: Arc<[u8]> = Arc::from(&b"shared-bulk-payload"[..]);
+    let digest: [u8; 32] = std::array::from_fn(|index| (index as u8).wrapping_mul(7));
+    let bundle = ByteBundle {
+        vec_bytes: (0u8..=255).collect(),
+        boxed_bytes: Box::from(&b"boxed-bytes"[..]),
+        shared_first: Arc::clone(&shared),
+        shared_second: shared,
+        digest,
+        empty: [],
+        cow_bytes: std::borrow::Cow::Borrowed(b"borrowed-cow"),
+    };
+
+    let encoded = encode(&bundle, limits).unwrap();
+    // Wire format for `[u8; 32]` is varint length 32 followed by raw bytes.
+    let encoded_digest = encode(&digest, limits).unwrap();
+    assert_eq!(encoded_digest[0], 32);
+    assert_eq!(&encoded_digest[1..], &digest);
+
+    let restored: ByteBundle = decode(&encoded, limits).unwrap();
+    assert_eq!(restored, bundle);
+    assert!(Arc::ptr_eq(&restored.shared_first, &restored.shared_second));
+
+    // Every truncation point of every byte container fails cleanly.
+    for len in 0..encoded_digest.len() {
+        assert!(decode::<[u8; 32]>(&encoded_digest[..len], limits).is_err());
+    }
+    let encoded_vec = encode(&bundle.vec_bytes, limits).unwrap();
+    for len in 0..encoded_vec.len() {
+        assert!(decode::<Vec<u8>>(&encoded_vec[..len], limits).is_err());
+    }
+    let encoded_arc = encode(&bundle.shared_first, limits).unwrap();
+    for len in 0..encoded_arc.len() {
+        assert!(decode::<Arc<[u8]>>(&encoded_arc[..len], limits).is_err());
+    }
+}
