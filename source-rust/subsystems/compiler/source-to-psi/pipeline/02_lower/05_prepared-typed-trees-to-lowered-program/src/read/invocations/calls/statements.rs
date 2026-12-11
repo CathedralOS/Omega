@@ -156,11 +156,12 @@ impl<'t> Program<'t> {
         let receiver = call.receiver_root_symbol.is_valid()
             || call.receiver_symbol.is_valid()
             || !call.receiver.is_empty();
-        let qualified = named.is_some()
-            || (call.receiver_root_symbol == call.receiver_symbol
-                && call.receiver.len() == 1
-                && self.names_requirement(call.target_symbol, call.receiver_symbol));
-        if receiver && !qualified {
+        let slot = (named.is_none()
+            && call.receiver_root_symbol == call.receiver_symbol
+            && call.receiver.len() == 1
+            && self.names_requirement(call.target_symbol, call.receiver_symbol))
+        .then_some(call.receiver_symbol);
+        if receiver && named.is_none() && slot.is_none() {
             return Err(crate::reject(
                 id,
                 source,
@@ -174,10 +175,6 @@ impl<'t> Program<'t> {
             .typed
             .statement_table
             .expression_handles(call.arguments);
-        let slot = (call.receiver_root_symbol == call.receiver_symbol
-            && call.receiver.len() == 1
-            && self.names_requirement(call.target_symbol, call.receiver_symbol))
-        .then_some(call.receiver_symbol);
         let mut read = if let Some(selected) = named {
             self.named_call(
                 id,
@@ -398,7 +395,8 @@ impl<'t> Program<'t> {
         // Qualification names a declaration without supplying an extra
         // runtime argument. Typing owns that distinction for named operators
         // and machines; trait requirements retain their exact owner relation.
-        let boundary_slot = if call.receiver.is_valid()
+        let boundary_slot = if named.is_none()
+            && call.receiver.is_valid()
             && let ExpressionNode::Name(path) = self.node(id, call.receiver)?
             && self.names_requirement(call.target_symbol, path.symbol)
         {

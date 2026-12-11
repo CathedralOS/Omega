@@ -182,30 +182,26 @@ impl<'t> Program<'t> {
         }
         // An evidence parameter keeps its exact authored child. A named map
         // is authenticated by the same retained application and contract scope.
-        if dispatch.evidence_parameter.is_valid() {
-            let original = call.registration_operation(self.typed);
-            if !self.typed.symbols.symbols().nodes().is_valid(original) {
-                return foreign("requirement dispatch lost its original source operation");
-            }
-            let declared = self
-                .typed
-                .evidence_requirement_declaration(original)
-                .map_err(|reason| {
-                    identity(
-                        id,
-                        format!("implementation parameter requirement: {reason}"),
-                    )
-                })?;
-            if self.typed.symbols.get(original).parent != dispatch.evidence_parameter
-                || declared.is_none_or(|required| required.symbol != dispatch.requirement)
-                || binding.is_some_and(|binding| {
-                    binding.selected != binding.original || binding.original != original
-                })
-            {
-                return foreign(
-                    "requirement dispatch not bound to its exact parameter requirement",
-                );
-            }
+        let original = call.registration_operation(self.typed);
+        if !self.typed.symbols.symbols().nodes().is_valid(original) {
+            return foreign("requirement dispatch lost its original source operation");
+        }
+        let declared = self
+            .typed
+            .evidence_requirement_declaration(original)
+            .map_err(|reason| {
+                identity(
+                    id,
+                    format!("implementation parameter requirement: {reason}"),
+                )
+            })?;
+        if self.typed.symbols.get(original).parent != dispatch.evidence_parameter
+            || declared.is_none_or(|required| required.symbol != dispatch.requirement)
+            || binding.is_some_and(|binding| {
+                binding.selected != binding.original || binding.original != original
+            })
+        {
+            return foreign("requirement dispatch not bound to its exact parameter requirement");
         }
         if !dispatch.realization_machine.is_valid() {
             return foreign("requirement dispatch with no realization");
@@ -312,11 +308,21 @@ impl<'t> Program<'t> {
             required.reaches = crate::Ceiling::Authored(Vec::new());
             required.crashes = crate::body::CrashCeiling::DeclaredNone;
         }
-        let supplied = self
+        let supplied_ref = self
             .signatures
             .get(callee)
-            .cloned()
             .ok_or_else(|| identity(id, "selected body has no signature"))?;
+        if required.parameters.len() != supplied_ref.parameters.len()
+            || required.result.is_some() != supplied_ref.result.is_some()
+            || required.borrowed.len() != supplied_ref.borrowed.len()
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "selected body has another runtime signature",
+            ));
+        }
+        let supplied = supplied_ref.clone();
         if !self.same_signature(id, &required, &supplied, machine)? {
             return Err(crate::reject(
                 id,
@@ -357,6 +363,9 @@ impl<'t> Program<'t> {
                 premises: Vec::new(),
             };
         }
+        let parameter = dispatch.evidence_parameter;
+        let declaring_trait = dispatch.declaring_trait;
+        let requirement = dispatch.requirement;
         let required_contract = self.declarations.push(crate::read::DeclarationContract {
             signature: required,
             source: required_source,
@@ -364,7 +373,7 @@ impl<'t> Program<'t> {
             selection: Some(crate::read::DeclarationSelection {
                 caller: id,
                 body: callee,
-                dispatch: dispatch.clone(),
+                dispatch,
                 operand,
                 owner: operand_owner,
             }),
@@ -385,9 +394,9 @@ impl<'t> Program<'t> {
                 supplier: operand_owner,
                 static_record,
             }),
-            parameter: dispatch.evidence_parameter,
-            declaring_trait: dispatch.declaring_trait,
-            requirement: dispatch.requirement,
+            parameter,
+            declaring_trait,
+            requirement,
             implementation: callee,
             value_arguments,
         });
