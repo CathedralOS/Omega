@@ -3,7 +3,7 @@
 //! IEEE comparisons and raw stored-value equalities are not meaning equations;
 //! ordinary value-equality transport handles genuine scalar copies separately.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use proof_admission::{FloatMeaningNormalizationError, check_float_meaning_normalization};
 use semantic_vocabulary::ClauseIdentity;
@@ -85,13 +85,16 @@ impl Prover<'_> {
         // once; a large disconnected set of facts does not become a closure
         // table or a scan of every fact at each reached endpoint.
         let indexed = self.float_meaning_index.get_or_init(|| {
-            let mut indexed: BTreeMap<ScalarTerm, Vec<usize>> = BTreeMap::new();
+            let mut indexed: Vec<(ScalarTerm, Vec<usize>)> = Vec::new();
             for (index, fact) in self.facts.iter().enumerate() {
                 if let Proposition::DeclarationIdentity(clause) = fact.proposition()
                     && clause.is_float_meaning()
                 {
                     for source in subjects(clause) {
-                        indexed.entry(source.clone()).or_default().push(index);
+                        match indexed.binary_search_by(|(existing, _)| existing.cmp(source)) {
+                            Ok(pos) => indexed[pos].1.push(index),
+                            Err(pos) => indexed.insert(pos, (source.clone(), vec![index])),
+                        }
                     }
                 }
             }
@@ -101,17 +104,20 @@ impl Prover<'_> {
             return Vec::new();
         }
         let mut pending: VecDeque<_> = roots.cloned().collect();
-        let mut visited = BTreeSet::new();
+        let mut visited: Vec<ScalarTerm> = Vec::new();
         let mut selected = vec![false; self.facts.len()];
         let mut equations = Vec::new();
         while let Some(subject) = pending.pop_front() {
-            if !visited.insert(subject.clone()) {
-                continue;
-            }
-            let Some(candidates) = indexed.get(&subject) else {
+            let Err(visit_pos) = visited.binary_search(&subject) else {
                 continue;
             };
-            for &index in candidates {
+            let Ok(index_pos) = indexed.binary_search_by(|(existing, _)| existing.cmp(&subject))
+            else {
+                visited.insert(visit_pos, subject);
+                continue;
+            };
+            visited.insert(visit_pos, subject);
+            for &index in &indexed[index_pos].1 {
                 if std::mem::replace(&mut selected[index], true) {
                     continue;
                 }

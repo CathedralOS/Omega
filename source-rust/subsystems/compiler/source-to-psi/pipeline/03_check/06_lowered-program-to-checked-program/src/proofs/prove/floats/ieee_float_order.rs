@@ -8,7 +8,7 @@ use super::super::{
     ex_falso, node, primitive,
 };
 use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 struct Order<'a> {
@@ -113,7 +113,31 @@ struct Edge {
     step: Step,
 }
 
-type OrderGraph = BTreeMap<ScalarTerm, Vec<Edge>>;
+struct OrderGraph {
+    entries: Vec<(ScalarTerm, Vec<Edge>)>,
+}
+
+impl OrderGraph {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn push_edge(&mut self, left: ScalarTerm, edge: Edge) {
+        match self.entries.binary_search_by(|(key, _)| key.cmp(&left)) {
+            Ok(pos) => self.entries[pos].1.push(edge),
+            Err(pos) => self.entries.insert(pos, (left, vec![edge])),
+        }
+    }
+
+    fn get(&self, left: &ScalarTerm) -> Option<&[Edge]> {
+        self.entries
+            .binary_search_by(|(key, _)| key.cmp(left))
+            .ok()
+            .map(|pos| self.entries[pos].1.as_slice())
+    }
+}
 
 struct Reached {
     endpoint: ScalarTerm,
@@ -189,7 +213,7 @@ impl Prover<'_> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let formats: BTreeSet<_> = self
+        let mut formats: Vec<_> = self
             .facts
             .iter()
             .filter_map(|fact| match fact.proposition() {
@@ -204,15 +228,19 @@ impl Prover<'_> {
         if formats.is_empty() {
             return None;
         }
+        formats.sort();
+        formats.dedup();
         // The fixed fact roster is indexed and each format's graph prepared
         // once; all complement and literal-cycle queries reuse those indexes.
-        let exact: BTreeMap<_, _> = self
+        let mut exact: Vec<(&Proposition, usize)> = self
             .facts
             .iter()
             .enumerate()
             .map(|(index, fact)| (fact.proposition(), index))
             .collect();
-        let graphs: BTreeMap<_, _> = formats
+        exact.sort_by(|left, right| left.0.cmp(right.0).then(right.1.cmp(&left.1)));
+        exact.dedup_by(|left, right| left.0 == right.0);
+        let graphs: Vec<(IeeeFloatFormat, OrderGraph)> = formats
             .into_iter()
             .filter_map(|format| {
                 self.ieee_order_graph(format, &[])
@@ -220,8 +248,8 @@ impl Prover<'_> {
             })
             .collect();
         let prove_positive = |positive: &Proposition| {
-            if let Some(index) = exact.get(positive) {
-                return Some(self.facts[*index].proof(&self.facts));
+            if let Ok(pos) = exact.binary_search_by(|(key, _)| (*key).cmp(positive)) {
+                return Some(self.facts[exact[pos].1].proof(&self.facts));
             }
             let Proposition::ScalarIeeeFloatComparison { kind, format, .. } = positive else {
                 return None;
@@ -229,9 +257,13 @@ impl Prover<'_> {
             if *kind == IeeeFloatComparisonKind::Equal {
                 return self.ieee_equality(positive);
             }
-            self.ieee_order_from_graph(positive, graphs.get(format)?)
+            let graph = graphs
+                .iter()
+                .find(|(graph_format, _)| graph_format == format)
+                .map(|(_, graph)| graph)?;
+            self.ieee_order_from_graph(positive, graph)
         };
-        let mut attempted_cycles = BTreeSet::new();
+        let mut attempted_cycles: Vec<(IeeeFloatFormat, ScalarTerm)> = Vec::new();
         for index in 0..self.facts.len() {
             if self.facts[index].axiom.is_some() {
                 continue;
@@ -303,8 +335,10 @@ impl Prover<'_> {
                 } else {
                     continue;
                 };
-                if !attempted_cycles.insert((*format, endpoint.clone())) {
-                    continue;
+                let cycle_key = (*format, endpoint.clone());
+                match attempted_cycles.binary_search(&cycle_key) {
+                    Ok(_) => continue,
+                    Err(pos) => attempted_cycles.insert(pos, cycle_key),
                 }
                 let cycle = relation(*format, endpoint.clone(), endpoint.clone(), true);
                 let negation = Proposition::Implication {
@@ -321,8 +355,9 @@ impl Prover<'_> {
                     continue;
                 }
                 if let Some(premise) = graphs
-                    .get(format)
-                    .and_then(|graph| self.ieee_order_from_graph(&cycle, graph))
+                    .iter()
+                    .find(|(graph_format, _)| graph_format == format)
+                    .and_then(|(_, graph)| self.ieee_order_from_graph(&cycle, graph))
                 {
                     let absurd = node(
                         Proposition::Falsehood,
@@ -347,10 +382,10 @@ impl Prover<'_> {
         extra_literals: &[&ScalarTerm],
     ) -> Option<OrderGraph> {
         let mut edges = OrderGraph::new();
-        let mut literals = BTreeSet::new();
+        let mut literals = Vec::new();
         let mut record_literal = |term: &ScalarTerm| {
             if matches!(term, ScalarTerm::IeeeFloatLiteral(_)) {
-                literals.insert(term.clone());
+                literals.push(term.clone());
             }
         };
         for term in extra_literals {
@@ -360,13 +395,18 @@ impl Prover<'_> {
             for edge in order_edges(fact.proposition(), format) {
                 record_literal(edge.left);
                 record_literal(edge.right);
-                edges.entry(edge.left.clone()).or_default().push(Edge {
-                    endpoint: edge.right.clone(),
-                    strict: edge.strict,
-                    step: Step::Fact(index),
-                });
+                edges.push_edge(
+                    edge.left.clone(),
+                    Edge {
+                        endpoint: edge.right.clone(),
+                        strict: edge.strict,
+                        step: Step::Fact(index),
+                    },
+                );
             }
         }
+        literals.sort();
+        literals.dedup();
         // Sort only literals whose self-order the kernel decides. This excludes
         // NaNs without inventing a total IEEE order. Adjacent bridges suffice
         // for all literal bounds, avoiding a quadratic comparison table.
@@ -390,19 +430,25 @@ impl Prover<'_> {
         );
         for pair in literals.windows(2) {
             let (proposition, strict) = self.ieee_literal_bridge(format, &pair[0], &pair[1])?;
-            edges.entry(pair[0].clone()).or_default().push(Edge {
-                endpoint: pair[1].clone(),
-                strict,
-                step: Step::Closed(proposition),
-            });
+            edges.push_edge(
+                pair[0].clone(),
+                Edge {
+                    endpoint: pair[1].clone(),
+                    strict,
+                    step: Step::Closed(proposition),
+                },
+            );
             // Distinct presented zeros compare equal in either direction.
             if !strict {
                 let (proposition, strict) = self.ieee_literal_bridge(format, &pair[1], &pair[0])?;
-                edges.entry(pair[1].clone()).or_default().push(Edge {
-                    endpoint: pair[0].clone(),
-                    strict,
-                    step: Step::Closed(proposition),
-                });
+                edges.push_edge(
+                    pair[1].clone(),
+                    Edge {
+                        endpoint: pair[0].clone(),
+                        strict,
+                        step: Step::Closed(proposition),
+                    },
+                );
             }
         }
         Some(edges)
@@ -451,8 +497,19 @@ impl Prover<'_> {
                 right: right.clone(),
             }
         };
-        let mut graph: BTreeMap<&ScalarTerm, Vec<(&ScalarTerm, Step)>> = BTreeMap::new();
-        let mut literals: BTreeSet<&ScalarTerm> = [left, right]
+        let mut graph: Vec<(&ScalarTerm, Vec<(&ScalarTerm, Step)>)> = Vec::new();
+        fn push_edge<'t>(
+            graph: &mut Vec<(&'t ScalarTerm, Vec<(&'t ScalarTerm, Step)>)>,
+            from: &'t ScalarTerm,
+            to: &'t ScalarTerm,
+            step: Step,
+        ) {
+            match graph.binary_search_by(|(key, _)| (*key).cmp(from)) {
+                Ok(pos) => graph[pos].1.push((to, step)),
+                Err(pos) => graph.insert(pos, (from, vec![(to, step)])),
+            }
+        }
+        let mut literals: Vec<&ScalarTerm> = [left, right]
             .into_iter()
             .filter(|term| matches!(term, ScalarTerm::IeeeFloatLiteral(_)))
             .collect();
@@ -465,22 +522,17 @@ impl Prover<'_> {
             } = fact.proposition()
                 && actual == format
             {
-                graph
-                    .entry(left)
-                    .or_default()
-                    .push((right, Step::Fact(index)));
-                graph
-                    .entry(right)
-                    .or_default()
-                    .push((left, Step::Fact(index)));
+                push_edge(&mut graph, left, right, Step::Fact(index));
+                push_edge(&mut graph, right, left, Step::Fact(index));
                 for term in [left, right] {
                     if matches!(term, ScalarTerm::IeeeFloatLiteral(_)) {
-                        literals.insert(term);
+                        literals.push(term);
                     }
                 }
             }
         }
-        let literals: Vec<_> = literals.into_iter().collect();
+        literals.sort();
+        literals.dedup();
         for (position, &first) in literals.iter().enumerate() {
             for &second in &literals[position + 1..] {
                 let bridge = equality(first, second);
@@ -491,37 +543,35 @@ impl Prover<'_> {
                 )
                 .is_ok()
                 {
-                    graph
-                        .entry(first)
-                        .or_default()
-                        .push((second, Step::Closed(bridge.clone())));
-                    graph
-                        .entry(second)
-                        .or_default()
-                        .push((first, Step::Closed(bridge)));
+                    push_edge(&mut graph, first, second, Step::Closed(bridge.clone()));
+                    push_edge(&mut graph, second, first, Step::Closed(bridge));
                 }
             }
         }
         // Breadth-first from `left`; each reached term keeps the step that
         // reached it, so the chain reads from `left` to `right`.
-        let mut reached: BTreeMap<&ScalarTerm, Option<(&ScalarTerm, &Step)>> =
-            BTreeMap::from([(left, None)]);
+        let mut reached: Vec<(&ScalarTerm, Option<(&ScalarTerm, &Step)>)> = vec![(left, None)];
         let mut pending = VecDeque::from([left]);
         while let Some(current) = pending.pop_front() {
             if current == right && current != left {
                 break;
             }
-            for (next, step) in graph.get(current).into_iter().flatten() {
-                if !reached.contains_key(next) {
-                    reached.insert(next, Some((current, step)));
-                    pending.push_back(next);
+            if let Ok(pos) = graph.binary_search_by(|(key, _)| (*key).cmp(current)) {
+                for (next, step) in &graph[pos].1 {
+                    if let Err(insert_at) = reached.binary_search_by(|(key, _)| (*key).cmp(next)) {
+                        reached.insert(insert_at, (*next, Some((current, step))));
+                        pending.push_back(*next);
+                    }
                 }
             }
         }
         let mut steps = Vec::new();
         let mut current = right;
-        while let Some(Some((previous, step))) = reached.get(current) {
-            steps.push(*step);
+        while let Ok(pos) = reached.binary_search_by(|(key, _)| (*key).cmp(current)) {
+            let Some((previous, step)) = reached[pos].1 else {
+                break;
+            };
+            steps.push(step);
             current = previous;
             if current == left {
                 break;
@@ -556,7 +606,7 @@ impl Prover<'_> {
             steps: Vec::new(),
         }];
         let mut pending = VecDeque::from([0]);
-        let mut seen = BTreeSet::from([(desired.left.clone(), false)]);
+        let mut seen = vec![(desired.left.clone(), false)];
         while let Some(position) = pending.pop_front() {
             let Some(outgoing) = edges.get(&reached[position].endpoint) else {
                 continue;
@@ -570,7 +620,9 @@ impl Prover<'_> {
                 if edge.endpoint == *desired.right && (!desired.strict || strict) {
                     return Some(self.ieee_chain_proof(goal, &reached, position, &steps));
                 }
-                if seen.insert((edge.endpoint.clone(), strict)) {
+                let seen_key = (edge.endpoint.clone(), strict);
+                if let Err(pos) = seen.binary_search(&seen_key) {
+                    seen.insert(pos, seen_key);
                     let next = reached.len();
                     reached.push(Reached {
                         endpoint: edge.endpoint.clone(),

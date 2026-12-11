@@ -1,9 +1,9 @@
 //! Transitivity between integer values whose carriers can differ. A premise
 //! bounds the difference between its two subjects. Search these bounds first,
 //! then construct a proof evidence record for the selected facts.
-mod proof_evidence;
 mod counterexample;
 mod offset;
+mod proof_evidence;
 
 pub(in crate::proofs::prove) use counterexample::floor_allows_closed_comparison;
 pub(crate) use counterexample::{CounterexampleSubject, OrderCounterexample};
@@ -15,7 +15,6 @@ use bignum::BigInt;
 use offset::{Edge, Relation, Subject};
 use semantic_vocabulary::{IntegerValue, ScalarTerm, ScalarType};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 enum Premise {
@@ -193,30 +192,38 @@ impl OrderGraph {
 /// a handful of subjects, avoiding a full `ValueRows` allocation per query.
 struct SmallDistances {
     entries: Vec<(Subject, Weight)>,
-    overflow: Option<BTreeMap<Subject, Weight>>,
+    sorted: bool,
 }
 
 impl SmallDistances {
     fn new() -> Self {
         Self {
             entries: Vec::new(),
-            overflow: None,
+            sorted: false,
         }
     }
 
     /// Returns `(was_new, improved)` and updates the stored distance when `dist`
     /// strictly beats any prior distance for `subject`.
     fn relax(&mut self, subject: Subject, dist: &Weight) -> (bool, bool) {
-        if let Some(map) = &mut self.overflow {
-            if let Some(prior) = map.get_mut(&subject) {
-                if *prior >= *dist {
-                    return (false, false);
+        if self.sorted {
+            match self
+                .entries
+                .binary_search_by_key(&subject, |(existing, _)| *existing)
+            {
+                Ok(index) => {
+                    let prior = &mut self.entries[index].1;
+                    if *prior >= *dist {
+                        return (false, false);
+                    }
+                    *prior = dist.clone();
+                    return (false, true);
                 }
-                *prior = dist.clone();
-                return (false, true);
+                Err(index) => {
+                    self.entries.insert(index, (subject, dist.clone()));
+                    return (true, true);
+                }
             }
-            map.insert(subject, dist.clone());
-            return (true, true);
         }
         for (existing, prior) in &mut self.entries {
             if *existing == subject {
@@ -227,13 +234,11 @@ impl SmallDistances {
                 return (false, true);
             }
         }
-        if self.entries.len() >= 32 {
-            let mut map: BTreeMap<Subject, Weight> = self.entries.drain(..).collect();
-            map.insert(subject, dist.clone());
-            self.overflow = Some(map);
-            return (true, true);
-        }
         self.entries.push((subject, dist.clone()));
+        if self.entries.len() > 32 {
+            self.entries.sort_unstable_by_key(|(existing, _)| *existing);
+            self.sorted = true;
+        }
         (true, true)
     }
 }

@@ -13,7 +13,6 @@
 
 use super::super::*;
 use semantic_vocabulary::IntegerMathLiteral;
-use std::collections::HashMap;
 
 /// Each chain may cite this many equations, each scaled and translated once.
 const MAX_CHAIN_EQUATIONS: usize = 32;
@@ -27,33 +26,74 @@ struct AtomId(u32);
 #[derive(Default)]
 struct AtomInterner {
     atoms: Vec<IntegerMathTerm>,
-    index: HashMap<IntegerMathTerm, AtomId, CandidateHash>,
+    slots: Vec<Option<AtomId>>,
 }
 
 impl AtomInterner {
-    fn intern(&mut self, term: &IntegerMathTerm) -> AtomId {
-        if let Some(&id) = self.index.get(term) {
-            return id;
-        }
-        let id = AtomId(self.atoms.len() as u32);
-        let owned = term.clone();
-        self.atoms.push(owned.clone());
-        self.index.insert(owned, id);
-        id
+    fn hash_term(term: &IntegerMathTerm) -> usize {
+        CandidateHash::default().hash_one(term) as usize
     }
 
-    fn intern_owned(&mut self, term: IntegerMathTerm) -> AtomId {
-        if let Some(&id) = self.index.get(&term) {
+    fn grow(&mut self) {
+        let new_len = (self.slots.len() * 2).max(16);
+        self.slots.clear();
+        self.slots.resize(new_len, None);
+        let mask = new_len - 1;
+        for (index, atom) in self.atoms.iter().enumerate() {
+            let mut slot = Self::hash_term(atom) & mask;
+            while self.slots[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            self.slots[slot] = Some(AtomId(index as u32));
+        }
+    }
+
+    fn insert_slot(&mut self, id: AtomId) {
+        if self.slots.is_empty() || self.atoms.len() * 10 >= self.slots.len() * 7 {
+            self.grow();
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_term(&self.atoms[id.0 as usize]) & mask;
+        while self.slots[slot].is_some() {
+            slot = (slot + 1) & mask;
+        }
+        self.slots[slot] = Some(id);
+    }
+
+    fn intern(&mut self, term: &IntegerMathTerm) -> AtomId {
+        if let Some(id) = self.lookup(term) {
             return id;
         }
         let id = AtomId(self.atoms.len() as u32);
         self.atoms.push(term.clone());
-        self.index.insert(term, id);
+        self.insert_slot(id);
+        id
+    }
+
+    fn intern_owned(&mut self, term: IntegerMathTerm) -> AtomId {
+        if let Some(id) = self.lookup(&term) {
+            return id;
+        }
+        let id = AtomId(self.atoms.len() as u32);
+        self.atoms.push(term);
+        self.insert_slot(id);
         id
     }
 
     fn lookup(&self, term: &IntegerMathTerm) -> Option<AtomId> {
-        self.index.get(term).copied()
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_term(term) & mask;
+        while let Some(id) = self.slots[slot] {
+            if &self.atoms[id.0 as usize] == term {
+                return Some(id);
+            }
+            slot = (slot + 1) & mask;
+        }
+        None
     }
 
     fn term(&self, id: AtomId) -> &IntegerMathTerm {
@@ -1703,11 +1743,7 @@ impl Prover<'_> {
     /// `linear_equations` as a linear equation.
     fn acyclic_value_equalities(&self, linear_only: bool) -> Vec<usize> {
         let mut kept = Vec::new();
-        let mut definitions: std::collections::HashMap<
-            &ScalarTerm,
-            Vec<ScalarTerm>,
-            CandidateHash,
-        > = std::collections::HashMap::with_hasher(CandidateHash::default());
+        let mut definitions: CandidateMap<&ScalarTerm, Vec<ScalarTerm>> = CandidateMap::default();
         for (index, fact) in self.facts.iter().enumerate() {
             let Proposition::Equal(
                 subject @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }),
@@ -1727,8 +1763,7 @@ impl Prover<'_> {
             }
             let mut direct = Vec::new();
             collect_term_subjects(definition, &mut direct);
-            let mut seen: std::collections::HashSet<&ScalarTerm, CandidateHash> =
-                std::collections::HashSet::with_hasher(CandidateHash::default());
+            let mut seen: CandidateMap<&ScalarTerm, ()> = CandidateMap::default();
             let mut worklist: Vec<&ScalarTerm> = Vec::with_capacity(direct.len());
             let mut reaches_subject = false;
             for term in &direct {
@@ -1736,7 +1771,7 @@ impl Prover<'_> {
                     reaches_subject = true;
                     break;
                 }
-                if seen.insert(term) {
+                if seen.insert(term, ()).is_none() {
                     worklist.push(term);
                 }
             }
@@ -1750,7 +1785,7 @@ impl Prover<'_> {
                             reaches_subject = true;
                             break;
                         }
-                        if seen.insert(used) {
+                        if seen.insert(used, ()).is_none() {
                             worklist.push(used);
                         }
                     }

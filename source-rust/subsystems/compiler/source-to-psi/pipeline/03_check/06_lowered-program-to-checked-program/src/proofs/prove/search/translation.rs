@@ -928,7 +928,7 @@ impl<'a> Prover<'a> {
         // Passing every equality in `self.facts` expands unrelated derived
         // transport trees and duplicates them across both order directions.
         let mut value_index: Option<(
-            std::collections::HashMap<ScalarTerm, usize, CandidateHash>,
+            CandidateMap<ScalarTerm, usize>,
             Vec<usize>,
             Vec<bool>,
             Vec<usize>,
@@ -957,11 +957,8 @@ impl<'a> Prover<'a> {
                 } else {
                     let (subject_index, values, used, selected, pending) = value_index
                         .get_or_insert_with(|| {
-                            let mut subject_index: std::collections::HashMap<
-                                ScalarTerm,
-                                usize,
-                                CandidateHash,
-                            > = std::collections::HashMap::with_hasher(CandidateHash::default());
+                            let mut subject_index: CandidateMap<ScalarTerm, usize> =
+                                CandidateMap::default();
                             let mut values: Vec<usize> = Vec::new();
                             for (index, fact) in self.facts.iter().enumerate() {
                                 if let Proposition::Equal(

@@ -50,6 +50,169 @@ use std::sync::Arc;
 /// multiply-rotate hasher rather than SipHash.
 type CandidateHash = arena::BuildIndexHasher;
 
+enum CandidateSlot<K, V> {
+    Empty,
+    Tombstone,
+    Occupied(K, V),
+}
+
+/// Flat open-addressed hash table keyed by `CandidateHash` for prover caches
+/// and temporary traversal tables.
+pub(in crate::proofs::prove) struct CandidateMap<K, V> {
+    slots: Vec<CandidateSlot<K, V>>,
+    len: usize,
+    filled: usize,
+}
+
+impl<K, V> Default for CandidateMap<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+            filled: 0,
+        }
+    }
+}
+
+impl<K, V> CandidateMap<K, V> {
+    #[cfg(test)]
+    pub(in crate::proofs::prove) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub(in crate::proofs::prove) fn clear(&mut self) {
+        self.slots.clear();
+        self.len = 0;
+        self.filled = 0;
+    }
+}
+
+impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
+    fn hash_key<Q: ?Sized + std::hash::Hash>(key: &Q) -> usize {
+        CandidateHash::default().hash_one(key) as usize
+    }
+
+    fn grow(&mut self) {
+        let target_len = if self.len * 2 >= self.slots.len() {
+            (self.slots.len() * 2).max(16)
+        } else {
+            self.slots.len().max(16)
+        };
+        let old = std::mem::replace(
+            &mut self.slots,
+            (0..target_len).map(|_| CandidateSlot::Empty).collect(),
+        );
+        self.len = 0;
+        self.filled = 0;
+        let mask = target_len - 1;
+        for slot in old {
+            if let CandidateSlot::Occupied(key, value) = slot {
+                let mut index = Self::hash_key(&key) & mask;
+                loop {
+                    if matches!(self.slots[index], CandidateSlot::Empty) {
+                        self.slots[index] = CandidateSlot::Occupied(key, value);
+                        self.len += 1;
+                        self.filled += 1;
+                        break;
+                    }
+                    index = (index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    pub(in crate::proofs::prove) fn get<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: std::borrow::Borrow<Q>,
+        Q: ?Sized + Eq + std::hash::Hash,
+    {
+        if self.len == 0 {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::hash_key(key) & mask;
+        loop {
+            match &self.slots[index] {
+                CandidateSlot::Empty => return None,
+                CandidateSlot::Tombstone => {}
+                CandidateSlot::Occupied(existing, value) if existing.borrow() == key => {
+                    return Some(value);
+                }
+                CandidateSlot::Occupied(_, _) => {}
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    pub(in crate::proofs::prove) fn contains_key<Q>(&self, key: &Q) -> bool
+    where
+        K: std::borrow::Borrow<Q>,
+        Q: ?Sized + Eq + std::hash::Hash,
+    {
+        self.get(key).is_some()
+    }
+
+    pub(in crate::proofs::prove) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.slots.is_empty() || (self.filled + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::hash_key(&key) & mask;
+        let mut first_tombstone = None;
+        loop {
+            match &mut self.slots[index] {
+                CandidateSlot::Empty => {
+                    let target = first_tombstone.unwrap_or(index);
+                    if first_tombstone.is_none() {
+                        self.filled += 1;
+                    }
+                    self.slots[target] = CandidateSlot::Occupied(key, value);
+                    self.len += 1;
+                    return None;
+                }
+                CandidateSlot::Tombstone => {
+                    if first_tombstone.is_none() {
+                        first_tombstone = Some(index);
+                    }
+                }
+                CandidateSlot::Occupied(existing, existing_value) if existing == &key => {
+                    return Some(std::mem::replace(existing_value, value));
+                }
+                CandidateSlot::Occupied(_, _) => {}
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    pub(in crate::proofs::prove) fn remove<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: std::borrow::Borrow<Q>,
+        Q: ?Sized + Eq + std::hash::Hash,
+    {
+        if self.len == 0 {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::hash_key(key) & mask;
+        loop {
+            match &self.slots[index] {
+                CandidateSlot::Empty => return None,
+                CandidateSlot::Tombstone => {}
+                CandidateSlot::Occupied(existing, _) if existing.borrow() == key => {
+                    let old = std::mem::replace(&mut self.slots[index], CandidateSlot::Tombstone);
+                    self.len -= 1;
+                    if let CandidateSlot::Occupied(_, value) = old {
+                        return Some(value);
+                    }
+                    unreachable!("checked occupied slot");
+                }
+                CandidateSlot::Occupied(_, _) => {}
+            }
+            index = (index + 1) & mask;
+        }
+    }
+}
+
 use proof_admission::{
     CheckedValueEquations, IntegerAffineWitness, OwnedCheckedValueEquations, PrimitiveJudgment,
     ProofNode, ProofRule, check_integer_affine_witness, check_value_equality_denotation,
@@ -594,7 +757,7 @@ pub(crate) struct Prover<'a> {
     exact_facts: ExactFacts,
     /// Actual implication facts, prepared once for goal-directed elimination.
     implications: ImplicationConclusions,
-    float_meaning_index: std::cell::OnceCell<std::collections::BTreeMap<ScalarTerm, Vec<usize>>>,
+    float_meaning_index: std::cell::OnceCell<Vec<(ScalarTerm, Vec<usize>)>>,
     float_integer_equalities: floats::float_integer::Equalities,
     /// Checked definitions for transport: Boolean values, literals, exact
     /// initial-content aliases, and semantic integer expressions retaining
@@ -614,7 +777,7 @@ pub(crate) struct Prover<'a> {
     /// `(value, direction, scoped_depth)` so in-place branch/implication
     /// refutation stays memoized without mixing assumption indices with
     /// `scoped_depth == 0`.
-    scoped_bounds: std::collections::HashMap<(ValueId, u8, u32), Slot, CandidateHash>,
+    scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
     /// All order facts stay fixed within one branch. Repeated failed goals
@@ -622,7 +785,7 @@ pub(crate) struct Prover<'a> {
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
     /// For each term asked about, the facts that bound it from above and
     /// from below (`mathematical_relation_image`), by `Direction::index`.
-    facts_bounding: [std::collections::HashMap<IntegerMathTerm, Arc<[usize]>, CandidateHash>; 2],
+    facts_bounding: [CandidateMap<IntegerMathTerm, Arc<[usize]>>; 2],
     /// Each fact as a mathematical relation, allocated lazily the first time a
     /// bound image asks for it.
     fact_relations: std::cell::OnceCell<
@@ -692,7 +855,7 @@ pub(crate) struct Prover<'a> {
     /// Entries with `ancestor_hit_mask == 0` are unconditional; entries with a
     /// nonzero mask are valid while all ancestors in the mask stay on
     /// `active_goals` and are evicted when the deepest ancestor pops.
-    failed_goals: [std::collections::HashMap<Proposition, (Unproven, u128), CandidateHash>; 8],
+    failed_goals: [CandidateMap<Proposition, (Unproven, u128)>; 8],
     /// Per-fact unit-disjunction classification (`0` = unknown, `1` = unit,
     /// `2` = non-unit), allocated lazily on first `split_candidate` check so
     /// repeated goals and case splits never re-test the same disjunction.
@@ -1290,13 +1453,11 @@ impl<'a> Prover<'a> {
             arrival_definitions,
             transport,
             bounds: None,
-            scoped_bounds: std::collections::HashMap::with_hasher(CandidateHash::default()),
+            scoped_bounds: CandidateMap::default(),
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations: std::cell::OnceCell::new(),
-            facts_bounding: std::array::from_fn(|_| {
-                std::collections::HashMap::with_hasher(CandidateHash::default())
-            }),
+            facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
@@ -1314,9 +1475,7 @@ impl<'a> Prover<'a> {
             active_goals: Vec::new(),
             active_goal_hit_mask: 0,
             active_goal_hit_overflow: false,
-            failed_goals: std::array::from_fn(|_| {
-                std::collections::HashMap::with_hasher(CandidateHash::default())
-            }),
+            failed_goals: std::array::from_fn(|_| CandidateMap::default()),
             unit_disjunction_state: Vec::new(),
             scoped_failed_goals: Vec::new(),
             refuting: false,
