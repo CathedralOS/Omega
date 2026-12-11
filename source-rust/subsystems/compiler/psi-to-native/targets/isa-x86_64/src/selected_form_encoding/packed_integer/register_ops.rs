@@ -646,22 +646,39 @@ pub(super) fn spec(
         Kind::PackedTableLookup2U8x16Reg => {
             const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
             check_alt(physical, alternative, Family::PackedTableLookup2U8x16Reg)?;
-            let &[t0_id, t1_id, idx_id, dst_id] = operands else {
+            let &[
+                first_table_register,
+                second_table_register,
+                indices_register,
+                destination_register,
+            ] = operands
+            else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (t0, t1, idx, dst) = (
-                resolve_xmm(physical, t0_id)?,
-                resolve_xmm(physical, t1_id)?,
-                resolve_xmm(physical, idx_id)?,
-                resolve_xmm(physical, dst_id)?,
+            let (first_table_xmm, second_table_xmm, indices_xmm, destination_xmm) = (
+                resolve_xmm(physical, first_table_register)?,
+                resolve_xmm(physical, second_table_register)?,
+                resolve_xmm(physical, indices_register)?,
+                resolve_xmm(physical, destination_register)?,
             );
-            let mut free = (0_u8..6).filter(|&r| r != t0 && r != t1 && r != idx);
-            let scratch = [(); 3].map(|_| {
-                free.next()
+            let mut scratch_candidates = (0_u8..6).filter(|&register_index| {
+                register_index != first_table_xmm
+                    && register_index != second_table_xmm
+                    && register_index != indices_xmm
+            });
+            let scratch_registers = [(); 3].map(|_| {
+                scratch_candidates
+                    .next()
                     .expect("six candidates minus at most three inputs")
             });
             let mut spec = pure_spec(
-                table_lookup_2_u8x16_seq(t0, t1, idx, dst, scratch),
+                table_lookup_2_u8x16_seq(
+                    first_table_xmm,
+                    second_table_xmm,
+                    indices_xmm,
+                    destination_xmm,
+                    scratch_registers,
+                ),
                 operands,
                 3,
             );
