@@ -45,29 +45,27 @@ public data LeafIntResult [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    transition a.length != b.length {
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length != right.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        _ -> walk(left, right, 0u64)
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= left.length && left.length == right.length
+        terminates by left.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < left.length {
             true -> {
-                transition a[i] != b[i] {
+                transition left[byte_index] != right[byte_index] {
                     true -> false,
-                    _ -> walk(a, b, i + 1u64)
+                    _ -> walk(left, right, byte_index + 1u64)
                 }
             },
             _ -> true
@@ -79,9 +77,7 @@ machine bytes_eq(
 // (`settings.rs:40-51`). Product selection and host facets return `SETTING_FIELD_IGNORED`.
 public machine classify_plain_setting_field(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition bytes_eq(name, "subsystem") {
         true -> SETTING_FIELD_SUBSYSTEM,
         _ -> {
@@ -125,9 +121,7 @@ public machine resolve_backing_field(
     starts: @[u64],
     ends: @[u64],
     target_name: @[u8]
-) -> FieldResolveResult
-    terminates?
-{
+) -> FieldResolveResult {
     transition starts.length != ends.length {
         true -> FieldResolveResult { status: SETTINGS_ERR_LOST_DECLARATION, field_index: 0u64 },
         _ -> walk(label_pool, starts, ends, target_name, 0u64, false, 0u64)
@@ -138,35 +132,41 @@ public machine resolve_backing_field(
         starts: @[u64],
         ends: @[u64],
         target_name: @[u8],
-        i: u64,
+        field_index: u64,
         found: bool,
-        found_idx: u64
+        matched_field_index: u64
     ) -> FieldResolveResult
-        requires i <= starts.length && starts.length == ends.length
-        terminates?
+        requires field_index <= starts.length && starts.length == ends.length
+        terminates by starts.length - field_index
     {
-        transition i < starts.length {
+        transition field_index < starts.length {
             true -> {
-                let s: u64 = starts[i];
-                let e: u64 = ends[i];
-                transition s <= e && e <= label_pool.length {
+                let label_start: u64 = starts[field_index];
+                let label_end: u64 = ends[field_index];
+                transition label_start <= label_end && label_end <= label_pool.length {
                     true -> {
-                        transition bytes_eq(label_pool[s..e], target_name) {
+                        transition bytes_eq(label_pool[label_start..label_end], target_name) {
                             true -> {
                                 transition found {
-                                    true -> FieldResolveResult { status: SETTINGS_ERR_AMBIGUOUS_FIELD, field_index: i },
-                                    _ -> walk(label_pool, starts, ends, target_name, i + 1u64, true, i)
+                                    true -> FieldResolveResult {
+                                            status: SETTINGS_ERR_AMBIGUOUS_FIELD,
+                                            field_index: field_index
+                                        },
+                                    _ -> walk(label_pool, starts, ends, target_name, field_index + 1u64, true, field_index)
                                 }
                             },
-                            _ -> walk(label_pool, starts, ends, target_name, i + 1u64, found, found_idx)
+                            _ -> walk(label_pool, starts, ends, target_name, field_index + 1u64, found, matched_field_index)
                         }
                     },
-                    _ -> FieldResolveResult { status: SETTINGS_ERR_LOST_DECLARATION, field_index: i }
+                    _ -> FieldResolveResult {
+                            status: SETTINGS_ERR_LOST_DECLARATION,
+                            field_index: field_index
+                        }
                 }
             },
             _ -> {
                 match found {
-                    true -> FieldResolveResult { status: SETTINGS_OK, field_index: found_idx },
+                    true -> FieldResolveResult { status: SETTINGS_OK, field_index: matched_field_index },
                     _ -> FieldResolveResult { status: SETTINGS_ERR_MISSING_FIELD, field_index: 0u64 }
                 }
             }

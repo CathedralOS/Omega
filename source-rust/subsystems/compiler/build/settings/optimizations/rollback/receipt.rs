@@ -20,22 +20,7 @@ impl OptimizationRollbackReceipt {
         build_selected: OptimizationSelections,
         requested_disabled: OptimizationSelections,
     ) -> Self {
-        let actually_disabled = OptimizationSelections::new(
-            build_selected
-                .as_slice()
-                .iter()
-                .copied()
-                .filter(|&optimization| requested_disabled.contains(optimization)),
-        )
-        .expect("a subset of a canonical optimization selection remains duplicate-free");
-        let effective = OptimizationSelections::new(
-            build_selected
-                .as_slice()
-                .iter()
-                .copied()
-                .filter(|&optimization| !requested_disabled.contains(optimization)),
-        )
-        .expect("a subset of a canonical optimization selection remains duplicate-free");
+        let (actually_disabled, effective) = build_selected.partition_subtract(&requested_disabled);
         Self {
             build_selected,
             requested_disabled,
@@ -104,8 +89,8 @@ fn fmt_exact_names(
     formatter: &mut std::fmt::Formatter<'_>,
     selections: &OptimizationSelections,
 ) -> std::fmt::Result {
-    for (index, optimization) in selections.as_slice().iter().enumerate() {
-        if index > 0 {
+    for (selection_index, optimization) in selections.as_slice().iter().enumerate() {
+        if selection_index > 0 {
             formatter.write_str(", ")?;
         }
         formatter.write_str(optimization.build_case_name())?;
