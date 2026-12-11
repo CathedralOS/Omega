@@ -889,3 +889,30 @@ fn address_use_overrides_a_direct_call_even_after_visiting_the_callee() {
     let reached = scope(module, "linux_arm64").unwrap();
     assert_eq!(reached.direct_only, [machine_id(3)]);
 }
+
+#[test]
+fn private_call_with_work_after_it_keeps_the_standard_argument_bank() {
+    let mut module = graph();
+    module.machines[0].blocks[0].operations[0].kind = call(2);
+    let block = &mut module.machines[1].blocks[0];
+    let result = ValueDeclaration {
+        id: ValueId::new(2).unwrap(),
+        scalar_type: scalar_type(),
+        qualifications: Default::default(),
+    };
+    block.operations.push(Operation::unsuspended(
+        OperationId::new(2).unwrap(),
+        OperationResult::Scalar(result),
+        OperationKind::IntegerConstant {
+            value: IntegerValue::Unsigned(7),
+        },
+    ));
+    let Terminator::Return { value, .. } = &mut block.terminator else {
+        unreachable!()
+    };
+    *value = result.id;
+    assert_eq!(
+        scope(module, "linux_arm64").unwrap().direct_only,
+        [machine_id(3)]
+    );
+}

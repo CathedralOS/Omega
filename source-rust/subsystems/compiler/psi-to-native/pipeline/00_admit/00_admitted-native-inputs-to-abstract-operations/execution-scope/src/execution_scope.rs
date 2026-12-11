@@ -69,6 +69,65 @@ struct TargetReach {
     selected_candidate_positions: Vec<usize>,
 }
 
+/// Incoming volatile arguments need no preservation in a leaf or when a
+/// terminal call returns only its own result. Treat other continuations
+/// conservatively, including calls made by affine cleanup.
+fn permits_volatile_arguments(block: &terminal_psi::Block) -> bool {
+    if block.assembly_exit.is_some()
+        || block.terminator.cleanup_rosters().any(|(_, actions)| {
+            actions.iter().any(|action| {
+                matches!(
+                    action,
+                    terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                )
+            })
+        })
+        || matches!(&block.terminator, Terminator::InvokeNoNormal { crash_continuations, .. } if !crash_continuations.is_empty())
+    {
+        return false;
+    }
+    for (index, op) in block.operations.iter().enumerate() {
+        if op.kind.callable_invocation().is_some() {
+            return false;
+        }
+        let Some(call) = op.declared_invocation() else {
+            continue;
+        };
+        if index + 1 != block.operations.len()
+            || !call.crash_continuations.is_empty()
+            || op.suspension_crossing.is_some()
+        {
+            return false;
+        }
+        return match (&block.terminator, &op.result) {
+            (
+                Terminator::Return {
+                    value,
+                    cleanup_actions,
+                    ..
+                },
+                terminal_psi::OperationResult::Scalar(result),
+            ) => *value == result.id && cleanup_actions.is_empty(),
+            (
+                Terminator::ReturnStructural {
+                    source,
+                    cleanup_actions,
+                    ..
+                },
+                terminal_psi::OperationResult::Structural(result),
+            ) => *source == result.place && cleanup_actions.is_empty(),
+            (
+                Terminator::ReturnUnit {
+                    cleanup_actions, ..
+                },
+                _,
+            ) => cleanup_actions.is_empty(),
+            _ => false,
+        };
+    }
+    true
+}
+
 #[derive(Debug)]
 pub enum NativeExecutionScopeError {
     TargetContext(String),
@@ -452,10 +511,7 @@ impl TargetReach {
                 let body = &module.machines[pos];
                 (visited[pos]
                     && direct_only[pos]
-                    && body
-                        .blocks
-                        .iter()
-                        .all(|block| block.assembly_exit.is_none()))
+                    && body.blocks.iter().all(permits_volatile_arguments))
                 .then_some(id)
             })
             .collect();
