@@ -271,6 +271,11 @@ fn lookup_block_offset(
     offsets: &[(SelectedBlockId, u64)],
     target: SelectedBlockId,
 ) -> Result<u64, OptimizedX86BranchRelaxationError> {
+    if let Some(&(id, offset)) = offsets.get(target.0 as usize)
+        && id == target
+    {
+        return Ok(offset);
+    }
     offsets
         .binary_search_by_key(&target, |row| row.0)
         .map(|index| offsets[index].1)

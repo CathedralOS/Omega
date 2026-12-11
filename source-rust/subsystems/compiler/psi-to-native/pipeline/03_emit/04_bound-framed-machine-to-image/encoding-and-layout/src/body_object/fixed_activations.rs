@@ -126,44 +126,77 @@ pub fn resolved_text<'a>(
         }
         offsets.push(start);
     }
-    let mut switch_stubs = Vec::new();
-    for routine in routines {
-        for stub in routine.split_switch_stubs() {
-            let key = (stub.caller, stub.callee);
-            let Err(insert_pos) = switch_stubs.binary_search_by_key(&key, |&(k, _)| k) else {
-                continue;
-            };
-            let callee_target = source.text().function(stub.callee).ok_or(Error::Mismatch(
-                "split switch callee was not placed in this program",
-            ))?;
-            if arch == target::Architecture::Aarch64 {
-                while !resolved.len().is_multiple_of(4) {
-                    resolved.push(0);
+    let total_stubs: usize = routines
+        .iter()
+        .map(|routine| routine.split_switch_stubs().len())
+        .sum();
+    let mut switch_stubs: Vec<(
+        (
+            semantic_vocabulary::MachineId,
+            semantic_vocabulary::MachineId,
+        ),
+        usize,
+    )> = Vec::with_capacity(total_stubs);
+    if total_stubs > 0 {
+        let bucket_count = total_stubs.saturating_mul(2).next_power_of_two().max(16);
+        let bucket_mask = bucket_count - 1;
+        let mut buckets = vec![usize::MAX; bucket_count];
+        for routine in routines {
+            for stub in routine.split_switch_stubs() {
+                let key = (stub.caller, stub.callee);
+                let mut slot = ((key.0.get() as usize).wrapping_mul(0x9e37_79b9)
+                    ^ (key.1.get() as usize).wrapping_mul(0x85eb_ca6b))
+                    & bucket_mask;
+                let already_present = loop {
+                    let stub_index = buckets[slot];
+                    if stub_index == usize::MAX {
+                        break false;
+                    }
+                    if switch_stubs[stub_index].0 == key {
+                        break true;
+                    }
+                    slot = (slot + 1) & bucket_mask;
+                };
+                if already_present {
+                    continue;
                 }
+                let callee_target = source.text().function(stub.callee).ok_or(Error::Mismatch(
+                    "split switch callee was not placed in this program",
+                ))?;
+                if arch == target::Architecture::Aarch64 {
+                    while !resolved.len().is_multiple_of(4) {
+                        resolved.push(0);
+                    }
+                }
+                let stub_start = resolved.len();
+                resolved.extend_from_slice(&stub.bytes);
+                let callee_offset = host(callee_target.section_offset)?;
+                resolve_branch(
+                    arch,
+                    &mut resolved,
+                    stub_start
+                        .checked_add(stub.direct_jump)
+                        .ok_or(Error::Overflow)?,
+                    callee_offset,
+                )?;
+                resolve_call(
+                    arch,
+                    &mut resolved,
+                    stub_start
+                        .checked_add(stub.switched_call)
+                        .ok_or(Error::Overflow)?,
+                    callee_offset,
+                )?;
+                let stub_index = switch_stubs.len();
+                switch_stubs.push((key, stub_start));
+                buckets[slot] = stub_index;
             }
-            let stub_start = resolved.len();
-            resolved.extend_from_slice(&stub.bytes);
-            let callee_offset = host(callee_target.section_offset)?;
-            resolve_branch(
-                arch,
-                &mut resolved,
-                stub_start
-                    .checked_add(stub.direct_jump)
-                    .ok_or(Error::Overflow)?,
-                callee_offset,
-            )?;
-            resolve_call(
-                arch,
-                &mut resolved,
-                stub_start
-                    .checked_add(stub.switched_call)
-                    .ok_or(Error::Overflow)?,
-                callee_offset,
-            )?;
-            switch_stubs.insert(insert_pos, (key, stub_start));
         }
     }
     if !switch_stubs.is_empty() {
+        if !switch_stubs.is_sorted_by_key(|&(k, _)| k) {
+            switch_stubs.sort_unstable_by_key(|&(k, _)| k);
+        }
         for internal_call in &source.text().resolved_internal_machine_calls {
             let Ok(pos) = switch_stubs
                 .binary_search_by_key(&(internal_call.caller, internal_call.callee), |&(k, _)| k)

@@ -96,6 +96,30 @@ fn destinations(
     Ok(())
 }
 
+fn has_forwarding_block(function: &ResolvedSelectedFunctionLayout) -> bool {
+    function.blocks.iter().any(|block| {
+        matches!(
+            block.instructions.as_slice(),
+            [row]
+                if matches!(row.branch.as_deref(), Some(ResolvedBranchEvidence::Jump(_)))
+                    && matches!(row.bytes.as_slice(), [0xe9, _, _, _, _])
+        )
+    })
+}
+
+fn lookup_sorted_block(
+    blocks: &[machine_code::ResolvedSelectedBlockLayout],
+    block: SelectedBlockId,
+) -> Option<usize> {
+    let direct = block.0 as usize;
+    if blocks.get(direct).is_some_and(|entry| entry.block == block) {
+        return Some(direct);
+    }
+    blocks
+        .binary_search_by_key(&block, |entry| entry.block)
+        .ok()
+}
+
 pub(super) fn thread(
     functions: &mut [ResolvedSelectedFunctionLayout],
     controls: &[EncodedControlIndex],
@@ -112,6 +136,35 @@ pub(super) fn thread(
     let mut exits = Vec::new();
     let mut path = Vec::new();
     for (function, forms) in functions.iter_mut().zip(controls) {
+        if !has_forwarding_block(function) {
+            let blocks_sorted = function.blocks.is_sorted_by_key(|block| block.block);
+            if !blocks_sorted {
+                fill_block_indices(function, &mut indices);
+            }
+            for row in function.blocks.iter().flat_map(|b| &b.instructions) {
+                let Some(branch) = row.branch.as_deref() else {
+                    continue;
+                };
+                charge(
+                    &mut usage.rule_evaluations,
+                    budget.rule_evaluations(),
+                    Axis::RuleEvaluations,
+                )?;
+                let target = match branch {
+                    ResolvedBranchEvidence::Jump(j) => j.target_block,
+                    ResolvedBranchEvidence::Conditional(c) => c.when_taken_block,
+                };
+                let found = if blocks_sorted {
+                    lookup_sorted_block(&function.blocks, target).is_some()
+                } else {
+                    lookup_block_index(&indices, target).is_some()
+                };
+                if !found {
+                    return Err(Error::MissingTargetBlock(target));
+                }
+            }
+            continue;
+        }
         fill_block_indices(function, &mut indices);
         destinations(function, &indices, &mut exits, &mut path)?;
         for row in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
