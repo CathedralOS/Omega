@@ -296,7 +296,22 @@ public machine ensure_original_home(
     requires count <= homes.length
     ensures result.new_count <= homes.length
 {
-    let lookup: IndexLookup = bsearch_homes(@homes[..], 0u64, count, count, namespace, allocation);
+    let lookup: IndexLookup = match count > 0u64 {
+        false -> IndexLookup { found: false, index: 0u64 },
+        true -> {
+            let tail_index: u64 = count - 1u64;
+            let tail_entry: OriginalHomeEntry = homes[tail_index];
+            let tail_order: i32 = cmp_root_key(tail_entry.namespace, tail_entry.allocation, namespace, allocation);
+            match tail_order < 0i32 {
+                true -> IndexLookup { found: false, index: count },
+                false ->
+                    match tail_order == 0i32 {
+                        true -> IndexLookup { found: true, index: tail_index },
+                        false -> bsearch_homes(@homes[..], 0u64, count, count, namespace, allocation)
+                    }
+            }
+        }
+    };
     transition (lookup.found) {
         true -> {
             let idx: u64 = lookup.index;

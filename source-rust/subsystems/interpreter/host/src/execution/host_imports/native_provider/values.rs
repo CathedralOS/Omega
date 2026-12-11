@@ -169,7 +169,9 @@ impl StorageCodec {
                 "native record does not cover its complete scalar layout",
             ));
         }
-        placements.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if placements.len() > 1 && !placements.is_sorted_by(|left, right| left.path <= right.path) {
+            placements.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        }
         if placements
             .windows(2)
             .any(|pair| pair[0].path == pair[1].path)
@@ -225,7 +227,9 @@ impl StorageCodec {
                 },
             )?;
         }
-        opaque.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        if opaque.len() > 1 && !opaque.is_sorted_by(|left, right| left.0 <= right.0) {
+            opaque.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
         if opaque.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(rejection(
                 "native reference slot is not one distinct produced pointer word",
@@ -255,7 +259,11 @@ impl StorageCodec {
                 access: field.access,
             });
         }
-        occupied_intervals.sort_unstable_by_key(|(start, end)| (*start, *end));
+        if occupied_intervals.len() > 1
+            && !occupied_intervals.is_sorted_by_key(|(start, end)| (*start, *end))
+        {
+            occupied_intervals.sort_unstable_by_key(|(start, end)| (*start, *end));
+        }
         if occupied_intervals
             .windows(2)
             .any(|pair| pair[0].1 > pair[1].0)

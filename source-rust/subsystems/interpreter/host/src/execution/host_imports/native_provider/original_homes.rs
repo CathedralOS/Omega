@@ -18,6 +18,7 @@ use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, ScalarType, StructuralTypeId};
 use std::{
     cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
@@ -172,7 +173,7 @@ impl Sponsor {
 #[derive(Clone)]
 pub(in super::super) struct NativeContext {
     pub(super) sponsor: Rc<RefCell<Sponsor>>,
-    homes: Rc<RefCell<Vec<((u64, u64), OriginalHome)>>>,
+    homes: Rc<RefCell<BTreeMap<(u64, u64), OriginalHome>>>,
     available: bool,
     services: crate::execution::TerminalNativeServiceDelegation,
     // Shared with the emulated allocator so host and emulated addresses stay disjoint.
@@ -185,23 +186,17 @@ struct OriginalHome {
     home: NativeHomeId,
     extent: usize,
     alignment: usize,
-    cells: Vec<(Vec<Path>, Rc<Resident>)>,
-    references: Vec<(Vec<Path>, (usize, Option<NativePointerTarget>))>,
+    cells: BTreeMap<Vec<Path>, Rc<Resident>>,
+    references: BTreeMap<Vec<Path>, (usize, Option<NativePointerTarget>)>,
 }
 
 impl OriginalHome {
     fn cell(&self, path: &[Path]) -> Option<&Rc<Resident>> {
-        self.cells
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-            .ok()
-            .map(|index| &self.cells[index].1)
+        self.cells.get(path)
     }
 
     fn reference(&self, path: &[Path]) -> Option<(usize, Option<NativePointerTarget>)> {
-        self.references
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-            .ok()
-            .map(|index| self.references[index].1)
+        self.references.get(path).copied()
     }
 
     fn ensure_reference(
@@ -209,60 +204,16 @@ impl OriginalHome {
         path: &[Path],
         offset: usize,
     ) -> Result<(), TerminalEffectRejection> {
-        match self
-            .references
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
-        {
-            Ok(index) => {
-                if self.references[index].1.0 != offset {
-                    return Err(rejection(
-                        "native reference slot changed original coordinates",
-                    ));
-                }
+        if let Some(&(existing_offset, _)) = self.references.get(path) {
+            if existing_offset != offset {
+                return Err(rejection(
+                    "native reference slot changed original coordinates",
+                ));
             }
-            Err(index) => {
-                self.references
-                    .insert(index, (path.to_vec(), (offset, None)));
-            }
+        } else {
+            self.references.insert(path.to_vec(), (offset, None));
         }
         Ok(())
-    }
-}
-
-fn find_home(homes: &[((u64, u64), OriginalHome)], key: (u64, u64)) -> Option<&OriginalHome> {
-    homes
-        .binary_search_by_key(&key, |(existing, _)| *existing)
-        .ok()
-        .map(|index| &homes[index].1)
-}
-
-fn contains_established(
-    established: &[(u64, u64, &[Path])],
-    namespace: u64,
-    allocation: u64,
-    path: &[Path],
-) -> bool {
-    established
-        .binary_search_by(|(ns, alloc, existing)| {
-            (*ns, *alloc)
-                .cmp(&(namespace, allocation))
-                .then_with(|| existing.cmp(&path))
-        })
-        .is_ok()
-}
-
-fn record_established<'req>(
-    established: &mut Vec<(u64, u64, &'req [Path])>,
-    namespace: u64,
-    allocation: u64,
-    path: &'req [Path],
-) {
-    if let Err(index) = established.binary_search_by(|(ns, alloc, existing)| {
-        (*ns, *alloc)
-            .cmp(&(namespace, allocation))
-            .then_with(|| existing.cmp(&path))
-    }) {
-        established.insert(index, (namespace, allocation, path));
     }
 }
 
@@ -321,7 +272,7 @@ impl NativeContext {
                 failure: None,
                 references: Rc::new(super::provider_results::LeaseRegistry::default()),
             })),
-            homes: Rc::new(RefCell::new(Vec::new())),
+            homes: Rc::new(RefCell::new(BTreeMap::new())),
         }
     }
 
@@ -408,7 +359,7 @@ impl NativeContext {
     ) -> Result<TerminalOriginalScalarBackings, TerminalEffectRejection> {
         let mut result = Vec::with_capacity(requests.len());
         let mut homes = self.homes.borrow_mut();
-        let mut established_here: Vec<(u64, u64, &[Path])> = Vec::new();
+        let mut established_here: BTreeSet<(u64, u64, &[Path])> = BTreeSet::new();
         for request in requests {
             let layout = if request.byte_extent().is_some() {
                 None
@@ -427,32 +378,24 @@ impl NativeContext {
             let structural_type = layout.map(|_| request.structural_type());
             let root = request.root();
             let key = (root.namespace(), root.allocation());
-            let home_index = match homes.binary_search_by_key(&key, |(existing, _)| *existing) {
-                Ok(index) => index,
-                Err(index) => {
+            let original = match homes.entry(key) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
                     let home = self
                         .sponsor
                         .borrow_mut()
                         .with(|process| process.create_home(extent.max(1), alignment))?;
-                    homes.insert(
-                        index,
-                        (
-                            key,
-                            OriginalHome {
-                                root,
-                                structural_type,
-                                home,
-                                extent,
-                                alignment,
-                                cells: Vec::new(),
-                                references: Vec::new(),
-                            },
-                        ),
-                    );
-                    index
+                    entry.insert(OriginalHome {
+                        root,
+                        structural_type,
+                        home,
+                        extent,
+                        alignment,
+                        cells: BTreeMap::new(),
+                        references: BTreeMap::new(),
+                    })
                 }
             };
-            let original = &mut homes[home_index].1;
             if original.root != root
                 || original.structural_type != structural_type
                 || original.extent != extent
@@ -528,7 +471,7 @@ impl NativeContext {
         original: &mut OriginalHome,
         layout: Option<&NativeBorrowedStorageLayout>,
         extent: usize,
-        established_here: &mut Vec<(u64, u64, &'req [Path])>,
+        established_here: &mut BTreeSet<(u64, u64, &'req [Path])>,
         value: &'req TerminalOriginalScalarValue,
         resident: bool,
     ) -> Result<Option<Rc<dyn TerminalScalarBacking>>, TerminalEffectRejection> {
@@ -554,35 +497,27 @@ impl NativeContext {
         if value.value().scalar_type() != logical {
             return Err(rejection("original scalar differs from native recipe"));
         }
-        let cell_insertion_index = match original
-            .cells
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(value.path()))
-        {
-            Ok(existing_index) => {
-                let existing = &original.cells[existing_index].1;
-                let backing: Rc<dyn TerminalScalarBacking> = existing.clone();
-                if existing.offset != offset
-                    || existing.logical != logical
-                    || existing.stored != stored
-                    || match value.backing() {
-                        Some(actual) => !Rc::ptr_eq(actual, &backing),
-                        None => !contains_established(
-                            established_here,
-                            original.root.namespace(),
-                            original.root.allocation(),
-                            value.path(),
-                        ),
-                    }
-                    || backing.read()? != value.value()
-                {
-                    return Err(rejection(
-                        "original scalar no longer names the same resident home",
-                    ));
+        if let Some(existing) = original.cells.get(value.path()) {
+            let backing: Rc<dyn TerminalScalarBacking> = existing.clone();
+            if existing.offset != offset
+                || existing.logical != logical
+                || existing.stored != stored
+                || match value.backing() {
+                    Some(actual) => !Rc::ptr_eq(actual, &backing),
+                    None => !established_here.contains(&(
+                        original.root.namespace(),
+                        original.root.allocation(),
+                        value.path(),
+                    )),
                 }
-                return Ok(Some(backing));
+                || backing.read()? != value.value()
+            {
+                return Err(rejection(
+                    "original scalar no longer names the same resident home",
+                ));
             }
-            Err(insertion_index) => insertion_index,
-        };
+            return Ok(Some(backing));
+        }
         if value.backing().is_some() {
             return Err(rejection(
                 "resident scalar belongs to a different original allocation",
@@ -604,16 +539,14 @@ impl NativeContext {
             stored,
         });
         resident_cell.write(value.value())?;
-        original.cells.insert(
-            cell_insertion_index,
-            (value.path().to_vec(), resident_cell.clone()),
-        );
-        record_established(
-            established_here,
+        original
+            .cells
+            .insert(value.path().to_vec(), resident_cell.clone());
+        established_here.insert((
             original.root.namespace(),
             original.root.allocation(),
             value.path(),
-        );
+        ));
         Ok(Some(resident_cell as Rc<dyn TerminalScalarBacking>))
     }
 
@@ -624,7 +557,8 @@ impl NativeContext {
     ) -> Result<NativePointerSlot, TerminalEffectRejection> {
         let root = loan.root();
         let homes = self.homes.borrow();
-        let original = find_home(&homes, (root.namespace(), root.allocation()))
+        let original = homes
+            .get(&(root.namespace(), root.allocation()))
             .filter(|home| home.root == root)
             .ok_or_else(|| rejection("native reference slot lost its original root"))?;
         let offset = if relative.is_empty() {
@@ -654,12 +588,12 @@ impl NativeContext {
         target: NativePointerTarget,
     ) -> Result<(), TerminalEffectRejection> {
         let mut homes = self.homes.borrow_mut();
-        let (_, home) = homes
-            .iter_mut()
-            .find(|(_, home)| home.home == slot.home)
+        let home = homes
+            .values_mut()
+            .find(|home| home.home == slot.home)
             .ok_or_else(|| rejection("native reference lost its original home"))?;
         let mut found = false;
-        for (_, (offset, current)) in &mut home.references {
+        for (offset, current) in home.references.values_mut() {
             if *offset == slot.offset {
                 *current = Some(target);
                 found = true;
@@ -672,8 +606,8 @@ impl NativeContext {
     }
 
     pub(super) fn validate_references(&self) -> Result<(), TerminalEffectRejection> {
-        for (_, home) in self.homes.borrow().iter() {
-            for (_, (offset, target)) in &home.references {
+        for home in self.homes.borrow().values() {
+            for (offset, target) in home.references.values() {
                 let target =
                     target.ok_or_else(|| rejection("native reference link was not initialized"))?;
                 if !self.sponsor.borrow_mut().with(|process| {
@@ -701,7 +635,8 @@ impl NativeContext {
     ) -> Result<(NativeHomeId, usize), TerminalEffectRejection> {
         let root = loan.root();
         let homes = self.homes.borrow();
-        let original = find_home(&homes, (root.namespace(), root.allocation()))
+        let original = homes
+            .get(&(root.namespace(), root.allocation()))
             .filter(|home| home.root == root)
             .ok_or_else(|| rejection("original native allocation is absent"))?;
         let mut base = None;
@@ -771,7 +706,8 @@ impl NativeContext {
             .ok_or_else(|| rejection("native byte view lost its sealed original window"))?;
         let root = loan.root();
         let homes = self.homes.borrow();
-        let original = find_home(&homes, (root.namespace(), root.allocation()))
+        let original = homes
+            .get(&(root.namespace(), root.allocation()))
             .filter(|home| home.root == root)
             .ok_or_else(|| rejection("native byte view has no original allocation"))?;
         let mut base = None;
