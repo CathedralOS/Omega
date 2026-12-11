@@ -1,0 +1,674 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi-to-native/driver/inputs/components.rs
+//
+// Verifies the terminal closure of separately produced component supplier
+// packages under the receiving target using iterative open/finish DFS over a
+// sorted verified-supplier table (diamond sharing + cycle & owner refusal).
+
+public const OK: u32 = 0u32;
+public const ERR_CYCLIC_SUPPLIER_SELECTION: u32 = 1u32;
+public const ERR_PACKAGE_OWNER_MISMATCH: u32 = 2u32;
+public const ERR_MISSING_DEPENDENCY: u32 = 3u32;
+public const ERR_UNKNOWN_PUBLICATION: u32 = 4u32;
+public const ERR_CAPACITY_EXCEEDED: u32 = 5u32;
+
+public const VISIT_OPEN: u8 = 0u8;
+public const VISIT_FINISH: u8 = 1u8;
+
+public data SearchResult [copy] {
+    found: bool;
+    pos: u64;
+}
+
+public data SupplierEntry [copy] {
+    package_key: u64;
+    publication_index: u64;
+    verified_seq: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    entry: SupplierEntry;
+}
+
+public data VerifySuppliersResult [copy] {
+    code: u32;
+    verified_len: u64;
+}
+
+public machine empty_entry(
+) -> SupplierEntry {
+    SupplierEntry {
+        package_key: 0u64,
+        publication_index: 0u64,
+        verified_seq: 0u64
+    }
+}
+
+public machine binary_search_u64(
+    keys: @[u64],
+    len: u64,
+    target: u64
+) -> SearchResult
+    requires len <= keys.length
+{
+    bs_loop(keys, 0u64, len, target, len)
+}
+
+machine bs_loop(
+    keys: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    steps: u64
+) -> SearchResult
+    requires lo <= hi
+    requires hi <= keys.length
+    terminates by steps
+{
+    match lo < hi {
+        false -> SearchResult { found: false, pos: lo },
+        true ->
+            match steps == 0u64 {
+                true -> SearchResult { found: false, pos: lo },
+                false -> {
+                    let span: u64 = hi - lo;
+                    let half: u64 = span / 2u64;
+                    let mid: u64 = lo + half;
+                    let v: u64 = keys[mid];
+                    match v == target {
+                        true -> SearchResult { found: true, pos: mid },
+                        false ->
+                            match v < target {
+                                true -> bs_loop(keys, mid + 1u64, hi, target, steps - 1u64),
+                                false -> bs_loop(keys, lo, mid, target, steps - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine supplier_lookup(
+    verified_keys: @[u64],
+    verified_entries: @[SupplierEntry],
+    verified_len: u64,
+    package_key: u64
+) -> LookupResult
+    requires verified_len <= verified_keys.length
+    requires verified_len <= verified_entries.length
+{
+    let r: SearchResult = binary_search_u64(verified_keys, verified_len, package_key);
+    match r.found {
+        false -> LookupResult { found: false, entry: empty_entry() },
+        true ->
+            match r.pos < verified_entries.length {
+                false -> LookupResult { found: false, entry: empty_entry() },
+                true -> LookupResult { found: true, entry: verified_entries[r.pos] }
+            }
+    }
+}
+
+machine shift_right_u64(
+    buf: @mutable [u64],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur
+    requires cur < buf.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> {
+        },
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_right_u64(buf, pos, cur - 1u64)
+        }
+    }
+}
+
+machine shift_left_u64(
+    buf: @mutable [u64],
+    idx: u64,
+    last: u64
+)
+    requires idx <= last
+    requires last < buf.length
+    terminates by last - idx
+{
+    match idx < last {
+        false -> {
+        },
+        true -> {
+            buf[idx] = buf[idx + 1u64];
+            shift_left_u64(buf, idx + 1u64, last)
+        }
+    }
+}
+
+machine shift_right_entries(
+    buf: @mutable [SupplierEntry],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur
+    requires cur < buf.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> {
+        },
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_right_entries(buf, pos, cur - 1u64)
+        }
+    }
+}
+
+machine insert_sorted_u64(
+    buf: @mutable [u64],
+    len: u64,
+    pos: u64,
+    val: u64
+) -> u64
+    requires pos <= len
+    requires len < buf.length
+{
+    shift_right_u64(buf, pos, len);
+    buf[pos] = val;
+    len + 1u64
+}
+
+machine remove_u64(
+    buf: @mutable [u64],
+    len: u64,
+    pos: u64
+) -> u64
+    requires pos < len
+    requires len <= buf.length
+{
+    let last: u64 = len - 1u64;
+    shift_left_u64(buf, pos, last);
+    last
+}
+
+machine find_publication_by_key(
+    pub_requested_keys: @[u64],
+    idx: u64,
+    target: u64
+) -> SearchResult
+    requires idx <= pub_requested_keys.length
+    terminates by pub_requested_keys.length - idx
+{
+    match idx < pub_requested_keys.length {
+        false -> SearchResult { found: false, pos: 0u64 },
+        true ->
+            match pub_requested_keys[idx] == target {
+                true -> SearchResult { found: true, pos: idx },
+                false -> find_publication_by_key(pub_requested_keys, idx + 1u64, target)
+            }
+    }
+}
+
+machine all_deps_verified(
+    dep_targets: @[u64],
+    verified_keys: @[u64],
+    verified_len: u64,
+    pos: u64,
+    end: u64
+) -> bool
+    requires verified_len <= verified_keys.length
+    requires pos <= end
+    requires end <= dep_targets.length
+    terminates by end - pos
+{
+    match pos < end {
+        false -> true,
+        true -> {
+            let dep_key: u64 = dep_targets[pos];
+            let r: SearchResult = binary_search_u64(verified_keys, verified_len, dep_key);
+            match r.found {
+                false -> false,
+                true -> all_deps_verified(dep_targets, verified_keys, verified_len, pos + 1u64, end)
+            }
+        }
+    }
+}
+
+machine push_roots(
+    roots: @[u64],
+    idx: u64,
+    stack_kind: @mutable [u8],
+    stack_pkg: @mutable [u64],
+    stack_pub: @mutable [u64],
+    sp: u64
+) -> SearchResult
+    requires idx <= roots.length
+    requires sp <= stack_kind.length
+    requires sp <= stack_pkg.length
+    requires sp <= stack_pub.length
+    terminates by roots.length - idx
+{
+    match idx < roots.length {
+        false -> SearchResult { found: true, pos: sp },
+        true ->
+            match sp < stack_kind.length {
+                false -> SearchResult { found: false, pos: sp },
+                true ->
+                    match sp < stack_pkg.length {
+                        false -> SearchResult { found: false, pos: sp },
+                        true ->
+                            match sp < stack_pub.length {
+                                false -> SearchResult { found: false, pos: sp },
+                                true -> {
+                                    stack_kind[sp] = VISIT_OPEN;
+                                    stack_pkg[sp] = roots[idx];
+                                    stack_pub[sp] = 0u64;
+                                    push_roots(roots, idx + 1u64, stack_kind, stack_pkg, stack_pub, sp + 1u64)
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine push_children(
+    dep_targets: @[u64],
+    pos: u64,
+    end: u64,
+    stack_kind: @mutable [u8],
+    stack_pkg: @mutable [u64],
+    stack_pub: @mutable [u64],
+    sp: u64
+) -> SearchResult
+    requires pos <= end
+    requires end <= dep_targets.length
+    requires sp <= stack_kind.length
+    requires sp <= stack_pkg.length
+    requires sp <= stack_pub.length
+    terminates by end - pos
+{
+    match pos < end {
+        false -> SearchResult { found: true, pos: sp },
+        true ->
+            match sp < stack_kind.length {
+                false -> SearchResult { found: false, pos: sp },
+                true ->
+                    match sp < stack_pkg.length {
+                        false -> SearchResult { found: false, pos: sp },
+                        true ->
+                            match sp < stack_pub.length {
+                                false -> SearchResult { found: false, pos: sp },
+                                true -> {
+                                    stack_kind[sp] = VISIT_OPEN;
+                                    stack_pkg[sp] = dep_targets[pos];
+                                    stack_pub[sp] = 0u64;
+                                    push_children(dep_targets, pos + 1u64, end, stack_kind, stack_pkg, stack_pub, sp + 1u64)
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine get_u64_safe(
+    arr: @[u64],
+    idx: u64
+) -> u64 {
+    match idx < arr.length {
+        false -> 0u64,
+        true -> arr[idx]
+    }
+}
+
+machine get_u64_next_safe(
+    arr: @[u64],
+    idx: u64
+) -> u64 {
+    match arr.length < 2u64 {
+        true -> 0u64,
+        false ->
+            match idx < arr.length - 1u64 {
+                false -> 0u64,
+                true -> arr[idx + 1u64]
+            }
+    }
+}
+
+machine verify_loop(
+    pub_requested_keys: @[u64],
+    pub_owner_keys: @[u64],
+    dep_offsets: @[u64],
+    dep_targets: @[u64],
+    stack_kind: @mutable [u8],
+    stack_pkg: @mutable [u64],
+    stack_pub: @mutable [u64],
+    sp: u64,
+    open_keys: @mutable [u64],
+    open_len: u64,
+    verified_keys: @mutable [u64],
+    verified_entries: @mutable [SupplierEntry],
+    verified_len: u64,
+    seq: u64,
+    budget: u64
+) -> VerifySuppliersResult
+    requires sp <= stack_kind.length
+    requires sp <= stack_pkg.length
+    requires sp <= stack_pub.length
+    requires open_len <= open_keys.length
+    requires verified_len <= verified_keys.length
+    requires verified_len <= verified_entries.length
+    terminates by budget
+{
+    match sp == 0u64 {
+        true -> VerifySuppliersResult { code: OK, verified_len: verified_len },
+        false ->
+            match budget == 0u64 {
+                true -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: verified_len },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let kind: u8 = stack_kind[top];
+                    let pkg: u64 = stack_pkg[top];
+                    let pub_idx: u64 = stack_pub[top];
+                    match kind == VISIT_OPEN {
+                        true -> {
+                            let seen: SearchResult = binary_search_u64(@verified_keys[..], verified_len, pkg);
+                            match seen.found {
+                                true ->
+                                    verify_loop(
+                                        pub_requested_keys,
+                                        pub_owner_keys,
+                                        dep_offsets,
+                                        dep_targets,
+                                        stack_kind,
+                                        stack_pkg,
+                                        stack_pub,
+                                        top,
+                                        open_keys,
+                                        open_len,
+                                        verified_keys,
+                                        verified_entries,
+                                        verified_len,
+                                        seq,
+                                        budget - 1u64
+                                    ),
+                                false -> {
+                                    let in_open: SearchResult = binary_search_u64(@open_keys[..], open_len, pkg);
+                                    match in_open.found {
+                                        true -> VerifySuppliersResult {
+                                                code: ERR_CYCLIC_SUPPLIER_SELECTION,
+                                                verified_len: verified_len
+                                            },
+                                        false ->
+                                            match open_len < open_keys.length {
+                                                false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: verified_len },
+                                                true ->
+                                                    match in_open.pos <= open_len {
+                                                        false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: verified_len },
+                                                        true -> {
+                                                            _ = insert_sorted_u64(open_keys, open_len, in_open.pos, pkg);
+                                                            let found_pub: SearchResult = find_publication_by_key(pub_requested_keys, 0u64, pkg);
+                                                            match found_pub.found {
+                                                                false -> VerifySuppliersResult { code: ERR_UNKNOWN_PUBLICATION, verified_len: verified_len },
+                                                                true -> {
+                                                                    let p_idx: u64 = found_pub.pos;
+                                                                    let owner: u64 = get_u64_safe(pub_owner_keys, p_idx);
+                                                                    match owner != pkg {
+                                                                        true ->
+                                                                            VerifySuppliersResult {
+                                                                                code: ERR_PACKAGE_OWNER_MISMATCH,
+                                                                                verified_len: verified_len
+                                                                            },
+                                                                        false -> {
+                                                                            // Replace Open frame with Finish frame, then push children.
+                                                                            stack_kind[top] = VISIT_FINISH;
+                                                                            stack_pkg[top] = pkg;
+                                                                            stack_pub[top] = p_idx;
+                                                                            let d_start: u64 = get_u64_safe(dep_offsets, p_idx);
+                                                                            let d_end: u64 = get_u64_next_safe(dep_offsets, p_idx);
+                                                                            match d_start <= d_end {
+                                                                                false ->
+                                                                                    VerifySuppliersResult {
+                                                                                        code: ERR_MISSING_DEPENDENCY,
+                                                                                        verified_len: verified_len
+                                                                                    },
+                                                                                true ->
+                                                                                    match d_end <= dep_targets.length {
+                                                                                        false ->
+                                                                                            VerifySuppliersResult {
+                                                                                                code: ERR_MISSING_DEPENDENCY,
+                                                                                                verified_len: verified_len
+                                                                                            },
+                                                                                        true -> {
+                                                                                            let pushed: SearchResult = push_children(
+                                                                                                dep_targets,
+                                                                                                d_start,
+                                                                                                d_end,
+                                                                                                stack_kind,
+                                                                                                stack_pkg,
+                                                                                                stack_pub,
+                                                                                                sp
+                                                                                            );
+                                                                                            let next_sp: u64 = pushed.pos;
+                                                                                            match pushed.found {
+                                                                                                false ->
+                                                                                                    VerifySuppliersResult {
+                                                                                                        code: ERR_CAPACITY_EXCEEDED,
+                                                                                                        verified_len: verified_len
+                                                                                                    },
+                                                                                                true ->
+                                                                                                    match next_sp <= stack_kind.length {
+                                                                                                        false ->
+                                                                                                            VerifySuppliersResult {
+                                                                                                                code: ERR_CAPACITY_EXCEEDED,
+                                                                                                                verified_len: verified_len
+                                                                                                            },
+                                                                                                        true ->
+                                                                                                            match next_sp <= stack_pkg.length {
+                                                                                                                false ->
+                                                                                                                    VerifySuppliersResult {
+                                                                                                                        code: ERR_CAPACITY_EXCEEDED,
+                                                                                                                        verified_len: verified_len
+                                                                                                                    },
+                                                                                                                true ->
+                                                                                                                    match next_sp <= stack_pub.length {
+                                                                                                                        false ->
+                                                                                                                            VerifySuppliersResult {
+                                                                                                                                code: ERR_CAPACITY_EXCEEDED,
+                                                                                                                                verified_len: verified_len
+                                                                                                                            },
+                                                                                                                        true ->
+                                                                                                                            verify_loop(
+                                                                                                                                pub_requested_keys,
+                                                                                                                                pub_owner_keys,
+                                                                                                                                dep_offsets,
+                                                                                                                                dep_targets,
+                                                                                                                                stack_kind,
+                                                                                                                                stack_pkg,
+                                                                                                                                stack_pub,
+                                                                                                                                next_sp,
+                                                                                                                                open_keys,
+                                                                                                                                open_len + 1u64,
+                                                                                                                                verified_keys,
+                                                                                                                                verified_entries,
+                                                                                                                                verified_len,
+                                                                                                                                seq,
+                                                                                                                                budget - 1u64
+                                                                                                                            )
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            // Finish frame: check all dependencies verified, record in sorted verified table, remove from open.
+                            let d_start: u64 = get_u64_safe(dep_offsets, pub_idx);
+                            let d_end: u64 = get_u64_next_safe(dep_offsets, pub_idx);
+                            match d_start <= d_end {
+                                false -> VerifySuppliersResult { code: ERR_MISSING_DEPENDENCY, verified_len: verified_len },
+                                true ->
+                                    match d_end <= dep_targets.length {
+                                        false -> VerifySuppliersResult { code: ERR_MISSING_DEPENDENCY, verified_len: verified_len },
+                                        true ->
+                                            match !all_deps_verified(dep_targets, @verified_keys[..], verified_len, d_start, d_end) {
+                                                true -> VerifySuppliersResult { code: ERR_MISSING_DEPENDENCY, verified_len: verified_len },
+                                                false -> {
+                                                    let entry: SupplierEntry = SupplierEntry {
+                                                        package_key: pkg,
+                                                        publication_index: pub_idx,
+                                                        verified_seq: seq
+                                                    };
+                                                    let vr: SearchResult = binary_search_u64(@verified_keys[..], verified_len, pkg);
+                                                    let op: SearchResult = binary_search_u64(@open_keys[..], open_len, pkg);
+                                                    let next_open: u64 = match op.found {
+                                                        false -> open_len,
+                                                        true ->
+                                                            match op.pos < open_len {
+                                                                false -> open_len,
+                                                                true -> {
+                                                                    _ = remove_u64(open_keys, open_len, op.pos);
+                                                                    open_len - 1u64
+                                                                }
+                                                            }
+                                                    };
+                                                    match vr.found {
+                                                        true ->
+                                                            match vr.pos < verified_entries.length {
+                                                                false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: verified_len },
+                                                                true -> {
+                                                                    verified_entries[vr.pos] = entry;
+                                                                    verify_loop(
+                                                                        pub_requested_keys,
+                                                                        pub_owner_keys,
+                                                                        dep_offsets,
+                                                                        dep_targets,
+                                                                        stack_kind,
+                                                                        stack_pkg,
+                                                                        stack_pub,
+                                                                        top,
+                                                                        open_keys,
+                                                                        next_open,
+                                                                        verified_keys,
+                                                                        verified_entries,
+                                                                        verified_len,
+                                                                        seq +% 1u64,
+                                                                        budget - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match verified_len < verified_keys.length {
+                                                                false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: verified_len },
+                                                                true ->
+                                                                    match verified_len < verified_entries.length {
+                                                                        false ->
+                                                                            VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: verified_len },
+                                                                        true ->
+                                                                            match vr.pos <= verified_len {
+                                                                                false ->
+                                                                                    VerifySuppliersResult {
+                                                                                        code: ERR_CAPACITY_EXCEEDED,
+                                                                                        verified_len: verified_len
+                                                                                    },
+                                                                                true -> {
+                                                                                    _ = insert_sorted_u64(verified_keys, verified_len, vr.pos, pkg);
+                                                                                    shift_right_entries(verified_entries, vr.pos, verified_len);
+                                                                                    verified_entries[vr.pos] = entry;
+                                                                                    verify_loop(
+                                                                                        pub_requested_keys,
+                                                                                        pub_owner_keys,
+                                                                                        dep_offsets,
+                                                                                        dep_targets,
+                                                                                        stack_kind,
+                                                                                        stack_pkg,
+                                                                                        stack_pub,
+                                                                                        top,
+                                                                                        open_keys,
+                                                                                        next_open,
+                                                                                        verified_keys,
+                                                                                        verified_entries,
+                                                                                        verified_len + 1u64,
+                                                                                        seq +% 1u64,
+                                                                                        budget - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine verify_suppliers(
+    roots: @[u64],
+    pub_requested_keys: @[u64],
+    pub_owner_keys: @[u64],
+    dep_offsets: @[u64],
+    dep_targets: @[u64],
+    stack_kind: @mutable [u8],
+    stack_pkg: @mutable [u64],
+    stack_pub: @mutable [u64],
+    open_keys: @mutable [u64],
+    verified_keys: @mutable [u64],
+    verified_entries: @mutable [SupplierEntry]
+) -> VerifySuppliersResult {
+    let pushed: SearchResult = push_roots(roots, 0u64, stack_kind, stack_pkg, stack_pub, 0u64);
+    let sp: u64 = pushed.pos;
+    match pushed.found {
+        false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: 0u64 },
+        true ->
+            match sp <= stack_kind.length {
+                false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: 0u64 },
+                true ->
+                    match sp <= stack_pkg.length {
+                        false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: 0u64 },
+                        true ->
+                            match sp <= stack_pub.length {
+                                false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: 0u64 },
+                                true -> {
+                                    let budget: u64 = roots.length +% pub_requested_keys.length +% dep_targets.length +% pub_requested_keys.length +% 4u64;
+                                    verify_loop(
+                                        pub_requested_keys,
+                                        pub_owner_keys,
+                                        dep_offsets,
+                                        dep_targets,
+                                        stack_kind,
+                                        stack_pkg,
+                                        stack_pub,
+                                        sp,
+                                        open_keys,
+                                        0u64,
+                                        verified_keys,
+                                        verified_entries,
+                                        0u64,
+                                        1u64,
+                                        budget
+                                    )
+                                }
+                            }
+                    }
+            }
+    }
+}

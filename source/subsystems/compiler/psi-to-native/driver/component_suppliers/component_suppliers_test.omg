@@ -1,0 +1,120 @@
+use component_suppliers.omg as cs;
+
+public trait ComponentSuppliersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_diamond_closure_and_sorted_lookup()
+    satisfies ComponentSuppliersTests::run
+    crashes? Trap
+{
+    // Diamond: 100 -> [30, 20], 30 -> [10], 20 -> [10], 10 -> [].
+    let roots: [u64; 1] = [100u64];
+    let pub_req: [u64; 4] = [100u64, 30u64, 20u64, 10u64];
+    let pub_own: [u64; 4] = [100u64, 30u64, 20u64, 10u64];
+    let dep_off: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let dep_tgt: [u64; 4] = [30u64, 20u64, 10u64, 10u64];
+
+    mutable stack_kind: [u8; 16];
+    mutable stack_pkg: [u64; 16];
+    mutable stack_pub: [u64; 16];
+    mutable open_keys: [u64; 8];
+    mutable verified_keys: [u64; 8];
+    mutable verified_entries: [|cs|::SupplierEntry; 8];
+
+    let res: |cs|::VerifySuppliersResult = |cs|::verify_suppliers(
+        @roots[..],
+        @pub_req[..],
+        @pub_own[..],
+        @dep_off[..],
+        @dep_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(res.code == |cs|::OK);
+    assert_true(res.verified_len == 4u64);
+    // Keys must be stored in sorted order for binary_search lookup: 10, 20, 30, 100.
+    assert_true(verified_keys[0] == 10u64);
+    assert_true(verified_keys[1] == 20u64);
+    assert_true(verified_keys[2] == 30u64);
+    assert_true(verified_keys[3] == 100u64);
+
+    // Leaf 10 must be verified strictly before 20, 30, and 100.
+    let l10: |cs|::LookupResult = |cs|::supplier_lookup(@verified_keys[..], @verified_entries[..], 4u64, 10u64);
+    let l100: |cs|::LookupResult = |cs|::supplier_lookup(@verified_keys[..], @verified_entries[..], 4u64, 100u64);
+    let l999: |cs|::LookupResult = |cs|::supplier_lookup(@verified_keys[..], @verified_entries[..], 4u64, 999u64);
+    assert_true(l10.found);
+    assert_true(l100.found);
+    assert_true(!l999.found);
+    assert_true(l10.entry.verified_seq < l100.entry.verified_seq);
+}
+
+public machine test_cycle_and_owner_mismatch_refusals()
+    satisfies ComponentSuppliersTests::run
+    crashes? Trap
+{
+    mutable stack_kind: [u8; 16];
+    mutable stack_pkg: [u64; 16];
+    mutable stack_pub: [u64; 16];
+    mutable open_keys: [u64; 8];
+    mutable verified_keys: [u64; 8];
+    mutable verified_entries: [|cs|::SupplierEntry; 8];
+
+    // 1. Cycle: 1 -> 2 -> 1 must be refused.
+    let roots: [u64; 1] = [1u64];
+    let cyc_req: [u64; 2] = [1u64, 2u64];
+    let cyc_own: [u64; 2] = [1u64, 2u64];
+    let cyc_off: [u64; 3] = [0u64, 1u64, 2u64];
+    let cyc_tgt: [u64; 2] = [2u64, 1u64];
+
+    let r_cyc: |cs|::VerifySuppliersResult = |cs|::verify_suppliers(
+        @roots[..],
+        @cyc_req[..],
+        @cyc_own[..],
+        @cyc_off[..],
+        @cyc_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(r_cyc.code == |cs|::ERR_CYCLIC_SUPPLIER_SELECTION);
+
+    // 2. Owner mismatch: requested 1, publication owned by 99.
+    let bad_own: [u64; 2] = [99u64, 2u64];
+    let r_own: |cs|::VerifySuppliersResult = |cs|::verify_suppliers(
+        @roots[..],
+        @cyc_req[..],
+        @bad_own[..],
+        @cyc_off[..],
+        @cyc_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(r_own.code == |cs|::ERR_PACKAGE_OWNER_MISMATCH);
+}
