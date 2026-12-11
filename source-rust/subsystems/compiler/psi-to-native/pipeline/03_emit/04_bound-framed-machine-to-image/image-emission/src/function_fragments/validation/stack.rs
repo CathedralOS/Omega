@@ -28,6 +28,7 @@ pub(super) fn validate(
     let mut peak = frame_bytes
         .checked_add(u64::from(temporary_bytes))
         .ok_or(Error::Overflow)?;
+    let mut decomposition_ok = true;
     let edges = unit_call_stacks
         .iter()
         .map(|row| {
@@ -36,6 +37,7 @@ pub(super) fn validate(
                 row.target,
                 row.text_offset,
                 row.caller_live_bytes,
+                Some((row.active_frame_bytes, row.transient_bytes)),
             )
         })
         .chain(scalar_call_stacks.iter().map(|row| {
@@ -44,9 +46,10 @@ pub(super) fn validate(
                 row.target,
                 row.text_offset,
                 row.caller_live_bytes,
+                None,
             )
         }));
-    for ((owner, target, text_offset, caller_live_bytes), call) in edges.zip(calls) {
+    for ((owner, target, text_offset, caller_live_bytes, decomposition), call) in edges.zip(calls) {
         let expected_live = if call.tail_call {
             0
         } else {
@@ -69,17 +72,21 @@ pub(super) fn validate(
                 "shared call prefix differs from its validated frame and call",
             ));
         }
+        if let Some((active_frame_bytes, transient_bytes)) = decomposition {
+            let (expected_frame, expected_transient) = if call.tail_call {
+                (0, 0)
+            } else {
+                (frame_bytes, return_bytes)
+            };
+            if u64::from(active_frame_bytes) != expected_frame
+                || u64::from(transient_bytes) != expected_transient
+            {
+                decomposition_ok = false;
+            }
+        }
         peak = peak.max(u64::from(caller_live_bytes));
     }
-    if unit_call_stacks.iter().zip(calls).any(|(row, call)| {
-        let (expected_frame, expected_transient) = if call.tail_call {
-            (0, 0)
-        } else {
-            (frame_bytes, return_bytes)
-        };
-        u64::from(row.active_frame_bytes) != expected_frame
-            || u64::from(row.transient_bytes) != expected_transient
-    }) {
+    if !decomposition_ok {
         return Err(Error::Mismatch("shared call frame decomposition changed"));
     }
     match (unit, unit_stack, scalar_stack) {

@@ -1,0 +1,199 @@
+use stack_and_custody.omg as sc;
+
+public trait StackAndCustodyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_shared_function_stack_validation()
+    satisfies StackAndCustodyTests::run
+    crashes? Trap
+{
+    // x86-64 unit function with frame=24, return=8 -> live=32 (16-aligned), plus 1 tail call (live=0).
+    let calls: [|sc|::CallStackEdge; 2] = [
+        |sc|::CallStackEdge {
+            owner_id: 1u64,
+            callee_id: 10u64,
+            section_offset: 64u64,
+            tail_call: false
+        },
+        |sc|::CallStackEdge {
+            owner_id: 2u64,
+            callee_id: 20u64,
+            section_offset: 96u64,
+            tail_call: true
+        }
+    ];
+    let rows_ok: [|sc|::CallStackRow; 2] = [
+        |sc|::CallStackRow {
+            owner_id: 1u64,
+            target_id: 10u64,
+            text_offset: 64u64,
+            caller_live_bytes: 32u64,
+            active_frame_bytes: 24u64,
+            transient_bytes: 8u64
+        },
+        |sc|::CallStackRow {
+            owner_id: 2u64,
+            target_id: 20u64,
+            text_offset: 96u64,
+            caller_live_bytes: 0u64,
+            active_frame_bytes: 0u64,
+            transient_bytes: 0u64
+        }
+    ];
+    let spec: |sc|::StackEnvelopeSpec = |sc|::StackEnvelopeSpec {
+        is_unit: true,
+        frame_bytes: 24u64,
+        alignment: 16u64,
+        contains_call: true,
+        is_x86_64: true,
+        temporary_bytes: 4u64,
+        has_unit_stack: true,
+        unit_frame_bytes: 24u64,
+        unit_peak_bytes: 32u64,
+        unit_alignment: 16u64,
+        has_scalar_stack: false,
+        scalar_peak_bytes: 0u64,
+        scalar_alignment: 0u64
+    };
+    assert_true(|sc|::validate_shared_function_stack(spec, @calls[..], @rows_ok[..]) == |sc|::STATUS_OK);
+
+    // Wrong frame decomposition reports ERR_DECOMPOSITION_CHANGED.
+    let rows_bad_decomp: [|sc|::CallStackRow; 2] = [
+        |sc|::CallStackRow {
+            owner_id: 1u64,
+            target_id: 10u64,
+            text_offset: 64u64,
+            caller_live_bytes: 32u64,
+            active_frame_bytes: 32u64,
+            transient_bytes: 0u64
+        },
+        rows_ok[1]
+    ];
+    assert_true(|sc|::validate_shared_function_stack(spec, @calls[..], @rows_bad_decomp[..]) == |sc|::ERR_DECOMPOSITION_CHANGED);
+
+    // Non-tail call when contains_call=false rejects with ERR_PREFIX_CHANGED.
+    let spec_no_call: |sc|::StackEnvelopeSpec = |sc|::StackEnvelopeSpec {
+        is_unit: true,
+        frame_bytes: 24u64,
+        alignment: 16u64,
+        contains_call: false,
+        is_x86_64: true,
+        temporary_bytes: 4u64,
+        has_unit_stack: true,
+        unit_frame_bytes: 24u64,
+        unit_peak_bytes: 32u64,
+        unit_alignment: 16u64,
+        has_scalar_stack: false,
+        scalar_peak_bytes: 0u64,
+        scalar_alignment: 0u64
+    };
+    assert_true(|sc|::validate_shared_function_stack(spec_no_call, @calls[..], @rows_ok[..]) == |sc|::ERR_PREFIX_CHANGED);
+}
+
+public machine test_read_byte_and_write_line_custody()
+    satisfies StackAndCustodyTests::run
+    crashes? Trap
+{
+    let decl_ok: |sc|::ReadByteDeclaration = |sc|::ReadByteDeclaration {
+        is_sum_of_two_cases: true,
+        empty_field_count: 0u64,
+        byte_field_count: 1u64,
+        decl_identity: 1u64,
+        empty_id: 1u64,
+        empty_identity: 2u64,
+        byte_id: 2u64,
+        byte_identity: 3u64,
+        field_identity: 4u64,
+        field_erased: false,
+        field_kind: |sc|::FIELD_BOUNDED_INT,
+        is_address: false,
+        is_signed: true,
+        bit_width: 32u64,
+        bound_min: 0i64,
+        bound_max: 255i64
+    };
+    assert_true(|sc|::hosted_read_byte_declaration_is_valid(decl_ok));
+
+    // Narrow bounded range [0..127] rejects.
+    let decl_narrow: |sc|::ReadByteDeclaration = |sc|::ReadByteDeclaration {
+        is_sum_of_two_cases: true,
+        empty_field_count: 0u64,
+        byte_field_count: 1u64,
+        decl_identity: 1u64,
+        empty_id: 1u64,
+        empty_identity: 2u64,
+        byte_id: 2u64,
+        byte_identity: 3u64,
+        field_identity: 4u64,
+        field_erased: false,
+        field_kind: |sc|::FIELD_BOUNDED_INT,
+        is_address: false,
+        is_signed: true,
+        bit_width: 32u64,
+        bound_min: 0i64,
+        bound_max: 127i64
+    };
+    assert_true(!|sc|::hosted_read_byte_declaration_is_valid(decl_narrow));
+
+    let wl_ok: |sc|::WriteLineEnvelope = |sc|::WriteLineEnvelope {
+        is_elf: true,
+        is_x86_or_arm64: true,
+        is_linux_write_line: true,
+        byte_seq_arg_count: 1u64,
+        scalar_arg_count: 0u64,
+        runtime_scalar_arg_count: 0u64,
+        args_match_single_custody: true,
+        custody_has_empty_selector: true,
+        is_borrowed_view_bytes: true,
+        native_result_is_unit: true,
+        settlement_code_offset: 0x40u64,
+        settlement_byte_count: 42u64,
+        custody_code_offset: 0x40u64,
+        custody_code_byte_count: 30u64,
+        custody_data_offset: 0x5eu64,
+        custody_data_byte_count: 12u64,
+        layout_data_start: 30u64,
+        layout_data_len: 12u64,
+        layout_total: 42u64
+    };
+    assert_true(|sc|::linux_write_line_envelope_is_exact(wl_ok));
+
+    let wl_bad_off: |sc|::WriteLineEnvelope = |sc|::WriteLineEnvelope {
+        is_elf: true,
+        is_x86_or_arm64: true,
+        is_linux_write_line: true,
+        byte_seq_arg_count: 1u64,
+        scalar_arg_count: 0u64,
+        runtime_scalar_arg_count: 0u64,
+        args_match_single_custody: true,
+        custody_has_empty_selector: true,
+        is_borrowed_view_bytes: true,
+        native_result_is_unit: true,
+        settlement_code_offset: 0x40u64,
+        settlement_byte_count: 42u64,
+        custody_code_offset: 0x40u64,
+        custody_code_byte_count: 30u64,
+        custody_data_offset: 0x5fu64,
+        custody_data_byte_count: 12u64,
+        layout_data_start: 30u64,
+        layout_data_len: 12u64,
+        layout_total: 42u64
+    };
+    assert_true(!|sc|::linux_write_line_envelope_is_exact(wl_bad_off));
+}

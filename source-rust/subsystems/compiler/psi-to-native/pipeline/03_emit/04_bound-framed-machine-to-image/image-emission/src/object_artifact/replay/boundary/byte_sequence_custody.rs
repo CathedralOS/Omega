@@ -20,7 +20,7 @@ pub fn linux_write_line_custody_is_exact(
         )
         || !settlement.scalar_arguments.is_empty()
         || !settlement.runtime_scalar_arguments.is_empty()
-        || settlement.arguments.as_slice() != [custody.argument.clone()]
+        || settlement.arguments.as_slice() != std::slice::from_ref(&custody.argument)
         || !custody.argument.path.is_empty()
         || !custody
             .structural_type

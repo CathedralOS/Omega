@@ -1,0 +1,272 @@
+// Shared function stack validation, read-byte declaration validation, and write-line custody checks.
+// 1:1 port of image-emission/src/{function_fragments/validation/stack,object_artifact/replay/boundary/{result_placement,byte_sequence_custody}}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_ROSTER_CHANGED: u64 = 1u64;
+public const ERR_PREFIX_CHANGED: u64 = 2u64;
+public const ERR_DECOMPOSITION_CHANGED: u64 = 3u64;
+public const ERR_ENVELOPE_CHANGED: u64 = 4u64;
+public const ERR_OVERFLOW: u64 = 5u64;
+
+public const FIELD_OTHER: u64 = 0u64;
+public const FIELD_SCALAR_INT: u64 = 1u64;
+public const FIELD_BOUNDED_INT: u64 = 2u64;
+
+public data CallStackEdge [copy] {
+    owner_id: u64;
+    callee_id: u64;
+    section_offset: u64;
+    tail_call: bool;
+}
+
+public data CallStackRow [copy] {
+    owner_id: u64;
+    target_id: u64;
+    text_offset: u64;
+    caller_live_bytes: u64;
+    active_frame_bytes: u64;
+    transient_bytes: u64;
+}
+
+public data StackEnvelopeSpec [copy] {
+    is_unit: bool;
+    frame_bytes: u64;
+    alignment: u64;
+    contains_call: bool;
+    is_x86_64: bool;
+    temporary_bytes: u64;
+    has_unit_stack: bool;
+    unit_frame_bytes: u64;
+    unit_peak_bytes: u64;
+    unit_alignment: u64;
+    has_scalar_stack: bool;
+    scalar_peak_bytes: u64;
+    scalar_alignment: u64;
+}
+
+public data ReadByteDeclaration [copy] {
+    is_sum_of_two_cases: bool;
+    empty_field_count: u64;
+    byte_field_count: u64;
+    decl_identity: u64;
+    empty_id: u64;
+    empty_identity: u64;
+    byte_id: u64;
+    byte_identity: u64;
+    field_identity: u64;
+    field_erased: bool;
+    field_kind: u64;
+    is_address: bool;
+    is_signed: bool;
+    bit_width: u64;
+    bound_min: i64;
+    bound_max: i64;
+}
+
+public data WriteLineEnvelope [copy] {
+    is_elf: bool;
+    is_x86_or_arm64: bool;
+    is_linux_write_line: bool;
+    byte_seq_arg_count: u64;
+    scalar_arg_count: u64;
+    runtime_scalar_arg_count: u64;
+    args_match_single_custody: bool;
+    custody_has_empty_selector: bool;
+    is_borrowed_view_bytes: bool;
+    native_result_is_unit: bool;
+    settlement_code_offset: u64;
+    settlement_byte_count: u64;
+    custody_code_offset: u64;
+    custody_code_byte_count: u64;
+    custody_data_offset: u64;
+    custody_data_byte_count: u64;
+    layout_data_start: u64;
+    layout_data_len: u64;
+    layout_total: u64;
+}
+
+data EdgeScanState [copy] {
+    status: u64;
+    peak: u64;
+    decomposition_ok: bool;
+}
+
+machine scan_call_edges_loop(
+    is_unit: bool,
+    frame_bytes: u64,
+    return_bytes: u64,
+    alignment: u64,
+    contains_call: bool,
+    calls: @[CallStackEdge],
+    rows: @[CallStackRow],
+    index: u64,
+    state: EdgeScanState
+) -> EdgeScanState
+    requires alignment > 0u64
+    requires calls.length == rows.length
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    match state.status != STATUS_OK || index >= calls.length {
+        true -> state,
+        false -> {
+            let call: CallStackEdge = calls[index];
+            let row: CallStackRow = rows[index];
+            match !call.tail_call && !contains_call {
+                true -> EdgeScanState {
+                        status: ERR_PREFIX_CHANGED,
+                        peak: state.peak,
+                        decomposition_ok: state.decomposition_ok
+                    },
+                false ->
+                    match !call.tail_call && return_bytes > MAX_U64 - frame_bytes {
+                        true -> EdgeScanState {
+                                status: ERR_OVERFLOW,
+                                peak: state.peak,
+                                decomposition_ok: state.decomposition_ok
+                            },
+                        false -> {
+                            let expected_live: u64 = match call.tail_call {
+                                true -> 0u64,
+                                false -> frame_bytes + return_bytes
+                            };
+                            match row.owner_id != call.owner_id || row.target_id != call.callee_id || row.text_offset != call.section_offset || row.caller_live_bytes != expected_live
+                                    || (row.caller_live_bytes % alignment) != 0u64 {
+                                true -> EdgeScanState {
+                                        status: ERR_PREFIX_CHANGED,
+                                        peak: state.peak,
+                                        decomposition_ok: state.decomposition_ok
+                                    },
+                                false -> {
+                                    let expected_frame: u64 = match call.tail_call {
+                                        true -> 0u64,
+                                        false -> frame_bytes
+                                    };
+                                    let expected_transient: u64 = match call.tail_call {
+                                        true -> 0u64,
+                                        false -> return_bytes
+                                    };
+                                    let next_decomp: bool = match is_unit {
+                                        false -> state.decomposition_ok,
+                                        true -> state.decomposition_ok && row.active_frame_bytes == expected_frame && row.transient_bytes == expected_transient
+                                    };
+                                    let next_peak: u64 = match row.caller_live_bytes >
+                                    state.peak {
+                                        true -> row.caller_live_bytes, false -> state.peak
+                                    }
+                                    ;
+                                    scan_call_edges_loop(
+                                        is_unit,
+                                        frame_bytes,
+                                        return_bytes,
+                                        alignment,
+                                        contains_call,
+                                        calls,
+                                        rows,
+                                        index + 1u64,
+                                        EdgeScanState {
+                                            status: STATUS_OK,
+                                            peak: next_peak,
+                                            decomposition_ok: next_decomp
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_shared_function_stack(
+    spec: StackEnvelopeSpec,
+    calls: @[CallStackEdge],
+    rows: @[CallStackRow]
+) -> u64 {
+    match rows.length != calls.length || spec.alignment == 0u64 {
+        true -> ERR_ROSTER_CHANGED,
+        false ->
+            match spec.temporary_bytes > MAX_U64 - spec.frame_bytes {
+                true -> ERR_OVERFLOW,
+                false -> {
+                    let return_bytes: u64 = match spec.is_x86_64 {
+                        true -> 8u64,
+                        false -> 0u64
+                    };
+                    let initial_peak: u64 = spec.frame_bytes + spec.temporary_bytes;
+                    let final_state: EdgeScanState = scan_call_edges_loop(
+                        spec.is_unit,
+                        spec.frame_bytes,
+                        return_bytes,
+                        spec.alignment,
+                        spec.contains_call,
+                        calls,
+                        rows,
+                        0u64,
+                        EdgeScanState {
+                            status: STATUS_OK,
+                            peak: initial_peak,
+                            decomposition_ok: true
+                        }
+                    );
+                    match final_state.status != STATUS_OK {
+                        true -> final_state.status,
+                        false ->
+                            match !final_state.decomposition_ok {
+                                true -> ERR_DECOMPOSITION_CHANGED,
+                                false ->
+                                    match spec.is_unit {
+                                        true ->
+                                            match spec.has_unit_stack && !spec.has_scalar_stack && spec.unit_frame_bytes == spec.frame_bytes && spec.unit_peak_bytes == final_state.peak
+                                                    && spec.unit_alignment == spec.alignment {
+                                                true -> STATUS_OK,
+                                                false -> ERR_ENVELOPE_CHANGED
+                                            },
+                                        false ->
+                                            match !spec.has_unit_stack && spec.has_scalar_stack && spec.scalar_peak_bytes == final_state.peak
+                                                    && spec.scalar_alignment == spec.alignment {
+                                                true -> STATUS_OK,
+                                                false -> ERR_ENVELOPE_CHANGED
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine hosted_read_byte_declaration_is_valid(
+    decl: ReadByteDeclaration
+) -> bool {
+    let field_ok: bool = match decl.field_kind == FIELD_SCALAR_INT {
+        true -> !decl.is_address && decl.is_signed && decl.bit_width == 32u64,
+        false ->
+            match decl.field_kind == FIELD_BOUNDED_INT {
+                true -> !decl.is_address && decl.is_signed && decl.bit_width == 32u64 && decl.bound_min <= 0i64 && decl.bound_max >= 255i64,
+                false -> false
+            }
+    };
+    decl.is_sum_of_two_cases && decl.empty_field_count == 0u64 && decl.byte_field_count == 1u64 && decl.decl_identity != 0u64 && decl.empty_identity != 0u64
+        && decl.byte_identity != 0u64 && decl.field_identity != 0u64 && decl.empty_id < decl.byte_id && decl.empty_identity != decl.byte_identity
+        && !decl.field_erased && field_ok
+}
+
+public machine linux_write_line_envelope_is_exact(
+    env: WriteLineEnvelope
+) -> bool {
+    match !env.is_linux_write_line || env.byte_seq_arg_count != 1u64 || !env.is_elf || !env.is_x86_or_arm64 || env.scalar_arg_count != 0u64 || env.runtime_scalar_arg_count != 0u64
+            || !env.args_match_single_custody || !env.custody_has_empty_selector || !env.is_borrowed_view_bytes || !env.native_result_is_unit {
+        true -> false,
+        false ->
+            match env.layout_data_start > MAX_U64 - env.settlement_code_offset {
+                true -> false,
+                false ->
+                    env.settlement_byte_count == env.layout_total && env.custody_code_offset == env.settlement_code_offset && env.custody_code_byte_count == env.layout_data_start
+                        && (env.settlement_code_offset + env.layout_data_start) == env.custody_data_offset && env.custody_data_byte_count == env.layout_data_len
+            }
+    }
+}
