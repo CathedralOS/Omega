@@ -77,15 +77,22 @@ machine OmegaScalarCompiler::call_borrows_local(@mutable self, first: i32, count
     machine check(index: i32, expr: i32) {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::Borrow -> place(index, self.value_payloads[expr])
-            OmegaCheckedValueKind::SliceRange -> place(index, self.slice_ranges[expr].collection)
+            OmegaCheckedValueKind::SliceRange -> slice_range(index, expr)
             OmegaCheckedValueKind::SliceSubrange -> subrange(index, self.slice_subranges[expr].backing)
             _ -> next(index + 1)
+        }
+    }
+    machine slice_range(index: i32, expr: i32) {
+        transition self.slice_ranges[expr].constant_image >= 0 {
+            true -> next(index + 1)
+            _ -> place(index, self.slice_ranges[expr].collection)
         }
     }
     machine subrange(index: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place_expr, extent} -> place(index, place_expr)
             OmegaSliceBacking::Descriptor{slot} -> root(index, slot)
+            OmegaSliceBacking::Constant{image, extent} -> next(index + 1)
         }
     }
     machine place(index: i32, expr: i32) {

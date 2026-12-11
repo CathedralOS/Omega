@@ -62,6 +62,7 @@ machine OmegaScalarCompiler::emit_declared_local(@mutable self, local: i32, befo
     self.local_befores[local] = before;
     transition self.parser.local_data_statements[local].role {
         OmegaLocalBindingRole::Field{subject, pattern_field} -> return self.emit_pattern_local(local, subject, pattern_field)
+        OmegaLocalBindingRole::MatchSubject{subject} -> return self.emit_match_subject_local(local, subject)
         _ -> declared()
     }
     machine declared() {
@@ -74,6 +75,11 @@ machine OmegaScalarCompiler::emit_declared_local(@mutable self, local: i32, befo
         return (self.emit_value(self.parser.local_data_statements[local].initial_value) == 1) &&
             (self.emit_value_store(16384 + local) == 1);
     }
+}
+
+machine OmegaScalarCompiler::emit_match_subject_local(@mutable self, local: i32, subject: i32) -> i32 {
+    return (self.emit_value_load(49152 + subject) == 1) &&
+        (self.emit_value_store(16384 + local) == 1);
 }
 
 machine OmegaScalarCompiler::emit_pattern_local(@mutable self, local: i32, subject: i32, pattern_field: i32) -> i32 {

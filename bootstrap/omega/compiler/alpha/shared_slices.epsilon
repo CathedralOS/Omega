@@ -7,6 +7,7 @@ machine OmegaScalarCompiler::emit_slice_subrange(@mutable self, expression: i32)
     transition range.backing {
         OmegaSliceBacking::Descriptor{slot} -> incoming(range, cell, slot)
         OmegaSliceBacking::Array{place, extent} -> array(range, cell, place, extent)
+        OmegaSliceBacking::Constant{image, extent} -> constant(range, cell, image, extent)
     }
     machine incoming(range: OmegaSliceSubrange, cell: i32, slot: i32) {
         transition (self.emit_value_load(slot) == 1) && (self.emit_value_store(49152 + expression) == 1) {
@@ -16,6 +17,12 @@ machine OmegaScalarCompiler::emit_slice_subrange(@mutable self, expression: i32)
     }
     machine array(range: OmegaSliceSubrange, cell: i32, place: i32, count: i32) {
         transition (self.emit_place_address(place) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.tape.emit_imm(0, count, 0) == 1) && (self.emit_cell_address(1, cell + 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 0) == 1) { true -> start(range, cell) _ -> return 0 }
+    }
+    machine constant(range: OmegaSliceSubrange, cell: i32, image: i32, count: i32) {
+        transition (self.emit_constant_address(image) == 1) &&
             (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
             (self.tape.emit_imm(0, count, 0) == 1) && (self.emit_cell_address(1, cell + 8) == 1) &&
             (self.tape.emit_rr(11, 1, 0) == 1) { true -> start(range, cell) _ -> return 0 }
@@ -74,12 +81,24 @@ machine OmegaScalarCompiler::emit_slice_range(@mutable self, expression: i32) ->
     let range: OmegaSliceRange = self.slice_ranges[expression];
     let cell: i32 = self.cell_address(49152 + expression);
     let stride: i32 = self.slice_element_stride(self.cell_types[49152 + expression]);
-    return (stride >= 0) && (self.emit_place_address(range.collection) == 1) &&
-        (self.tape.emit_imm(1, range.start * stride, 0) == 1) && (self.tape.emit_rr(3, 0, 1) == 1) &&
-        (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
-        (self.tape.emit_imm(0, range.length, 0) == 1) &&
-        (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
-        (self.emit_cell_address(0, cell) == 1);
+    transition (stride >= 0) && (range.constant_image >= 0) {
+        true -> finish(range, cell, stride, self.emit_constant_address(range.constant_image))
+        _ -> place_base(range, cell, stride)
+    }
+    machine place_base(range: OmegaSliceRange, cell: i32, stride: i32) {
+        transition stride >= 0 {
+            true -> finish(range, cell, stride, self.emit_place_address(range.collection))
+            _ -> return 0
+        }
+    }
+    machine finish(range: OmegaSliceRange, cell: i32, stride: i32, base_ok: i32) {
+        return (base_ok == 1) &&
+            (self.tape.emit_imm(1, range.start * stride, 0) == 1) && (self.tape.emit_rr(3, 0, 1) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.tape.emit_imm(0, range.length, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
 }
 
 // Only names from this invocation establish a relation. A parameter with

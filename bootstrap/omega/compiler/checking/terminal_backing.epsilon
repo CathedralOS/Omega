@@ -18,11 +18,17 @@ machine OmegaScalarCompiler::terminal_argument_backing(
         self.note_terminal_loan_source(state, expression);
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Borrow -> next(offset + 1, 1)
-            OmegaCheckedValueKind::SliceRange -> next(offset + 1, 1)
+            OmegaCheckedValueKind::SliceRange -> slice_range(offset, retain, self.slice_ranges[expression].constant_image)
             OmegaCheckedValueKind::ForwardedReference -> next(offset + 1, retain)
             OmegaCheckedValueKind::SliceSubrange -> subrange(offset, retain, self.slice_subranges[expression].backing)
             OmegaCheckedValueKind::QuotedBytes -> next(offset + 1, retain)
             _ -> computed(offset, retain, expression)
+        }
+    }
+    machine slice_range(offset: i32, retain: i32, image: i32) {
+        transition image >= 0 {
+            true -> next(offset + 1, retain)
+            _ -> next(offset + 1, 1)
         }
     }
     machine computed(offset: i32, retain: i32, expression: i32) {
@@ -49,6 +55,7 @@ machine OmegaScalarCompiler::terminal_argument_backing(
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> next(offset + 1, 1)
             OmegaSliceBacking::Descriptor{slot} -> next(offset + 1, retain)
+            OmegaSliceBacking::Constant{image, extent} -> next(offset + 1, retain)
         }
     }
 }
