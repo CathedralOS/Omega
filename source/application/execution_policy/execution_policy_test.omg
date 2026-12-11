@@ -1,0 +1,78 @@
+use execution_policy.omg as ep;
+
+public trait ExecutionPolicyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_work_budgets_and_contained_limits()
+    satisfies ExecutionPolicyTests::run
+    crashes? Trap
+{
+    let limits: |ep|::ContainedPolicyLimits = |ep|::contained_default_limits();
+    assert_true(|ep|::contained_limits_consistent(limits));
+    assert_true(limits.stdout_bytes == 16777216u64);
+    assert_true(limits.combined_bytes == 33554432u64);
+
+    assert_true(|ep|::resolve_run_work_budget(true, 42u64, true) == 42u64);
+    assert_true(|ep|::resolve_run_work_budget(false, 0u64, true) == |ep|::DEFAULT_PSI_WORK_ALLOWANCE);
+    assert_true(|ep|::resolve_run_work_budget(false, 0u64, false) == |ep|::UNBOUNDED_PSI_WORK_ALLOWANCE);
+    assert_true(|ep|::resolve_cases_work_budget(false, 0u64) == |ep|::DEFAULT_PSI_WORK_ALLOWANCE);
+    assert_true(|ep|::resolve_cases_work_budget(true, 999u64) == 999u64);
+
+    assert_true(|ep|::should_stream_live_output(true, false));
+    assert_true(!|ep|::should_stream_live_output(true, true));
+    assert_true(!|ep|::should_stream_live_output(false, false));
+}
+
+public machine test_termination_classification_and_tsv_sanitization()
+    satisfies ExecutionPolicyTests::run
+    crashes? Trap
+{
+    let ok_out: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(true, false);
+    let unavail: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(false, true);
+    let failed: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(false, false);
+
+    let t_ret: |ep|::PsiTerminationKind = |ep|::classify_psi_termination(ok_out, |ep|::ExecutionStatusKind::CompleteUnit);
+    let t_exit: |ep|::PsiTerminationKind = |ep|::classify_psi_termination(ok_out, |ep|::ExecutionStatusKind::ExternalCompletion);
+    let t_crash: |ep|::PsiTerminationKind = |ep|::classify_psi_termination(ok_out, |ep|::ExecutionStatusKind::Crashed);
+    let t_inc: |ep|::PsiTerminationKind = |ep|::classify_psi_termination(ok_out, |ep|::ExecutionStatusKind::SponsorExhausted);
+    let t_unav: |ep|::PsiTerminationKind = |ep|::classify_psi_termination(unavail, |ep|::ExecutionStatusKind::CompleteUnit);
+    let t_fail: |ep|::PsiTerminationKind = |ep|::classify_psi_termination(failed, |ep|::ExecutionStatusKind::CompleteUnit);
+
+    assert_true(|ep|::is_termination_complete(t_ret));
+    assert_true(|ep|::is_termination_complete(t_exit));
+    assert_true(|ep|::is_termination_complete(t_crash));
+    assert_true(!|ep|::is_termination_complete(t_inc));
+    assert_true(!|ep|::is_termination_complete(t_unav));
+    assert_true(!|ep|::is_termination_complete(t_fail));
+
+    assert_true(!|ep|::observation_record_has_detail_column(t_ret));
+    assert_true(|ep|::observation_record_has_detail_column(t_exit));
+    assert_true(|ep|::observation_record_has_detail_column(t_fail));
+
+    let clean_name: [u8; 4] = [99u8, 97u8, 115u8, 101u8];
+    let bad_name: [u8; 4] = [99u8, 9u8, 115u8, 101u8];
+    assert_true(|ep|::is_valid_case_name(@clean_name[..]));
+    assert_true(!|ep|::is_valid_case_name(@bad_name[..]));
+    assert_true(!|ep|::needs_tsv_field_sanitization(@clean_name[..]));
+    assert_true(|ep|::needs_tsv_field_sanitization(@bad_name[..]));
+    assert_true(|ep|::sanitize_tsv_byte(9u8) == 32u8);
+    assert_true(|ep|::sanitize_tsv_byte(10u8) == 32u8);
+    assert_true(|ep|::sanitize_tsv_byte(13u8) == 32u8);
+    assert_true(|ep|::sanitize_tsv_byte(65u8) == 65u8);
+}

@@ -171,13 +171,21 @@ fn psi_cases(
         }
         let termination = PsiTermination::of(&outcome);
         let (kind, detail) = termination.columns();
-        writeln!(
-            table,
-            "{}\t{kind}\t{}",
-            input.name,
-            detail.replace(['\t', '\r', '\n'], " ")
-        )
-        .unwrap();
+        write!(table, "{}\t{kind}\t", input.name).unwrap();
+        if detail
+            .bytes()
+            .any(|byte| matches!(byte, b'\t' | b'\r' | b'\n'))
+        {
+            for ch in detail.chars() {
+                table.push(match ch {
+                    '\t' | '\r' | '\n' => ' ',
+                    other => other,
+                });
+            }
+            table.push('\n');
+        } else {
+            writeln!(table, "{detail}").unwrap();
+        }
         cases.push(CaseOutcome {
             name: input.name.clone(),
             termination,

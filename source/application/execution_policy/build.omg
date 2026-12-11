@@ -1,0 +1,8 @@
+use execution_policy_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "execution_policy" };
+    _ = builder.tests.group::<|tests|::ExecutionPolicyTests::run>();
+}
