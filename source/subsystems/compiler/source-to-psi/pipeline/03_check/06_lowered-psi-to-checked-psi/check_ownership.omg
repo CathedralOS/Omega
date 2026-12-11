@@ -4211,7 +4211,8 @@ public machine check_issuance_policy(
             _ -> did
         };
         let req_did: u64 = prog.decls[orig].const_val;
-        let direct_ok: bool = req_did > 0 && |arena|::route_list_contains(@prog.access_policies, first, cnt, req_did);
+        let orig_ok: bool = orig != did && |arena|::route_list_contains(@prog.access_policies, first, cnt, orig);
+        let direct_ok: bool = orig_ok || (req_did > 0 && |arena|::route_list_contains(@prog.access_policies, first, cnt, req_did));
         transition direct_ok {
             true -> true,
             _ -> match_sat_rows(prog, first, cnt, orig, 1)
@@ -4365,7 +4366,7 @@ public machine val_issued_by_authorized_call(
         terminates?
     {
         transition {
-            ins.op == |fir|::OP_CALL -> chk_call_issuer(prog, ir, di, ins.arg0, mask),
+            ins.op == |fir|::OP_CALL -> chk_call_issuer(prog, ir, di, ins.arg0, ins.dst, mask),
             ins.op == |fir|::OP_ADMIT_DOMAIN -> walk_src(prog, ir, cs, ins.arg0, mask, depth + 1),
             (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
                 let sl: u64 = |cint|::place_slot(ir, ins.arg0);
@@ -4383,6 +4384,7 @@ public machine val_issued_by_authorized_call(
         ir: @|fir|::FlatIR,
         di: u64,
         call_did: u64,
+        call_dst: u64,
         mask: u64
     ) -> bool
         requires di < |fir|::MAX_INSTS
@@ -4393,10 +4395,49 @@ public machine val_issued_by_authorized_call(
             true -> raw_cid,
             _ -> call_did
         };
-        let has_ens: bool = eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && prog.decls[eff_cid].contract_count > 0;
-        let auth_ok: bool = (eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && check_issuance_policy(prog, eff_cid, mask)) || (call_did > 0 && call_did < |arena|::MAX_DECLS
-            && check_issuance_policy(prog, call_did, mask));
-        has_ens && auth_ok
+        let eff_orig: u64 = match eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && prog.decls[eff_cid].mono_origin_decl > 0 && prog.decls[eff_cid].mono_origin_decl < |arena|::MAX_DECLS {
+            true -> prog.decls[eff_cid].mono_origin_decl,
+            _ -> eff_cid
+        };
+        let has_ens: bool = (eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && prog.decls[eff_cid].contract_count > 0) || (eff_orig > 0 && eff_orig < |arena|::MAX_DECLS
+            && prog.decls[eff_orig].contract_count > 0) || (call_did > 0 && call_did < |arena|::MAX_DECLS && prog.decls[call_did].contract_count > 0);
+        let ret_dom: u64 = match call_dst > 0 && call_dst < |fir|::MAX_VALS {
+            true -> |fir|::type_domain_mask(prog, ir.vals[call_dst].type_id),
+            _ -> 0
+        };
+        let ret_covers_restricted: bool = ret_dom != 0 && restricted_bits_covered(prog, mask, ret_dom, 4);
+        let auth_ok: bool = (eff_cid > 0 && eff_cid < |arena|::MAX_DECLS && check_issuance_policy(prog, eff_cid, mask)) || (eff_orig > 0 && eff_orig < |arena|::MAX_DECLS
+            && check_issuance_policy(prog, eff_orig, mask)) || (call_did > 0 && call_did < |arena|::MAX_DECLS && check_issuance_policy(prog, call_did, mask));
+        (has_ens || ret_covers_restricted) && auth_ok
+    }
+    machine restricted_bits_covered(
+        prog: @|pops|::ProgramArena,
+        mask: u64,
+        have_mask: u64,
+        bit: u64
+    ) -> bool
+        terminates?
+    {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step_rbc(prog, mask, have_mask, bit),
+            _ -> true
+        }
+    }
+    machine step_rbc(
+        prog: @|pops|::ProgramArena,
+        mask: u64,
+        have_mask: u64,
+        bit: u64
+    ) -> bool
+        requires bit >= 4, bit < 64
+        terminates?
+    {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        let need: bool = (mask & bmask) != 0 && prog.access_policies.has_policy[bit] != 0 && prog.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY;
+        transition !need || (have_mask & bmask) != 0 {
+            true -> restricted_bits_covered(prog, mask, have_mask, bit + 1),
+            _ -> false
+        }
     }
 }
 
