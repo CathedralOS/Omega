@@ -6,359 +6,141 @@ public trait PrimitiveStoreMembershipsTests {
         terminates?;
 }
 
-machine require_true(
+machine assert_true(
     cond: bool
 )
     crashes? Trap
+    terminates?
 {
-    transition cond {
-        true -> ok(),
-        _ -> fail()
-    }
-    machine ok() {
-    }
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
     }
 }
 
-public machine test_intrinsic_plan_and_byte_narrowing()
+public machine test_intrinsic_plan_eligibility_and_entailment()
     satisfies PrimitiveStoreMembershipsTests::run
     crashes? Trap
+    terminates?
 {
-    // Domains:
-    // 0: id=10, carrier=1, complete, no prereqs, ref=[1..=100] -> eligible
-    // 1: id=20, carrier=1, duplicated id=20 -> rejected!
-    // 2: id=20, carrier=1, duplicated id=20 -> rejected!
-    // 3: id=30, carrier=1, has_establishment_routes=true -> not intrinsic
-    let domains: [|psm|::DomainDeclRow; 4] = [
-        |psm|::DomainDeclRow {
+    let good_dom: |psm|::DomainEligibilitySpec = |psm|::DomainEligibilitySpec {
+        domain_id: 1u64,
+        carrier_id: 10u64,
+        complete_predicate_theory: true,
+        has_no_required_memberships: true,
+        has_establishment_routes: false,
+        has_content_projection: false,
+        has_byte_predicate: false,
+        has_scalar_refinement: true
+    };
+    let routed_dom: |psm|::DomainEligibilitySpec = |psm|::DomainEligibilitySpec {
+        domain_id: 2u64,
+        carrier_id: 10u64,
+        complete_predicate_theory: true,
+        has_no_required_memberships: true,
+        has_establishment_routes: true,
+        has_content_projection: false,
+        has_byte_predicate: false,
+        has_scalar_refinement: true
+    };
+    assert_true(|psm|::domain_qualifies_for_intrinsic_plan(good_dom));
+    assert_true(!|psm|::domain_qualifies_for_intrinsic_plan(routed_dom));
+
+    let domains: [|psm|::IntrinsicDomainRow; 2] = [
+        |psm|::IntrinsicDomainRow {
             domain_id: 10u64,
-            carrier_id: 1u64,
-            semantic_id: 100u64,
-            complete_predicate_theory: true,
-            has_required_memberships: false,
-            has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
-            has_scalar_refinement: true,
-            scalar_carrier: 8u64,
-            ref_min: 1u64,
-            ref_max: 100u64,
-            prereq_start: 0u64,
-            prereq_len: 0u64,
-            prereqs_present: true
+            carrier_id: 100u64,
+            entailed_start: 0u64,
+            entailed_len: 2u64
         },
-        |psm|::DomainDeclRow {
+        |psm|::IntrinsicDomainRow {
             domain_id: 20u64,
-            carrier_id: 1u64,
-            semantic_id: 200u64,
-            complete_predicate_theory: true,
-            has_required_memberships: false,
-            has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
-            has_scalar_refinement: true,
-            scalar_carrier: 8u64,
-            ref_min: 0u64,
-            ref_max: 50u64,
-            prereq_start: 0u64,
-            prereq_len: 0u64,
-            prereqs_present: true
-        },
-        |psm|::DomainDeclRow {
-            domain_id: 20u64,
-            carrier_id: 1u64,
-            semantic_id: 201u64,
-            complete_predicate_theory: true,
-            has_required_memberships: false,
-            has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
-            has_scalar_refinement: true,
-            scalar_carrier: 8u64,
-            ref_min: 0u64,
-            ref_max: 50u64,
-            prereq_start: 0u64,
-            prereq_len: 0u64,
-            prereqs_present: true
-        },
-        |psm|::DomainDeclRow {
-            domain_id: 30u64,
-            carrier_id: 1u64,
-            semantic_id: 300u64,
-            complete_predicate_theory: true,
-            has_required_memberships: false,
-            has_establishment_routes: true,
-            has_content_projection: false,
-            byte_pred_mask: |psm|::BYTE_PRED_NONE,
-            has_scalar_refinement: true,
-            scalar_carrier: 8u64,
-            ref_min: 1u64,
-            ref_max: 10u64,
-            prereq_start: 0u64,
-            prereq_len: 0u64,
-            prereqs_present: true
+            carrier_id: 200u64,
+            entailed_start: 2u64,
+            entailed_len: 0u64
         }
     ];
-    let restrictions: [|psm|::ScalarRestrictionRow; 3] = [
-        |psm|::ScalarRestrictionRow {
-            restriction_id: 1u64,
-            scalar_carrier: 8u64,
-            min_val: 5u64,
-            max_val: 50u64
-        },
-        |psm|::ScalarRestrictionRow {
-            restriction_id: 2u64,
-            scalar_carrier: 8u64,
-            min_val: 0u64,
-            max_val: 50u64
-        },
-        |psm|::ScalarRestrictionRow {
-            restriction_id: 3u64,
-            scalar_carrier: 16u64,
-            min_val: 5u64,
-            max_val: 50u64
-        }
-    ];
-    mutable plan: [|psm|::IntrinsicPlanRow; 4] = [
-        |psm|::IntrinsicPlanRow {
-            domain_id: 0u64,
-            carrier_id: 0u64,
-            entail_start: 0u64,
-            entail_len: 0u64
-        },
-        |psm|::IntrinsicPlanRow {
-            domain_id: 0u64,
-            carrier_id: 0u64,
-            entail_start: 0u64,
-            entail_len: 0u64
-        },
-        |psm|::IntrinsicPlanRow {
-            domain_id: 0u64,
-            carrier_id: 0u64,
-            entail_start: 0u64,
-            entail_len: 0u64
-        },
-        |psm|::IntrinsicPlanRow {
-            domain_id: 0u64,
-            carrier_id: 0u64,
-            entail_start: 0u64,
-            entail_len: 0u64
-        }
-    ];
-    mutable entail: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let prep: |psm|::PrepareResult = |psm|::prepare_intrinsic_memberships(@domains[..], @restrictions[..], @mutable plan[..], @mutable entail[..]);
-    require_true(prep.plan_len == 1u64 && prep.entail_len == 1u64);
-    require_true(|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 1u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 2u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 3u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 2u64, 1u64, 10u64));
-    require_true(!|psm|::intrinsic_entails(@plan[..], prep.plan_len, @entail[..], 1u64, 1u64, 20u64));
+    let restrictions: [u64; 2] = [500u64, 600u64];
+    assert_true(|psm|::intrinsic_entails(@domains[..], @restrictions[..], 10u64, true, 100u64, true, true, 600u64));
+    assert_true(!|psm|::intrinsic_entails(@domains[..], @restrictions[..], 10u64, true, 100u64, true, true, 700u64));
+    assert_true(!|psm|::intrinsic_entails(@domains[..], @restrictions[..], 20u64, true, 200u64, true, true, 500u64));
 
-    // Byte store narrowing: AsciiOnly -> [0..=127], NoNul -> [1..=255], both -> [1..=127], UTF8-only -> unconstrained, conflict -> err.
-    let r_ascii: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_ASCII);
-    require_true(r_ascii.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && r_ascii.min_byte == 0u64 && r_ascii.max_byte == 127u64);
-    let r_nonul: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_NO_NUL);
-    require_true(r_nonul.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && r_nonul.min_byte == 1u64 && r_nonul.max_byte == 255u64);
-    let r_both: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_ASCII | |psm|::BYTE_PRED_NO_NUL);
-    require_true(r_both.status == |psm|::STORE_RESTR_OK_BYTE_BOUNDS && r_both.min_byte == 1u64 && r_both.max_byte == 127u64);
-    let r_utf8: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(false, |psm|::BYTE_PRED_UTF8);
-    require_true(r_utf8.status == |psm|::STORE_RESTR_OK_UNCONSTRAINED);
-    let r_conflict: |psm|::StoreByteRestriction = |psm|::narrow_byte_store_restriction(true, |psm|::BYTE_PRED_ASCII);
-    require_true(r_conflict.status == |psm|::STORE_RESTR_ERR_CONFLICT);
+    let sorted_ids: [u64; 4] = [1u64, 2u64, 2u64, 3u64];
+    assert_true(|psm|::has_duplicate_sorted_id(@sorted_ids[..], 2u64));
+    assert_true(!|psm|::has_duplicate_sorted_id(@sorted_ids[..], 3u64));
 }
 
-public machine test_required_domains_closure()
+public machine test_byte_predicates_and_scalar_membership_preservation()
     satisfies PrimitiveStoreMembershipsTests::run
     crashes? Trap
+    terminates?
 {
-    // Diamond DAG: sem 1 -> {2, 3}, sem 2 -> {4}, sem 3 -> {4}, sem 4 -> {}.
-    let domains: [|psm|::DomainDeclRow; 4] = [
-        |psm|::DomainDeclRow {
-            domain_id: 1u64,
-            carrier_id: 5u64,
-            semantic_id: 1u64,
-            complete_predicate_theory: true,
-            has_required_memberships: true,
-            has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: 0u64,
-            has_scalar_refinement: false,
-            scalar_carrier: 0u64,
-            ref_min: 0u64,
-            ref_max: 0u64,
-            prereq_start: 0u64,
-            prereq_len: 2u64,
-            prereqs_present: true
+    // UTF-8 alone imposes no per-byte bound; NoNul + AsciiOnly yields [1, 127].
+    let utf8_only: |psm|::StoreRestrictionOutcome = |psm|::synthesize_byte_store_restriction(false, |psm|::BYTE_PRED_UTF8);
+    assert_true(utf8_only.status == |psm|::STATUS_UNRESTRICTED);
+
+    let ascii_nonul: |psm|::StoreRestrictionOutcome = |psm|::synthesize_byte_store_restriction(false, |psm|::BYTE_PRED_NO_NUL | |psm|::BYTE_PRED_ASCII);
+    assert_true(ascii_nonul.status == |psm|::STATUS_BYTE_BOUNDS);
+    assert_true(ascii_nonul.min_byte == 1u64 && ascii_nonul.max_byte == 127u64);
+
+    // Byte predicate + existing scalar restriction rejects (returns STATUS_NONE).
+    let conflict: |psm|::StoreRestrictionOutcome = |psm|::synthesize_byte_store_restriction(true, |psm|::BYTE_PRED_ASCII);
+    assert_true(conflict.status == |psm|::STATUS_NONE);
+
+    // Enclosing byte predicates: expiring pure predicate skipped, clause-only skipped, byte-array index merged.
+    let rows: [|psm|::MembershipWriteRow; 3] = [
+        |psm|::MembershipWriteRow {
+            overlaps_written: true,
+            in_additional_input: true,
+            is_pure_predicate: true,
+            suffix_empty: false,
+            suffix_is_single_index: false,
+            carrier_is_primitive: false,
+            has_refinement: false,
+            is_clause_only: false,
+            carrier_is_byte_array: false,
+            byte_pred_mask: |psm|::BYTE_PRED_ASCII
         },
-        |psm|::DomainDeclRow {
-            domain_id: 2u64,
-            carrier_id: 5u64,
-            semantic_id: 2u64,
-            complete_predicate_theory: true,
-            has_required_memberships: true,
-            has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: 0u64,
-            has_scalar_refinement: false,
-            scalar_carrier: 0u64,
-            ref_min: 0u64,
-            ref_max: 0u64,
-            prereq_start: 2u64,
-            prereq_len: 1u64,
-            prereqs_present: true
+        |psm|::MembershipWriteRow {
+            overlaps_written: true,
+            in_additional_input: false,
+            is_pure_predicate: false,
+            suffix_empty: false,
+            suffix_is_single_index: false,
+            carrier_is_primitive: false,
+            has_refinement: false,
+            is_clause_only: true,
+            carrier_is_byte_array: false,
+            byte_pred_mask: |psm|::BYTE_PRED_NONE
         },
-        |psm|::DomainDeclRow {
-            domain_id: 3u64,
-            carrier_id: 5u64,
-            semantic_id: 3u64,
-            complete_predicate_theory: true,
-            has_required_memberships: true,
-            has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: 0u64,
-            has_scalar_refinement: false,
-            scalar_carrier: 0u64,
-            ref_min: 0u64,
-            ref_max: 0u64,
-            prereq_start: 3u64,
-            prereq_len: 1u64,
-            prereqs_present: true
-        },
-        |psm|::DomainDeclRow {
-            domain_id: 4u64,
-            carrier_id: 5u64,
-            semantic_id: 4u64,
-            complete_predicate_theory: true,
-            has_required_memberships: false,
-            has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: 0u64,
-            has_scalar_refinement: false,
-            scalar_carrier: 0u64,
-            ref_min: 0u64,
-            ref_max: 0u64,
-            prereq_start: 4u64,
-            prereq_len: 0u64,
-            prereqs_present: true
+        |psm|::MembershipWriteRow {
+            overlaps_written: true,
+            in_additional_input: false,
+            is_pure_predicate: false,
+            suffix_empty: false,
+            suffix_is_single_index: true,
+            carrier_is_primitive: false,
+            has_refinement: false,
+            is_clause_only: false,
+            carrier_is_byte_array: true,
+            byte_pred_mask: |psm|::BYTE_PRED_NO_NUL
         }
     ];
-    let prereqs_ok: [u64; 4] = [2u64, 3u64, 4u64, 4u64];
-    mutable slot_state: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable pending_sem: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable pending_done: [bool; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable out_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let bp: |psm|::BytePredicateResult = |psm|::collect_enclosing_byte_predicates(@rows[..]);
+    assert_true(bp.valid && bp.pred_mask == |psm|::BYTE_PRED_NO_NUL);
 
-    // Zero-prereq fast-path on slot 3 (sem 4).
-    let leaf: |psm|::ClosureResult = |psm|::required_domains_closure(
-        @domains[..],
-        @prereqs_ok[..],
-        3u64,
-        @mutable slot_state[..],
-        @mutable pending_sem[..],
-        @mutable pending_done[..],
-        @mutable out_slots[..],
-        64u64
-    );
-    require_true(leaf.ok && leaf.count == 1u64 && out_slots[0u64] == 3u64);
-
-    // Full diamond closure from slot 0 (sem 1) visits all 4 unique domains once.
-    let diamond: |psm|::ClosureResult = |psm|::required_domains_closure(
-        @domains[..],
-        @prereqs_ok[..],
-        0u64,
-        @mutable slot_state[..],
-        @mutable pending_sem[..],
-        @mutable pending_done[..],
-        @mutable out_slots[..],
-        64u64
-    );
-    require_true(diamond.ok && diamond.count == 4u64);
-
-    // Unsorted prereqs [3, 2] are rejected.
-    let prereqs_unsorted: [u64; 4] = [3u64, 2u64, 4u64, 4u64];
-    let bad_sort: |psm|::ClosureResult = |psm|::required_domains_closure(
-        @domains[..],
-        @prereqs_unsorted[..],
-        0u64,
-        @mutable slot_state[..],
-        @mutable pending_sem[..],
-        @mutable pending_done[..],
-        @mutable out_slots[..],
-        64u64
-    );
-    require_true(!bad_sort.ok);
-
-    // Cycle 4 -> 1 is rejected.
-    let cyclic_domains: [|psm|::DomainDeclRow; 4] = [
-        domains[0u64],
-        domains[1u64],
-        domains[2u64],
-        |psm|::DomainDeclRow {
-            domain_id: 4u64,
-            carrier_id: 5u64,
-            semantic_id: 4u64,
-            complete_predicate_theory: true,
-            has_required_memberships: true,
+    let reqs_ok: [|psm|::RequiredDomainCheck; 2] = [
+        |psm|::RequiredDomainCheck {
             has_establishment_routes: false,
-            has_content_projection: false,
-            byte_pred_mask: 0u64,
-            has_scalar_refinement: false,
-            scalar_carrier: 0u64,
-            ref_min: 0u64,
-            ref_max: 0u64,
-            prereq_start: 4u64,
-            prereq_len: 1u64,
-            prereqs_present: true
-        }
+            scalar_domain_matches: false
+        },
+        |psm|::RequiredDomainCheck { has_establishment_routes: true, scalar_domain_matches: true }
     ];
-    let prereqs_cyc: [u64; 5] = [2u64, 3u64, 4u64, 4u64, 1u64];
-    let cyc: |psm|::ClosureResult = |psm|::required_domains_closure(
-        @cyclic_domains[..],
-        @prereqs_cyc[..],
-        0u64,
-        @mutable slot_state[..],
-        @mutable pending_sem[..],
-        @mutable pending_done[..],
-        @mutable out_slots[..],
-        64u64
-    );
-    require_true(!cyc.ok);
+    let reqs_bad: [|psm|::RequiredDomainCheck; 1] = [|psm|::RequiredDomainCheck { has_establishment_routes: true, scalar_domain_matches: false }];
+    assert_true(|psm|::store_preserves_scalar_memberships(true, @reqs_ok[..]));
+    assert_true(!|psm|::store_preserves_scalar_memberships(false, @reqs_ok[..]));
+    assert_true(!|psm|::store_preserves_scalar_memberships(true, @reqs_bad[..]));
 }
