@@ -1,0 +1,8 @@
+use reference_loan_sources_test.omg as rlstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "reference_loan_sources" };
+    _ = builder.tests.group::<|rlstest|::ReferenceLoanSourcesTests::run>();
+}

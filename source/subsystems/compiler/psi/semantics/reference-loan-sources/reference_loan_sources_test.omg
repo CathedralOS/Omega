@@ -1,0 +1,277 @@
+use reference_loan_sources.omg as rls;
+
+public trait ReferenceLoanSourcesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_candidate_lifetimes_and_provider_access()
+    satisfies ReferenceLoanSourcesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Retention-only provider lifetime (all_authorized_empty=true) is ignored even if surviving_at=true.
+    let single_rows: [|rls|::CandidateLifetimeRow; 2] = [
+        |rls|::CandidateLifetimeRow {
+            obligation_id: 1u32,
+            authorized_at: false,
+            surviving_at: true,
+            live_at: false,
+            all_authorized_empty: true
+        },
+        |rls|::CandidateLifetimeRow {
+            obligation_id: 42u32,
+            authorized_at: true,
+            surviving_at: true,
+            live_at: true,
+            all_authorized_empty: false
+        }
+    ];
+    let r1: |rls|::CandidateScanResult = |rls|::classify_candidate_lifetimes(@single_rows[..]);
+    assert_true(r1.kind == |rls|::CAND_SINGLE_LOAN && r1.loan_id == 42u32);
+
+    // Two authorized alternatives with no joined survivors -> returned choice.
+    let choice_rows: [|rls|::CandidateLifetimeRow; 2] = [
+        |rls|::CandidateLifetimeRow {
+            obligation_id: 10u32,
+            authorized_at: true,
+            surviving_at: true,
+            live_at: true,
+            all_authorized_empty: false
+        },
+        |rls|::CandidateLifetimeRow {
+            obligation_id: 20u32,
+            authorized_at: true,
+            surviving_at: true,
+            live_at: true,
+            all_authorized_empty: false
+        }
+    ];
+    let r2: |rls|::CandidateScanResult = |rls|::classify_candidate_lifetimes(@choice_rows[..]);
+    assert_true(r2.kind == |rls|::CAND_RETURNED_CHOICE && r2.count == 2u64);
+
+    // Joined live survivors without a single parent -> CAND_JOINED.
+    let joined_rows: [|rls|::CandidateLifetimeRow; 2] = [
+        |rls|::CandidateLifetimeRow {
+            obligation_id: 3u32,
+            authorized_at: false,
+            surviving_at: true,
+            live_at: true,
+            all_authorized_empty: false
+        },
+        |rls|::CandidateLifetimeRow {
+            obligation_id: 4u32,
+            authorized_at: false,
+            surviving_at: true,
+            live_at: true,
+            all_authorized_empty: false
+        }
+    ];
+    let r3: |rls|::CandidateScanResult = |rls|::classify_candidate_lifetimes(@joined_rows[..]);
+    assert_true(r3.kind == |rls|::CAND_JOINED && r3.count == 2u64);
+
+    // Dead surviving loan -> unresolved surviving error.
+    let dead_rows: [|rls|::CandidateLifetimeRow; 1] = [|rls|::CandidateLifetimeRow { obligation_id: 9u32, authorized_at: false, surviving_at: true, live_at: false, all_authorized_empty: false }];
+    let r4: |rls|::CandidateScanResult = |rls|::classify_candidate_lifetimes(@dead_rows[..]);
+    assert_true(r4.kind == |rls|::CAND_UNRESOLVED_SURVIVING);
+
+    // Single-pass provider batch classification preserves precedence:
+    // non-provider beats empty invocations & bad projection.
+    let mixed_batch: [|rls|::ProviderOriginRow; 2] = [
+        |rls|::ProviderOriginRow {
+            is_provider: true,
+            has_invocations: false,
+            projection_indirect: true,
+            projection_path_empty: false
+        },
+        |rls|::ProviderOriginRow {
+            is_provider: false,
+            has_invocations: true,
+            projection_indirect: false,
+            projection_path_empty: true
+        }
+    ];
+    assert_true(|rls|::classify_provider_origin_batch(@mixed_batch[..]) == |rls|::PROV_BATCH_NOT_ALL_PROVIDER);
+
+    let empty_inv_batch: [|rls|::ProviderOriginRow; 2] = [
+        |rls|::ProviderOriginRow {
+            is_provider: true,
+            has_invocations: true,
+            projection_indirect: true,
+            projection_path_empty: false
+        },
+        |rls|::ProviderOriginRow {
+            is_provider: true,
+            has_invocations: false,
+            projection_indirect: false,
+            projection_path_empty: true
+        }
+    ];
+    assert_true(|rls|::classify_provider_origin_batch(@empty_inv_batch[..]) == |rls|::PROV_BATCH_ERR_EMPTY_INVOCATIONS);
+
+    // Stored output anchor replacement & exclusive provider grant check.
+    let good_anchor: |rls|::StoredAnchorSpec = |rls|::StoredAnchorSpec {
+        output_exists: true,
+        output_access: |rls|::ACCESS_MUTABLE_BORROW,
+        destination_param: 2u32,
+        output_path_hash: 99u64,
+        dep_count: 1u64,
+        dep_is_stored: true,
+        dep_argument_index: 2u32,
+        dep_path_hash: 99u64
+    };
+    assert_true(|rls|::stored_output_replaces_its_anchor(good_anchor));
+
+    let stored_spec: |rls|::ExclusiveProviderOriginSpec = |rls|::ExclusiveProviderOriginSpec {
+        is_stored_output: true,
+        stored_anchor: good_anchor,
+        result_path_empty: false,
+        is_access_view: false,
+        all_debts_shared: false,
+        all_debts_shared_or_admitted: false,
+        boundary_has_post_guarantees: true,
+        granted_access: |rls|::ACCESS_MUTABLE_BORROW
+    };
+    assert_true(|rls|::check_exclusive_provider_origin(|rls|::ACCESS_MUTABLE_BORROW, stored_spec));
+    assert_true(!|rls|::check_exclusive_provider_origin(|rls|::ACCESS_WRITE_ONLY_BORROW, stored_spec));
+
+    let reborrow_spec: |rls|::ExclusiveProviderOriginSpec = |rls|::ExclusiveProviderOriginSpec {
+        is_stored_output: false,
+        stored_anchor: good_anchor,
+        result_path_empty: true,
+        is_access_view: false,
+        all_debts_shared: false,
+        all_debts_shared_or_admitted: true,
+        boundary_has_post_guarantees: false,
+        granted_access: |rls|::ACCESS_MUTABLE_BORROW
+    };
+    assert_true(|rls|::check_exclusive_provider_origin(|rls|::ACCESS_MUTABLE_BORROW, reborrow_spec));
+    let with_guarantees: |rls|::ExclusiveProviderOriginSpec = |rls|::ExclusiveProviderOriginSpec {
+        is_stored_output: false,
+        stored_anchor: good_anchor,
+        result_path_empty: true,
+        is_access_view: false,
+        all_debts_shared: false,
+        all_debts_shared_or_admitted: true,
+        boundary_has_post_guarantees: true,
+        granted_access: |rls|::ACCESS_MUTABLE_BORROW
+    };
+    assert_true(!|rls|::check_exclusive_provider_origin(|rls|::ACCESS_MUTABLE_BORROW, with_guarantees));
+}
+
+public machine test_incoming_views_and_contents_targets()
+    satisfies ReferenceLoanSourcesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Agreeing incoming view origins across Argument and IncomingContents.
+    let agreeing: [|rls|::IncomingViewOriginRow; 2] = [
+        |rls|::IncomingViewOriginRow {
+            kind: |rls|::VIEW_ORIG_ARGUMENT,
+            query_key: 777u64,
+            projection_valid: true,
+            exact_location: true,
+            steps_inline_valid: true,
+            owner_is_linear_borrowing_opaque: false,
+            has_borrowed_descriptor_shape: true,
+            has_prefix_borrowed_shape: false
+        },
+        |rls|::IncomingViewOriginRow {
+            kind: |rls|::VIEW_ORIG_INCOMING_CONTENTS,
+            query_key: 777u64,
+            projection_valid: true,
+            exact_location: false,
+            steps_inline_valid: true,
+            owner_is_linear_borrowing_opaque: false,
+            has_borrowed_descriptor_shape: false,
+            has_prefix_borrowed_shape: true
+        }
+    ];
+    let q_ok: |rls|::IncomingViewQueryResult = |rls|::incoming_view_query_validate(@agreeing[..]);
+    assert_true(q_ok.status == |rls|::VIEW_QUERY_OK && q_ok.query_key == 777u64);
+
+    // Conflicting incoming query keys -> ERR_CONFLICTING_SOURCES.
+    let conflicting: [|rls|::IncomingViewOriginRow; 2] = [
+        |rls|::IncomingViewOriginRow {
+            kind: |rls|::VIEW_ORIG_INCOMING_SLOT,
+            query_key: 1u64,
+            projection_valid: true,
+            exact_location: true,
+            steps_inline_valid: true,
+            owner_is_linear_borrowing_opaque: false,
+            has_borrowed_descriptor_shape: true,
+            has_prefix_borrowed_shape: false
+        },
+        |rls|::IncomingViewOriginRow {
+            kind: |rls|::VIEW_ORIG_OWNER_BACKING,
+            query_key: 2u64,
+            projection_valid: true,
+            exact_location: true,
+            steps_inline_valid: true,
+            owner_is_linear_borrowing_opaque: true,
+            has_borrowed_descriptor_shape: false,
+            has_prefix_borrowed_shape: false
+        }
+    ];
+    let q_conflict: |rls|::IncomingViewQueryResult = |rls|::incoming_view_query_validate(@conflicting[..]);
+    assert_true(q_conflict.status == |rls|::VIEW_QUERY_ERR_CONFLICTING_SOURCES);
+
+    // BorrowedLoanSources::single: family len 1 collapses to Incoming; len 2 fails.
+    let s1: |rls|::SingleLoanSourceResult = |rls|::borrowed_loan_sources_single(|rls|::SOURCES_INCOMING_FAMILY, 0u8, 0u32, 1u64);
+    assert_true(s1.ok && s1.source_kind == |rls|::LOAN_SRC_INCOMING);
+    let s2: |rls|::SingleLoanSourceResult = |rls|::borrowed_loan_sources_single(|rls|::SOURCES_INCOMING_FAMILY, 0u8, 0u32, 2u64);
+    assert_true(!s2.ok);
+
+    // Contents targets: different loans on every open storage element -> ELEMENTS_CHOICE.
+    let diff_loans: [|rls|::ContentsTargetRow; 2] = [
+        |rls|::ContentsTargetRow {
+            target_kind: |rls|::TARGET_STORAGE_OPEN,
+            resolved_source_kind: |rls|::LOAN_SRC_LOAN,
+            resolved_loan_id: 5u32
+        },
+        |rls|::ContentsTargetRow {
+            target_kind: |rls|::TARGET_STORAGE_OPEN,
+            resolved_source_kind: |rls|::LOAN_SRC_LOAN,
+            resolved_loan_id: 6u32
+        }
+    ];
+    let c1: |rls|::ContentsClassification = |rls|::classify_contents_targets(@diff_loans[..]);
+    assert_true(c1.status == |rls|::CONTENTS_RES_ELEMENTS_CHOICE && c1.element_loan_count == 2u64);
+
+    // Mixing Loan + Incoming across open storage elements -> ERR_AMBIGUOUS.
+    let mixed_elem: [|rls|::ContentsTargetRow; 2] = [
+        |rls|::ContentsTargetRow {
+            target_kind: |rls|::TARGET_STORAGE_OPEN,
+            resolved_source_kind: |rls|::LOAN_SRC_LOAN,
+            resolved_loan_id: 5u32
+        },
+        |rls|::ContentsTargetRow {
+            target_kind: |rls|::TARGET_STORAGE_OPEN,
+            resolved_source_kind: |rls|::LOAN_SRC_INCOMING,
+            resolved_loan_id: 0u32
+        }
+    ];
+    let c2: |rls|::ContentsClassification = |rls|::classify_contents_targets(@mixed_elem[..]);
+    assert_true(c2.status == |rls|::CONTENTS_RES_ERR_AMBIGUOUS);
+
+    // All incoming targets -> INCOMING_FALLBACK.
+    let all_inc: [|rls|::ContentsTargetRow; 1] = [|rls|::ContentsTargetRow { target_kind: |rls|::TARGET_INCOMING, resolved_source_kind: |rls|::LOAN_SRC_INCOMING, resolved_loan_id: 0u32 }];
+    let c3: |rls|::ContentsClassification = |rls|::classify_contents_targets(@all_inc[..]);
+    assert_true(c3.status == |rls|::CONTENTS_RES_INCOMING_FALLBACK);
+}
