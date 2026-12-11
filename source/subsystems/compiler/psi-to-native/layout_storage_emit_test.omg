@@ -343,3 +343,104 @@ machine frame_backed_claim_preserves_x64_stack(
     let released: bool = |xops|::emit_m17_op(out, @plan, 0, release) && out.len == 0;
     require_true(claimed && released);
 }
+
+machine x64_case_payload_keeps_tag(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    prog.decls[1].kind = |arena|::DECL_DATA;
+    prog.decls[1].flags = |arena|::FLAG_IS_SUM;
+    prog.decls[1].first_member = 1;
+    prog.decls[1].member_count = 1;
+    prog.decls[1].byte_size = 16;
+    prog.decls[1].align = 8;
+    prog.variants[1].tag = 0;
+    prog.variants[1].first_field = 1;
+    prog.variants[1].field_count = 1;
+    prog.members[1].byte_offset = 8;
+    let sum: u16 = |fir|::TY_DATA_BASE + 1;
+    let place: u64 = |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: sum,
+            elem_type: 0,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: 1
+        },
+        16,
+        8,
+        0
+    );
+    let val: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: val, arg0: 0, arg1: 0, imm: 37, src_tok: 0 }, 0);
+    let arg: u64 = |fir|::push_call_arg_with_off(ir, val, 0, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_CASE, type_id: |fir|::TY_U8, dst: place, arg0: arg, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    ir.ok = true;
+    cs.ok = true;
+    let implicit: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out);
+    let implicit_len: u64 = out.len;
+    mutable implicit_bytes: [u8; 128];
+    save_code(@out.bytes[..], @mutable implicit_bytes[..], implicit_len, 0);
+    transition arg > 0 && arg < 512 {
+        true -> {
+            ir.call_arg_offs[arg] = 8;
+            let explicit: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out);
+            require_true(implicit && explicit && out.len > 0 && out.len <= 128 && out.len == implicit_len && same_code(
+                @implicit_bytes[..],
+                @out.bytes[..],
+                out.len,
+                0
+            ))
+        },
+        _ -> require_true(false)
+    }
+    machine save_code(
+        a: @[u8],
+        b: @mutable [u8],
+        size: u64,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < size && i < a.length && i < b.length {
+            true -> {
+                b[i] = a[i];
+                save_code(a, b, size, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine same_code(
+        a: @[u8],
+        b: @[u8],
+        size: u64,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= size -> true,
+            i < a.length && i < b.length && a[i] == b[i] -> same_code(a, b, size, i + 1),
+            _ -> false
+        }
+    }
+}
