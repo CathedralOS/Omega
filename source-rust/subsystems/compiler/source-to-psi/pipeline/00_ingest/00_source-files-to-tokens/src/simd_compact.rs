@@ -197,12 +197,12 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
 
     if worker_count <= 1 {
         let mut out = Vec::with_capacity(count);
-        for (idx, &source) in sources.iter().enumerate() {
-            match lex_unit_simd_compact_offsets_reusing(source, &mut scratch.slots[idx]) {
+        for (source_index, &source) in sources.iter().enumerate() {
+            match lex_unit_simd_compact_offsets_reusing(source, &mut scratch.slots[source_index]) {
                 Ok(stream) => out.push(stream),
                 Err(err) => {
                     scratch.recycle(out);
-                    return Err((idx, err));
+                    return Err((source_index, err));
                 }
             }
         }
@@ -210,9 +210,9 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
     }
 
     let ranges = byte_balanced_ranges(sources, worker_count);
-    let min_err_idx = AtomicUsize::new(usize::MAX);
+    let earliest_error_source_index = AtomicUsize::new(usize::MAX);
 
-    let per_worker: Vec<Result<Vec<SimdCompactOffsets<'source>>, (usize, LexError)>> =
+    let results_by_worker: Vec<Result<Vec<SimdCompactOffsets<'source>>, (usize, LexError)>> =
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(ranges.len());
             let mut remaining_slots = &mut scratch.slots[..count];
@@ -221,32 +221,33 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
                 let (worker_slots, rest) = remaining_slots.split_at_mut(len);
                 remaining_slots = rest;
                 let worker_sources = &sources[start..end];
-                let min_err_idx = &min_err_idx;
+                let earliest_error_source_index = &earliest_error_source_index;
                 handles.push(scope.spawn(move || {
-                    let mut local = Vec::with_capacity(len);
+                    let mut worker_streams = Vec::with_capacity(len);
                     for (offset, (&src, slot)) in worker_sources
                         .iter()
                         .zip(worker_slots.iter_mut())
                         .enumerate()
                     {
-                        let global_idx = start + offset;
-                        if global_idx >= min_err_idx.load(Ordering::Relaxed) {
+                        let source_index = start + offset;
+                        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
                             break;
                         }
                         match lex_unit_simd_compact_offsets_reusing(src, slot) {
-                            Ok(stream) => local.push(stream),
+                            Ok(stream) => worker_streams.push(stream),
                             Err(err) => {
-                                min_err_idx.fetch_min(global_idx, Ordering::Relaxed);
+                                earliest_error_source_index
+                                    .fetch_min(source_index, Ordering::Relaxed);
                                 for (stream_out, slot_back) in
-                                    local.into_iter().zip(worker_slots.iter_mut())
+                                    worker_streams.into_iter().zip(worker_slots.iter_mut())
                                 {
                                     stream_out.recycle(slot_back);
                                 }
-                                return Err((global_idx, err));
+                                return Err((source_index, err));
                             }
                         }
                     }
-                    Ok(local)
+                    Ok(worker_streams)
                 }));
             }
             handles
@@ -255,17 +256,21 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
                 .collect()
         });
 
-    let mut first_err: Option<(usize, LexError)> = None;
-    for res in &per_worker {
-        if let Err((idx, err)) = res
-            && first_err.as_ref().is_none_or(|(prev, _)| idx < prev)
+    let mut earliest_source_error: Option<(usize, LexError)> = None;
+    for worker_result in &results_by_worker {
+        if let Err((source_index, err)) = worker_result
+            && earliest_source_error
+                .as_ref()
+                .is_none_or(|(previous_error_source_index, _)| {
+                    source_index < previous_error_source_index
+                })
         {
-            first_err = Some((*idx, err.clone()));
+            earliest_source_error = Some((*source_index, err.clone()));
         }
     }
-    if let Some(err) = first_err {
-        for (res, &(start, _end)) in per_worker.into_iter().zip(&ranges) {
-            if let Ok(batch) = res {
+    if let Some(err) = earliest_source_error {
+        for (worker_result, &(start, _end)) in results_by_worker.into_iter().zip(&ranges) {
+            if let Ok(batch) = worker_result {
                 for (offset, stream) in batch.into_iter().enumerate() {
                     stream.recycle(&mut scratch.slots[start + offset]);
                 }
@@ -275,8 +280,8 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
     }
 
     let mut out = Vec::with_capacity(count);
-    for res in per_worker {
-        out.extend(res.expect("checked no worker errors"));
+    for worker_result in results_by_worker {
+        out.extend(worker_result.expect("checked no worker errors"));
     }
     Ok(out)
 }
