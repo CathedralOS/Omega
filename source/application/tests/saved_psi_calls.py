@@ -7,6 +7,10 @@ IDENTITY = "machine callee(x: u32) -> u32 { x }"
 CALLER = "machine caller(x: u32) -> u32 { callee(x) }"
 CASES = {
     "direct": ([CALLER, IDENTITY], 1),
+    "boolean-call": (["machine caller(x: bool) -> bool { callee(x) }",
+                      "machine callee(x: bool) -> bool { x }"], 1),
+    "comparison-call": (["machine caller(x: u32, y: u32) -> bool { callee(x == y) }",
+                         "machine callee(x: bool) -> bool { x }"], 2),
     "callee-first": ([IDENTITY, CALLER], 1),
     "no-arguments": (["machine caller() -> u32 { callee() }",
                       "machine callee() -> u32 { 9u32 }"], 2),
@@ -38,7 +42,6 @@ GRAPHS = {
                         ["machine step11(x: u32) -> u32 { x }"], 11, 11),
 }
 OTHER_PROGRAMS = {
-    "boolean": ["machine caller(x: bool) -> bool { callee(x) }", "machine callee(x: bool) -> bool { x }"],
     "conditional": ["machine caller(x: u32) -> u32 { match x == 0 { true -> 1u32, false -> callee(x) } }",
                     IDENTITY],
 }

@@ -101,8 +101,8 @@ public machine test_checked_rust_machine()
     mutable operations: [|body|::ScalarOperation; 2];
     let row: |body|::ScalarBodyResult = |body|::read(@encoded[..], 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..]);
     require_true(row.ok && row.next_offset == 466 && row.parameter_count == 1 && row.operation_count == 2);
-    require_true(row.entry_block == 1 && row.return_edge == 1 && row.return_value == 4 && row.result.id == 2 && row.result.width == 32);
-    require_true(types[0] == 4 && parameters[0].id == 1 && parameters[0].width == 32);
+    require_true(row.entry_block == 1 && row.return_edge == 1 && row.return_value == 4 && row.result.id == 2 && row.result.scalar_type.width == 32);
+    require_true(types[0] == 4 && parameters[0].id == 1 && parameters[0].scalar_type.width == 32);
     require_true(operations[0].id == 1 && operations[0].kind == |body|::INTEGER_CONSTANT && operations[0].result.id == 3 && operations[0].constant == 1);
     require_true(operations[1].id == 2 && operations[1].kind == |body|::WRAPPING_INTEGER_ADD && operations[1].result.id == 4 && operations[1].left == 1
         && operations[1].right == 3);

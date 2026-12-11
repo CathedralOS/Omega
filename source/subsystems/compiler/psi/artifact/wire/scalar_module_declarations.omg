@@ -290,6 +290,79 @@ public machine fixed_unsigned_widths_at(
     }
 }
 
+// Resolve saved declaration identities without conflating a boolean with a one-bit integer.
+public machine scalar_types(
+    bytes: @[u8],
+    identity_start: u64,
+    count: u64,
+    out: @mutable [|body|::ScalarType]
+) -> bool
+    terminates?
+{
+    mutable rr: |record|::WireReader = |record|::WireReader { offset: identity_start };
+    count <= out.length && resolved_types(bytes, @mutable rr, count, out, 0)
+}
+
+machine scalar_identity(
+    text: @[u8]
+) -> |body|::ScalarType
+    terminates?
+{
+    let boolean: [u8; 42] = "named(name(compiler-type\\(atom\\(bool\\)\\)))";
+    let width: u16 = unsigned_width(text);
+    transition {
+        width != 0 -> |body|::unsigned_type(width),
+        text.length == boolean.length && piece(text, 0, @boolean[..], 0) -> |body|::boolean_type(),
+        _ -> |body|::unknown_type()
+    }
+}
+
+data ReadScalarIdentity [copy] {
+    ok: bool;
+    scalar_type: |body|::ScalarType;
+}
+
+machine read_scalar_identity(
+    bytes: @[u8],
+    rr: @mutable |record|::WireReader
+) -> ReadScalarIdentity
+    terminates?
+{
+    let row: |record|::ReadSpanResult = |record|::read_string_span(rr, bytes);
+    transition row.status == |error|::CODEC_OK && row.start <= bytes.length && row.len <= bytes.length - row.start {
+        true -> ReadScalarIdentity {
+                ok: true,
+                scalar_type: scalar_identity(@bytes[row.start..row.start + row.len])
+            },
+        _ -> ReadScalarIdentity { ok: false, scalar_type: |body|::unknown_type() }
+    }
+}
+
+machine resolved_types(
+    bytes: @[u8],
+    rr: @mutable |record|::WireReader,
+    count: u64,
+    out: @mutable [|body|::ScalarType],
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == count -> true,
+        i >= out.length -> false,
+        _ -> {
+            let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
+            transition row.ok {
+                true -> {
+                    out[i] = row.scalar_type;
+                    resolved_types(bytes, rr, count, out, i + 1)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 machine widths(
     bytes: @[u8],
     rr: @mutable |record|::WireReader,
@@ -303,13 +376,13 @@ machine widths(
         i == count -> true,
         i >= out.length -> false,
         _ -> {
-            let row: |record|::ReadSpanResult = |record|::read_string_span(rr, bytes);
-            transition {
-                row.status != |error|::CODEC_OK || row.start > bytes.length || row.len > bytes.length - row.start -> false,
-                _ -> {
-                    out[i] = unsigned_width(@bytes[row.start..row.start + row.len]);
+            let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
+            transition row.ok {
+                true -> {
+                    out[i] = row.scalar_type.width;
                     widths(bytes, rr, count, out, i + 1)
-                }
+                },
+                _ -> false
             }
         }
     }

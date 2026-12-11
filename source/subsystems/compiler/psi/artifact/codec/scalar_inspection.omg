@@ -79,15 +79,15 @@ machine close_scalar(
     terminates?
 {
     mutable types: [u32; 1024];
-    mutable widths: [u16; 4096];
+    mutable scalar_types: [|scalar|::ScalarType; 4096];
     mutable graph: |scope|::ScalarGraph;
     mutable summary: ScalarProgram;
     mutable known: [u64; 128];
     transition {
         bytes.length == 0 -> Inspection::UnsupportedShape,
-        !within_work(layout.work, bytes.length, parameters.length, operations.length) || layout.identity_count > widths.length ->
+        !within_work(layout.work, bytes.length, parameters.length, operations.length) || layout.identity_count > scalar_types.length ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|scope|::fixed_unsigned_widths_at(bytes, layout.identity_start, layout.identity_count, @mutable widths[..]) -> Inspection::UnsupportedShape,
+        !|scope|::scalar_types(bytes, layout.identity_start, layout.identity_count, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
         !|scope|::decode_graph(bytes, layout.identity_start, layout.next_semantic_table, layout.identity_count, @mutable types[..], @mutable graph) ->
             Inspection::UnsupportedShape,
         graph.count > summary.machines.length || graph.count > known.length -> Inspection::UnsupportedShape,
@@ -95,7 +95,7 @@ machine close_scalar(
             summary.entry = layout.entry;
             summary.count = graph.count;
             transition {
-                !bodies(bytes, @graph, @widths[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, graph.body_start, 0, 0, 0) ->
+                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, graph.body_start, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
                 !linked(@graph, @summary, parameters, operations, arguments, 0) || !reachable(@graph, layout.entry) -> Inspection::UnsupportedShape,
                 !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
@@ -111,7 +111,7 @@ machine close_scalar(
 machine bodies(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
-    widths: @[u16],
+    scalar_types: @[|scalar|::ScalarType],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
@@ -142,7 +142,7 @@ machine bodies(
                         machine_row.decl,
                         offset,
                         @graph.sites[first..first + count],
-                        widths,
+                        scalar_types,
                         @mutable parameters[first_parameter..pc],
                         @mutable operations[first_operation..oc],
                         arguments,
@@ -163,7 +163,7 @@ machine bodies(
                             bodies(
                                 bytes,
                                 graph,
-                                widths,
+                                scalar_types,
                                 parameters,
                                 operations,
                                 arguments,
@@ -188,7 +188,7 @@ machine checked_body(
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::DirectCallSite],
-    widths: @[u16],
+    scalar_types: @[|scalar|::ScalarType],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
@@ -212,7 +212,13 @@ machine checked_body(
     );
     let result: u64 = decl.result_type as u64;
     body.ok = body.ok && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
-        && result < widths.length && widths[result] == body.result.width && matching_parameters(@types[..], widths, parameters, body.parameter_count, 0);
+        && result < scalar_types.length && |scalar|::same_type(scalar_types[result], body.result.scalar_type) && matching_parameters(
+        @types[..],
+        scalar_types,
+        parameters,
+        body.parameter_count,
+        0
+    );
     body
 }
 
@@ -458,7 +464,7 @@ machine within_work(
 
 machine matching_parameters(
     types: @[u32],
-    widths: @[u16],
+    scalar_types: @[|scalar|::ScalarType],
     values: @[|scalar|::ScalarValue],
     count: u64,
     i: u64
@@ -471,8 +477,8 @@ machine matching_parameters(
         _ -> {
             let index: u64 = types[i] as u64;
             transition {
-                index >= widths.length || widths[index] != values[i].width -> false,
-                _ -> matching_parameters(types, widths, values, count, i + 1)
+                index >= scalar_types.length || !|scalar|::same_type(scalar_types[index], values[i].scalar_type) -> false,
+                _ -> matching_parameters(types, scalar_types, values, count, i + 1)
             }
         }
     }
