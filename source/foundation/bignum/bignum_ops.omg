@@ -559,19 +559,18 @@ public machine bi_pow10(
         ];
         transition e < 20 {
             true -> |bn|::bi_from_u64(table[e]),
-            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10), e, 10)
+            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10), e)
         }
     }
 
     machine loop_pow(
         res: |bn|::BigInt,
         base: |bn|::BigInt,
-        e: u64,
-        fuel: u64
+        e: u64
     ) -> |bn|::BigInt
-        terminates by fuel
+        terminates by e
     {
-        transition e == 0 || fuel == 0 || res.overflow != 0 || base.overflow != 0 {
+        transition e == 0 || res.overflow != 0 || base.overflow != 0 {
             true ->
                 match res.overflow != 0 || base.overflow != 0 {
                     true -> |bn|::bi_overflow(),
@@ -582,12 +581,12 @@ public machine bi_pow10(
                     true -> |bn|::bi_mul(res, base),
                     _ -> res
                 };
-                let next_e: u64 = e >> 1;
+                let next_e: u64 = e / 2u64;
                 let next_base: |bn|::BigInt = match next_e != 0 {
                     true -> |bn|::bi_mul(base, base),
                     _ -> base
                 };
-                loop_pow(next_res, next_base, next_e, fuel - 1)
+                loop_pow(next_res, next_base, next_e)
             }
         }
     }
