@@ -1,4 +1,6 @@
-use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
+use crate::descriptors::descriptor_lifetimes::{
+    DescriptorLocation, DescriptorPosition, StructuralTypeIndex,
+};
 use crate::descriptors::descriptor_results::{
     self, DescriptorAnalysis, DescriptorCasePredicate, DescriptorMachine, PayloadMembershipHistory,
     PayloadScalarObservation,
@@ -22,6 +24,113 @@ enum ArgumentValue {
     Scalar(PayloadScalarObservation),
 }
 
+struct EvidenceTables<'a> {
+    terms: Vec<(EvidenceTermId, &'a terminal_psi::EvidenceTermDeclaration)>,
+    applications: Vec<(
+        PropositionId,
+        &'a terminal_psi::PropositionApplicationIdentity,
+    )>,
+    requires_lanes: Vec<&'a EvidenceContractLane>,
+    ensures_lanes: Vec<&'a EvidenceContractLane>,
+    type_index: StructuralTypeIndex<'a>,
+}
+
+impl<'a> EvidenceTables<'a> {
+    fn new(module: &RuntimeEvidenceInputs<'a>) -> Self {
+        let mut terms: Vec<_> = module.evidence_terms.iter().map(|t| (t.id, t)).collect();
+        terms.sort_unstable_by_key(|&(id, _)| id);
+
+        let mut applications: Vec<_> = module
+            .proposition_applications
+            .iter()
+            .map(|row| (row.id, row))
+            .collect();
+        applications.sort_unstable_by_key(|&(id, _)| id);
+
+        let mut requires_lanes = Vec::new();
+        let mut ensures_lanes = Vec::new();
+        for lane in module.evidence_contract_lanes {
+            match lane.kind {
+                EvidenceContractLaneKind::Requires => requires_lanes.push(lane),
+                EvidenceContractLaneKind::Ensures => ensures_lanes.push(lane),
+            }
+        }
+        requires_lanes.sort_by_key(|lane| (lane.owner, lane.position));
+        ensures_lanes.sort_by_key(|lane| (lane.owner, lane.position));
+
+        let type_index = StructuralTypeIndex::new(module.structural_types);
+        Self {
+            terms,
+            applications,
+            requires_lanes,
+            ensures_lanes,
+            type_index,
+        }
+    }
+
+    fn term(
+        &self,
+        id: EvidenceTermId,
+    ) -> Result<&'a terminal_psi::EvidenceTermDeclaration, &'static str> {
+        let start = self.terms.partition_point(|&(k, _)| k < id);
+        let Some(&(k, row)) = self.terms.get(start) else {
+            return Err("runtime evidence term is absent");
+        };
+        if k != id {
+            return Err("runtime evidence term is absent");
+        }
+        if self
+            .terms
+            .get(start + 1)
+            .is_some_and(|&(next, _)| next == id)
+        {
+            return Err("runtime evidence term identity is ambiguous");
+        }
+        Ok(row)
+    }
+
+    fn application(
+        &self,
+        id: PropositionId,
+    ) -> Result<&'a terminal_psi::PropositionApplicationIdentity, &'static str> {
+        let start = self.applications.partition_point(|&(k, _)| k < id);
+        let Some(&(k, row)) = self.applications.get(start) else {
+            return Err("runtime evidence proposition is absent");
+        };
+        if k != id {
+            return Err("runtime evidence proposition is absent");
+        }
+        if self
+            .applications
+            .get(start + 1)
+            .is_some_and(|&(next, _)| next == id)
+        {
+            return Err("runtime evidence proposition identity is ambiguous");
+        }
+        Ok(row)
+    }
+
+    fn requires_lanes(&self, owner: EvidenceCallableOwner) -> &[&'a EvidenceContractLane] {
+        let start = self
+            .requires_lanes
+            .partition_point(|lane| lane.owner < owner);
+        let end = self
+            .requires_lanes
+            .partition_point(|lane| lane.owner <= owner);
+        &self.requires_lanes[start..end]
+    }
+
+    fn ensures_lanes(&self, owner: EvidenceCallableOwner) -> &[&'a EvidenceContractLane] {
+        let start = self
+            .ensures_lanes
+            .partition_point(|lane| lane.owner < owner);
+        let end = self
+            .ensures_lanes
+            .partition_point(|lane| lane.owner <= owner);
+        &self.ensures_lanes[start..end]
+    }
+}
+
 /// Check the module's runtime evidence inputs, building its view rows with
 /// the shared analyses' machine lookup and type index.
 pub fn validate_runtime_evidence_inputs_with_analyses(
@@ -41,11 +150,9 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
         module.evidence_terms,
         module.evidence_contract_lanes,
     )?;
-    validate_subject_rosters(module)?;
-    if !module
-        .evidence_contract_lanes
-        .iter()
-        .any(|lane| lane.kind == EvidenceContractLaneKind::Requires)
+    let tables = EvidenceTables::new(module);
+    validate_subject_rosters(module, &tables)?;
+    if tables.requires_lanes.is_empty()
         && !module
             .proof_output_calls
             .iter()
@@ -55,6 +162,7 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
     }
     let graph = module.graph;
     let mut retained = Vec::new();
+    let mut case_analysis: Option<DescriptorAnalysis<'_>> = None;
     for caller in module.machines {
         if module.machine(caller.id).is_none() {
             return Err("evidence input body identity is ambiguous");
@@ -62,7 +170,7 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
         let mut history = None;
         for operation in caller.operations() {
             let parts = operation.parts();
-            let expected = input_lanes(module, parts.target.owner());
+            let expected = tables.requires_lanes(parts.target.owner());
             let mut invocations = module.proof_output_calls.iter().filter(|invocation| {
                 invocation.caller == caller.id
                     && invocation.runtime_call.is_some_and(|runtime| {
@@ -128,15 +236,15 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
                     return Err("nonreturning evidence invocation publishes normal outputs");
                 }
             } else {
-                validate_output_roster(module, invocation, parts.target.owner())?;
+                validate_output_roster(&tables, invocation, parts.target.owner())?;
             }
             for (input_position, (argument, lane)) in invocation
                 .evidence_arguments
                 .iter()
-                .zip(expected)
+                .zip(expected.iter().copied())
                 .enumerate()
             {
-                let target_term = term(module, lane.term)?;
+                let target_term = tables.term(lane.term)?;
                 if lane
                     .argument_subjects
                     .iter()
@@ -163,11 +271,11 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
                 let history = history
                     .as_mut()
                     .ok_or("runtime evidence payload history is absent")?;
-                let target_application = application(module, argument.instantiated_proposition)?;
-                let declared = application(module, target_term.proposition)?;
+                let target_application = tables.application(argument.instantiated_proposition)?;
+                let declared = tables.application(target_term.proposition)?;
                 same_head(declared, target_application)?;
                 let target = observe_arguments(
-                    module,
+                    &tables.type_index,
                     caller,
                     callee,
                     Some((operation, parts)),
@@ -177,13 +285,21 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
                     graph,
                     history,
                 )?;
-                let (source_proposition, source, source_cut) =
-                    source_arguments(module, caller, invocation, argument.source, graph, history)?;
-                let source_term = term(module, argument.source)?;
+                let (source_proposition, source, source_cut) = source_arguments(
+                    module,
+                    &tables,
+                    caller,
+                    invocation,
+                    argument.source,
+                    graph,
+                    history,
+                    &mut case_analysis,
+                )?;
+                let source_term = tables.term(argument.source)?;
                 if source_term.interface != target_term.interface {
                     return Err("runtime evidence argument changed its witness interface");
                 }
-                same_head(application(module, source_proposition)?, target_application)?;
+                same_head(tables.application(source_proposition)?, target_application)?;
                 if source.len() != target.len() {
                     return Err("runtime evidence argument changed its complete proposition arity");
                 }
@@ -234,24 +350,30 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
             }
         }
     }
+    retained.sort_unstable();
     if module.proof_output_calls.iter().any(|call| {
         call.static_requirement_dispatch.is_none()
-            && call
-                .runtime_call
-                .is_some_and(|runtime| !retained.contains(&(call.caller, runtime.site)))
+            && call.runtime_call.is_some_and(|runtime| {
+                retained
+                    .binary_search(&(call.caller, runtime.site))
+                    .is_err()
+            })
     }) {
         return Err("ordinary runtime evidence invocation has no authenticated call operation");
     }
     Ok(())
 }
 
-fn validate_subject_rosters(module: &RuntimeEvidenceInputs<'_>) -> Result<(), &'static str> {
+fn validate_subject_rosters(
+    module: &RuntimeEvidenceInputs<'_>,
+    tables: &EvidenceTables<'_>,
+) -> Result<(), &'static str> {
     for lane in module.evidence_contract_lanes {
         let owner = module
             .callable(lane.owner)
             .ok_or("evidence subject owner is absent")?;
-        let term = term(module, lane.term)?;
-        let application = application(module, term.proposition)?;
+        let term = tables.term(lane.term)?;
+        let application = tables.application(term.proposition)?;
         if application.evidence_interface.as_ref() != Some(&term.interface)
             || lane.argument_subjects.len() != application.arguments.len()
             || lane
@@ -292,21 +414,22 @@ fn validate_subject_rosters(module: &RuntimeEvidenceInputs<'_>) -> Result<(), &'
 }
 
 fn validate_output_roster(
-    module: &RuntimeEvidenceInputs<'_>,
+    tables: &EvidenceTables<'_>,
     invocation: &ProofOutputCall,
     callee: EvidenceCallableOwner,
 ) -> Result<(), &'static str> {
-    let mut outputs = module
-        .evidence_contract_lanes
-        .iter()
-        .filter(|lane| lane.owner == callee && lane.kind == EvidenceContractLaneKind::Ensures)
-        .collect::<Vec<_>>();
-    outputs.sort_by_key(|lane| lane.position);
+    let outputs = tables.ensures_lanes(callee);
     if invocation.outputs.len() != outputs.len() {
         return Err("ordinary evidence invocation omitted a declared output");
     }
-    for (position, (output, lane)) in invocation.outputs.iter().zip(outputs).enumerate() {
-        let declared = term(module, lane.term)?;
+    let inputs = tables.requires_lanes(callee);
+    for (position, (output, lane)) in invocation
+        .outputs
+        .iter()
+        .zip(outputs.iter().copied())
+        .enumerate()
+    {
+        let declared = tables.term(lane.term)?;
         if lane.position as usize != position
             || output.output_position != lane.position
             || lane.output_field.as_deref() != Some(output.output_field.as_str())
@@ -315,15 +438,14 @@ fn validate_output_roster(
             return Err("ordinary evidence output changed its exact declaration lane");
         }
         same_head(
-            application(module, declared.proposition)?,
-            application(module, output.instantiated_proposition)?,
+            tables.application(declared.proposition)?,
+            tables.application(output.instantiated_proposition)?,
         )?;
         if let Some(input_position) = output.forwarded_input_position {
-            let inputs = input_lanes(module, callee);
             let input = inputs
                 .get(input_position as usize)
                 .ok_or("forwarded output has no declared input")?;
-            let source = term(module, input.term)?;
+            let source = tables.term(input.term)?;
             if output.callee_output.is_some()
                 || source.proposition != declared.proposition
                 || source.interface != declared.interface
@@ -335,7 +457,7 @@ fn validate_output_roster(
             return Err("ordinary evidence output has no exact declared producer");
         }
         if let Some(output_term) = output.output {
-            let target = term(module, output_term)?;
+            let target = tables.term(output_term)?;
             if target.proposition != output.instantiated_proposition
                 || target.interface != declared.interface
             {
@@ -344,47 +466,6 @@ fn validate_output_roster(
         }
     }
     Ok(())
-}
-
-fn input_lanes<'a>(
-    module: &'a RuntimeEvidenceInputs<'_>,
-    owner: EvidenceCallableOwner,
-) -> Vec<&'a EvidenceContractLane> {
-    let mut lanes = module
-        .evidence_contract_lanes
-        .iter()
-        .filter(|lane| lane.owner == owner && lane.kind == EvidenceContractLaneKind::Requires)
-        .collect::<Vec<_>>();
-    lanes.sort_by_key(|lane| lane.position);
-    lanes
-}
-
-fn term<'a>(
-    module: &'a RuntimeEvidenceInputs<'_>,
-    id: EvidenceTermId,
-) -> Result<&'a terminal_psi::EvidenceTermDeclaration, &'static str> {
-    let mut rows = module.evidence_terms.iter().filter(|term| term.id == id);
-    let term = rows.next().ok_or("runtime evidence term is absent")?;
-    if rows.next().is_some() {
-        return Err("runtime evidence term identity is ambiguous");
-    }
-    Ok(term)
-}
-fn application<'a>(
-    module: &'a RuntimeEvidenceInputs<'_>,
-    id: PropositionId,
-) -> Result<&'a terminal_psi::PropositionApplicationIdentity, &'static str> {
-    let mut rows = module
-        .proposition_applications
-        .iter()
-        .filter(|row| row.id == id);
-    let row = rows
-        .next()
-        .ok_or("runtime evidence proposition is absent")?;
-    if rows.next().is_some() {
-        return Err("runtime evidence proposition identity is ambiguous");
-    }
-    Ok(row)
 }
 fn same_head(
     source: &terminal_psi::PropositionApplicationIdentity,
@@ -418,7 +499,7 @@ fn position(
 
 #[allow(clippy::too_many_arguments)]
 fn observe_arguments(
-    module: &RuntimeEvidenceInputs<'_>,
+    type_index: &StructuralTypeIndex<'_>,
     caller: &RuntimeEvidenceBody,
     callee: RuntimeEvidenceCallable<'_>,
     actual: Option<(&RuntimeEvidenceOperation, RuntimeEvidenceCallParts<'_>)>,
@@ -439,7 +520,7 @@ fn observe_arguments(
             EvidenceArgumentSubject::Result { .. } => {
                 let (operation, _) = actual.ok_or("an invocation input cannot refer to its result")?;
                 let value = operation.result.scalar().ok_or("evidence result subject is not scalar")?;
-                scalar_argument(module, caller, value.0, cut, graph, history)
+                scalar_argument(caller, value.0, cut, graph, history)
             }
             EvidenceArgumentSubject::Parameter(parameter) => {
                 if let Some(subject_path) = &parameter.structural_path {
@@ -457,23 +538,22 @@ fn observe_arguments(
                     let root_type = caller.payload_contract(root)
                         .ok_or("evidence snapshot actual has no current carrier")?.carrier;
                     let mut path = prefix.to_vec(); path.extend_from_slice(subject_path);
-                    let selected = crate::descriptors::descriptor_lifetimes::descriptor_location(
-                        module.structural_types, root, root_type, &path, None,
-                    ).ok_or("evidence snapshot has no exact typed storage path")?;
+                    let selected = type_index
+                        .descriptor_location(root, root_type, &path, None)
+                        .ok_or("evidence snapshot has no exact typed storage path")?;
                     Ok(ArgumentValue::Scalar(history.scalar_snapshot(cut, root, &selected.path)?))
                 } else {
                     let formal = callee.scalar_parameter(parameter.parameter_position as usize)
                         .ok_or("evidence subject has no scalar formal")?;
                     let value = actual.map_or(Some(formal), |(_, parts)| parts.arguments.get(parameter.parameter_position as usize).copied())
                         .ok_or("evidence subject has no evaluated scalar actual")?;
-                    scalar_argument(module, caller, value, cut, graph, history)
+                    scalar_argument(caller, value, cut, graph, history)
                 }
             }
         }
     }).collect()
 }
 fn scalar_argument(
-    _module: &RuntimeEvidenceInputs<'_>,
     caller: &RuntimeEvidenceBody,
     value: ValueId,
     cut: DescriptorPosition,
@@ -514,13 +594,15 @@ fn scalar_argument(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn source_arguments(
-    module: &RuntimeEvidenceInputs<'_>,
+fn source_arguments<'a>(
+    module: &RuntimeEvidenceInputs<'a>,
+    tables: &EvidenceTables<'a>,
     caller: &RuntimeEvidenceBody,
     consumer: &ProofOutputCall,
     source: EvidenceTermId,
-    graph: &[DescriptorMachine],
+    graph: &'a [DescriptorMachine],
     history: &mut PayloadMembershipHistory<'_>,
+    case_analysis: &mut Option<DescriptorAnalysis<'a>>,
 ) -> Result<
     (
         PropositionId,
@@ -529,17 +611,19 @@ fn source_arguments(
     ),
     &'static str,
 > {
-    let source_term = term(module, source)?;
-    let source_application = application(module, source_term.proposition)?;
-    let mut entries = input_lanes(module, EvidenceCallableOwner::Machine(caller.id))
-        .into_iter()
+    let source_term = tables.term(source)?;
+    let source_application = tables.application(source_term.proposition)?;
+    let mut entries = tables
+        .requires_lanes(EvidenceCallableOwner::Machine(caller.id))
+        .iter()
+        .copied()
         .filter(|lane| lane.term == source);
     if let Some(entry) = entries.next() {
         if entries.next().is_some() {
             return Err("runtime evidence source has ambiguous entry scope");
         }
         let arguments = observe_arguments(
-            module,
+            &tables.type_index,
             caller,
             RuntimeEvidenceCallable::Machine(caller),
             None,
@@ -617,7 +701,8 @@ fn source_arguments(
             use_position,
             &DescriptorLocation::whole(result.place),
         )?;
-        let mut analysis = DescriptorAnalysis::new(module.structural_types, graph);
+        let analysis = case_analysis
+            .get_or_insert_with(|| DescriptorAnalysis::new(module.structural_types, graph));
         if !analysis.case_is_established(
             caller.id,
             use_position,
@@ -651,7 +736,7 @@ fn source_arguments(
         if u32::try_from(total_uses).ok() != Some(row.expected_use_count) {
             return Err("guarded evidence input omitted a selected-term use");
         }
-        let declared = application(module, row.callee_proposition)?;
+        let declared = tables.application(row.callee_proposition)?;
         same_head(declared, source_application)?;
         let mut subjects = Vec::with_capacity(declared.arguments.len());
         for index in 0..declared.arguments.len() {
@@ -683,7 +768,7 @@ fn source_arguments(
             }
         }
         let arguments = observe_arguments(
-            module,
+            &tables.type_index,
             caller,
             callee,
             Some((operation, parts)),
@@ -730,27 +815,29 @@ fn source_arguments(
     let callee = module
         .callable(parts.target.owner())
         .ok_or("evidence output callee is absent")?;
-    let mut lanes = module.evidence_contract_lanes.iter().filter(|lane| {
-        lane.owner == parts.target.owner()
-            && lane.kind == EvidenceContractLaneKind::Ensures
-            && lane.position == output.output_position
-            && lane.output_field.as_deref() == Some(output.output_field.as_str())
-    });
+    let mut lanes = tables
+        .ensures_lanes(parts.target.owner())
+        .iter()
+        .copied()
+        .filter(|lane| {
+            lane.position == output.output_position
+                && lane.output_field.as_deref() == Some(output.output_field.as_str())
+        });
     let lane = lanes
         .next()
         .ok_or("evidence output changed its exact callee lane")?;
-    if lanes.next().is_some() || term(module, lane.term)?.proposition != output.callee_proposition {
+    if lanes.next().is_some() || tables.term(lane.term)?.proposition != output.callee_proposition {
         return Err("evidence output declaration is ambiguous or substituted");
     }
     if let Some(input_position) = output.forwarded_input_position {
-        let inputs = input_lanes(module, parts.target.owner());
+        let inputs = tables.requires_lanes(parts.target.owner());
         let input = inputs
             .get(input_position as usize)
             .ok_or("forwarded evidence output has no declared input")?;
         if output.callee_output.is_some()
             || input.argument_subjects != lane.argument_subjects
-            || term(module, input.term)?.proposition != term(module, lane.term)?.proposition
-            || term(module, input.term)?.interface != term(module, lane.term)?.interface
+            || tables.term(input.term)?.proposition != tables.term(lane.term)?.proposition
+            || tables.term(input.term)?.interface != tables.term(lane.term)?.interface
         {
             return Err("forwarded evidence output changed its exact declared input meaning");
         }
@@ -758,12 +845,12 @@ fn source_arguments(
         return Err("evidence output has no exact callee producer term");
     }
     same_head(
-        application(module, output.callee_proposition)?,
+        tables.application(output.callee_proposition)?,
         source_application,
     )?;
     let source_position = position(caller, operation)?;
     let arguments = observe_arguments(
-        module,
+        &tables.type_index,
         caller,
         callee,
         Some((operation, parts)),
