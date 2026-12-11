@@ -1,0 +1,8 @@
+use elaboration_driver_test.omg as edtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_elaboration_driver" };
+    _ = builder.tests.group::<|edtest|::ElaborationDriverTests::run>();
+}
