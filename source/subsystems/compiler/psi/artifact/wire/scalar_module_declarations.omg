@@ -421,7 +421,7 @@ public machine read_graph(
                 !name_positions(bytes, @mutable strings, identities, @mutable offsets[..], 0) || strings.offset != first_table -> false,
                 !declarations(bytes, @mutable p, identities, parameters, graph, @mutable declared[..], 0) || !count_is(bytes, @mutable p, n.value) -> false,
                 !headers(bytes, @mutable p, graph, @offsets[..], 0) || !count_is(bytes, @mutable p, n.value) -> false,
-                !associations(bytes, @mutable p, graph, 0, 0) || machine_index(graph, entry, 0, graph.count) == graph.count -> false,
+                !associations(bytes, @mutable p, graph, 0) || machine_index(graph, entry) == graph.count -> false,
                 !byte_is(bytes, @mutable p, 0) || !byte_is(bytes, @mutable p, 0) || !count_is(bytes, @mutable p, n.value) || !plans(bytes, @mutable p, graph.count, 0) ->
                     false,
                 !count_is(bytes, @mutable p, 0) || !count_is(bytes, @mutable p, n.value) || !ordinals(bytes, @mutable p, graph.count, 0) || !empty_lists(bytes, @mutable p, 2) ->
@@ -496,8 +496,7 @@ machine associations(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
-    i: u64,
-    last: u64
+    i: u64
 ) -> bool
     terminates?
 {
@@ -508,8 +507,9 @@ machine associations(
             let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
             graph.rows[i].decl.
             machine = id.value;
-            transition id.ok && id.value > last {
-                true -> associations(bytes, p, graph, i + 1, id.value),
+            // Named envelope and terminal body vectors use MachineId minus one as their coordinate.
+            transition id.ok && id.value == i + 1 {
+                true -> associations(bytes, p, graph, i + 1),
                 _ -> false
             }
         }
@@ -518,24 +518,12 @@ machine associations(
 
 public machine machine_index(
     graph: @ScalarGraph,
-    id: u64,
-    start: u64,
-    end: u64
-) -> u64
-    terminates?
-{
+    id: u64
+) -> u64 {
     transition {
-        start >= end || end > graph.rows.length -> graph.count,
-        _ -> {
-            let mid: u64 = start + (end - start) / 2;
-            let actual: u64 = graph.rows[mid].decl.
-            machine;
-            transition {
-                actual == id -> mid,
-                actual < id -> machine_index(graph, id, mid + 1, end),
-                _ -> machine_index(graph, id, start, mid)
-            }
-        }
+        id == 0 || id > graph.count || id > graph.rows.length -> graph.count,
+        graph.rows[id - 1].decl.machine != id -> graph.count,
+        _ -> (id - 1)
     }
 }
 

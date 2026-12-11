@@ -282,7 +282,7 @@ machine check_calls(
         caller_ops[i].kind != |scalar|::SCALAR_CALL -> check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, i + 1),
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[i];
-            let target: u64 = |scope|::machine_index(graph, op.callee, 0, graph.count);
+            let target: u64 = |scope|::machine_index(graph, op.callee);
             let site: |scalar|::DirectCallSite = |scalar|::DirectCallSite {
                 block: caller.body.entry_block,
                 operation: op.id,
@@ -326,7 +326,7 @@ machine reachable(
     terminates?
 {
     mutable walk: Reachability;
-    let root: u64 = |scope|::machine_index(graph, entry, 0, graph.count);
+    let root: u64 = |scope|::machine_index(graph, entry);
     transition {
         root >= graph.count || graph.count > walk.marks.length -> false,
         _ -> {
@@ -366,7 +366,7 @@ machine walk_graph(
                         _ -> {
                             let site: u64 = row.first_call +% next;
                             let target: u64 = match site < graph.sites.length {
-                                true -> |scope|::machine_index(graph, graph.sites[site].callee, 0, graph.count),
+                                true -> |scope|::machine_index(graph, graph.sites[site].callee),
                                 _ -> graph.count
                             };
                             walk.next_call[top] = next + 1;

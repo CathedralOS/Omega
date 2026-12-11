@@ -201,3 +201,35 @@ def check_direct_calls(producer, receiver, root, sources, run, inspected, republ
                     raise AssertionError(f"lost {count}-machine program at {artifact.name}")
             elif receiver != producer:
                 inspected(receiver, artifact, expected=1)
+
+    # Rust's checked named envelope and machine body vectors use MachineId-1
+    # as their actual coordinate. Changing every logical ID reference alone
+    # must not make machine #97 valid in the two-element body vector.
+    raw = artifacts["direct"]
+    payload = semantic(raw)
+    assoc = struct.pack("<IIBQIBQ", 2, 1, 1, 1, 2, 1, 2)
+    retained = struct.pack("<IQIBQBQQQI", 2, 1, 1, 0, 1, 0, 1, 2, 2, 0)
+
+    def envelope(mid):
+        return struct.pack("<BQIIBBBI", 1, mid, 0, 0, 0, 0, 1, 0)
+
+    table = only(payload, struct.pack("<I", 2) + envelope(1) + envelope(2))
+    second_envelope = table + 4 + len(envelope(1))
+    empty_callee_body = struct.pack("<QBBB6IQIQ4IIBQQI", 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                    1, 1, 1, 0, 0, 0, 0, 0, 2, 1, 1, 0)
+    noncontiguous = bytearray(payload)
+    for offset in (only(payload, assoc) + len(assoc) - 8, only(payload, retained) + 34,
+                   only(payload, retained) + 42, second_envelope + 1,
+                   only(payload, empty_callee_body), direct_call(payload) + 1):
+        if struct.unpack_from("<Q", payload, offset)[0] != 2:
+            raise AssertionError("expected the original second machine's identity")
+        struct.pack_into("<Q", noncontiguous, offset, 97)
+    holes = bytearray(noncontiguous[:second_envelope] + bytes(95) + noncontiguous[second_envelope:])
+    struct.pack_into("<I", holes, table, 97)
+    for name, content in (("misplaced-named-envelope", noncontiguous), ("misplaced-machine-body", holes)):
+        framed = republish(raw, content)
+        end = 35 + sum(struct.unpack_from("<QQ", framed, 10))
+        path = root / f"{name}.psi"
+        path.write_bytes(framed[:8] + struct.pack("<H", 3) + framed[10:27] + framed[35:end])
+        for compiler in (producer, receiver):
+            inspected(compiler, path, expected=1)
