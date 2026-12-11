@@ -1,0 +1,8 @@
+use data_tables_and_param_queries_test.omg as dtpqt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_data_tables_and_param_queries" };
+    _ = builder.tests.group::<|dtpqt|::DataTablesAndParamQueriesTests::run>();
+}

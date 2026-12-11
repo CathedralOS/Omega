@@ -264,6 +264,10 @@ impl DataDefinitionTable {
             HandleKeyMap::default();
         let mut by_name: HandleKeyMap<Box<str>, Vec<Handle<DataDefinition>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+            by_name.reserve(arena.len());
+        }
         let mut by_member: HandleKeyMap<
             Handle<crate::source_state::data::DataMember>,
             Vec<Handle<DataDefinition>>,
@@ -273,10 +277,12 @@ impl DataDefinitionTable {
             if definition.symbol.is_valid() {
                 by_symbol.entry(definition.symbol).or_default().push(handle);
             }
-            by_name
-                .entry(definition.name.as_str().into())
-                .or_default()
-                .push(handle);
+            let name = definition.name.as_str();
+            if let Some(rows) = by_name.get_mut(name) {
+                rows.push(handle);
+            } else {
+                by_name.insert(name.into(), vec![handle]);
+            }
             for member in definition.members.handles() {
                 by_member.entry(member).or_default().push(handle);
             }
@@ -373,7 +379,7 @@ impl DataDefinitionTable {
             if old_symbol.is_valid()
                 && let Some(rows) = map.get_mut(&old_symbol)
             {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&old_symbol);
                 }
@@ -385,7 +391,7 @@ impl DataDefinitionTable {
         if old_name.as_str() != new_name {
             let map = Arc::make_mut(&mut self.by_name);
             if let Some(rows) = map.get_mut(old_name.as_str()) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(old_name.as_str());
                 }
@@ -400,7 +406,7 @@ impl DataDefinitionTable {
             let map = Arc::make_mut(&mut self.by_member);
             for member in old_members.handles() {
                 if let Some(rows) = map.get_mut(&member) {
-                    rows.retain(|&existing| existing != handle);
+                    remove_handle_ordered(rows, handle);
                     if rows.is_empty() {
                         map.remove(&member);
                     }
@@ -850,7 +856,7 @@ impl DataMemberTable {
             MemberIndexKey::Field(symbol) => {
                 let map = Arc::make_mut(&mut self.field_by_symbol);
                 if let Some(rows) = map.get_mut(&symbol) {
-                    rows.retain(|&existing| existing != handle);
+                    remove_handle_ordered(rows, handle);
                     if rows.is_empty() {
                         map.remove(&symbol);
                     }
@@ -859,7 +865,7 @@ impl DataMemberTable {
             MemberIndexKey::Variant { symbol, payload } => {
                 let map = Arc::make_mut(&mut self.variant_by_symbol);
                 if let Some(rows) = map.get_mut(&symbol) {
-                    rows.retain(|&existing| existing != handle);
+                    remove_handle_ordered(rows, handle);
                     if rows.is_empty() {
                         map.remove(&symbol);
                     }
@@ -868,7 +874,7 @@ impl DataMemberTable {
                     let by_payload = Arc::make_mut(&mut self.by_payload);
                     for field in payload.handles() {
                         if let Some(rows) = by_payload.get_mut(&field) {
-                            rows.retain(|&existing| existing != handle);
+                            remove_handle_ordered(rows, handle);
                             if rows.is_empty() {
                                 by_payload.remove(&field);
                             }
@@ -886,8 +892,50 @@ impl DataMemberTable {
         old_key: MemberIndexKey,
         new_key: MemberIndexKey,
     ) {
-        self.unrecord_key(handle, old_key);
-        self.record_key(handle, new_key);
+        match (old_key, new_key) {
+            (
+                MemberIndexKey::Variant {
+                    symbol: old_symbol,
+                    payload: old_payload,
+                },
+                MemberIndexKey::Variant {
+                    symbol: new_symbol,
+                    payload: new_payload,
+                },
+            ) => {
+                if old_symbol != new_symbol {
+                    let map = Arc::make_mut(&mut self.variant_by_symbol);
+                    if let Some(rows) = map.get_mut(&old_symbol) {
+                        remove_handle_ordered(rows, handle);
+                        if rows.is_empty() {
+                            map.remove(&old_symbol);
+                        }
+                    }
+                    insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+                }
+                if old_payload != new_payload {
+                    let by_payload = Arc::make_mut(&mut self.by_payload);
+                    for field in old_payload.handles() {
+                        if let Some(rows) = by_payload.get_mut(&field) {
+                            remove_handle_ordered(rows, handle);
+                            if rows.is_empty() {
+                                by_payload.remove(&field);
+                            }
+                        }
+                    }
+                    for field in new_payload.handles() {
+                        insert_handle_ordered(by_payload.entry(field).or_default(), handle);
+                    }
+                    let envelope = Arc::make_mut(&mut self.payload_envelope);
+                    envelope.unrecord(old_payload);
+                    envelope.record(new_payload);
+                }
+            }
+            _ => {
+                self.unrecord_key(handle, old_key);
+                self.record_key(handle, new_key);
+            }
+        }
     }
 
     fn record_span(&mut self, span: HandleSpan<DataMember>) {
@@ -1019,6 +1067,9 @@ impl DataPayloadFieldTable {
     pub fn from_rooted_arena(arena: RootedArena<DataField>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataField>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         for (handle, field) in arena.iter() {
             by_symbol.entry(field.symbol).or_default().push(handle);
         }
@@ -1111,7 +1162,7 @@ impl DataPayloadFieldTable {
         if freed {
             let map = Arc::make_mut(&mut self.by_symbol);
             if let Some(rows) = map.get_mut(&old_symbol) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&old_symbol);
                 }
@@ -1139,7 +1190,7 @@ impl DataPayloadFieldTable {
     ) {
         let map = Arc::make_mut(&mut self.by_symbol);
         if let Some(rows) = map.get_mut(&old_symbol) {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 map.remove(&old_symbol);
             }
@@ -1161,4 +1212,4 @@ impl DataPayloadFieldTable {
     }
 }
 
-use super::spelled_declarations::{insert_handle_ordered, roster_offset};
+use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
