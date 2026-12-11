@@ -1,0 +1,416 @@
+// Package-review contract expression scope resolution, operator admission,
+// saved match subject scoping, match-arm validation, and mathematical-integer
+// propagation.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/contracts.rs`.
+// Maximum contract expression traversal depth (`contracts.rs::operand_type`).
+public const CONTRACT_MAX_DEPTH: u64 = 128u64;
+
+// Contract name resolution kinds (`contracts.rs::operand_type` / `ContractScope`).
+public const NAME_BIND_NONE: u8 = 0u8;
+public const NAME_BIND_SUBJECT: u8 = 1u8;
+public const NAME_BIND_SUBJECT_FIELD: u8 = 2u8;
+public const NAME_BIND_STATIC_VALUE: u8 = 3u8;
+public const NAME_BIND_PARAMETER: u8 = 4u8;
+public const NAME_BIND_RESULT: u8 = 5u8;
+public const NAME_BIND_CONST_DECL: u8 = 6u8;
+
+// `ArithmeticDomain` tags (`review_arithmetic_domain`).
+public const ARITH_EXACT: u8 = 1u8;
+public const ARITH_WRAPPING: u8 = 2u8;
+public const ARITH_SATURATING: u8 = 3u8;
+public const ARITH_TRAPPING: u8 = 4u8;
+
+// `ReferenceAccess` tags (`reference_access`).
+public const REF_ACCESS_SHARED: u8 = 1u8;
+public const REF_ACCESS_MUTABLE: u8 = 2u8;
+public const REF_ACCESS_WRITE_ONLY: u8 = 3u8;
+
+// Contract expression node kinds for `mathematical_integer`.
+public const EXPR_OTHER: u8 = 0u8;
+public const EXPR_INTEGER_EMBED_CALL: u8 = 1u8;
+public const EXPR_ADDRESS_BOUND_MEMBER: u8 = 2u8;
+public const EXPR_BINARY_ADD_SUB_MUL: u8 = 3u8;
+public const EXPR_BINARY_OTHER: u8 = 4u8;
+
+// Status codes for contract review.
+public const CONTRACT_OK: u8 = 0u8;
+public const CONTRACT_ERR_INVALID_OR_DEEP: u8 = 1u8;
+public const CONTRACT_ERR_NON_VALUE_BINDER: u8 = 2u8;
+public const CONTRACT_ERR_NAME_OUT_OF_SCOPE: u8 = 3u8;
+public const CONTRACT_ERR_OPERATOR_FAMILY: u8 = 4u8;
+public const CONTRACT_ERR_OPERATOR_UNRESOLVED: u8 = 5u8;
+public const CONTRACT_ERR_MATCH_ARM_ARITY: u8 = 6u8;
+public const CONTRACT_ERR_MATCH_PROOF_SELECTORS: u8 = 7u8;
+public const CONTRACT_ERR_INVALID_MATCH_FIELD: u8 = 8u8;
+public const CONTRACT_ERR_INVALID_CAPTURE: u8 = 9u8;
+public const CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE: u8 = 10u8;
+public const CONTRACT_ERR_CASE_WITHOUT_HEAD: u8 = 11u8;
+
+// ---------------------------------------------------------------------------
+// 1. Contract depth guard & lexical scope resolution (`contracts.rs`)
+// ---------------------------------------------------------------------------
+
+public machine validate_contract_expression_depth(
+    depth: u64,
+    handle_is_valid: bool
+) -> u8 {
+    match depth > CONTRACT_MAX_DEPTH || !handle_is_valid {
+        true -> CONTRACT_ERR_INVALID_OR_DEEP,
+        _ -> CONTRACT_OK
+    }
+}
+
+public data StaticBinderEntry [copy] {
+    symbol_id: u32;
+    is_const_or_value: bool;
+    type_ref_id: u32;
+}
+
+public data ParamBinderEntry [copy] {
+    symbol_id: u32;
+    type_ref_id: u32;
+}
+
+public data NameResolutionResult [copy] {
+    status: u8;
+    binding_kind: u8;
+    position: u32;
+    type_ref_id: u32;
+}
+
+machine find_static_binder(
+    statics: @[StaticBinderEntry],
+    symbol_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= statics.length
+    terminates by statics.length - idx
+{
+    transition idx < statics.length {
+        true ->
+            match statics[idx].symbol_id == symbol_id {
+                true -> idx,
+                _ -> find_static_binder(statics, symbol_id, idx + 1u64)
+            },
+        _ -> statics.length
+    }
+}
+
+machine find_param_binder(
+    params: @[ParamBinderEntry],
+    symbol_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    transition idx < params.length {
+        true ->
+            match params[idx].symbol_id == symbol_id {
+                true -> idx,
+                _ -> find_param_binder(params, symbol_id, idx + 1u64)
+            },
+        _ -> params.length
+    }
+}
+
+// Mirrors `contracts.rs::operand_type` (`ExpressionNode::Name`) resolution order:
+// subject -> subject_field -> statics (Const/Value only) -> parameters ->
+// reserved_result_of -> const_declaration -> out-of-scope error.
+public machine resolve_contract_name_binding(
+    owner_symbol: u32,
+    has_subject: bool,
+    subject_symbol: u32,
+    subject_type_ref: u32,
+    has_subject_field: bool,
+    subject_field_type_ref: u32,
+    statics: @[StaticBinderEntry],
+    params: @[ParamBinderEntry],
+    has_result: bool,
+    result_type_ref: u32,
+    name_symbol: u32,
+    reserved_result_of: u32,
+    has_const_decl: bool,
+    const_decl_type_ref: u32
+) -> NameResolutionResult {
+    match has_subject && subject_symbol != 0u32 && name_symbol == subject_symbol {
+        true -> NameResolutionResult {
+                status: CONTRACT_OK,
+                binding_kind: NAME_BIND_SUBJECT,
+                position: 0u32,
+                type_ref_id: subject_type_ref
+            },
+        _ ->
+            match has_subject && has_subject_field {
+                true -> NameResolutionResult {
+                        status: CONTRACT_OK,
+                        binding_kind: NAME_BIND_SUBJECT_FIELD,
+                        position: 0u32,
+                        type_ref_id: subject_field_type_ref
+                    },
+                _ -> {
+                    let sidx: u64 = find_static_binder(statics, name_symbol, 0u64);
+                    match sidx < statics.length {
+                        true ->
+                            match statics[sidx].is_const_or_value {
+                                true ->
+                                    NameResolutionResult {
+                                        status: CONTRACT_OK,
+                                        binding_kind: NAME_BIND_STATIC_VALUE,
+                                        position: match sidx <= 4294967295u64 {
+                                            true -> sidx as u32,
+                                            _ -> 0u32
+                                        },
+                                        type_ref_id: statics[sidx].type_ref_id
+                                    },
+                                _ ->
+                                    NameResolutionResult {
+                                        status: CONTRACT_ERR_NON_VALUE_BINDER,
+                                        binding_kind: NAME_BIND_NONE,
+                                        position: 0u32,
+                                        type_ref_id: 0u32
+                                    }
+                            },
+                        _ -> {
+                            let pidx: u64 = find_param_binder(params, name_symbol, 0u64);
+                            match pidx < params.length {
+                                true ->
+                                    NameResolutionResult {
+                                        status: CONTRACT_OK,
+                                        binding_kind: NAME_BIND_PARAMETER,
+                                        position: match pidx <= 4294967295u64 {
+                                            true -> pidx as u32,
+                                            _ -> 0u32
+                                        },
+                                        type_ref_id: params[pidx].type_ref_id
+                                    },
+                                _ ->
+                                    match owner_symbol != 0u32 && reserved_result_of == owner_symbol && has_result {
+                                        true ->
+                                            NameResolutionResult {
+                                                status: CONTRACT_OK,
+                                                binding_kind: NAME_BIND_RESULT,
+                                                position: 0u32,
+                                                type_ref_id: result_type_ref
+                                            },
+                                        _ ->
+                                            match name_symbol != 0u32 && has_const_decl {
+                                                true ->
+                                                    NameResolutionResult {
+                                                        status: CONTRACT_OK,
+                                                        binding_kind: NAME_BIND_CONST_DECL,
+                                                        position: 0u32,
+                                                        type_ref_id: const_decl_type_ref
+                                                    },
+                                                _ ->
+                                                    NameResolutionResult {
+                                                        status: CONTRACT_ERR_NAME_OUT_OF_SCOPE,
+                                                        binding_kind: NAME_BIND_NONE,
+                                                        position: 0u32,
+                                                        type_ref_id: 0u32
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Builtin operator, match arm, and saved subject rules (`contracts.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `contracts.rs::builtin_operator`.
+public machine validate_builtin_contract_operator(
+    is_logical_and_or: bool,
+    has_operator_spelling: bool,
+    has_builtin_spelled_meaning: bool,
+    is_arithmetic: bool,
+    has_core_integer_result: bool,
+    has_anonymous_numeric_results: bool
+) -> u8 {
+    match is_logical_and_or {
+        true -> CONTRACT_OK,
+        _ ->
+            match has_operator_spelling {
+                true ->
+                    match has_builtin_spelled_meaning {
+                        true -> CONTRACT_OK,
+                        _ -> CONTRACT_ERR_OPERATOR_UNRESOLVED
+                    },
+                _ ->
+                    match is_arithmetic {
+                        true ->
+                            match has_core_integer_result || has_anonymous_numeric_results {
+                                true -> CONTRACT_OK,
+                                _ -> CONTRACT_ERR_OPERATOR_UNRESOLVED
+                            },
+                        _ -> CONTRACT_ERR_OPERATOR_FAMILY
+                    }
+            }
+    }
+}
+
+// Mirrors `contracts.rs::scoped_expression_in` (`ExpressionNode::Match`).
+public machine validate_contract_match_arm(
+    capture_count: u64,
+    pattern_component_count: u64,
+    proof_selector_count: u64,
+    all_field_symbols_valid: bool
+) -> u8 {
+    match pattern_component_count != 0u64 && pattern_component_count != capture_count {
+        true -> CONTRACT_ERR_MATCH_ARM_ARITY,
+        _ ->
+            match proof_selector_count != 0u64 {
+                true -> CONTRACT_ERR_MATCH_PROOF_SELECTORS,
+                _ ->
+                    match !all_field_symbols_valid {
+                        true -> CONTRACT_ERR_INVALID_MATCH_FIELD,
+                        _ -> CONTRACT_OK
+                    }
+            }
+    }
+}
+
+public data SavedSubjectResolution [copy] {
+    status: u8;
+    subject_depth: u32;
+}
+
+// Reverse-scans `match_subjects` stack to find innermost capture depth (`0` = top).
+machine rev_find_capture(
+    stack: @[u32],
+    capture_id: u32,
+    rem: u64
+) -> u64
+    requires rem <= stack.length
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let idx: u64 = rem - 1u64;
+            match stack[idx] == capture_id {
+                true -> stack.length - rem,
+                _ -> rev_find_capture(stack, capture_id, idx)
+            }
+        },
+        _ -> stack.length
+    }
+}
+
+// Mirrors `contracts.rs::scoped_expression_in` (`ExpressionNode::SavedSubject`).
+public machine resolve_saved_match_subject(
+    capture_is_valid: bool,
+    capture_id: u32,
+    match_subjects: @[u32],
+    is_case_component: bool,
+    has_pattern_head: bool
+) -> SavedSubjectResolution {
+    match !capture_is_valid {
+        true -> SavedSubjectResolution { status: CONTRACT_ERR_INVALID_CAPTURE, subject_depth: 0u32 },
+        _ -> {
+            let depth: u64 = rev_find_capture(match_subjects, capture_id, match_subjects.length);
+            match depth < match_subjects.length && depth <= 4294967295u64 {
+                true ->
+                    match is_case_component && !has_pattern_head {
+                        true -> SavedSubjectResolution { status: CONTRACT_ERR_CASE_WITHOUT_HEAD, subject_depth: 0u32 },
+                        _ -> SavedSubjectResolution { status: CONTRACT_OK, subject_depth: depth as u32 }
+                    },
+                _ -> SavedSubjectResolution {
+                        status: CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE,
+                        subject_depth: 0u32
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Domain/access classifiers & mathematical-integer check (`contracts.rs`)
+// ---------------------------------------------------------------------------
+
+public machine classify_arithmetic_domain(
+    raw_domain: u8
+) -> u8 {
+    match raw_domain {
+        1u8 -> ARITH_EXACT,
+        2u8 -> ARITH_WRAPPING,
+        3u8 -> ARITH_SATURATING,
+        _ -> ARITH_TRAPPING
+    }
+}
+
+public machine classify_reference_access(
+    raw_access: u8
+) -> u8 {
+    match raw_access {
+        1u8 -> REF_ACCESS_SHARED,
+        2u8 -> REF_ACCESS_MUTABLE,
+        _ -> REF_ACCESS_WRITE_ONLY
+    }
+}
+
+public data ContractExprNode [copy] {
+    kind: u8;
+    left_index: u32;
+    right_index: u32;
+}
+
+// Mirrors `contracts.rs::mathematical_integer`: returns true iff the node is
+// `IntegerEmbed`, `AddressBound`, or `Add`/`Subtract`/`Multiply` over at least
+// one mathematical-integer operand (bounded by `step_budget`).
+public machine expr_is_mathematical_integer(
+    nodes: @[ContractExprNode],
+    root_index: u64,
+    step_budget: u64
+) -> bool {
+    match root_index < nodes.length {
+        true -> {
+            mutable stack: [u64; 128];
+            stack[0u64] = root_index;
+            walk(nodes, @mutable stack[..], 1u64, step_budget)
+        },
+        _ -> false
+    }
+
+    machine walk(
+        ns: @[ContractExprNode],
+        st: @mutable [u64],
+        top: u64,
+        budget: u64
+    ) -> bool
+        requires top <= st.length
+        terminates by budget
+    {
+        transition top > 0u64 && budget > 0u64 {
+            true -> {
+                let next_top: u64 = top - 1u64;
+                let idx: u64 = st[next_top];
+                match idx < ns.length {
+                    true -> {
+                        let node: ContractExprNode = ns[idx];
+                        match node.kind {
+                            1u8 -> true,
+                            2u8 -> true,
+                            3u8 ->
+                                match st.length >= 2u64 && next_top <= st.length - 2u64 {
+                                    true -> {
+                                        st[next_top] = node.right_index as u64;
+                                        st[next_top + 1u64] = node.left_index as u64;
+                                        walk(ns, st, next_top + 2u64, budget - 1u64)
+                                    },
+                                    _ -> false
+                                },
+                            _ -> walk(ns, st, next_top, budget - 1u64)
+                        }
+                    },
+                    _ -> walk(ns, st, next_top, budget - 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}

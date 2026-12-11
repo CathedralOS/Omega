@@ -1,0 +1,369 @@
+// Package-review receiver terminal authority permissions projection,
+// service method signature parity, unique calling-application join, and
+// distinct permission enforcement.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/authority_review/terminal_permissions.rs`.
+
+use authority_review.omg as ar;
+
+// Status codes for terminal permissions review.
+public const TP_OK: u8 = 0u8;
+public const TP_OK_EMPTY: u8 = 1u8;
+public const TP_ERR_CONTEXT_MISMATCH: u8 = 2u8;
+public const TP_ERR_SCHEMA_MISMATCH: u8 = 3u8;
+public const TP_ERR_DUPLICATE_CALLABLE_ID: u8 = 4u8;
+public const TP_ERR_METHOD_COUNT_MISMATCH: u8 = 5u8;
+public const TP_ERR_MISSING_OR_DUP_METHOD_SIG: u8 = 6u8;
+public const TP_ERR_SIGNATURE_MISMATCH: u8 = 7u8;
+public const TP_ERR_PROGRESS_CONTRACT: u8 = 8u8;
+public const TP_ERR_MISSING_CALLING_APP: u8 = 9u8;
+public const TP_ERR_AMBIGUOUS_CALLING_APP: u8 = 10u8;
+public const TP_ERR_DUPLICATE_PERMISSION: u8 = 11u8;
+public const TP_ERR_CAPACITY: u8 = 12u8;
+
+// Mirrors `terminal_permissions.rs::project` entry context & empty-grants gate.
+public machine validate_terminal_permissions_context(
+    has_package: bool,
+    package_matches: bool,
+    has_target: bool,
+    target_matches: bool,
+    has_nonempty_grants: bool
+) -> u8 {
+    match !has_package || !package_matches || !has_target || !target_matches {
+        true -> TP_ERR_CONTEXT_MISMATCH,
+        _ ->
+            match !has_nonempty_grants {
+                true -> TP_OK_EMPTY,
+                _ -> TP_OK
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Service method signature parity & progress contract (`project_service`)
+// ---------------------------------------------------------------------------
+
+public data ServiceSignatureRow [copy] {
+    callable_id_key: u64;
+    formal_param_count: u32;
+    has_result: bool;
+    suspends: bool;
+    blocks: bool;
+    admitted_same_stack_bytes: u64;
+    promises_termination: bool;
+    termination_premise_count: u32;
+}
+
+public data SchemaMethodRow [copy] {
+    requirement_id_key: u64;
+    parameter_count: u32;
+    has_result: bool;
+    may_suspend: bool;
+    may_block: bool;
+    admitted_same_stack_bytes: u64;
+    terminates_guarantee: bool;
+    termination_premise_count: u32;
+}
+
+// Mirrors `terminal_permissions.rs::service_authority` progress checks.
+public machine validate_service_method_progress(
+    sig_promises_termination: bool,
+    sig_premise_count: u32,
+    method_terminates_guarantee: bool,
+    method_premise_count: u32
+) -> u8 {
+    let bad: bool = sig_promises_termination != method_terminates_guarantee || method_premise_count != 0u32 || sig_premise_count != 0u32;
+    match bad {
+        true -> TP_ERR_PROGRESS_CONTRACT,
+        _ -> TP_OK
+    }
+}
+
+machine search_sorted_sig(
+    sigs: @[ServiceSignatureRow],
+    key: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= sigs.length && span <= sigs.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                true -> {
+                    let rem: u64 = span - half;
+                    match rem > 0u64 && half <= sigs.length - lo {
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let cur: u64 = sigs[mid].callable_id_key;
+                            match cur == key {
+                                true -> mid,
+                                _ ->
+                                    match cur < key {
+                                        true -> search_sorted_sig(sigs, key, mid + 1u64, rem - 1u64),
+                                        _ -> search_sorted_sig(sigs, key, lo, half)
+                                    }
+                            }
+                        },
+                        _ -> sigs.length
+                    }
+                },
+                _ -> sigs.length
+            }
+        },
+        _ -> sigs.length
+    }
+}
+
+machine has_duplicate_sig_key(
+    sigs: @[ServiceSignatureRow],
+    idx: u64
+) -> bool
+    requires idx <= sigs.length
+    terminates by sigs.length - idx
+{
+    transition sigs.length >= 2u64 && idx < sigs.length - 1u64 {
+        true ->
+            match sigs[idx].callable_id_key == sigs[idx + 1u64].callable_id_key {
+                true -> true,
+                _ -> has_duplicate_sig_key(sigs, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine clear_used_flags(
+    used: @mutable [bool],
+    n: u64,
+    idx: u64
+)
+    requires idx <= n && n <= used.length
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            used[idx] = false;
+            clear_used_flags(used, n, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors `terminal_permissions.rs::project_service`: verifies unique sorted
+// callable identities, exact 1:1 bijection with schema methods via binary search
+// + `used` tracking, exact checked signature parity, and progress contract parity.
+public machine validate_service_method_inventory(
+    sorted_signatures: @[ServiceSignatureRow],
+    schema_methods: @[SchemaMethodRow],
+    used_scratch: @mutable [bool]
+) -> u8 {
+    match has_duplicate_sig_key(sorted_signatures, 0u64) {
+        true -> TP_ERR_DUPLICATE_CALLABLE_ID,
+        _ ->
+            match sorted_signatures.length != schema_methods.length {
+                true -> TP_ERR_METHOD_COUNT_MISMATCH,
+                _ ->
+                    match sorted_signatures.length > used_scratch.length {
+                        true -> TP_ERR_CAPACITY,
+                        _ -> {
+                            clear_used_flags(used_scratch, sorted_signatures.length, 0u64);
+                            walk_methods(sorted_signatures, schema_methods, used_scratch, 0u64)
+                        }
+                    }
+            }
+    }
+
+    machine walk_methods(
+        sigs: @[ServiceSignatureRow],
+        methods: @[SchemaMethodRow],
+        used: @mutable [bool],
+        idx: u64
+    ) -> u8
+        requires idx <= methods.length && sigs.length == methods.length && sigs.length <= used.length
+        terminates by methods.length - idx
+    {
+        transition idx < methods.length {
+            true -> {
+                let m: SchemaMethodRow = methods[idx];
+                let slot: u64 = search_sorted_sig(sigs, m.requirement_id_key, 0u64, sigs.length);
+                match slot < sigs.length {
+                    true ->
+                        match used[slot] {
+                            true -> TP_ERR_MISSING_OR_DUP_METHOD_SIG,
+                            _ -> {
+                                used[slot] = true;
+                                let s: ServiceSignatureRow = sigs[slot];
+                                let sig_mismatch: bool = s.formal_param_count != m.parameter_count || s.has_result != m.has_result || s.suspends != m.may_suspend
+                                    || s.blocks != m.may_block || s.admitted_same_stack_bytes != m.admitted_same_stack_bytes;
+                                match sig_mismatch {
+                                    true -> TP_ERR_SIGNATURE_MISMATCH,
+                                    _ -> {
+                                        let prog: u8 = validate_service_method_progress(
+                                            s.promises_termination,
+                                            s.termination_premise_count,
+                                            m.terminates_guarantee,
+                                            m.termination_premise_count
+                                        );
+                                        match prog != TP_OK {
+                                            true -> prog,
+                                            _ -> walk_methods(sigs, methods, used, idx + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    _ -> TP_ERR_MISSING_OR_DUP_METHOD_SIG
+                }
+            },
+            _ -> TP_OK
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Unique calling-application lookup (`project_service` lines 230-256)
+// ---------------------------------------------------------------------------
+
+public data CallingApplicationSummary [copy] {
+    requirement_id_key: u64;
+    abi_tag: u8;
+    report_fingerprint: u64;
+    commitment: [u8; 32];
+    promise: [u8; 32];
+}
+
+public data CallingAppMatchResult [copy] {
+    status: u8;
+    matched_index: u64;
+}
+
+// Mirrors `terminal_permissions.rs::project_service` unique calling application join.
+public machine match_unique_calling_application(
+    applications: @[CallingApplicationSummary],
+    wanted: CallingApplicationSummary
+) -> CallingAppMatchResult {
+    scan(applications, wanted, 0u64, 0u64, 0u64)
+
+    machine scan(
+        apps: @[CallingApplicationSummary],
+        q: CallingApplicationSummary,
+        idx: u64,
+        found_count: u64,
+        first_idx: u64
+    ) -> CallingAppMatchResult
+        requires idx <= apps.length
+        terminates by apps.length - idx
+    {
+        transition idx < apps.length {
+            true -> {
+                let a: CallingApplicationSummary = apps[idx];
+                let hit: bool = a.requirement_id_key == q.requirement_id_key && a.abi_tag == q.abi_tag && a.report_fingerprint == q.report_fingerprint
+                    && |ar|::bytes_eq(@a.commitment[..], @q.commitment[..]) && |ar|::bytes_eq(@a.promise[..], @q.promise[..]);
+                match hit {
+                    true ->
+                        match found_count == 0u64 {
+                            true -> scan(apps, q, idx + 1u64, 1u64, idx),
+                            _ -> CallingAppMatchResult {
+                                    status: TP_ERR_AMBIGUOUS_CALLING_APP,
+                                    matched_index: first_idx
+                                }
+                        },
+                    _ -> scan(apps, q, idx + 1u64, found_count, first_idx)
+                }
+            },
+            _ ->
+                match found_count == 1u64 {
+                    true -> CallingAppMatchResult { status: TP_OK, matched_index: first_idx },
+                    _ -> CallingAppMatchResult { status: TP_ERR_MISSING_CALLING_APP, matched_index: 0u64 }
+                }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Distinct service permission sorting & duplicate refusal (`project`)
+// ---------------------------------------------------------------------------
+
+public data TerminalPermissionRow [copy] {
+    requirement_key: u64;
+    permitted_mask: u64;
+}
+
+machine sort_permissions(
+    rows: @mutable [TerminalPermissionRow],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_perm(rows, i);
+            sort_permissions(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_perm(
+        rs: @mutable [TerminalPermissionRow],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match rs[j].requirement_key < rs[prev].requirement_key {
+                    true -> {
+                        let tmp: TerminalPermissionRow = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_perm(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine has_dup_permission(
+    rows: @[TerminalPermissionRow],
+    n: u64,
+    idx: u64
+) -> bool
+    requires idx <= n && n <= rows.length
+    terminates by n - idx
+{
+    transition n >= 2u64 && idx < n - 1u64 {
+        true ->
+            match rows[idx].requirement_key == rows[idx + 1u64].requirement_key {
+                true -> true,
+                _ -> has_dup_permission(rows, n, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+// Mirrors `terminal_permissions.rs::project` lines 109-123: sorts receiver
+// permissions by requirement identity and refuses duplicate requirement grants.
+public machine sort_and_check_distinct_permissions(
+    perms: @mutable [TerminalPermissionRow],
+    count: u64
+) -> u8
+    requires count <= perms.length
+{
+    sort_permissions(perms, count, 0u64);
+    match has_dup_permission(@perms[..], count, 0u64) {
+        true -> TP_ERR_DUPLICATE_PERMISSION,
+        _ -> TP_OK
+    }
+}
