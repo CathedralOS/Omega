@@ -179,6 +179,13 @@ def deployments():
             expected = b'\0' + struct.pack('<II', 1, rows[-1][1] + broken_unit.index(b'true'))
         yield name, wire, roots, expected
 
+    # Force the ordinary per-file directory path. Neither extra subject file is
+    # a Build import; Product checking still admits all its declarations.
+    bulk = [(0, constants(0).encode()), (0, constants(250).encode())]
+    wire, roots, _ = with_extra(capture + bulk, paths + ['constants_a.omg', 'constants_b.omg'],
+                                left_source=b'use late.omg; public machine one()->u8 {|late|::value()}')
+    yield 'wide-capture-retained-import', wire, roots, 42
+
     wire, roots, _ = with_extra(capture, paths, registrations=left,
                                 left_source=b'use late.omg; public machine one()->u8 {|late|::value()}')
     arena_size, = struct.unpack_from('<I', wire, 32)
