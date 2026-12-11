@@ -1330,71 +1330,76 @@ mod precheck_tests {
         let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
         body.declaration = None;
         body.contract.id = ContractId::new(1).unwrap();
-        let mut ops = Vec::new();
-        let mut next_val = 1_u64;
-        let mut next_op = 1_u64;
+        let mut operations = Vec::new();
+        let mut next_value_id = 1_u64;
+        let mut next_operation_id = 1_u64;
         let mut obligations = Vec::new();
-        for idx in 1..=20_u64 {
-            let v1 = ValueDeclaration {
-                id: ValueId::new(next_val).unwrap(),
+        for obligation_index in 1..=20_u64 {
+            let left_operand = ValueDeclaration {
+                id: ValueId::new(next_value_id).unwrap(),
                 scalar_type,
                 qualifications: Default::default(),
             };
-            next_val += 1;
-            let v2 = ValueDeclaration {
-                id: ValueId::new(next_val).unwrap(),
+            next_value_id += 1;
+            let right_operand = ValueDeclaration {
+                id: ValueId::new(next_value_id).unwrap(),
                 scalar_type,
                 qualifications: Default::default(),
             };
-            next_val += 1;
-            let v3 = ValueDeclaration {
-                id: ValueId::new(next_val).unwrap(),
+            next_value_id += 1;
+            let addition_result = ValueDeclaration {
+                id: ValueId::new(next_value_id).unwrap(),
                 scalar_type,
                 qualifications: Default::default(),
             };
-            next_val += 1;
-            let ob = ObligationId::new(idx).unwrap();
-            let op_add = OperationId::new(next_op + 2).unwrap();
-            ops.push(Operation::unsuspended(
-                OperationId::new(next_op).unwrap(),
-                OperationResult::Scalar(v1),
+            next_value_id += 1;
+            let obligation_id = ObligationId::new(obligation_index).unwrap();
+            let addition_operation_id = OperationId::new(next_operation_id + 2).unwrap();
+            operations.push(Operation::unsuspended(
+                OperationId::new(next_operation_id).unwrap(),
+                OperationResult::Scalar(left_operand),
                 OperationKind::IntegerConstant {
-                    value: IntegerValue::Unsigned(idx.into()),
+                    value: IntegerValue::Unsigned(obligation_index.into()),
                 },
             ));
-            ops.push(Operation::unsuspended(
-                OperationId::new(next_op + 1).unwrap(),
-                OperationResult::Scalar(v2),
+            operations.push(Operation::unsuspended(
+                OperationId::new(next_operation_id + 1).unwrap(),
+                OperationResult::Scalar(right_operand),
                 OperationKind::IntegerConstant {
                     value: IntegerValue::Unsigned(1),
                 },
             ));
-            ops.push(Operation::unsuspended(
-                op_add,
-                OperationResult::Scalar(v3),
+            operations.push(Operation::unsuspended(
+                addition_operation_id,
+                OperationResult::Scalar(addition_result),
                 OperationKind::ExactIntegerAdd {
-                    left: v1.id,
-                    right: v2.id,
-                    obligation: ob,
+                    left: left_operand.id,
+                    right: right_operand.id,
+                    obligation: obligation_id,
                 },
             ));
-            next_op += 3;
-            obligations.push((op_add, ob));
+            next_operation_id += 3;
+            obligations.push((addition_operation_id, obligation_id));
         }
-        body.blocks[0].operations = ops;
+        body.blocks[0].operations = operations;
         let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
         let mut seals = Vec::new();
-        for &(_, ob) in &obligations {
-            let goal = goals.obligation(ob).unwrap().proposition.clone().unwrap();
+        for &(_, obligation_id) in &obligations {
+            let goal = goals
+                .obligation(obligation_id)
+                .unwrap()
+                .proposition
+                .clone()
+                .unwrap();
             seals.push(
                 ObligationEvidenceSeal::seal(
                     machine,
-                    ob,
+                    obligation_id,
                     goal.clone(),
                     vec![goal.clone()],
                     Vec::new(),
                     ProofEvidenceEnvelope {
-                        identity: EvidenceIdentity::new(ob.get()).unwrap(),
+                        identity: EvidenceIdentity::new(obligation_id.get()).unwrap(),
                         proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                         proof: ProofNode {
                             conclusion: goal,
@@ -1409,11 +1414,18 @@ mod precheck_tests {
 
         let mut prechecked = EvidenceSealValidator::new(&module, &seals);
         prechecked.precheck_intact();
-        for (idx, &(op_id, ob)) in obligations.iter().enumerate() {
-            let fp = prechecked
-                .fingerprint(machine, ExecutionSite::Operation(op_id), ob)
+        for (obligation_index, &(operation_id, obligation_id)) in obligations.iter().enumerate() {
+            let actual_fingerprint = prechecked
+                .fingerprint(
+                    machine,
+                    ExecutionSite::Operation(operation_id),
+                    obligation_id,
+                )
                 .unwrap();
-            assert_eq!(fp, Some((idx, seals[idx].fingerprint)));
+            assert_eq!(
+                actual_fingerprint,
+                Some((obligation_index, seals[obligation_index].fingerprint))
+            );
         }
 
         // Tampering with one seal's fingerprint must still fail with SealMismatch
@@ -1588,26 +1600,30 @@ mod precheck_tests {
         use terminal_psi::{ProofNode, ProofRule};
 
         let machine = MachineId::new(1).unwrap();
-        let make_seal = |idx: u64, assumption_count: usize| -> ObligationEvidenceSeal {
-            let ob = ObligationId::new(idx + 1).unwrap();
-            let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let make_seal = |seal_index: u64, assumption_count: usize| -> ObligationEvidenceSeal {
+            let obligation_id = ObligationId::new(seal_index + 1).unwrap();
+            let assumption_type =
+                ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
             let mut assumptions = Vec::with_capacity(assumption_count);
-            for k in 0..assumption_count {
-                let v = ScalarTerm::Value {
-                    id: ValueId::new(k as u64 + 1).unwrap(),
-                    scalar_type: ty,
+            for assumption_index in 0..assumption_count {
+                let assumption_value = ScalarTerm::Value {
+                    id: ValueId::new(assumption_index as u64 + 1).unwrap(),
+                    scalar_type: assumption_type,
                 };
-                assumptions.push(Proposition::Equal(v.clone(), v));
+                assumptions.push(Proposition::Equal(
+                    assumption_value.clone(),
+                    assumption_value,
+                ));
             }
             let goal = assumptions.first().cloned().unwrap_or(Proposition::Truth);
             ObligationEvidenceSeal::seal(
                 machine,
-                ob,
+                obligation_id,
                 goal.clone(),
                 assumptions,
                 Vec::new(),
                 ProofEvidenceEnvelope {
-                    identity: EvidenceIdentity::new(idx + 1).unwrap(),
+                    identity: EvidenceIdentity::new(seal_index + 1).unwrap(),
                     proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                     proof: ProofNode {
                         conclusion: goal,
@@ -1620,11 +1636,11 @@ mod precheck_tests {
 
         // Skewed workload: 20 small seals + 8 heavy seals with 40 assumptions each.
         let mut seals = Vec::new();
-        for i in 0..20u64 {
-            seals.push(make_seal(i, 1));
+        for seal_index in 0..20u64 {
+            seals.push(make_seal(seal_index, 1));
         }
-        for i in 20..28u64 {
-            seals.push(make_seal(i, 40));
+        for seal_index in 20..28u64 {
+            seals.push(make_seal(seal_index, 40));
         }
         let module = TerminalModule::for_entry(machine);
         let evidence = EvidenceSeals::for_module(&module, seals).unwrap();
