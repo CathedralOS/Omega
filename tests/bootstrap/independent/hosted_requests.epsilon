@@ -1,0 +1,118 @@
+// The complete preparing stage has returned through run_build_sequence.
+// Observe the elected successor and each ordinary package's authored Build
+// against the supplied service declarations. Product admission comes later.
+machine Main::observe_hosted_builds(@mutable self, source: @[u8], prepared: i32, row: ConstructionBuildSource) -> i32 {
+    transition (prepared == 1) && (row.supplier == self.compiler.parser.sources.units[self.entry_unit].package) {
+        true -> observed()
+        _ -> self.console.exit_process(11)
+    }
+    machine observed() {
+        self.observe_word(self.compiler.build.registration_count);
+        transition true { true -> suppliers(0) }
+    }
+    machine suppliers(index: i32) {
+        transition index < self.compiler.parser.sources.package_count { true -> issued(index) _ -> root() }
+    }
+    machine issued(index: i32) { self.observe_word(self.stage_inputs[index]); transition true { true -> suppliers(index + 1) } }
+    machine root() {
+        self.observe_authored_body(source, row, 1);
+        transition true { true -> packages(0) }
+    }
+    machine packages(index: i32) {
+        transition index < self.compiler.parser.sources.package_count { true -> role(index) _ -> self.console.exit_process(42) }
+    }
+    machine role(index: i32) {
+        transition (index != row.supplier) && (self.compiler.parser.sources.packages[index].role == 0) {
+            true -> package(index)
+            _ -> packages(index + 1)
+        }
+    }
+    machine package(index: i32) {
+        self.observe_authored_body(source, self.build_units[self.build_entries[index]], 0);
+        transition true { true -> packages(index + 1) }
+    }
+}
+
+machine Main::observe_authored_body(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) {
+    self.compiler.parser.sources.demand_active = 0;
+    self.compiler.parser.parse_build_designators(source);
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Complete -> parse(self.compiler.parser.machine_count)
+        _ -> self.console.exit_process(12)
+    }
+    machine parse(first: i32) {
+        let unit: i32 = self.enter_build_source(row);
+        self.compiler.parser.unit_index = unit;
+        self.compiler.parser.retain_unit_namespace(source, unit, row.path);
+        self.compiler.parser.append_unit(source[0..row.end], row.start);
+        self.compiler.build.first_machine = first;
+        self.compiler.build.machine_end = self.compiler.parser.machine_count;
+        self.compiler.parser.machine_count = first;
+        transition self.compiler.parser.status { OmegaParserStatus::Complete -> checked(first) _ -> self.console.exit_process(13) }
+    }
+    machine checked(first: i32) {
+        transition ((application == 0) || (self.check_stage_files(source, row) == 1)) &&
+            (self.compiler.build.machine_end == first + 1) && (self.compiler.ground_builder(source, first) >= 0) &&
+            (self.compiler.build_spelling(source, self.compiler.parser.members[self.compiler.parser.machine_items[first].first_path_member], "build") == 1) {
+            true -> execute(first)
+            _ -> self.console.exit_process(14)
+        }
+    }
+    machine execute(first: i32) {
+        self.compiler.build.is_application = application;
+        self.compiler.build.checking_scope = 1;
+        self.compiler.build.preparing_stage = 0;
+        self.compiler.build.name.end = 0;
+        self.compiler.build.successor_expression = -1;
+        self.compiler.build.registration_count = 0;
+        self.compiler.build.service_count = 0;
+        self.compiler.build.test_group_count = 0;
+        self.compiler.build.first_test_formation = -1;
+        self.compiler.build.calls_active[first] = 0;
+        self.compiler.reset_build_optimizations();
+        transition self.compiler.run_build_body(source, row.supplier, first, 1) { 1 -> publish(first) _ -> self.console.exit_process(15) }
+    }
+    machine publish(first: i32) {
+        self.observe_word(row.supplier);
+        self.observe_word(self.compiler.parser.machine_states[self.compiler.parser.machine_items[first].first_state].statement_count);
+        self.observe_word(self.compiler.build.optimization_count);
+        transition true { true -> tags(1) }
+    }
+    machine tags(tag: i32) {
+        transition tag < 64 { true -> selected(tag) _ -> requests() }
+    }
+    machine selected(tag: i32) {
+        transition self.compiler.build.optimization_selected[tag] { 1 -> enabled(tag) _ -> tags(tag + 1) }
+    }
+    machine enabled(tag: i32) { self.observe_word(tag); transition true { true -> tags(tag + 1) } }
+    machine requests() {
+        self.observe_test_group_requests();
+        self.observe_word(self.compiler.build.registration_count);
+        transition true { true -> dependency(0) }
+    }
+    machine dependency(index: i32) {
+        transition index < self.compiler.build.registration_count { true -> selection(index, self.compiler.build.registrations[index]) _ -> finish() }
+    }
+    machine selection(index: i32, selected: GroundSource) {
+        transition selected {
+            GroundSource::Path{location} -> location_site(index, 0, location)
+            GroundSource::Bundled{name} -> location_site(index, 1, name)
+        }
+    }
+    machine location_site(index: i32, kind: i32, value: OmegaRelativeSpan) {
+        self.observe_word(kind);
+        self.observe_word(value.start);
+        self.observe_word(value.end);
+        let ceiling: GroundServiceRange = self.compiler.build.ceilings[index];
+        self.observe_word(ceiling.count);
+        transition true { true -> services(index, ceiling.first, ceiling.count) }
+    }
+    machine services(index: i32, first: i32, count: i32) {
+        transition count > 0 { true -> service(index, first, count) _ -> dependency(index + 1) }
+    }
+    machine service(index: i32, first: i32, count: i32) {
+        self.observe_word(self.compiler.build.services[first]);
+        transition true { true -> services(index, first + 1, count - 1) }
+    }
+    machine finish() { self.compiler.parser.sources.unit_count = self.compiler.parser.sources.unit_count - 1; }
+}

@@ -1,5 +1,5 @@
 //! Observe the ordinary Linux hosted Build at the handoff to Product compilation.
-use package_compilation::build_declarations::BuildDeclaration;
+use package_compilation::build_declarations::{BuildDeclaration, DependencyPurpose};
 use package_manager::project::open_product;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -7,10 +7,18 @@ use target::TargetProfile;
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (snapshot, output, groups) = match args.as_slice() {
-        [snapshot, output] => (snapshot, output, false),
-        [snapshot, output, mode] if mode == "--test-group-requests" => (snapshot, output, true),
-        _ => return Err("expected SNAPSHOT OUTPUT [--test-group-requests]".into()),
+    let (snapshot, output, mode) = match args.as_slice() {
+        [snapshot, output] => (snapshot, output, None),
+        [snapshot, output, mode]
+            if mode == "--test-group-requests" || mode == "--dependency-reach" =>
+        {
+            (snapshot, output, mode.to_str())
+        }
+        _ => {
+            return Err(
+                "expected SNAPSHOT OUTPUT [--test-group-requests|--dependency-reach]".into(),
+            );
+        }
     };
     let snapshot = PathBuf::from(snapshot)
         .canonicalize()
@@ -40,7 +48,7 @@ fn main() -> Result<(), String> {
             })
     };
     let evaluated = product.evaluated();
-    if groups {
+    if mode == Some("--test-group-requests") {
         // At this boundary the Build has returned. Product typing later rejoins
         // the requirement and adapter in the selecting machine's Product scope.
         let files = &product.source().parsed.files;
@@ -95,6 +103,32 @@ fn main() -> Result<(), String> {
                     operand.path
                 ));
             }
+            println!("{row}");
+        }
+        return Ok(());
+    }
+    if mode == Some("--dependency-reach") {
+        let packages = product
+            .package_inputs()
+            .ok_or("missing evaluated package graph")?;
+        let mut rows = Vec::new();
+        for (owner, alias, supplier) in packages.dependencies() {
+            let reach = packages
+                .dependency_max_reach(owner, DependencyPurpose::Product, alias)
+                .ok_or("missing Product dependency ceiling")?;
+            let owner = packages.package_name(owner).ok_or("missing requester")?;
+            let supplier = packages.package_name(supplier).ok_or("missing supplier")?;
+            let edge = format!("{owner}\t{alias}\t{supplier}");
+            rows.push(format!("edge\t{edge}"));
+            for identity in reach.services() {
+                rows.push(format!("service\t{edge}\t{identity}"));
+            }
+            for path in reach.deferred_service_paths() {
+                rows.push(format!("deferred\t{edge}\t{path}"));
+            }
+        }
+        rows.sort();
+        for row in rows {
             println!("{row}");
         }
         return Ok(());
