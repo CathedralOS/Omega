@@ -553,26 +553,7 @@ machine retire_owned_place(
     terminates?
 {
     let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, ty, pid, |psi|::FIELD_WHOLE, 0, pos, ir);
-    let ok: bool = match {
-        value == 0 -> false,
-        cleanup == 0 -> true,
-        _ -> {
-            let arg: u64 = |psi|::push_call_arg(ir, value, pos);
-            arg > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |psi|::OP_ASSERT_REQ, cleanup, arg, 0, pos, ir) && |psi|::push_inst(
-                ir,
-                |psi|::Inst {
-                    op: |psi|::OP_CALL,
-                    type_id: |psi|::TY_UNIT,
-                    arg0: cleanup,
-                    arg1: arg,
-                    imm: 1,
-                    src_tok: pos,
-                    ..
-                },
-                pos
-            ) > 0
-        }
-    };
+    let ok: bool = cleanup_moved_value(src, prog, value, cleanup, pos, ir);
     match ok {
         true -> {
             ir.place_consumed[pid] = 1;
@@ -583,8 +564,57 @@ machine retire_owned_place(
     ok
 }
 
+machine cleanup_moved_value(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    value: u64,
+    cleanup: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    transition {
+        value == 0 -> false,
+        cleanup == 0 -> true,
+        _ -> {
+            let argument: u64 = |psi|::push_call_arg(ir, value, position);
+            argument > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |psi|::OP_ASSERT_REQ, cleanup, argument, 0, position, ir)
+                && |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_CALL,
+                    type_id: |psi|::TY_UNIT,
+                    arg0: cleanup,
+                    arg1: argument,
+                    imm: 1,
+                    src_tok: position,
+                    ..
+                },
+                position
+            ) > 0
+        }
+    }
+}
+
 // Stage 05 keeps a temporary owner's cleanup attached to the call that borrows it.
 const CALL_TEMP_OWNER: u8 = 8;
+const CALL_TEMP_RESIDUAL: u8 = 16;
+
+public machine mark_call_result_projection(
+    ir: @mutable |psi|::TerminalMachine,
+    owner: u64
+)
+    terminates?
+{
+    match owner > 0 && owner < |psi|::MAX_PLACES {
+        true -> {
+            ir.place_flags[owner] = ir.place_flags[owner] | CALL_TEMP_RESIDUAL;
+        },
+        _ -> {
+        }
+    };
+}
 
 public machine borrow_call_temporary(
     src: @[u8],
@@ -712,16 +742,20 @@ machine retire_call_temporaries(
         first > 0 && first < |psi|::MAX_CALL_ARGS && left <= |psi|::MAX_CALL_ARGS - first -> {
             let value: u64 = ir.call_args[first + (left - 1)];
             let di: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
-            let owner: u64 = match di > 0 && di < |psi|::MAX_INSTS && (ir.insts[di].op == |psi|::OP_BORROW || ir.insts[di].op == |psi|::OP_BORROW_FIELD) {
-                true -> ir.insts[di].arg0,
-                _ -> 0
+            let producer: |psi|::Inst = match di > 0 && di < |psi|::MAX_INSTS {
+                true -> ir.insts[di],
+                _ -> |psi|::Inst { .. }
             };
-            let retired: bool = match owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 {
-                true -> {
+            let owner: u64 = producer.arg0;
+            let borrowed: bool = producer.op == |psi|::OP_BORROW || producer.op == |psi|::OP_BORROW_FIELD;
+            let retired: bool = match {
+                borrowed && owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 -> {
                     let ty: u16 = ir.places[owner].type_id;
                     let cleanup: u64 = |psi|::type_cleanup_decl(prog, ty);
                     scalar_result && ir.place_consumed[owner] == 0 && retire_owned_place(src, prog, owner, ty, cleanup, pos, ir)
                 },
+                producer.op == |psi|::OP_MOVE && producer.arg1 != |psi|::FIELD_WHOLE && owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_RESIDUAL) != 0 ->
+                    retire_call_result_residual(src, prog, owner, producer.arg1, pos, ir),
                 _ -> true
             };
             transition retired {
@@ -730,6 +764,85 @@ machine retire_call_temporaries(
             }
         },
         _ -> |psi|::fail_machine(ir, pos)
+    }
+}
+
+// A projected argument moves one child of an anonymous result. Its consumer's
+// normal continuation disposes the remaining children in reverse order.
+machine retire_call_result_residual(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    owner: u64,
+    moved_field: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    requires owner < |psi|::MAX_PLACES
+    terminates?
+{
+    let owner_type: u16 = ir.places[owner].type_id;
+    let declaration: u64 = |psi|::data_decl_id(owner_type);
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && ir.place_consumed[owner] == 0 {
+        true -> {
+            let record: |ptab|::Decl = prog.decls[declaration];
+            let ok: bool = (record.flags & |arena|::FLAG_IS_SUM) == 0 && record.member_count <= |arena|::MAX_MEMBERS && record.first_member < |arena|::MAX_MEMBERS
+                && record.first_member + record.member_count <= |arena|::MAX_MEMBERS && retire_members(
+                src,
+                prog,
+                owner,
+                declaration,
+                moved_field,
+                record.first_member,
+                record.member_count,
+                position,
+                ir
+            );
+            match ok {
+                true -> {
+                    ir.place_consumed[owner] = 1;
+                },
+                _ -> {
+                }
+            };
+            ok
+        },
+        _ -> |psi|::fail_machine(ir, position)
+    }
+
+    machine retire_members(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        owner: u64,
+        declaration: u64,
+        moved_field: u64,
+        first: u64,
+        remaining: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        transition {
+            remaining == 0 -> true,
+            first < |arena|::MAX_MEMBERS && remaining <= |arena|::MAX_MEMBERS - first -> {
+                let ordinal: u64 = remaining - 1;
+                let member: |ptab|::Member = prog.members[first + ordinal];
+                let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, declaration, member.name_start, member.name_len);
+                let cleanup: u64 = |psi|::type_cleanup_decl(prog, field.type_id);
+                let settled: bool = field.found && field.member_slot == first + ordinal && match field.leaf_slot != moved_field && cleanup != 0 {
+                    true -> {
+                        let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, field.type_id, owner, field.leaf_slot, field.byte_off, position, ir);
+                        cleanup != ir.decl_id && cleanup_moved_value(src, prog, value, cleanup, position, ir)
+                    },
+                    _ -> true
+                };
+                transition settled {
+                    true -> retire_members(src, prog, owner, declaration, moved_field, first, ordinal, position, ir),
+                    _ -> |psi|::fail_machine(ir, position)
+                }
+            },
+            _ -> |psi|::fail_machine(ir, position)
+        }
     }
 }
 

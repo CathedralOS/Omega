@@ -3560,6 +3560,11 @@ machine lower_call_result_field_at(
         _ -> fi.type_id
     };
     stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
+    match vid > 0 && op == |psi|::OP_MOVE && res.type_id == bty && |psi|::is_data_type(bty) && |psi|::type_cleanup_decl(prog, res.type_id) == 0 {
+        true -> |lcst|::mark_call_result_projection(ir, pid),
+        _ -> {
+        }
+    };
     transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) {
         true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
         _ -> |lcor|::err_expr_d(ir, 170, f_pos)
