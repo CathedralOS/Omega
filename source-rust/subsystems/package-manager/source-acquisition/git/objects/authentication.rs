@@ -35,9 +35,52 @@ enum AuthenticatedGitTreeNode<'a> {
     },
 }
 
+const GIT_DIRECTORY_INDEX_THRESHOLD: usize = 8;
+
 #[derive(Debug, Default)]
 struct AuthenticatedGitDirectory<'a> {
     entries: Vec<(&'a [u8], AuthenticatedGitTreeNode<'a>)>,
+    entry_indices_by_name: Option<std::collections::HashMap<&'a [u8], usize>>,
+}
+
+impl<'a> AuthenticatedGitDirectory<'a> {
+    fn lookup_entry_index(&self, name: &[u8]) -> Option<usize> {
+        if self.entries.last().is_some_and(|(last, _)| *last == name) {
+            return Some(self.entries.len() - 1);
+        }
+        if let Some(indices) = &self.entry_indices_by_name {
+            return indices.get(name).copied();
+        }
+        self.entries
+            .iter()
+            .position(|(existing, _)| *existing == name)
+    }
+
+    fn push_unique_entry(&mut self, name: &'a [u8], node: AuthenticatedGitTreeNode<'a>) -> bool {
+        if let Some(indices) = &mut self.entry_indices_by_name {
+            let next_index = self.entries.len();
+            match indices.entry(name) {
+                std::collections::hash_map::Entry::Occupied(_) => return false,
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(next_index);
+                }
+            }
+            self.entries.push((name, node));
+            return true;
+        }
+        if self.entries.iter().any(|(existing, _)| *existing == name) {
+            return false;
+        }
+        self.entries.push((name, node));
+        if self.entries.len() > GIT_DIRECTORY_INDEX_THRESHOLD {
+            let mut indices = std::collections::HashMap::with_capacity(self.entries.len() * 2);
+            for (entry_index, (entry_name, _)) in self.entries.iter().enumerate() {
+                indices.insert(*entry_name, entry_index);
+            }
+            self.entry_indices_by_name = Some(indices);
+        }
+        true
+    }
 }
 
 pub(crate) fn verify_exact_git_revision(
@@ -200,46 +243,20 @@ fn insert_authenticated_git_entry<'a>(
                     oid: entry.oid.as_str(),
                 },
             };
-            if directory
-                .entries
-                .last()
-                .is_none_or(|(last, _)| *last < name)
-            {
-                directory.entries.push((name, node));
-            } else {
-                match directory
-                    .entries
-                    .binary_search_by(|(existing, _)| existing.cmp(&name))
-                {
-                    Ok(_) => {
-                        return Err(git_tree_invalid(
-                            &entry.relative_bytes,
-                            "authenticated tree contains a duplicate path",
-                        ));
-                    }
-                    Err(position) => directory.entries.insert(position, (name, node)),
-                }
+            if !directory.push_unique_entry(name, node) {
+                return Err(git_tree_invalid(
+                    &entry.relative_bytes,
+                    "authenticated tree contains a duplicate path",
+                ));
             }
             return Ok(());
         }
 
-        let position = if directory
-            .entries
-            .last()
-            .is_some_and(|(last, _)| *last == name)
-        {
-            directory.entries.len() - 1
-        } else {
-            let Ok(position) = directory
-                .entries
-                .binary_search_by(|(existing, _)| existing.cmp(&name))
-            else {
-                return Err(git_tree_invalid(
-                    &entry.relative_bytes,
-                    "authenticated tree path has no declared parent-tree edge",
-                ));
-            };
-            position
+        let Some(position) = directory.lookup_entry_index(name) else {
+            return Err(git_tree_invalid(
+                &entry.relative_bytes,
+                "authenticated tree path has no declared parent-tree edge",
+            ));
         };
         let AuthenticatedGitTreeNode::Tree {
             directory: child, ..
@@ -265,7 +282,13 @@ fn authenticate_git_directory(
     payload_scratch: &mut Vec<u8>,
     mismatch_message: &'static str,
 ) -> Result<(), SourceResolveError> {
-    directory.entries.sort_unstable_by(git_tree_entry_order);
+    directory.entry_indices_by_name = None;
+    if !directory
+        .entries
+        .is_sorted_by(|left, right| git_tree_entry_order(left, right) != Ordering::Greater)
+    {
+        directory.entries.sort_unstable_by(git_tree_entry_order);
+    }
     for (_, node) in &mut directory.entries {
         if let AuthenticatedGitTreeNode::Tree {
             expected_oid: child_expected_oid,

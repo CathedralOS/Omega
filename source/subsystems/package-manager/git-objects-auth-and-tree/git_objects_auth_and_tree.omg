@@ -338,3 +338,49 @@ public machine validate_git_symlink_depth(
     let count: u64 = cap_u64(raw_count, 8u64);
     symlink_depth_loop(steps, count, 0u64, link_depth & 255u64, 8u64)
 }
+
+public data GitDirectoryEntrySummary [copy] {
+    name: [u8; 16];
+    name_length: u64;
+    is_tree: bool;
+}
+
+machine entries_in_git_tree_order_loop(
+    entries: @[GitDirectoryEntrySummary],
+    entry_count: u64,
+    entry_index: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires entry_count >= 2u64
+    requires entry_index <= entry_count - 1u64
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count - 1u64 {
+        false -> true,
+        true -> {
+            let left: GitDirectoryEntrySummary = entries[entry_index];
+            let right: GitDirectoryEntrySummary = entries[entry_index + 1u64];
+            let left_name: [u8; 16] = left.name;
+            let right_name: [u8; 16] = right.name;
+            let order: u64 = git_tree_entry_order(@left_name, left.name_length, left.is_tree, @right_name, right.name_length, right.is_tree);
+            transition order != ORD_GREATER {
+                true -> entries_in_git_tree_order_loop(entries, entry_count, entry_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `authentication.rs::authenticate_git_directory`: skips `sort_unstable_by`
+// when arrival-ordered entries from `git ls-tree` are already in Git tree order.
+public machine entries_already_in_git_tree_order(
+    entries: @[GitDirectoryEntrySummary],
+    entry_count: u64
+) -> bool
+    requires entry_count <= entries.length
+{
+    transition entry_count <= 1u64 {
+        true -> true,
+        false -> entries_in_git_tree_order_loop(entries, entry_count, 0u64)
+    }
+}

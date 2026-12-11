@@ -477,3 +477,80 @@ public machine join_sorted_captures(
         }
     }
 }
+
+machine segment_is_dot_or_dotdot(
+    segment: @[u8]
+) -> bool {
+    transition segment.length == 1u64 {
+        true -> {
+            segment[0u64] == 46u8
+        },
+        false -> {
+            transition segment.length == 2u64 {
+                true -> {
+                    segment[0u64] == 46u8 && segment[1u64] == 46u8
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine scan_canonical_unix_absolute_loop(
+    path_bytes: @[u8],
+    byte_index: u64,
+    segment_start: u64
+) -> bool
+    requires byte_index <= path_bytes.length
+    requires segment_start <= byte_index
+    terminates by path_bytes.length - byte_index
+{
+    transition byte_index < path_bytes.length {
+        false -> {
+            let segment: @[u8] = path_bytes[segment_start..byte_index];
+            transition segment.length == 0u64 {
+                true -> false,
+                false -> !segment_is_dot_or_dotdot(segment)
+            }
+        },
+        true -> {
+            let current_byte: u8 = path_bytes[byte_index];
+            transition current_byte == 0u8 {
+                true -> false,
+                false -> {
+                    transition current_byte == 47u8 {
+                        true -> {
+                            let segment: @[u8] = path_bytes[segment_start..byte_index];
+                            transition segment.length == 0u64 || segment_is_dot_or_dotdot(segment) {
+                                true -> false,
+                                false -> scan_canonical_unix_absolute_loop(path_bytes, byte_index + 1u64, byte_index + 1u64)
+                            }
+                        },
+                        false -> scan_canonical_unix_absolute_loop(path_bytes, byte_index + 1u64, segment_start)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass zero-allocation canonical Unix absolute root path validator
+// mirroring `filesystem.rs::is_canonical_absolute_capture_root`.
+public machine is_canonical_unix_absolute_path(
+    path_bytes: @[u8]
+) -> bool {
+    transition path_bytes.length == 0u64 {
+        true -> false,
+        false -> {
+            transition path_bytes[0u64] != 47u8 {
+                true -> false,
+                false -> {
+                    transition path_bytes.length == 1u64 {
+                        true -> true,
+                        false -> scan_canonical_unix_absolute_loop(path_bytes, 1u64, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
