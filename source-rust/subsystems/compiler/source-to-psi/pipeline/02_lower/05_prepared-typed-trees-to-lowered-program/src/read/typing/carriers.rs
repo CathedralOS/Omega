@@ -545,6 +545,54 @@ impl Program<'_> {
             .collect()
     }
 
+    /// Returns the single type-parameter binding for a 1-parameter carrier or
+    /// bounds query without allocating a temporary `Vec`.
+    fn single_call_binding(&self, call: &TableCallExpression) -> Option<Written> {
+        let table = &self.typed.expression_table;
+        let machine = self.called_machine(call)?;
+        let application = if call.authored_machine_application.is_valid() {
+            call.authored_machine_application
+        } else {
+            self.typed
+                .machine_specialization(machine.symbol)?
+                .binding_application
+        };
+        if !application.is_valid() {
+            return None;
+        }
+        let bindings = table.static_machine_application_bindings(application);
+        if !bindings.is_empty() {
+            let [binding] = bindings else {
+                return None;
+            };
+            return match binding.value {
+                StaticMachineBindingValue::Type(handle) => Some(Written::Reference(handle)),
+                _ => None,
+            };
+        }
+        let parameters = self.typed.machine_type_parameters(machine);
+        if parameters.len() != 1 {
+            return None;
+        }
+        let parameter = parameters.iter().next()?;
+        let [argument] = table.static_machine_application_arguments(application) else {
+            return None;
+        };
+        if parameter.kind != crate::source_state::data::TypeParameterKind::Type {
+            return None;
+        }
+        if argument.type_reference.is_valid() {
+            Some(Written::Reference(argument.type_reference))
+        } else if argument.symbol.is_valid()
+            && argument.path.len() == 1
+            && argument.application.is_none()
+        {
+            Some(Written::Symbol(argument.symbol))
+        } else {
+            None
+        }
+    }
+
     /// Extracts `(X, facet)` when `expression` is `integer::carrier::<X>().field`.
     fn carrier_read(&self, expression: ExpressionHandle) -> Option<(Written, Facet)> {
         let table = &self.typed.expression_table;
@@ -557,6 +605,7 @@ impl Program<'_> {
         if !member.receiver.is_valid() || member.case_variant.is_some() {
             return None;
         }
+        let facet = Facet::of_field(member.member.as_str())?;
         let ExpressionNode::Call(call) = table.expression(member.receiver) else {
             return None;
         };
@@ -566,10 +615,7 @@ impl Program<'_> {
         {
             return None;
         }
-        let facet = Facet::of_field(member.member.as_str())?;
-        let [(_, argument)] = self.call_bindings(call)?[..] else {
-            return None;
-        };
+        let argument = self.single_call_binding(call)?;
         Some((argument, facet))
     }
 
@@ -600,10 +646,7 @@ impl Program<'_> {
         {
             return None;
         }
-        let [(_, argument)] = self.call_bindings(call)?[..] else {
-            return None;
-        };
-        Some(argument)
+        self.single_call_binding(call)
     }
 
     /// Extracts `(X, endpoint)` when `expression` is `integer::bounds::<X>().minimum`
@@ -632,9 +675,7 @@ impl Program<'_> {
         {
             return None;
         }
-        let [(_, argument)] = self.call_bindings(call)?[..] else {
-            return None;
-        };
+        let argument = self.single_call_binding(call)?;
         Some((argument, endpoint))
     }
 
