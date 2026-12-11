@@ -193,3 +193,133 @@ public machine rebind_statement_captures(
         }
     }
 }
+
+public data HandleKey [copy] {
+    index: u64;
+    generation: u64;
+}
+
+public data SortedCopyEntry [copy] {
+    original: HandleKey;
+    copied: HandleKey;
+}
+
+public data CopyLookupResult [copy] {
+    found: bool;
+    copied: HandleKey;
+    insert_position: u64;
+}
+
+public machine handle_key_equal(
+    a: HandleKey,
+    b: HandleKey
+) -> bool
+    reaches none
+{
+    a.index == b.index && a.generation == b.generation
+}
+
+public machine handle_key_less(
+    a: HandleKey,
+    b: HandleKey
+) -> bool
+    reaches none
+{
+    a.index < b.index || (a.index == b.index && a.generation < b.generation)
+}
+
+machine lower_bound_copy_step(
+    entries: @[SortedCopyEntry],
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    target: HandleKey
+) -> u64
+    requires entries.length <= 1000000u64
+    requires limit <= entries.length
+    requires hi <= limit
+    requires lo <= hi
+    ensures result <= limit
+    terminates?
+{
+    match lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match handle_key_less(entries[mid].original, target) {
+                true -> lower_bound_copy_step(entries, mid + 1u64, hi, limit, target),
+                false -> lower_bound_copy_step(entries, lo, mid, limit, target)
+            }
+        }
+    }
+}
+
+public machine lookup_sorted_copy(
+    entries: @[SortedCopyEntry],
+    len: u64,
+    original: HandleKey
+) -> CopyLookupResult
+    requires entries.length <= 1000000u64
+    requires len <= entries.length
+    ensures result.insert_position <= len
+    terminates?
+{
+    let pos: u64 = lower_bound_copy_step(entries, 0u64, len, len, original);
+    match pos < len && handle_key_equal(entries[pos].original, original) {
+        true -> CopyLookupResult {
+                found: true,
+                copied: entries[pos].copied,
+                insert_position: pos
+            },
+        false -> CopyLookupResult {
+                found: false,
+                copied: HandleKey { index: 0u64, generation: 0u64 },
+                insert_position: pos
+            }
+    }
+}
+
+machine shift_copy_right_step(
+    entries: @mutable [SortedCopyEntry],
+    pos: u64,
+    cursor: u64
+) -> u64
+    requires entries.length <= 1000000u64
+    requires cursor < entries.length
+    requires pos <= cursor
+    terminates?
+{
+    match cursor == pos {
+        true -> pos,
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_copy_right_step(entries, pos, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_sorted_copy(
+    entries: @mutable [SortedCopyEntry],
+    len: u64,
+    original: HandleKey,
+    copied: HandleKey,
+    insert_position: u64
+) -> u64
+    requires entries.length <= 1000000u64
+    requires len < entries.length
+    requires insert_position <= len
+    ensures result == len + 1u64
+    terminates?
+{
+    let _: u64 = shift_copy_right_step(entries, insert_position, len);
+    entries[insert_position] = SortedCopyEntry { original: original, copied: copied };
+    len + 1u64
+}
+
+public machine node_remaps_without_node_clone(
+    node_kind: u8
+) -> bool
+    reaches none
+{
+    node_kind == NODE_NAME || node_kind == NODE_BINARY
+}
