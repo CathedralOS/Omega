@@ -118,16 +118,16 @@ public machine admits_packed_vector_displacement(
     byte_offset: u32,
     byte_size: u32
 ) -> bool {
-    match byte_size == 4u32 || byte_size == 8u32 || byte_size == 16u32 {
-        false -> false,
+    match target.architecture == |tp|::ARCH_X86_64 {
+        true -> (byte_size == 4u32 || byte_size == 8u32 || byte_size == 16u32 || byte_size == 32u32) && byte_offset <= I32_MAX_U32,
         _ ->
-            match target.architecture == |tp|::ARCH_X86_64 {
-                true -> byte_offset <= I32_MAX_U32,
-                _ ->
-                    match target.architecture == |tp|::ARCH_AARCH64 {
+            match target.architecture == |tp|::ARCH_AARCH64 {
+                true ->
+                    match byte_size == 4u32 || byte_size == 8u32 || byte_size == 16u32 {
                         true -> ((byte_offset % byte_size == 0u32) && (byte_offset / byte_size <= 4095u32)) || byte_offset <= 255u32,
                         _ -> false
-                    }
+                    },
+                _ -> false
             }
     }
 }
@@ -150,24 +150,22 @@ public machine admits_scalar_unsigned_immediate(
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        match i < 32u64 {
+        match byte_index < 32u64 {
             false -> true,
             _ ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> walk(a, b, byte_index + 1u64),
                     _ -> false
                 }
         }
@@ -177,30 +175,28 @@ public machine digest32_eq(
 machine overlays_contain_aarch64_platform(
     active_overlays: @[|rv|::SliceRange],
     active_name_pool: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(active_overlays, active_name_pool, 0u64)
 
     machine walk(
         overlays: @[|rv|::SliceRange],
         pool: @[u8],
-        i: u64
+        overlay_index: u64
     ) -> bool
-        requires i <= overlays.length
-        terminates?
+        requires overlay_index <= overlays.length
+        terminates by overlays.length - overlay_index
     {
-        match i < overlays.length {
+        match overlay_index < overlays.length {
             false -> false,
             _ -> {
-                let r: |rv|::SliceRange = overlays[i];
+                let r: |rv|::SliceRange = overlays[overlay_index];
                 let hit: bool = match r.start <= r.end && r.end <= pool.length {
                     true -> |tp|::bytes_eq(@pool[r.start..r.end], |cat|::aarch64_platform_reservation_overlay()),
                     _ -> false
                 };
                 match hit {
                     true -> true,
-                    _ -> walk(overlays, pool, i + 1u64)
+                    _ -> walk(overlays, pool, overlay_index + 1u64)
                 }
             }
         }
@@ -219,9 +215,7 @@ public machine compute_target_register_environment_identity(
     constraints_identity: @[u8; 32],
     reservations_identity: @[u8; 32],
     selected_key_tags: @[u32]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let w0: |cb|::WriteResult = |rmi|::encode_native_target(scratch, 0u64, target);
     match w0.ok && w0.next_pos <= scratch.length {
         false -> |af|::digest32_zero(),
@@ -262,17 +256,17 @@ public machine compute_target_register_environment_identity(
         out: @mutable [u8],
         pos: u64,
         keys: @[u32],
-        i: u64
+        key_index: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length && i <= keys.length
-        terminates?
+        requires pos <= out.length && key_index <= keys.length
+        terminates by keys.length - key_index
     {
-        match i < keys.length {
+        match key_index < keys.length {
             false -> |cb|::WriteResult { ok: true, next_pos: pos },
             _ -> {
-                let w: |cb|::WriteResult = |cb|::write_u32(out, pos, keys[i]);
+                let w: |cb|::WriteResult = |cb|::write_u32(out, pos, keys[key_index]);
                 match w.ok && w.next_pos <= out.length {
-                    true -> write_u32_list(out, w.next_pos, keys, i + 1u64),
+                    true -> write_u32_list(out, w.next_pos, keys, key_index + 1u64),
                     _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             }
@@ -311,9 +305,7 @@ public machine assemble_target_register_environment(
     model_name_pool: @[u8],
     model_unit_pool: @[u16],
     selected_key_tags: @[u32]
-) -> EnvironmentAssemblyResult
-    terminates?
-{
+) -> EnvironmentAssemblyResult {
     match target.architecture != physical_architecture {
         true -> fail_env(ENV_ERR_TARGET_ARCH_MISMATCH, 0u8),
         _ ->
@@ -379,9 +371,7 @@ public machine target_exit_abi_preservation_slot(
     abi: @TargetExitAbi,
     physical_model_identity: @[u8; 32],
     convention_count: u64
-) -> OptPreservationSlot
-    terminates?
-{
+) -> OptPreservationSlot {
     match digest32_eq(@abi.physical_model_identity, physical_model_identity) && abi.has_preservation && abi.preservation_slot < convention_count {
         true -> OptPreservationSlot {
                 some: true,
@@ -396,9 +386,7 @@ public machine target_exit_abi_preservation_slot(
 public machine target_exit_abi_allows_system_call(
     abi: @TargetExitAbi,
     constraint_key: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match abi.system_call_count <= CAP_EXIT_SYSCALL_KEYS {
         true -> scan(abi, constraint_key, abi.system_call_count, 0u64),
         _ -> false
@@ -408,17 +396,17 @@ public machine target_exit_abi_allows_system_call(
         abi: @TargetExitAbi,
         key: u32,
         count: u64,
-        i: u64
+        key_index: u64
     ) -> bool
-        requires count <= CAP_EXIT_SYSCALL_KEYS && i <= count
-        terminates?
+        requires count <= CAP_EXIT_SYSCALL_KEYS && key_index <= count
+        terminates by count - key_index
     {
-        match i < count {
+        match key_index < count {
             false -> false,
             _ ->
-                match abi.system_call_keys[i] == key {
+                match abi.system_call_keys[key_index] == key {
                     true -> true,
-                    _ -> scan(abi, key, count, i + 1u64)
+                    _ -> scan(abi, key, count, key_index + 1u64)
                 }
         }
     }
