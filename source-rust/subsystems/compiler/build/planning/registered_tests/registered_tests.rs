@@ -8,7 +8,7 @@ mod result;
 pub mod wasm;
 
 use super::super::ProductStage;
-use compiler::{Artifact, CompileRequest, Program};
+use compiler::{Artifact, CompileRequest, Program, TestSelection};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use source_compiler::registered_tests::{RegisteredTests, TestExpectations, TestInvocationInputs};
@@ -90,6 +90,7 @@ impl ProductStage<'_> {
         profile: TargetProfile,
         assumptions: &[InstallationEnvironmentAssumption],
         execution: TestExecution,
+        selection: &TestSelection,
     ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
         let target = profile.target_name();
         let disabled = self
@@ -104,7 +105,7 @@ impl ProductStage<'_> {
             ..Default::default()
         };
         let t_discover = Instant::now();
-        let discovered = RegisteredTests::discover(self.source(), target, disabled)?;
+        let discovered = RegisteredTests::discover(self.source(), target, disabled, selection)?;
         plan.stats.discover = t_discover.elapsed();
         if let Some(mut suite) = discovered {
             plan.typing_checkpoint = Some(suite.typing_checkpoint());

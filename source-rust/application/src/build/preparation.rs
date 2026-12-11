@@ -62,6 +62,7 @@ impl<'a> SharedNativePublication<'a> {
         profile: TargetProfile,
         assumptions: &[installation_conditions::InstallationEnvironmentAssumption],
         execution: TestExecution,
+        selection: &compiler::TestSelection,
     ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
         let state = self.state.borrow();
         let NativePublicationState::Pending {
@@ -70,7 +71,7 @@ impl<'a> SharedNativePublication<'a> {
         else {
             unreachable!("test planning runs before native publication")
         };
-        stage.plan_registered_tests(profile, assumptions, execution)
+        stage.plan_registered_tests(profile, assumptions, execution, selection)
     }
 
     pub(super) fn take_deployment(
@@ -194,17 +195,20 @@ impl<'a> PreparedProduct<'a> {
         profile: TargetProfile,
         assumptions: &[installation_conditions::InstallationEnvironmentAssumption],
         execution: TestExecution,
+        selection: &compiler::TestSelection,
     ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
         match self {
             Self::BuildOutputs(stage) | Self::Psi(stage) => {
-                stage.plan_registered_tests(profile, assumptions, execution)
+                stage.plan_registered_tests(profile, assumptions, execution, selection)
             }
             Self::Check(shared) => {
                 shared
                     .stage
-                    .plan_registered_tests(profile, assumptions, execution)
+                    .plan_registered_tests(profile, assumptions, execution, selection)
             }
-            Self::Native(shared) => shared.plan_registered_tests(profile, assumptions, execution),
+            Self::Native(shared) => {
+                shared.plan_registered_tests(profile, assumptions, execution, selection)
+            }
         }
     }
 }
@@ -233,6 +237,11 @@ pub(super) fn prepare_targets<'a>(
     plans: Option<&'a OpenedProduct>,
     targets: &CompilationTargets<'a>,
 ) -> Vec<TargetResult<'a>> {
+    let all_tests = compiler::TestSelection::default();
+    let test_selection = request
+        .test_selection
+        .as_ref()
+        .or(request.compare_tests.then_some(&all_tests));
     let mut prepared: Vec<_> = targets.profiles.iter().map(|_| None).collect();
     let mut products = Vec::<ProductOutputs<'_>>::new();
     for (index, (&profile, lease)) in targets.profiles.iter().zip(targets.leases).enumerate() {
@@ -294,9 +303,9 @@ pub(super) fn prepare_targets<'a>(
         };
         for ((index, profile, directory), product) in outputs.into_iter().zip(products) {
             let target = (|| {
-                let mut tests = if !matches!(request.mode, ProjectBuildMode::Build) {
-                    RegisteredTestPlan::default()
-                } else {
+                let mut tests = if let Some(selection) =
+                    test_selection.filter(|_| matches!(request.mode, ProjectBuildMode::Build))
+                {
                     let execution = if request.compare_tests {
                         TestExecution::Compare
                     } else {
@@ -306,7 +315,10 @@ pub(super) fn prepare_targets<'a>(
                         profile,
                         &request.installation_assumptions,
                         execution,
+                        selection,
                     )?
+                } else {
+                    RegisteredTestPlan::default()
                 };
                 if let PreparedProduct::Native(shared) = &product {
                     shared.set_typing_checkpoint(tests.take_typing_checkpoint());

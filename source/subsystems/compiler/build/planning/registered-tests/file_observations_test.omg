@@ -9,6 +9,21 @@ public trait FileObservationsTests {
         crashes? Trap;
 }
 
+public machine test_group_selection_requires_each_positive_filter_and_applies_exclusions()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    let requested: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 3u32, tags: 12u32, excluded_tags: 48u32 };
+    let admitted: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 2u32, tags: 4u32, excluded_tags: 0u32 };
+    let excluded: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 2u32, tags: 4u32, excluded_tags: 32u32 };
+    let group_only: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 1u32, tags: 0u32, excluded_tags: 0u32 };
+    require_true(|pw|::test_group_selected(requested, admitted));
+    require_true(!|pw|::test_group_selected(requested, excluded));
+    require_true(!|pw|::test_group_selected(requested, group_only));
+    let unknown: |pw|::TestSelectorMasks = |pw|::unknown_test_selectors(requested, excluded);
+    require_true(unknown.groups == 1u32 && unknown.tags == 8u32 && unknown.excluded_tags == 16u32);
+}
+
 machine require_true(
     cond: bool
 )

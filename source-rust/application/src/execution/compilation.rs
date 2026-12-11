@@ -36,12 +36,12 @@ impl RunProduct {
     }
 }
 
-pub(super) struct ProjectInput {
+pub(super) struct ProjectInput<'a> {
     pub root_path: PathBuf,
     pub build_directory: PathBuf,
     pub target_name: Option<String>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
-    pub plan_tests: bool,
+    pub test_selection: Option<&'a compiler::TestSelection>,
 }
 
 pub(super) struct CompiledRun {
@@ -51,14 +51,14 @@ pub(super) struct CompiledRun {
 
 pub(super) fn compile(
     artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
-    input: ProjectInput,
+    input: ProjectInput<'_>,
 ) -> Result<CompiledRun, Vec<Diagnostic>> {
     let ProjectInput {
         root_path,
         build_directory,
         target_name,
         build_snapshot,
-        plan_tests,
+        test_selection,
     } = input;
     let (product, target, tests) = if let Some(artifact) = artifact {
         if build_snapshot.is_some() {
@@ -104,6 +104,16 @@ pub(super) fn compile(
             build_snapshot,
         )?;
         let stage = planned.product_stage(&[profile])?;
+        let plan = test_selection
+            .map(|selection| {
+                stage.plan_registered_tests(
+                    profile,
+                    &[],
+                    project_build::TestExecution::Interpret,
+                    selection,
+                )
+            })
+            .transpose()?;
         let program = stage.program(profile, Vec::new())?;
         let request = compiler::CompileRequest::Runtime {
             program,
@@ -132,15 +142,6 @@ pub(super) fn compile(
                         .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
                 ]);
             }
-        };
-        let plan = if plan_tests {
-            Some(stage.plan_registered_tests(
-                profile,
-                &[],
-                project_build::TestExecution::Interpret,
-            )?)
-        } else {
-            None
         };
         let mut file_imports = project_build::FileImportAdvisories::default();
         planned.collect_file_imports(&mut file_imports);

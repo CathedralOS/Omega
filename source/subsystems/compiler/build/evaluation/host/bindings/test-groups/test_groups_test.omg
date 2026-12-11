@@ -1,6 +1,16 @@
 use test_fixtures.omg;
 use test_groups.omg;
 
+public machine test_group_tag_accepts_only_nonempty_utf8_without_nul()
+    satisfies BuildEvaluationHostTestGroupsTests::run
+    crashes? Trap
+{
+    require_true(|test_groups|::valid_test_group_tag("unit") && !|test_groups|::valid_test_group_tag(""));
+    let invalid_utf8: [u8; 1] = [255u8];
+    let nul: [u8; 1] = [0u8];
+    require_true(!|test_groups|::valid_test_group_tag(@invalid_utf8[..]) && !|test_groups|::valid_test_group_tag(@nul[..]));
+}
+
 public trait BuildEvaluationHostTestGroupsTests {
     machine run()
         crashes? Trap;

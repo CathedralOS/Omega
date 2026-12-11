@@ -138,7 +138,7 @@ impl PlannedTest {
         let native = match (request, root.engines.native) {
             (TestExecution::Interpret, TestEnginePolicy::Required) => Some(Destination {
                 policy: TestEnginePolicy::Required,
-                unavailable: Some("use `omega build` for required native test execution"),
+                unavailable: Some("use `omega build --tests` for required native test execution"),
             }),
             (TestExecution::Interpret, _) => None,
             (_, policy) => Some(Destination {

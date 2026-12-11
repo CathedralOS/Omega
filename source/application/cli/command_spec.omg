@@ -95,6 +95,10 @@ public data SpecCliPlan [copy] {
     target: u8;
     target_mask: u64;
     compare_tests: bool;
+    run_tests: bool;
+    test_groups_mask: u32;
+    test_tags_mask: u32;
+    excluded_test_tags_mask: u32;
     psi_work_budget: u64;
     has_psi_work_budget: bool;
     floor_only: bool;
@@ -562,6 +566,10 @@ public machine reset_spec_cli_plan(
     p.target = |tgt|::TGT_NONE;
     p.target_mask = 0;
     p.compare_tests = false;
+    p.run_tests = false;
+    p.test_groups_mask = 0;
+    p.test_tags_mask = 0;
+    p.excluded_test_tags_mask = 0;
     p.psi_work_budget = 0;
     p.has_psi_work_budget = false;
     p.floor_only = false;
@@ -637,6 +645,10 @@ machine try_compile_flag(
 {
     let f_tgt: [u8; 8] = "--target";
     let f_cmp: [u8; 15] = "--compare-tests";
+    let tests_flag: [u8; 7] = "--tests";
+    let group_flag: [u8; 7] = "--group";
+    let tag_flag: [u8; 5] = "--tag";
+    let exclude_tag_flag: [u8; 13] = "--exclude-tag";
     let f_bud: [u8; 17] = "--psi-work-budget";
     let f_flr: [u8; 12] = "--floor-only";
     let f_ver: [u8; 8] = "--verify";
@@ -664,10 +676,19 @@ machine try_compile_flag(
             p.cmd = SCMD_VERSION;
             1
         },
+        arg_eq(av, i, @f_cmp[..]) && p.compare_tests -> 255,
         arg_eq(av, i, @f_cmp[..]) -> {
             p.compare_tests = true;
             1
         },
+        arg_eq(av, i, @tests_flag[..]) && p.run_tests -> 255,
+        arg_eq(av, i, @tests_flag[..]) -> {
+            p.run_tests = true;
+            1
+        },
+        arg_eq(av, i, @group_flag[..]) -> parse_test_selector(av, i + 1u64, @mutable p.test_groups_mask),
+        arg_eq(av, i, @tag_flag[..]) -> parse_test_selector(av, i + 1u64, @mutable p.test_tags_mask),
+        arg_eq(av, i, @exclude_tag_flag[..]) -> parse_test_selector(av, i + 1u64, @mutable p.excluded_test_tags_mask),
         arg_eq(av, i, @f_flr[..]) -> {
             p.floor_only = true;
             1
@@ -903,6 +924,36 @@ machine try_compile_flag(
         p.build_dir_start = av.arg_start[ni];
         p.build_dir_len = av.arg_len[ni];
         2
+    }
+}
+
+machine parse_test_selector(
+    arguments: @CliArgv,
+    value_index: u64,
+    mask: @mutable u32
+) -> u8
+    terminates?
+{
+    transition value_index < arguments.argc && value_index < 32u64 {
+        true -> keep_selector(arguments, value_index, mask),
+        _ -> 255u8
+    }
+
+    machine keep_selector(
+        arguments: @CliArgv,
+        value_index: u64,
+        mask: @mutable u32
+    ) -> u8
+        requires value_index < 32u64
+        terminates?
+    {
+        transition arguments.arg_len[value_index] == 0 || arg_starts_with_dash(arguments, value_index) {
+            true -> 255u8,
+            _ -> {
+                $mask = $mask | (1u32 << (value_index as u32));
+                2u8
+            }
+        }
     }
 }
 
@@ -1740,6 +1791,10 @@ machine validate_plan_constraints(
     let bad_opt_conflict: bool = p.no_opt && p.explicit_disable_opt;
     let saved_psi: bool = (p.cmd == SCMD_BUILD || p.cmd == SCMD_CHECK) && arg_span_is_psi(av, p.input_start as u64, p.input_len as u64);
     let bad_saved_psi: bool = saved_psi && saved_psi_has_disallowed_flag(p);
+    let test_mode: bool = p.run_tests || p.compare_tests;
+    let has_test_selectors: bool = (p.test_groups_mask | p.test_tags_mask | p.excluded_test_tags_mask) != 0u32;
+    let bad_test_mode: bool = (p.compare_tests && p.cmd != SCMD_BUILD) || (test_mode && (p.emit_psi || (p.cmd != SCMD_BUILD && p.cmd != SCMD_RUN)
+        || arg_span_is_psi(av, p.input_start as u64, p.input_len as u64))) || (has_test_selectors && !test_mode);
     transition {
         bad_net -> {
             p.exit_code = EXIT_USAGE_ERROR;
@@ -1763,6 +1818,9 @@ machine validate_plan_constraints(
             p.exit_code = EXIT_USAGE_ERROR;
         },
         bad_saved_psi -> {
+            p.exit_code = EXIT_USAGE_ERROR;
+        },
+        bad_test_mode -> {
             p.exit_code = EXIT_USAGE_ERROR;
         },
         _ -> {

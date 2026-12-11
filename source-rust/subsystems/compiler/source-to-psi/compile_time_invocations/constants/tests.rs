@@ -69,6 +69,7 @@ fn evaluate_with_reaches(
     evaluate_demanded_values(
         program,
         &ValueDemand {
+            deferred_subject_machines: None,
             compilation,
             constant_providers: Default::default(),
             layout_scopes: &[],
@@ -2112,6 +2113,7 @@ fn failing_constant_preserves_its_own_error_when_unrelated_provider_reads_it() {
     let errors = evaluate_demanded_values(
         &mut program,
         &ValueDemand {
+            deferred_subject_machines: None,
             compilation: request(&entries),
             constant_providers: crate::compile_time_invocations::ConstantProviderInputs {
                 targets: &["windows_x86_64"],
@@ -2145,6 +2147,7 @@ fn constant_shift_left_large_count_succeeds() {
     let result = evaluate_demanded_values(
         &mut program,
         &ValueDemand {
+            deferred_subject_machines: None,
             compilation: request(&entries),
             constant_providers: Default::default(),
             layout_scopes: &[],

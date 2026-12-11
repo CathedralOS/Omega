@@ -217,7 +217,7 @@ mod windows_tests {
         const CONFIG: &str = include_str!("../../fixtures/build/run/registered_files/build.omg");
         const SOURCE: &str = include_str!("../../fixtures/build/run/registered_files/main.omg");
 
-        let available = run_with(CONFIG, SOURCE, "linux_x86_64", &[]);
+        let available = run_with(CONFIG, SOURCE, "linux_x86_64", &["--tests"]);
         let report = String::from_utf8_lossy(&available.stderr);
         assert!(available.status.success(), "{report}");
         for test in ["first_file", "second_file"] {
@@ -260,7 +260,7 @@ mod windows_tests {
                 r#"expect_file(group, "note.txt", "Z")"#,
                 r#"expect_file(group, "note.txt", "X")"#,
             );
-        let wrong = run_with(&negative, SOURCE, "linux_x86_64", &[]);
+        let wrong = run_with(&negative, SOURCE, "linux_x86_64", &["--tests"]);
         let wrong_report = String::from_utf8_lossy(&wrong.stderr);
         assert!(!wrong.status.success(), "{wrong_report}");
         for test in ["first_file", "second_file"] {
@@ -435,7 +435,7 @@ machine main() {}
             result
         };
 
-        let available = run_windows_private(WIN_BUILD, &[]);
+        let available = run_windows_private(WIN_BUILD, &["--tests"]);
         let report = String::from_utf8_lossy(&available.stderr);
         assert!(available.status.success(), "{report}");
         for test in ["first_file", "second_file"] {
@@ -481,7 +481,7 @@ machine main() {}
                 r#"expect_file(group, "note.txt", "Z")"#,
                 r#"expect_file(group, "note.txt", "X")"#,
             );
-        let wrong = run_windows_private(&negative, &[]);
+        let wrong = run_windows_private(&negative, &["--tests"]);
         let wrong_report = String::from_utf8_lossy(&wrong.stderr);
         assert!(!wrong.status.success(), "{wrong_report}");
         for test in ["first_file", "second_file"] {
@@ -570,7 +570,8 @@ machine build(builder: @mutable BuildPlan) {{
         )
     }
 
-    const SYSTEM_PRIVATE_MAIN: &str = r#"use {omega}/language/core/authority/filesystem_authority.omg as authority;
+    const SYSTEM_PRIVATE_MAIN: &str = r#"use fs_tests.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 public trait Checks {
     machine file()
@@ -776,6 +777,9 @@ terminates?
         std::fs::write(root.join("fs_tests.omg"), tests_src).unwrap();
         std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
         let mut args = vec!["build"];
+        if !extra_flags.contains(&"--compare-tests") {
+            args.push("--tests");
+        }
         args.extend(extra_flags);
         args.extend(["--target", target, "build.omg"]);
         let result = Command::new(env!("CARGO_BIN_EXE_omega"))
@@ -793,10 +797,8 @@ terminates?
 
     #[test]
     fn system_private_filesystem_exercises_canonicalize_metadata_directories_and_io() {
-        let system_path = repository_root()
-            .join("source/library/system")
-            .to_string_lossy()
-            .into_owned();
+        let system_path =
+            crate::project::omega_path_literal(&repository_root().join("source/library/system"));
         let host = host_target();
 
         // Exercise all three POSIX hosted targets in Psi:
@@ -882,10 +884,10 @@ terminates?
         // the confined mapped private directory while native reports no private adapter.
         // On non-matching hosts, both engines report their unavailability explicitly
         // after isolated-execution admission checks the Windows bindings.
-        let windows_tests_src = SYSTEM_PRIVATE_TESTS.replace(
-            "// Expect \"/sub/note.txt\\0\"\n        transition canonical[0] == 47u8\n            && canonical[1] == 115u8\n            && canonical[2] == 117u8\n            && canonical[3] == 98u8\n            && canonical[4] == 47u8\n            && canonical[5] == 110u8\n            && canonical[6] == 111u8\n            && canonical[7] == 116u8\n            && canonical[8] == 101u8\n            && canonical[9] == 46u8\n            && canonical[10] == 116u8\n            && canonical[11] == 120u8\n            && canonical[12] == 116u8\n            && canonical[13] == 0u8",
-            "// Windows canonicalize returns a non-empty NUL-terminated normalized path.\n        transition canonical[0] != 0u8",
-        );
+        // The mapped Windows namespace refuses parent-directory components.
+        // A current-directory component still exercises normalization to the exact guest path.
+        let windows_tests_src =
+            SYSTEM_PRIVATE_TESTS.replace("sub/../sub/./note.txt", "sub/./note.txt");
         for target in ["windows_x86_64", "windows_arm64"] {
             let build = system_private_build(&system_path, target, "");
             let available =

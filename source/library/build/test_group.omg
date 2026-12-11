@@ -1,0 +1,115 @@
+// Attach an exact tag to the group issued by this Build activation.
+public machine tag(
+    group: TestGroup,
+    name: @[u8]
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_tag(group, name);
+}
+
+// Store a finite snapshot in the original group, for each invocation.
+public machine stdin(
+    group: TestGroup,
+    bytes: @[u8]
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_fixture(group, 0u64, "", bytes);
+}
+
+public machine expect(
+    group: TestGroup,
+    output: TestOutput,
+    bytes: @[u8]
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_fixture(group, stream_number(output), "", bytes);
+
+    machine stream_number(
+        output: TestOutput
+    ) -> u64 {
+        transition output {
+            TestOutput::Stdout -> 1u64,
+            TestOutput::Stderr -> 2u64
+        }
+    }
+}
+
+// File names are byte paths relative to this invocation's private root.
+public machine seed_file(
+    group: TestGroup,
+    path: @[u8],
+    bytes: @[u8]
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_fixture(group, 3u64, path, bytes);
+}
+
+public machine observe_file(
+    group: TestGroup,
+    path: @[u8]
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_fixture(group, 4u64, path, "");
+}
+
+public machine expect_missing(
+    group: TestGroup,
+    path: @[u8]
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_fixture(group, 5u64, path, "");
+}
+
+public machine expect_file(
+    group: TestGroup,
+    path: @[u8],
+    bytes: @[u8]
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_fixture(group, 6u64, path, bytes);
+}
+
+// Choose one engine for this exact target. Omitted choices run if available.
+public machine engine(
+    group: TestGroup,
+    target: BuildTarget,
+    selected: TestEngine,
+    policy: TestEnginePolicy
+)
+    reaches BuildRequestOperations
+    invokes BuildRequestOperations
+{
+    BuildRequestOperations::configure_test_engine(group, build_selection_target(target), engine_number(selected), policy_number(policy));
+
+    machine engine_number(
+        selected: TestEngine
+    ) -> u64 {
+        match selected {
+            TestEngine::Psi -> 0u64,
+            TestEngine::Native -> 1u64
+        }
+    }
+    machine policy_number(
+        policy: TestEnginePolicy
+    ) -> u64 {
+        match policy {
+            TestEnginePolicy::IfAvailable -> 0u64,
+            TestEnginePolicy::Required -> 1u64,
+            TestEnginePolicy::Disabled -> 2u64
+        }
+    }
+}

@@ -62,7 +62,7 @@ trait Checks {
     machine echo() reaches |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap;
 }
 
-machine default_input_is_empty() satisfies Checks::empty_input {
+machine default_input_is_empty() satisfies Checks::empty_input crashes? Trap {
     mutable byte: u8 = 17;
     _ = Streams::setmode(0, 32768);
     let read: i32 = Streams::read(0, @mutable byte, 1);
@@ -74,8 +74,8 @@ machine default_input_is_empty() satisfies Checks::empty_input {
     machine failed() crashes? Trap { crash Trap; }
 }
 
-machine first_echo() satisfies Checks::echo { echo(); }
-machine second_echo() satisfies Checks::echo { echo(); }
+machine first_echo() satisfies Checks::echo crashes? Trap { echo(); }
+machine second_echo() satisfies Checks::echo crashes? Trap { echo(); }
 
 machine echo() reaches |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     _ = Streams::setmode(0, 32768);

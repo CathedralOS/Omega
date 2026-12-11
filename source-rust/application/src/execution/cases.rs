@@ -111,7 +111,7 @@ pub fn run_project_cases(
             build_directory: build_dir.clone(),
             build_snapshot: request.build_snapshot,
             target_name: request.target_name,
-            plan_tests: false,
+            test_selection: None,
         },
         present_test,
     )?;

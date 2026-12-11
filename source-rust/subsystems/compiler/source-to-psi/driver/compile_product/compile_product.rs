@@ -1153,13 +1153,19 @@ fn demanded_for_roster(
         calling: calling.selection(),
         providers: roster.normalization.providers(program),
     };
-    crate::compile_time_invocations::demanded_declarations(program, compilation, &[], dependencies)
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
-            ]
-        })
+    crate::compile_time_invocations::demanded_declarations(
+        program,
+        compilation,
+        &[],
+        dependencies,
+        roster.deferred_subject_machines.as_deref(),
+    )
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+        ]
+    })
 }
 
 fn lower_product_closure_demanded<'source>(

@@ -555,6 +555,7 @@ pub(crate) fn prepare_closure_with_address_type<'source>(
         publication,
         address_type,
         None,
+        None,
     )
 }
 
@@ -572,6 +573,7 @@ pub(crate) fn prepare_closure_with_demand<'source>(
         publication,
         semantic_vocabulary::IntegerType::supported_address_representation(),
         demanded,
+        None,
     )
 }
 
@@ -583,6 +585,7 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
     publication: terminal_codec::TerminalPublication,
     address_type: semantic_vocabulary::IntegerType,
     demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+    deferred_subject_machines: Option<&crate::source_state::references::DeclarationSelection>,
 ) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
     let domain_schemas = owner.domain_schemas();
     let typed = owner.trees();
@@ -662,6 +665,7 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
             domain_schemas,
             address_type,
             demanded_for_primary,
+            deferred_subject_machines,
         )
     };
     let (arrivals, elaborated_primary) =

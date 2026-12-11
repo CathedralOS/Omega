@@ -467,12 +467,16 @@ pub(crate) mod build_requests {
         LogLine,
         ConfigureTestFixture,
         ConfigureTestEngine,
+        ConfigureTestTag,
         SandboxWrite,
     }
 
     impl TerminalBuildRequestOperation {
         pub fn configures_test_group(self) -> bool {
-            matches!(self, Self::ConfigureTestFixture | Self::ConfigureTestEngine)
+            matches!(
+                self,
+                Self::ConfigureTestFixture | Self::ConfigureTestEngine | Self::ConfigureTestTag
+            )
         }
     }
 

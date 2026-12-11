@@ -135,6 +135,11 @@ pub(super) fn prepare_roster(
     }
     // Opaque representations enter the source frontier when a value requires them.
 
+    let deferred_subject_machines = if matches!(pass.entry, ProductEntry::PackageReview) {
+        None
+    } else {
+        crate::registered_tests::deferred_subject_machines(&typed, &pass.declarations.test_groups)?
+    };
     let source_admission = prepare_typed_source::SourceAdmission {
         invocation_sources: None,
         entry_applications: pass.roots.applications(),
@@ -147,6 +152,7 @@ pub(super) fn prepare_roster(
         },
         layout_selection_authority: build.declaration_scope.clone(),
         representations: &pass.representations,
+        deferred_subject_machines: deferred_subject_machines.as_deref(),
     };
 
     let inspection_root = match pass.entry {
@@ -230,6 +236,7 @@ pub(super) fn prepare_roster(
         entries: external_roots,
         inspection_root,
         subject,
+        deferred_subject_machines: deferred_subject_machines.clone(),
         selected,
         bindings,
         supplies: Vec::new(),
@@ -500,6 +507,7 @@ pub(super) fn prepare_roster(
             compilation,
             &layout_scopes,
             &dependencies,
+            roster.deferred_subject_machines.as_deref(),
         )
         .map_err(|reason| {
             vec![

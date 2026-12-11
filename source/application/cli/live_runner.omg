@@ -1353,6 +1353,8 @@ public machine run_os_argv(
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> fail_usage(2, "usage: omega source parse [--] <file.omg>"),
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_CHECK -> blocks? check_enclosing_build(av, plan, budget),
             in_l == 0 -> fail_usage(64, "error: missing input <file.omg>"),
+            plan.run_tests || (plan.test_groups_mask | plan.test_tags_mask | plan.excluded_test_tags_mask) != 0u32 ->
+                fail_usage(2, "error: registered-test execution is unavailable in this compiler"),
             _ -> blocks? check_in_span(av, plan, in_s, in_l, out_s, out_l, budget)
         }
     }

@@ -742,6 +742,11 @@ decided by the request, not by where source lives". The roots are, in
    machine that signature reads, such as one a clause applies, comes after
    it and a call keeps the machine it names.
 
+For a Product roster with registered tests, the driver supplies the machines
+in the test closure that it deferred from the subject inventory. Their bodies
+still enter through ordinary calls or explicit roots, including test roots.
+Full package review supplies the complete subject inventory.
+
 A selected data type is read as a record. A native binding also selects its
 exact boundary requirement and declaring trait: the reader checks the
 requirement's signature and contracts and keeps the trait's service identity.

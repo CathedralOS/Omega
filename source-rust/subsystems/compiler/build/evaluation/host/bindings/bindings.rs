@@ -351,6 +351,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
             use source_compiler::publication::TerminalBuildRequestOperation as Action;
             return match action {
                 Action::ConfigureTestFixture => self.configure_test_fixture(group, effect),
+                Action::ConfigureTestTag => self.configure_test_tag(group, effect),
                 Action::ConfigureTestEngine => self.configure_test_engine(group, effect),
                 _ => Err(TerminalEffectRejection::new(
                     "unknown group configuration request",

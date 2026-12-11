@@ -1,0 +1,57 @@
+trait Suite {
+    machine arithmetic();
+    machine storage();
+    machine recursive()
+        terminates?;
+    machine integration();
+    machine untagged();
+}
+
+machine main() {
+}
+
+machine checks_arithmetic()
+    satisfies Suite::arithmetic
+{
+}
+
+machine checks_storage()
+    satisfies Suite::storage
+{
+}
+
+machine checks_recursive()
+    satisfies Suite::recursive
+    terminates?
+{
+    _ = counted(2u64);
+}
+
+machine counted(
+    remaining: u64
+) -> u64
+    terminates?
+{
+    transition remaining > 0u64 {
+        true -> indirect(remaining - 1u64),
+        _ -> 0u64
+    }
+}
+
+machine indirect(
+    remaining: u64
+) -> u64
+    terminates?
+{
+    counted(remaining) ^ 1u64
+}
+
+machine checks_integration()
+    satisfies Suite::integration
+{
+}
+
+machine checks_untagged()
+    satisfies Suite::untagged
+{
+}

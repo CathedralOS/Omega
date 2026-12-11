@@ -30,6 +30,8 @@ pub struct SourceAdmission<'request> {
     pub(crate) constant_providers:
         crate::compile_time_invocations::ConstantProviderInputs<'request>,
     pub layout_selection_authority: Option<Arc<declaration_scope::PackageDeclarationScope>>,
+    pub(crate) deferred_subject_machines:
+        Option<&'request crate::source_state::references::DeclarationSelection>,
 }
 
 /// Accepts the pre-Psi04 typed frontier. Preparing an already specialized
@@ -130,6 +132,7 @@ impl<'request> SourcePreparationRequest<'request> {
     fn value_demand(&self) -> crate::compile_time_invocations::ValueDemand<'request> {
         crate::compile_time_invocations::ValueDemand {
             compilation: self.compilation,
+            deferred_subject_machines: self.admission.deferred_subject_machines,
             layout_scopes: self.admission.layout_scopes,
             constant_providers: self.admission.constant_providers,
             authority: self.admission.layout_selection_authority.clone(),

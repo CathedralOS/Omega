@@ -127,6 +127,7 @@ fn evaluate(
     crate::compile_time_invocations::evaluate_demanded_values(
         typed,
         &crate::compile_time_invocations::ValueDemand {
+            deferred_subject_machines: None,
             compilation: request,
             constant_providers: Default::default(),
             layout_scopes: &[],
@@ -2535,6 +2536,7 @@ machine main(view: @CellView) -> u32 {
     crate::compile_time_invocations::evaluate_demanded_values(
         &mut typed,
         &crate::compile_time_invocations::ValueDemand {
+            deferred_subject_machines: None,
             compilation: request,
             constant_providers: Default::default(),
             layout_scopes: &scopes,
@@ -3667,6 +3669,7 @@ fn judge_activation_with_layouts(
     crate::driver::compile_time_invocations::evaluate_demanded_values(
         &mut typed,
         &crate::driver::compile_time_invocations::ValueDemand {
+            deferred_subject_machines: None,
             compilation: request,
             constant_providers: Default::default(),
             layout_scopes: &scopes,

@@ -110,6 +110,7 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
         mode,
         offline: arguments.offline,
         compare_tests: arguments.compare_tests,
+        test_selection: arguments.test_selection.clone(),
         programs: arguments.programs.clone(),
         network: arguments.network,
         build_inputs: arguments.build_inputs.clone(),

@@ -18,6 +18,7 @@
 use std::sync::Arc;
 use worker_budget::prelude::*;
 
+use crate::source_state::references::DeclarationSelection;
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::ValueInputs;
@@ -46,6 +47,7 @@ pub(crate) struct ConstantProviderInputs<'a> {
 /// every evaluation runs under.
 pub(crate) struct ValueDemand<'request> {
     pub compilation: lowered_source_publication::Compilation<'request>,
+    pub deferred_subject_machines: Option<&'request DeclarationSelection>,
     pub layout_scopes: &'request [FixedLayoutTargetScope],
     pub constant_providers: ConstantProviderInputs<'request>,
     pub authority: Option<Arc<PackageDeclarationScope>>,

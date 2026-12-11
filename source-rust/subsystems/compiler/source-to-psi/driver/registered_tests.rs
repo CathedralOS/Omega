@@ -239,6 +239,47 @@ pub(crate) fn satisfiers<'a>(
     })
 }
 
+pub(crate) fn deferred_subject_machines(
+    typed: &TypedTrees,
+    registrations: &[TestGroupRegistration],
+) -> Result<
+    Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+    Vec<Diagnostic>,
+> {
+    use crate::source_state::references::{ComputationDependencyRows, DeclarationSelection};
+
+    let roots: Vec<_> = registrations
+        .iter()
+        .flat_map(|group| {
+            group
+                .adapter
+                .into_iter()
+                .chain(satisfiers(typed, group).map(|machine| machine.symbol))
+        })
+        .collect();
+    if roots.is_empty() {
+        return Ok(None);
+    }
+    let test_roots = DeclarationSelection::from_symbols(roots.iter().copied());
+    let dependencies = ComputationDependencyRows::of(typed);
+    let closure = DeclarationSelection::from_computation_roots(typed, &dependencies, roots)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+            ]
+        })?;
+    let machines = typed
+        .machines()
+        .into_iter()
+        .filter(|machine| !machine.is_public || test_roots.contains(machine.symbol))
+        .map(|machine| machine.symbol)
+        .filter(|&symbol| closure.contains(symbol));
+    Ok(Some(std::sync::Arc::new(
+        DeclarationSelection::from_symbols(machines),
+    )))
+}
+
 fn display_group_argument(
     typed: &TypedTrees,
     reference: crate::source_state::types::TypeReferenceHandle,
@@ -275,15 +316,86 @@ pub struct RegisteredTests<'a> {
     pub notes: Vec<String>,
 }
 
+#[derive(Clone, Default)]
+pub struct TestSelection {
+    pub groups: Vec<String>,
+    pub tags: Vec<String>,
+    pub excluded_tags: Vec<String>,
+}
+
+impl TestSelection {
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.tags.is_empty() && self.excluded_tags.is_empty()
+    }
+
+    fn validate(
+        &self,
+        groups: &[TestGroupRegistration],
+        names: &[String],
+    ) -> Result<(), Vec<Diagnostic>> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let mut available_names: Vec<_> = names.iter().map(String::as_str).collect();
+        let mut available_tags: Vec<_> = groups
+            .iter()
+            .flat_map(|group| group.configuration.tags.iter().map(String::as_str))
+            .collect();
+        available_names.sort_unstable();
+        available_names.dedup();
+        available_tags.sort_unstable();
+        available_tags.dedup();
+        let mut refusals = Vec::new();
+        for (flag, kind, requested, available) in [
+            ("--group", "group", &self.groups, &available_names),
+            ("--tag", "tag", &self.tags, &available_tags),
+            ("--exclude-tag", "tag", &self.excluded_tags, &available_tags),
+        ] {
+            for name in requested {
+                if available.binary_search(&name.as_str()).is_err() {
+                    let list = if available.is_empty() {
+                        "(none)".to_owned()
+                    } else {
+                        available
+                            .iter()
+                            .map(|name| format!("`{name}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    refusals.push(
+                        Diagnostic::error(format!(
+                            "unknown test {kind} `{name}` for {flag}; available {kind}s: {list}"
+                        ))
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                    );
+                }
+            }
+        }
+        if refusals.is_empty() {
+            Ok(())
+        } else {
+            Err(refusals)
+        }
+    }
+
+    fn includes(&self, name: &str, tags: &[String]) -> bool {
+        (self.groups.is_empty() || self.groups.iter().any(|group| group == name))
+            && (self.tags.is_empty() || self.tags.iter().any(|tag| tags.contains(tag)))
+            && !self.excluded_tags.iter().any(|tag| tags.contains(tag))
+    }
+}
+
 impl<'a> RegisteredTests<'a> {
     pub fn discover(
         mut source: StageSource<'a>,
         target: &str,
         disabled: bool,
+        selection: &TestSelection,
     ) -> Result<Option<Self>, Vec<Diagnostic>> {
         if !source.product.policy.executed.iter().any(|event| {
             event.request.operation == declaration_selection::BuildOperation::TestGroupRegistration
         }) {
+            selection.validate(&[], &[])?;
             return Ok(None);
         }
         let selected = source
@@ -326,36 +438,48 @@ impl<'a> RegisteredTests<'a> {
                 ]
             })
         };
+        let group_names = test_groups
+            .iter()
+            .map(|group| {
+                let path = if let Some(closed) = group.closed_requirement {
+                    let application =
+                        typed
+                            .closed_requirement_application(closed)
+                            .ok_or_else(|| {
+                                vec![
+                                    Diagnostic::error("test group lost its closed requirement")
+                                        .with_refusal_kind(
+                                            DriverRefusalKind::RegisteredTestInvalid,
+                                        ),
+                                ]
+                            })?;
+                    let owner = typed
+                        .symbols
+                        .display_path(application.declaring_trait, "::");
+                    let arguments = application
+                        .trait_arguments
+                        .iter()
+                        .map(|&reference| display_group_argument(typed, reference))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "{owner}<{arguments}>::{}",
+                        typed.symbols.name(group.requirement)
+                    )
+                } else {
+                    typed.symbols.display_path(group.requirement, "::")
+                };
+                Ok(path)
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+        selection.validate(&test_groups, &group_names)?;
         let mut roots = Vec::new();
         let mut notes = Vec::new();
         let mut refusals = Vec::new();
-        for group in &test_groups {
-            let path = if let Some(closed) = group.closed_requirement {
-                let application =
-                    typed
-                        .closed_requirement_application(closed)
-                        .ok_or_else(|| {
-                            vec![
-                                Diagnostic::error("test group lost its closed requirement")
-                                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-                            ]
-                        })?;
-                let owner = typed
-                    .symbols
-                    .display_path(application.declaring_trait, "::");
-                let arguments = application
-                    .trait_arguments
-                    .iter()
-                    .map(|&reference| display_group_argument(typed, reference))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "{owner}<{arguments}>::{}",
-                    typed.symbols.name(group.requirement)
-                )
-            } else {
-                typed.symbols.display_path(group.requirement, "::")
-            };
+        for (group, path) in test_groups.iter().zip(group_names) {
+            if !selection.includes(&path, &group.configuration.tags) {
+                continue;
+            }
             if disabled || group.configuration.disabled {
                 notes.push(format!(
                     "group `{path}` (target `{target}`): disabled; its tests were not run"

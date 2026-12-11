@@ -23,6 +23,7 @@ pub(crate) fn demanded_declarations(
     request: lowered_source_publication::Compilation<'_>,
     scopes: &[super::FixedLayoutTargetScope],
     dependencies: &ComputationDependencyRows,
+    deferred_subject_machines: Option<&DeclarationSelection>,
 ) -> Result<DeclarationSelection, String> {
     let mut pending = request
         .entries
@@ -39,6 +40,9 @@ pub(crate) fn demanded_declarations(
     }
     if !request.subjects.is_empty() {
         for symbol in crate::source_state::references::collect_program_declarations(program) {
+            if deferred_subject_machines.is_some_and(|machines| machines.contains(symbol)) {
+                continue;
+            }
             if crate::source_state::source_subjects::contains(
                 program,
                 symbol,

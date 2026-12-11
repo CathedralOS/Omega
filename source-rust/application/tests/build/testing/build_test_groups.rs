@@ -95,6 +95,9 @@ fn build_project(source: &str, expected_sum: &str, target: &str, flags: &[&str])
     );
     let root = scratch.path();
     let mut arguments = vec!["build"];
+    if !flags.contains(&"--compare-tests") {
+        arguments.push("--tests");
+    }
     arguments.extend(flags);
     arguments.extend(["--target", target, "build.omg"]);
     let output = project::omega(root, &arguments);
@@ -184,7 +187,7 @@ machine indirect(n: u64) -> u64 {termination} {{
         );
         let output = project::omega(
             scratch.path(),
-            &["build", "--target", "linux_x86_64", "build.omg"],
+            &["build", "--tests", "--target", "linux_x86_64", "build.omg"],
         );
         let (ok, stderr) = project::status(&output);
         if let Some(expected) = expected {
@@ -322,7 +325,10 @@ fn an_artifact_only_build_runs_its_groups_before_publishing_files() {
             &[("build.omg", BUILD), ("main.omg", &program)],
         );
         let root = scratch.path();
-        let output = project::omega(root, &["build", "--target", "linux_arm64", "build.omg"]);
+        let output = project::omega(
+            root,
+            &["build", "--tests", "--target", "linux_arm64", "build.omg"],
+        );
         let report = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), should_publish, "{report}");
         let completed = root.join("build/completed");
@@ -366,6 +372,7 @@ machine build(builder: @mutable BuildPlan) {{
         root,
         &[
             "build",
+            "--tests",
             "--target",
             "linux_arm64",
             "--report-file",
@@ -581,7 +588,7 @@ fn explicit_process_exit_is_observed_on_both_engines_and_never_passes_the_test()
 
     // All three failures have the same cause. The ordinary concise report must
     // still name each test and preserve the exact status supplied by Psi.
-    let report = failing_registered_fixture("registered_process_exit", host, &[]);
+    let report = failing_registered_fixture("registered_process_exit", host, &["--tests"]);
     for (name, code) in [
         ("exits_with_zero", 0),
         ("exits_with_23", 23),

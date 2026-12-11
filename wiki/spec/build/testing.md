@@ -3,8 +3,9 @@
 Tests are ordinary checked machines satisfying a registered machine requirement.
 Build configuration picks test roots and their execution environment without
 adding a new machine kind, trusted boundary, or special call permission. The
-runner runs every enabled test across its configured target/engine plan before
-reporting a build successful.
+runner runs every selected, enabled test across its configured target/engine plan
+before reporting an explicit test build successful. A default build only builds
+the declared product.
 
 Interpreted test runs use the same [embedding lifecycle](embedding.md) as other
 Psi consumers, with the group's providers and fresh guest state. Native runs
@@ -21,6 +22,8 @@ satisfiers:
 
 ```omega
 let memory_tests: TestGroup = builder.tests.group::<Tests::memory>();
+TestGroup::tag(memory_tests, "unit");
+TestGroup::tag(memory_tests, "memory");
 ```
 
 `group` is a compiler-owned operation on the `tests` facet. Its requirement
@@ -38,6 +41,10 @@ selections, never an escaping mutable handle. Duplicate registration of the same
 requirement application rejects. One trait may declare several independent group
 requirements with distinct contracts. There is no privileged `run`, `default`,
 `Test`, or test attribute.
+
+`TestGroup::tag(group, tag)` attaches a nonempty, NUL-free UTF-8 string to a group in the
+same Build activation. A group starts with no tags. Each call adds one tag, and
+repeated calls with the same exact string have no additional effect.
 
 After checking the package's final source roster, discovery collects every
 concrete, executable, package-local machine with a checked exact satisfaction
@@ -148,8 +155,8 @@ body runs. Fixtures and callees share writes within one invocation, while
 parallel tests and the other engine see isolated state. The provider implements
 the full selected filesystem contract over that state (including directories,
 metadata, and errors). Benign private backing and captured output need no extra
-approval, and groups using no filesystem need no setup. Disabled groups still
-undergo source checking, get no execution grant, and report as disabled.
+approval, and groups using no filesystem need no setup. A selected disabled
+group reports as disabled and gets no execution grant.
 
 [Build attenuation](scoped_execution.md#inputs-and-default-filesystem) applies
 across the test's provider and dependency closure. Children may forward or
@@ -194,7 +201,19 @@ configuration can narrow engines or require specific target/engine pairs;
 omitting it keeps this default rather than disabling tests. Exact API spelling
 is not a new language construct.
 
-`omega run` interprets the selected Product entry directly without running registered tests. Pass `omega run --tests` to check enabled tests and interpret scheduled tests in Psi (stopping if a group requires native execution or has no runnable Psi test for an enabled entry). Run `omega build` (or `omega build --compare-tests`) for native tests and native/Psi comparison.
+`omega build <root.omg>` and `omega <build.omg>` build the declared product without planning, lowering, checking, emitting, or running registered test roots. A machine reachable from an ordinary product root still follows the ordinary product rules.
+
+`omega build --tests <root.omg>` also builds and runs the selected, enabled test groups. `--compare-tests` implies `--tests` and requires native/Psi agreement. `omega run` interprets the product entry. With `omega run --tests`, it checks and interprets the selected, enabled groups in Psi, stopping if a group requires native execution or has no runnable Psi test for an enabled entry.
+
+### Selecting registered groups
+
+Pass any of these options with `omega build --tests`, `omega build --compare-tests`, or `omega run --tests`. Each option is repeatable and matches case-sensitive strings exactly.
+
+- `--group <ExactGroup>` keeps groups named by at least one occurrence. Use the qualified requirement name printed in the test plan, including any concrete trait arguments.
+- `--tag <ExactTag>` keeps groups carrying at least one requested tag.
+- `--exclude-tag <ExactTag>` removes groups carrying any excluded tag.
+
+When both positive filters are present, a group must match both. Exclusion takes precedence. The command validates every requested name and tag against registrations for the selected root and target before lowering any test roots. Unknown selectors produce an error with the available names or tags. Unselected groups do not produce test roots or artifacts. Selectors without an explicit test mode are a usage error.
 
 A Build can require or disable engines per target via the group handle:
 

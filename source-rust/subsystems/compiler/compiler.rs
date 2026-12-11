@@ -22,6 +22,7 @@ pub use native_compiler::{
     stage_validators,
 };
 use source_compiler as source_to_psi;
+pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
     DeclarationUsageAdvisories, PublishedPsi, RetainedProductTyping, RewriteSourceId, RewriteSpan,
     SourceRewriteAnalysis, SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery,

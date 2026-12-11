@@ -53,7 +53,10 @@ const MODULES: &[(&str, &str)] = &[
         "ProductProviderRef",
         include_str!("modules/product_provider_ref.omg"),
     ),
-    ("TestGroup", include_str!("modules/test_group.omg")),
+    (
+        "TestGroup",
+        include_str!("../../../../../../../source/library/build/test_group.omg"),
+    ),
     ("BuildLog", include_str!("modules/build_log.omg")),
     (
         "BuildDeclarations",

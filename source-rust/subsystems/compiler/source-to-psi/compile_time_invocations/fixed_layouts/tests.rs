@@ -31,6 +31,7 @@ fn evaluate_selected(
     crate::compile_time_invocations::evaluate_demanded_values(
         source,
         &crate::compile_time_invocations::ValueDemand {
+            deferred_subject_machines: None,
             compilation: lowered_source_publication::Compilation {
                 calling: None,
                 providers: None,
@@ -860,6 +861,7 @@ fn an_installed_plan_does_not_make_its_record_wait_on_its_own_layout() {
     let specialized = crate::compile_time_invocations::evaluate_specialized_layouts(
         &source,
         &crate::compile_time_invocations::ValueDemand {
+            deferred_subject_machines: None,
             compilation: lowered_source_publication::Compilation {
                 calling: None,
                 providers: None,
