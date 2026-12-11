@@ -5,7 +5,6 @@ use super::*;
 use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptor_results::{DescriptorAnalysis, DescriptorCallOrigin};
 use semantic_vocabulary::PlaceId;
-use std::collections::BTreeSet;
 
 pub(crate) fn local_mutable_field_homes(
     module: &TerminalModule,
@@ -65,7 +64,9 @@ fn field_homes(
         .type_index()
         .descriptor_location(source, root, path, None)?;
     let homes = references.local_reference_homes(machine.id, at, &slot)?;
-    let mut pending: BTreeSet<_> = homes.iter().collect();
+    let mut pending: Vec<_> = homes.iter().collect();
+    pending.sort_unstable();
+    pending.dedup();
     let mut input_path = Vec::new();
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {

@@ -1,9 +1,8 @@
 use super::*;
 use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 type Conditions = FlatIdMap<ValueId, bool>;
-type PositionSet = HashSet<DescriptorPosition, arena::BuildIndexHasher>;
 
 pub(crate) struct Reachability {
     positions: Vec<DescriptorPosition>,
@@ -109,6 +108,11 @@ pub(crate) struct IncomingFlow {
 
 impl IncomingFlow {
     #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.positions.len()
+    }
+
+    #[inline]
     fn index(&self, position: DescriptorPosition) -> Option<usize> {
         self.positions.binary_search(&position).ok()
     }
@@ -143,7 +147,7 @@ pub(crate) fn reaches_entry_with_incoming(
     machine: &DescriptorMachine,
     incoming: &IncomingFlow,
     query: DescriptorPosition,
-    known_reaches_entry: &mut PositionSet,
+    known_reaches_entry: &mut [bool],
 ) -> Option<bool> {
     QueryFlow {
         #[cfg(test)]
@@ -214,13 +218,16 @@ impl QueryFlow<'_> {
         entry: DescriptorPosition,
         incoming: &IncomingFlow,
         query: DescriptorPosition,
-        known_reaches_entry: &mut PositionSet,
+        known_reaches_entry: &mut [bool],
     ) -> Option<bool> {
+        let n = incoming.positions.len();
+        if known_reaches_entry.len() != n {
+            return None;
+        }
         let query_idx = incoming.index(query)?;
-        if query == entry || known_reaches_entry.contains(&query) {
+        if query == entry || known_reaches_entry[query_idx] {
             return Some(true);
         }
-        let n = incoming.positions.len();
         if self.predicates.is_empty() {
             let mut visited = vec![false; n];
             visited[query_idx] = true;
@@ -230,8 +237,8 @@ impl QueryFlow<'_> {
                 remaining = remaining.checked_sub(1)?;
                 for &(src_idx, _) in &incoming.incoming[dst_idx] {
                     let position = incoming.positions[src_idx];
-                    if position == entry || known_reaches_entry.contains(&position) {
-                        known_reaches_entry.insert(query);
+                    if position == entry || known_reaches_entry[src_idx] {
+                        known_reaches_entry[query_idx] = true;
                         return Some(true);
                     }
                     if !visited[src_idx] {
@@ -259,10 +266,8 @@ impl QueryFlow<'_> {
                 else {
                     continue;
                 };
-                if position == entry
-                    || (arrival.is_empty() && known_reaches_entry.contains(&position))
-                {
-                    known_reaches_entry.insert(query);
+                if position == entry || (arrival.is_empty() && known_reaches_entry[src_idx]) {
+                    known_reaches_entry[query_idx] = true;
                     return Some(true);
                 }
                 let changed = if let Some(previous) = conditions[src_idx].as_mut() {

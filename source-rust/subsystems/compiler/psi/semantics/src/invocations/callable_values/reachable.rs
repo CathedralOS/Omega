@@ -256,14 +256,12 @@ impl ReachedSolver<'_, '_> {
         let compute_indices = || -> CallableValueResult<Vec<usize>> {
             let mut indices = Vec::new();
             let mut incoming = None;
-            let mut known_reaches_entry =
-                std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
             for (occ_idx, occurrence) in body.invocations.iter().enumerate() {
                 let position = occurrence.position;
                 if !flow.flow.contains_key(&position) {
                     return Err("reached callable invocation has a stale control-flow position");
                 }
-                let incoming_flow = match &mut incoming {
+                let (incoming_flow, known_reaches_entry) = match &mut incoming {
                     Some(built) => built,
                     None => {
                         let built =
@@ -271,14 +269,15 @@ impl ReachedSolver<'_, '_> {
                                 &flow.flow,
                             )
                             .ok_or("reached callable invocation has unresolved incoming control flow")?;
-                        incoming.insert(built)
+                        let known = vec![false; built.len()];
+                        incoming.insert((built, known))
                     }
                 };
                 let reaches = crate::descriptors::descriptor_results::payload_reachability::reaches_entry_with_incoming(
                     flow,
                     incoming_flow,
                     position,
-                    &mut known_reaches_entry,
+                    known_reaches_entry,
                 )
                 .ok_or("reached callable invocation has unresolved incoming control flow")?;
                 if !reaches {
