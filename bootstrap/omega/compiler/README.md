@@ -211,8 +211,19 @@ a `BuildProduct::Package`, and may select providers for its targets. Conflicting
 selections for the same service and target refuse the deployment. A captured
 core package supplies its empty default Build. Dependency Packages may register
 their own transitive `Path` and `Bundled` dependencies and per-edge service
-ceilings; cycles and unreachable non-core packages refuse before Product
-compilation. To prepare this embedding, pass the snapshot, immutable commit,
+ceilings. Cycles and unreachable non-core packages refuse before Product
+compilation.
+
+A reached `Build::service` for a file supplied to the Build retains its
+checked declaration. For an external file outside that Build scope, it
+retains the requesting package, file import and authored service operand.
+After every package registration is authenticated, Product compilation checks
+the imported file for one visible, non-generic boundary trait. This applies
+to a reached descriptor even when the Build never installs it on an edge.
+A descriptor in an uncalled helper issues no Product request. An installed
+ceiling uses the service from its requester's own Product graph.
+
+To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
 its version-two source-row reader. Use `--omega PATH` to choose the compiler

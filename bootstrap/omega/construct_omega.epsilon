@@ -35,8 +35,6 @@ data Main {
     build_entries: [i32; 64];
     build_visited: [i32; 512];
     build_rows_per_package: [i32; 64];
-    // Default aliases issued by the immediately preceding preparing Build.
-    stage_inputs: [i32; 64];
     package_roots: [OmegaRelativeSpan; 64];
     relative_path: [u8; 4096];
     relative_length: i32;
@@ -119,6 +117,8 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     self.compiler.build.external_test_trait.end = 0;
     self.compiler.build.invalid_test_group = -1;
     self.compiler.build.pending_test_group = -1;
+    self.compiler.dependency_reach.formation_count = 0;
+    self.compiler.dependency_reach.invalid_formation = -1;
     self.has_builds = 0;
     self.build_count = 0;
     transition deployment.len == 0 {
@@ -317,8 +317,14 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     }
     machine activated(source: @[u8], requester: i32) {
         transition self.replay_deployment(source, requester, roots) {
-            1 -> resolved(source, self.compiler.build.entry_definition)
+            1 -> service_files(source)
             _ -> pending(requester)
+        }
+    }
+    machine service_files(source: @[u8]) {
+        transition self.compiler.admit_product_service_files(source) {
+            1 -> resolved(source, self.compiler.build.entry_definition)
+            _ -> refusal(1, self.compiler.dependency_reach.invalid_formation, 0)
         }
     }
     machine resolved(source: @[u8], entry: OmegaRelativeSpan) {
@@ -564,6 +570,7 @@ machine Main::run_build_sequence(@mutable self, source: @[u8], roots: @[u8], own
     }
     machine enter(index: i32, remaining: i32, prepared: i32, row: ConstructionBuildSource) {
         self.build_visited[index] = 1;
+        self.compiler.build.has_preparing_scope = prepared;
         transition remaining {
             1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))
             _ -> selected(remaining, self.prepare_scoped_build(source, row))
@@ -596,7 +603,7 @@ machine Main::collect_stage_inputs(@mutable self, source: @[u8], roots: @[u8], o
         transition index < self.compiler.parser.sources.package_count { true -> zero(index) _ -> registration(0) }
     }
     machine zero(index: i32) {
-        self.stage_inputs[index] = 0;
+        self.compiler.build.stage_inputs[index] = 0;
         transition true { true -> clear(index + 1) }
     }
     machine registration(index: i32) {
@@ -625,10 +632,10 @@ machine Main::collect_stage_inputs(@mutable self, source: @[u8], roots: @[u8], o
         transition found < 0 { true -> edges(index, edge + 1, supplier) _ -> return 0 }
     }
     machine resolved(index: i32, found: i32) {
-        transition (found >= 0) && (self.stage_inputs[found] == 0) { true -> retain(index, found) _ -> return 0 }
+        transition (found >= 0) && (self.compiler.build.stage_inputs[found] == 0) { true -> retain(index, found) _ -> return 0 }
     }
     machine retain(index: i32, supplier: i32) {
-        self.stage_inputs[supplier] = 1;
+        self.compiler.build.stage_inputs[supplier] = 1;
         transition true { true -> registration(index + 1) }
     }
 }
@@ -656,7 +663,7 @@ machine Main::check_stage_files(@mutable self, source: @[u8], row: ConstructionB
         }
     }
     machine binding(index: i32, item: OmegaUseSyntax, package: i32) {
-        transition (self.stage_inputs[package] == 1) &&
+        transition (self.compiler.build.stage_inputs[package] == 1) &&
             (self.compiler.parser.sources.equal_name(source, self.compiler.parser.sources.packages[package].name, item.package_root) == 1) {
             true -> resolved(index, self.compiler.package_file(source, package, item.file_path))
             _ -> supplier(index, item, package + 1)

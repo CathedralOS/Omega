@@ -9,7 +9,7 @@ data GroundBuildValue {
     case Source(selection: GroundSource);
     case Description(selection: GroundSource);
     case Registration;
-    case Service(coordinate: i32);
+    case Service(reference: GroundServiceReference);
     case ServiceArray(first: i32, count: i32);
     case SharedServices(first: i32, count: i32);
 }
@@ -42,7 +42,10 @@ data ConstructionBuildResult {
     product_parse_failed: i32;
     registrations: [GroundSource; 256];
     ceilings: [GroundServiceRange; 256];
-    services: [i32; 16384];
+    services: [GroundServiceReference; 16384];
+    // Only registrations of the preceding preparing Build supply Build-purpose files.
+    has_preparing_scope: i32;
+    stage_inputs: [i32; 64];
     service_count: i32;
     // Indexed by parsed local declaration. Resolution searches only earlier
     // statements in this particular Build machine.

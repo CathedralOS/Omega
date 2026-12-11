@@ -5989,7 +5989,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.check_invocation_cycles() { 1 -> service_reach() _ -> return }
     }
     machine service_reach() {
-        transition self.check_service_calls() {
+        transition self.check_service_calls(source) {
             1 -> seed_effect(1, 0, 0)
             _ -> return
         }

@@ -139,8 +139,9 @@ def deployments():
                                    + b' machine dormant()->u8 reaches |one|::Audit {|one|::one()}'), 42),
         ('wrong-array-length', scoped(grant.replace(b'; 1]', b'; 2]') + right), None),
         ('mutable-ceiling-borrow', scoped(grant.replace(b'@allowed', b'@mutable allowed') + right), None),
-        ('missing-service', scoped(grant.replace(b'::Audit>', b'::Missing>') + right), None),
-        ('ordinary-machine-as-service', scoped(grant.replace(b'::Audit>', b'::one>') + right), None),
+        ('missing-service', scoped(grant.replace(b'::Audit>', b'::Missing>') + right), b'|perms|::Missing>'),
+        ('private-deferred-service', scoped(grant + right, entry=main, product=b'boundary trait Audit {} public machine one()->u8 {42}'), b'|perms|::Audit>'),
+        ('ordinary-machine-as-service', scoped(grant.replace(b'::Audit>', b'::one>') + right), b'|perms|::one>'),
     ]:
         wire, roots, _, build_start = packet
         size, = struct.unpack_from('<I', wire, 32)
@@ -149,6 +150,21 @@ def deployments():
             expected = b'\0' + struct.pack('<II', 1, arena.index(expected))
         elif expected is None:
             expected = b'\0' + struct.pack('<II', 2, arena.index(b'use {left}/one.omg as perms;'))
+        yield name, wire, roots, expected
+    # A Build may describe an unavailable supplier service before registering
+    # the dependency. A reached descriptor must rejoin its Product declaration
+    # even if unused. An uncalled helper never issues that descriptor.
+    missing = allowed.replace(b'::Audit>', b'::Absent>')
+    service_use = b'use {left}/one.omg as perms;'
+    for name, active, helper, expected in [
+        ('unused-deferred-service', allowed, b'', 42),
+        ('reached-missing-deferred-service', missing, b'', b'|perms|::Absent>'),
+        ('inactive-missing-deferred-service', b'', b'machine unused(builder:@mutable BuildPlan){' + missing + b'}', 42),
+    ]:
+        wire, roots, _, _ = case(left + right + active, helper=helper, left_source=unused, build_uses=service_use)
+        if isinstance(expected, bytes):
+            arena = wire[-struct.unpack_from('<I', wire, 32)[0]:]
+            expected = b'\0' + struct.pack('<II', 1, arena.index(expected))
         yield name, wire, roots, expected
     wire, roots, entry_start, _ = case(left + right, entry=b'\x00')
     yield 'invalid-product', wire, roots, b'\0' + struct.pack('<II', 1, entry_start)

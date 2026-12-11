@@ -133,7 +133,14 @@ def check(observation, projected, packages, builds, ordinary_groups, edges, sour
             observed_edges.append((owner, supplier, packages[supplier]['name']))
             services = []
             for _ in range(next(words)):
-                services.append(service_declaration(arena, next(words), sources))
+                kind, start_site, end_site = next(words), next(words), next(words)
+                if kind == 0 and end_site == 0:
+                    services.append(service_declaration(arena, start_site, sources))
+                elif kind == 1 and start <= start_site < end_site <= start + len(body):
+                    services.append(dict(deferred=span(arena, start_site, end_site).decode(),
+                                         source=filename, byte=start_site - start))
+                else:
+                    raise ValueError(f'invalid service occurrence in {filename}')
             registrations.append(dict(supplier=packages[supplier]['name'], source=location, services=services))
         results[owner] = dict(package=name, statements=statements, optimization_tags=tags,
                               test_group_requests=group_count, registrations=registrations)
@@ -173,8 +180,8 @@ def compare_reach(replay, result, expected_digest):
             if key not in edge_rows or key in matched or len(declared) != len(normal):
                 raise ValueError(f'issued service count or requester differs: {key}')
             matched.add(key)
-            # The ordinary handoff can carry a deferred path even when this
-            # projection contains its eventual Product declaration. Keep both facts.
+            if sorted(item['deferred'] for item in declared if 'deferred' in item) != sorted(deferred.get(key, [])):
+                raise ValueError(f'issued deferred Product service paths differ: {key}')
             registration['ordinary_service_identities'] = normal
             registration['ordinary_deferred_service_paths'] = deferred.get(key, [])
     if matched != edge_rows or (identities.keys() | deferred.keys()) - matched:
