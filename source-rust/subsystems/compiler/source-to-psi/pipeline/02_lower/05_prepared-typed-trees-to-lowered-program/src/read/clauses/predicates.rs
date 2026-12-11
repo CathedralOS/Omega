@@ -240,11 +240,7 @@ impl<'t> Program<'t> {
                     clauses,
                 )
             };
-        let clauses = clauses
-            .into_iter()
-            .map(|(clause, _)| clause)
-            .collect::<Vec<_>>();
-        if nominal {
+        let fact = if nominal {
             // Match `ensures` subjects against the result or formal storage by
             // local identity before portable parameter positions are assigned.
             let result_subject = matches!(
@@ -279,13 +275,22 @@ impl<'t> Program<'t> {
                     ScalarTerm::BooleanField { root, .. }
                     | ScalarTerm::IntegerField { root, .. }
                     | ScalarTerm::IeeeFloatField { root, .. },
-                ) => scope.slots.iter().enumerate().any(|(index, slot)| {
-                    !slot.erased
-                        && (slot.borrowed.is_some()
-                            || matches!(slot.value_type, ValueType::Record(..)))
-                        && crate::read::contracts::formal_place(id, scope.slots, index).ok()
-                            == Some(*root)
-                }),
+                ) => {
+                    let target = root.get();
+                    let mut place_id = 0u64;
+                    scope.slots.iter().any(|slot| {
+                        if crate::body::formal_is_place(
+                            slot.value_type,
+                            slot.borrowed.is_some(),
+                            slot.erased,
+                        ) {
+                            place_id += 1;
+                            place_id == target
+                        } else {
+                            false
+                        }
+                    })
+                }
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Only scalar value and projected field/structural subjects can
                 // directly name a formal parameter slot.
@@ -316,47 +321,30 @@ impl<'t> Program<'t> {
                                 })
                         )
                     });
-            let fact = (!established_by_crossing)
-                .then_some(crate::body::RuntimeMembership { subject, domain });
-            if clauses.is_empty() {
-                return Ok((fact, None));
-            }
-            let proposition = crate::canonical::conjunction(clauses, id)?;
-            let mut text = self.clause_text(scope.slots, membership.value);
-            text.push_text(" in ");
-            let name = typed
-                .domain_path_members(membership.domain)
-                .iter()
-                .map(|member| member.as_str())
-                .collect::<Vec<_>>()
-                .join("::");
-            text.push_text(&name);
-            if !supplied.is_empty() {
-                text.push_text("<");
-                for (position, argument) in supplied.iter().enumerate() {
-                    if position != 0 {
-                        text.push_text(", ");
-                    }
-                    text.push_text(&typed.normalized_type_identity_text(*argument));
-                }
-                text.push_text(">");
-            }
-            return Ok((fact, Some((proposition, text))));
-        }
-        let fact = None;
+            (!established_by_crossing).then_some(crate::body::RuntimeMembership { subject, domain })
+        } else {
+            None
+        };
         if clauses.is_empty() {
             return Ok((fact, None));
         }
+        let clauses = clauses
+            .into_iter()
+            .map(|(clause, _)| clause)
+            .collect::<Vec<_>>();
         let proposition = crate::canonical::conjunction(clauses, id)?;
         let mut text = self.clause_text(scope.slots, membership.value);
         text.push_text(" in ");
-        let name = typed
+        for (position, member) in typed
             .domain_path_members(membership.domain)
             .iter()
-            .map(|member| member.as_str())
-            .collect::<Vec<_>>()
-            .join("::");
-        text.push_text(&name);
+            .enumerate()
+        {
+            if position != 0 {
+                text.push_text("::");
+            }
+            text.push_text(member.as_str());
+        }
         if !supplied.is_empty() {
             text.push_text("<");
             for (position, argument) in supplied.iter().enumerate() {
@@ -377,6 +365,9 @@ impl<'t> Program<'t> {
         id: MachineId,
         qualification: Qualification,
     ) -> Checked<Vec<Predicate<'t>>> {
+        if qualification.domains.members().next().is_none() {
+            return Ok(Vec::new());
+        }
         let mut predicates = Vec::new();
         let mut visiting = Vec::new();
         let mut expanded = Vec::new();
@@ -549,9 +540,13 @@ impl<'t> Program<'t> {
         id: MachineId,
         qualification: Qualification,
     ) -> Checked<Qualification> {
+        if qualification.domains.members().next().is_none() {
+            return Ok(Qualification::NONE);
+        }
         let mut ancestors = Vec::new();
+        let mut chain = Vec::new();
         for instance in qualification.domains.members() {
-            let mut chain = Vec::new();
+            chain.clear();
             let mut current = instance;
             while let Some(parent) = crate::source_state::domain::refinement_parent(
                 self.typed,
@@ -567,8 +562,7 @@ impl<'t> Program<'t> {
                 chain.push(next);
                 current = next;
             }
-            chain.reverse();
-            for ancestor in chain {
+            for &ancestor in chain.iter().rev() {
                 if !qualification
                     .domains
                     .members()
@@ -578,6 +572,9 @@ impl<'t> Program<'t> {
                     ancestors.push(ancestor);
                 }
             }
+        }
+        if ancestors.is_empty() {
+            return Ok(Qualification::NONE);
         }
         let mut domains = crate::body::DomainSet::EMPTY;
         for ancestor in ancestors {
@@ -726,6 +723,13 @@ impl<'t> Program<'t> {
         let ancestors = self.ancestor_domains(id, qualification)?;
         let ancestor_predicates = self.predicates(id, ancestors)?;
         let predicates = self.predicates(id, qualification)?;
+        if ancestor_predicates.is_empty() && predicates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut bound = Vec::with_capacity(scope.bound.len() + 1);
+        bound.extend_from_slice(scope.bound);
+        let subject_slot = bound.len();
+        bound.push((SymbolHandle::invalid(), subject.clone()));
         let saved = self.enclosing_requires.len();
         let read = (|| {
             for predicate in ancestor_predicates {
@@ -735,8 +739,7 @@ impl<'t> Program<'t> {
                         "domain predicate is missing its subject symbol",
                     ));
                 }
-                let mut bound = scope.bound.to_vec();
-                bound.push((predicate.domain.subject_symbol, subject.clone()));
+                bound[subject_slot].0 = predicate.domain.subject_symbol;
                 let scope = ClauseScope {
                     bound: &bound,
                     owner: predicate.domain.symbol,
@@ -746,23 +749,25 @@ impl<'t> Program<'t> {
                     self.enclosing_requires.push(clause);
                 }
             }
-            let mut clauses = Vec::with_capacity(predicates.len());
-            for predicate in predicates {
+            let count = predicates.len();
+            let mut clauses = Vec::with_capacity(count);
+            for (index, predicate) in predicates.into_iter().enumerate() {
                 if !predicate.domain.subject_symbol.is_valid() {
                     return Err(foreign_at(
                         id,
                         "domain predicate is missing its subject symbol",
                     ));
                 }
-                let mut bound = scope.bound.to_vec();
-                bound.push((predicate.domain.subject_symbol, subject.clone()));
+                bound[subject_slot].0 = predicate.domain.subject_symbol;
                 let scope = ClauseScope {
                     bound: &bound,
                     owner: predicate.domain.symbol,
                     ..*scope
                 };
                 if let Some(clause) = self.read_predicate_fact(id, &scope, &predicate)? {
-                    self.enclosing_requires.push(clause.clone());
+                    if index + 1 < count {
+                        self.enclosing_requires.push(clause.clone());
+                    }
                     clauses.push((clause, predicate.fact));
                 }
             }
