@@ -919,22 +919,62 @@ machine OmegaScalarCompiler::entry_place_ceiling(
     }
 }
 
+// A checked unsigned exact addition never wraps, so `a + b >= max(min(a), min(b))`.
+// Used by `transitive_guard_floor` to prove `other >= minimum` from
+// `other >= subject` when `subject` (or its immutable initializer) is an exact
+// unsigned sum containing a literal addend at least `minimum`.
+machine OmegaScalarCompiler::unsigned_expr_floor(
+    @mutable self, expression: i32, minimum: i32, depth: i32
+) -> i32 {
+    transition (expression < 0) || (depth <= 0) {
+        true -> return 0
+        _ -> check(self.unwrap_unsigned_widening(expression))
+    }
+    machine check(u: i32) {
+        transition self.value_kinds[u] {
+            OmegaCheckedValueKind::Literal -> return (self.value_payloads[u] >= 0) && (self.value_payloads[u] >= minimum)
+            OmegaCheckedValueKind::ExactAddition -> add(u, self.parser.binary_expressions[self.value_payloads[u]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> add(u, self.parser.binary_expressions[self.parser.expressions[u].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> add(u, self.parser.binary_expressions[self.parser.expressions[u].payload0])
+            _ -> return 0
+        }
+    }
+    machine add(u: i32, row: OmegaBinaryExpressionSyntax) {
+        transition omega_unsigned_width(self.cell_types[49152 + u]) > 0 {
+            true -> op(row)
+            _ -> return 0
+        }
+    }
+    machine op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> return (self.unsigned_expr_floor(row.left, minimum, depth - 1) == 1) ||
+                (self.unsigned_expr_floor(row.right, minimum, depth - 1) == 1)
+            _ -> return 0
+        }
+    }
+}
+
 // Discharge `subject <= other` / `subject < other` against a lower bound on
 // `subject` established in the same pure guard conjunction, in active/enclosing
-// stable guards, or in preserved entry bounds.
+// stable guards, in preserved entry bounds, or from an exact unsigned sum.
 machine OmegaScalarCompiler::transitive_guard_floor(
     @mutable self, subject: i32, minimum: i32, strict: i32, scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
     let u: i32 = self.unwrap_unsigned_widening(subject);
-    transition self.value_kinds[u] {
-        OmegaCheckedValueKind::Place -> place(u)
+    transition minimum > strict {
+        true -> kind(u, minimum - strict)
         _ -> return 0
     }
-    machine place(u: i32) {
+    machine kind(u: i32, needed: i32) {
+        transition self.value_kinds[u] {
+            OmegaCheckedValueKind::Place -> place(u, needed)
+            _ -> return self.unsigned_expr_floor(u, needed, 4)
+        }
+    }
+    machine place(u: i32, needed: i32) {
         transition (self.place_roots[u] >= 0) && (self.place_offsets[u] >= 0) &&
-            (self.place_extent[u] == 8) && (omega_unsigned_width(self.place_types[u]) > 0) &&
-            (minimum > strict) {
-            true -> query(u, minimum - strict)
+            (self.place_extent[u] == 8) && (omega_unsigned_width(self.place_types[u]) > 0) {
+            true -> query(u, needed)
             _ -> return 0
         }
     }
@@ -950,7 +990,8 @@ machine OmegaScalarCompiler::transitive_guard_floor(
             true -> return ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
                 (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) ||
                 (self.entry_place_floor(self.value_states[u], self.value_befores[u],
-                    self.place_roots[u], self.place_offsets[u], self.place_fields[u], needed) == 1)
+                    self.place_roots[u], self.place_offsets[u], self.place_fields[u], needed) == 1) ||
+                (self.unsigned_expr_floor(self.immutable_value_source(u), needed, 4) == 1)
             _ -> return 0
         }
     }
