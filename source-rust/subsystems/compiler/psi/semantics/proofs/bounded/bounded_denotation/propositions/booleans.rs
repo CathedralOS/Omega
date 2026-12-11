@@ -65,15 +65,31 @@ impl Denotation {
                     {
                         indexed
                     } else {
-                        let key = match cur.integer_value() {
+                        let p = match cur.integer_value() {
                             Some((ity, v)) => {
-                                ScalarTerm::integer(ity, v).unwrap_or_else(|_| cur.clone())
+                                let key =
+                                    ScalarTerm::integer(ity, v).unwrap_or_else(|_| cur.clone());
+                                let ty = key.scalar_type();
+                                self.interned_keyed(
+                                    |s| &mut s.tables.terms,
+                                    key,
+                                    |s| s.carrier(ty),
+                                )?
                             }
-                            None => cur.clone(),
+                            None => {
+                                if let Some(&existing) = self.tables.terms.get(cur) {
+                                    existing
+                                } else {
+                                    let key = cur.clone();
+                                    let ty = key.scalar_type();
+                                    self.interned_keyed(
+                                        |s| &mut s.tables.terms,
+                                        key,
+                                        |s| s.carrier(ty),
+                                    )?
+                                }
+                            }
                         };
-                        let ty = key.scalar_type();
-                        let p =
-                            self.interned_keyed(|s| &mut s.tables.terms, key, |s| s.carrier(ty))?;
                         self.constant(p)
                     }
                 }
@@ -363,19 +379,19 @@ impl Denotation {
         // so its disjuncts can inhabit flattened multi-way goal disjunctions.
         for (idx, &(hty, hev)) in hyps.iter().enumerate() {
             if let Some((m, z, o)) = self.tagged_sum_parts(hty) {
-                let mut rest_shifted: Vec<(TermHandle, TermHandle)> = hyps
-                    .iter()
-                    .enumerate()
-                    .filter(|&(i, _)| i != idx)
-                    .map(|(_, &(ty, ev))| (ty, shift(&mut self.arena, ev, 0, 1)))
-                    .collect();
-                let mut z_hyps = rest_shifted.clone();
-                z_hyps.push((z, self.var(0)));
-                let Some(zb_body) = self.inhabit_from_hyps(goal, &z_hyps, rem)? else {
+                let mut branch_hyps = Vec::with_capacity(hyps.len());
+                for (i, &(ty, ev)) in hyps.iter().enumerate() {
+                    if i != idx {
+                        branch_hyps.push((ty, shift(&mut self.arena, ev, 0, 1)));
+                    }
+                }
+                let v0 = self.var(0);
+                branch_hyps.push((z, v0));
+                let Some(zb_body) = self.inhabit_from_hyps(goal, &branch_hyps, rem)? else {
                     continue;
                 };
-                rest_shifted.push((o, self.var(0)));
-                let Some(ob_body) = self.inhabit_from_hyps(goal, &rest_shifted, rem)? else {
+                *branch_hyps.last_mut().expect("pushed disjunct hypothesis") = (o, v0);
+                let Some(ob_body) = self.inhabit_from_hyps(goal, &branch_hyps, rem)? else {
                     continue;
                 };
                 let zb = self.lam(z, zb_body);
@@ -413,10 +429,10 @@ impl Denotation {
         if let Term::Pi { domain, codomain } = self.arena.get(goal)
             && !self.occurs_free(codomain, 0)
         {
-            let mut ext: Vec<(TermHandle, TermHandle)> = hyps
-                .iter()
-                .map(|&(hty, hev)| (hty, shift(&mut self.arena, hev, 0, 1)))
-                .collect();
+            let mut ext = Vec::with_capacity(hyps.len() + 1);
+            for &(hty, hev) in hyps {
+                ext.push((hty, shift(&mut self.arena, hev, 0, 1)));
+            }
             ext.push((domain, self.var(0)));
             let Some(body) = self.inhabit_from_hyps(codomain, &ext, rem)? else {
                 return Ok(None);
@@ -464,17 +480,17 @@ impl Denotation {
                 let inner = self.pi(p_ty, ag);
                 let body = self.pi(h_ty, inner);
                 let motive = self.lam(self.two, body);
-                let shifted_hyps: Vec<(TermHandle, TermHandle)> = hyps
-                    .iter()
-                    .map(|&(hty, hev)| (hty, shift(&mut self.arena, hev, 0, 1)))
-                    .collect();
-                let mut hyps0 = shifted_hyps.clone();
+                let mut branch_hyps = Vec::with_capacity(hyps.len() + 1);
+                for &(hty, hev) in hyps {
+                    branch_hyps.push((hty, shift(&mut self.arena, hev, 0, 1)));
+                }
+                let base_len = branch_hyps.len();
                 let h0_ty = self.id(self.two, atom, self.two_zero);
                 let h0_var = self.var(0);
                 if let Some(rel0) =
                     self.compare_branch_hypothesis(decl, left, right, false, h0_var)?
                 {
-                    hyps0.push(rel0);
+                    branch_hyps.push(rel0);
                 }
                 let Some(inner_zb) = self.instantiated_goal_case_with_hyps(
                     pl,
@@ -483,20 +499,20 @@ impl Denotation {
                     atom,
                     self.two_zero,
                     allow_convoy,
-                    &hyps0,
+                    &branch_hyps,
                     rem,
                 )?
                 else {
                     return Ok(None);
                 };
                 let zb = self.lam(h0_ty, inner_zb);
-                let mut hyps1 = shifted_hyps;
+                branch_hyps.truncate(base_len);
                 let h1_ty = self.id(self.two, atom, self.two_one);
                 let h1_var = self.var(0);
                 if let Some(rel1) =
                     self.compare_branch_hypothesis(decl, left, right, true, h1_var)?
                 {
-                    hyps1.push(rel1);
+                    branch_hyps.push(rel1);
                 }
                 let Some(inner_ob) = self.instantiated_goal_case_with_hyps(
                     pl,
@@ -505,7 +521,7 @@ impl Denotation {
                     atom,
                     self.two_one,
                     allow_convoy,
-                    &hyps1,
+                    &branch_hyps,
                     rem,
                 )?
                 else {
@@ -561,11 +577,16 @@ impl Denotation {
         let body = if lv != rv {
             let proof = self.var(0);
             self.two_identity_discriminant(pl, pr, goal, lv, proof)
+        } else if hyps.is_empty() {
+            let Some(inh) = self.inhabit_from_hyps(goal, &[], rem)? else {
+                return Ok(None);
+            };
+            inh
         } else {
-            let leaf_hyps: Vec<(TermHandle, TermHandle)> = hyps
-                .iter()
-                .map(|&(hty, hev)| (hty, shift(&mut self.arena, hev, 0, 1)))
-                .collect();
+            let mut leaf_hyps = Vec::with_capacity(hyps.len());
+            for &(hty, hev) in hyps {
+                leaf_hyps.push((hty, shift(&mut self.arena, hev, 0, 1)));
+            }
             let Some(inh) = self.inhabit_from_hyps(goal, &leaf_hyps, rem)? else {
                 return Ok(None);
             };
