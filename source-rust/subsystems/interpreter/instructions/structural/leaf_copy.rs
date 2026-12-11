@@ -233,8 +233,7 @@ impl TerminalExecution<'_> {
             );
         }
         let source_place = StructuralRuntimePlace::from(&leaf);
-        let result_kind = self
-            .structural_types()
+        let result_kind = types
             .get(&result.structural_type)
             .map(|declaration| match &declaration.shape {
                 StructuralTypeShape::Reference { .. } => 1u8,
@@ -246,31 +245,32 @@ impl TerminalExecution<'_> {
         if result_kind == 1 && !self.reference_referents.contains_key(&source_place) {
             return Err(malformed());
         }
+        if result_kind == 2 && self.byte_sequence_values.contains_key(&result.place) {
+            return Err(malformed());
+        }
+        if result_kind == 3 && self.element_view_values.contains_key(&result.place) {
+            return Err(malformed());
+        }
         if !self.reference_referents.is_empty() {
-            for (carrier, _) in self
-                .reference_referents
-                .as_map()
-                .range(source_place.clone()..)
-            {
+            for (carrier, _) in self.reference_referents.as_map().range((
+                std::ops::Bound::Included(&source_place),
+                std::ops::Bound::Unbounded,
+            )) {
                 if carrier.opaque_identity != source_place.opaque_identity
                     || !carrier.path.starts_with(&source_place.path)
                 {
                     break;
                 }
                 let reference_type = self.actual_storage_type(&leaf, carrier)?;
-                if !self
-                    .structural_types()
-                    .get(&reference_type)
-                    .is_some_and(|declaration| {
-                        matches!(
-                            declaration.shape,
-                            StructuralTypeShape::Reference {
-                                access: StructuralAccess::SharedBorrow,
-                                ..
-                            }
-                        )
-                    })
-                {
+                if !types.get(&reference_type).is_some_and(|declaration| {
+                    matches!(
+                        declaration.shape,
+                        StructuralTypeShape::Reference {
+                            access: StructuralAccess::SharedBorrow,
+                            ..
+                        }
+                    )
+                }) {
                     return Err(malformed());
                 }
             }
@@ -296,9 +296,6 @@ impl TerminalExecution<'_> {
                 &leaf,
                 StructuralAccess::SharedBorrow,
             )?;
-            if self.byte_sequence_values.contains_key(&result.place) {
-                return Err(malformed());
-            }
             self.byte_sequence_values
                 .insert(result.place, bytes.with_descriptor_home(copied.clone()))?;
         } else if result_kind == 3 {
@@ -315,9 +312,6 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             let descriptor = descriptor.detached_descriptor();
-            if self.element_view_values.contains_key(&result.place) {
-                return Err(malformed());
-            }
             self.element_view_values.insert(result.place, descriptor)?;
         }
         self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
