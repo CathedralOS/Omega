@@ -205,20 +205,19 @@ impl<'a> Storage<'a> {
                     ..
                 }) => {
                     if machine == self.machine
-                        && let Some((est_block, est_pos, source_arg)) =
-                            self.lowered.blocks.iter().find_map(|block| {
-                                block
-                                    .operations
-                                    .iter()
-                                    .enumerate()
-                                    .find_map(|(pos, op)| match &op.kind {
-                                        terminal_psi::OperationKind::EstablishAccessReference {
-                                            source,
-                                            resident: None,
-                                        } if op.id == operation => Some((block.id, pos, source)),
-                                        _ => None,
-                                    })
-                            })
+                        && let Ok((est_block, after)) =
+                            self.graph
+                                .locate(terminal_check_tables::ProgramPoint::AfterOperation(
+                                    operation,
+                                ))
+                        && let Some(est_pos) = after.checked_sub(1)
+                        && let Ok(block) = self.block(est_block)
+                        && let Some(op) = block.operations.get(est_pos)
+                        && op.id == operation
+                        && let terminal_psi::OperationKind::EstablishAccessReference {
+                            source: source_arg,
+                            resident: None,
+                        } = &op.kind
                     {
                         let source_lineage =
                             self.stored_at(source_arg.place, &source_arg.path, concerns)?;
