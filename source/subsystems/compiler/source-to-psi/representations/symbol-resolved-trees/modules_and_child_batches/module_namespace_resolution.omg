@@ -1,0 +1,387 @@
+/*
+    File import scope tie-breaking, namespace candidate precedence (including
+    domain ambiguity retention), and single-pass semantic leaf comparison
+    (`modules.rs`).
+*/
+
+public const IMPORT_NONE: u8 = 0u8;
+public const IMPORT_UNIQUE: u8 = 1u8;
+public const IMPORT_AMBIGUOUS: u8 = 2u8;
+
+public data ImportMatchSlot [copy] {
+    state: u8;
+    source_id: u32;
+}
+
+public data CandidateFileRow [copy] {
+    source_id: u32;
+    owned: bool;
+    name_matches: bool;
+    same_dependency_scope: bool;
+}
+
+public data ImportResolution [copy] {
+    found: bool;
+    source_id: u32;
+}
+
+public data NamespaceCandidate [copy] {
+    symbol: u32;
+    is_domain: bool;
+    is_local: bool;
+    is_imported: bool;
+    is_ambient: bool;
+}
+
+machine push_import_match(
+    slot: ImportMatchSlot,
+    source_id: u32
+) -> ImportMatchSlot {
+    match slot.state {
+        0u8 -> ImportMatchSlot { state: IMPORT_UNIQUE, source_id: source_id },
+        _ -> ImportMatchSlot { state: IMPORT_AMBIGUOUS, source_id: 0u32 }
+    }
+}
+
+machine resolve_file_import_loop(
+    files: @[CandidateFileRow],
+    len: u64,
+    idx: u64,
+    any_match: ImportMatchSlot,
+    same_scope: ImportMatchSlot
+) -> ImportResolution
+    requires len <= files.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false ->
+            match same_scope.state == IMPORT_UNIQUE {
+                true -> ImportResolution { found: true, source_id: same_scope.source_id },
+                false ->
+                    match same_scope.state == IMPORT_NONE && any_match.state == IMPORT_UNIQUE {
+                        true -> ImportResolution { found: true, source_id: any_match.source_id },
+                        false -> ImportResolution { found: false, source_id: 0u32 }
+                    }
+            },
+        true -> {
+            let file: CandidateFileRow = files[idx];
+            match file.owned && file.name_matches {
+                false -> resolve_file_import_loop(files, len, idx + 1u64, any_match, same_scope),
+                true -> {
+                    let next_any: ImportMatchSlot = push_import_match(any_match, file.source_id);
+                    let next_same: ImportMatchSlot = match file.same_dependency_scope {
+                        true -> push_import_match(same_scope, file.source_id),
+                        false -> same_scope
+                    };
+                    resolve_file_import_loop(files, len, idx + 1u64, next_any, next_same)
+                }
+            }
+        }
+    }
+}
+
+/*
+    Resolve one authored `use path.omg as alias;` file import where the
+    importer's dependency scope breaks ties between instances of the same file
+    (`SymbolTable::register_source_file_import_raw`).
+*/
+public machine resolve_file_import(
+    files: @[CandidateFileRow],
+    len: u64
+) -> ImportResolution
+    requires len <= files.length
+{
+    let empty: ImportMatchSlot = ImportMatchSlot { state: IMPORT_NONE, source_id: 0u32 };
+    resolve_file_import_loop(files, len, 0u64, empty, empty)
+}
+
+/*
+    Check whether `sym` is already written in `out[0..written]`.
+*/
+machine slice_contains_u32_loop(
+    out: @[u32],
+    written: u64,
+    target: u32,
+    idx: u64
+) -> bool
+    requires written <= out.length
+    requires idx <= written
+    terminates by written - idx
+{
+    match idx < written {
+        false -> false,
+        true ->
+            match out[idx] == target {
+                true -> true,
+                false -> slice_contains_u32_loop(out, written, target, idx + 1u64)
+            }
+    }
+}
+
+machine collect_local_loop(
+    candidates: @[NamespaceCandidate],
+    len: u64,
+    idx: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires len <= candidates.length
+    requires idx <= len
+    requires written <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> written,
+        true -> {
+            let cand: NamespaceCandidate = candidates[idx];
+            match cand.is_local {
+                true ->
+                    match written < out.length {
+                        true -> {
+                            out[written] = cand.symbol;
+                            collect_local_loop(candidates, len, idx + 1u64, out, written + 1u64)
+                        },
+                        false -> written
+                    },
+                false -> collect_local_loop(candidates, len, idx + 1u64, out, written)
+            }
+        }
+    }
+}
+
+machine has_local_domain_loop(
+    candidates: @[NamespaceCandidate],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= candidates.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match candidates[idx].is_local && candidates[idx].is_domain {
+                true -> true,
+                false -> has_local_domain_loop(candidates, len, idx + 1u64)
+            }
+    }
+}
+
+machine append_competing_imported_domains_loop(
+    candidates: @[NamespaceCandidate],
+    len: u64,
+    idx: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires len <= candidates.length
+    requires idx <= len
+    requires written <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> written,
+        true -> {
+            let cand: NamespaceCandidate = candidates[idx];
+            match cand.is_imported && cand.is_domain {
+                false -> append_competing_imported_domains_loop(candidates, len, idx + 1u64, out, written),
+                true ->
+                    match slice_contains_u32_loop(out, written, cand.symbol, 0u64) {
+                        true -> append_competing_imported_domains_loop(candidates, len, idx + 1u64, out, written),
+                        false ->
+                            match written < out.length {
+                                true -> {
+                                    out[written] = cand.symbol;
+                                    append_competing_imported_domains_loop(candidates, len, idx + 1u64, out, written + 1u64)
+                                },
+                                false -> written
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_imported_loop(
+    candidates: @[NamespaceCandidate],
+    len: u64,
+    idx: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires len <= candidates.length
+    requires idx <= len
+    requires written <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> written,
+        true -> {
+            let cand: NamespaceCandidate = candidates[idx];
+            match cand.is_imported {
+                true ->
+                    match written < out.length {
+                        true -> {
+                            out[written] = cand.symbol;
+                            collect_imported_loop(candidates, len, idx + 1u64, out, written + 1u64)
+                        },
+                        false -> written
+                    },
+                false -> collect_imported_loop(candidates, len, idx + 1u64, out, written)
+            }
+        }
+    }
+}
+
+machine collect_ambient_loop(
+    candidates: @[NamespaceCandidate],
+    len: u64,
+    idx: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires len <= candidates.length
+    requires idx <= len
+    requires written <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> written,
+        true -> {
+            let cand: NamespaceCandidate = candidates[idx];
+            match cand.is_ambient {
+                true ->
+                    match written < out.length {
+                        true -> {
+                            out[written] = cand.symbol;
+                            collect_ambient_loop(candidates, len, idx + 1u64, out, written + 1u64)
+                        },
+                        false -> written
+                    },
+                false -> collect_ambient_loop(candidates, len, idx + 1u64, out, written)
+            }
+        }
+    }
+}
+
+/*
+    Select namespace candidates with local > imported > ambient precedence,
+    retaining competing imported domains alongside local domains so ambiguous
+    domain spellings reject (`SymbolTable::select_namespace_candidates`).
+*/
+public machine select_namespace_candidates(
+    candidates: @[NamespaceCandidate],
+    len: u64,
+    out: @mutable [u32]
+) -> u64
+    requires len <= candidates.length
+{
+    let local_count: u64 = collect_local_loop(candidates, len, 0u64, out, 0u64);
+    let local_domains: bool = has_local_domain_loop(candidates, len, 0u64);
+    match local_count > 0u64 && !local_domains {
+        true -> local_count,
+        false ->
+            match local_domains {
+                true ->
+                    match local_count <= out.length {
+                        true -> append_competing_imported_domains_loop(candidates, len, 0u64, out, local_count),
+                        false -> local_count
+                    },
+                false -> {
+                    let imported_count: u64 = collect_imported_loop(candidates, len, 0u64, out, 0u64);
+                    match imported_count > 0u64 {
+                        true -> imported_count,
+                        false -> collect_ambient_loop(candidates, len, 0u64, out, 0u64)
+                    }
+                }
+            }
+    }
+}
+
+/*
+    Byte-slice helper matching `same_semantic_name(left, right)` in O(len)
+    without intermediate allocations.
+*/
+machine bytes_eq_range_loop(
+    left: @[u8],
+    left_off: u64,
+    right: @[u8],
+    right_off: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires left_off <= left.length
+    requires right_off <= right.length
+    requires len <= left.length - left_off
+    requires len <= right.length - right_off
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match left[left_off + idx] == right[right_off + idx] {
+                true -> bytes_eq_range_loop(left, left_off, right, right_off, len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine contains_double_colon_loop(
+    bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    match bytes.length >= 2u64 && idx < bytes.length - 1u64 {
+        false -> false,
+        true ->
+            match bytes[idx] == 58u8 && bytes[idx + 1u64] == 58u8 {
+                true -> true,
+                false -> contains_double_colon_loop(bytes, idx + 1u64)
+            }
+    }
+}
+
+machine ends_with_qualified_leaf(
+    qualified: @[u8],
+    leaf: @[u8]
+) -> bool {
+    match leaf.length <= qualified.length {
+        false -> false,
+        true -> {
+            let prefix_end: u64 = qualified.length - leaf.length;
+            match prefix_end >= 2u64 {
+                false -> false,
+                true -> {
+                    let sep_ok: bool = qualified[prefix_end - 2u64] == 58u8 && qualified[prefix_end - 1u64] == 58u8;
+                    match sep_ok {
+                        false -> false,
+                        true -> bytes_eq_range_loop(qualified, prefix_end, leaf, 0u64, leaf.length, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine same_semantic_name_bytes(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    let exact: bool = match left.length == right.length {
+        true -> bytes_eq_range_loop(left, 0u64, right, 0u64, left.length, 0u64),
+        false -> false
+    };
+    match exact {
+        true -> true,
+        false ->
+            match !contains_double_colon_loop(left, 0u64) && ends_with_qualified_leaf(right, left) {
+                true -> true,
+                false -> !contains_double_colon_loop(right, 0u64) && ends_with_qualified_leaf(left, right)
+            }
+    }
+}

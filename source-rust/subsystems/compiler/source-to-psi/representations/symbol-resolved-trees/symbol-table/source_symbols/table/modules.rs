@@ -261,15 +261,17 @@ impl SymbolTable {
             if !self.source_module(binding.declaration_source).is_valid() {
                 return None;
             }
+            let candidates = self
+                .module_scope_index()
+                .by_path
+                .get(import)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             return unique(
-                self.child_handles(self.root)
-                    .into_iter()
-                    .flatten()
-                    .chain(self.module_symbols.iter().map(|(_, symbol)| *symbol))
-                    .filter(|candidate| {
-                        self.import_owner_matches(binding, *candidate)
-                            && self.indexed_display_path(*candidate) == import
-                    }),
+                candidates
+                    .iter()
+                    .map(|&(_, candidate)| candidate)
+                    .filter(|candidate| self.import_owner_matches(binding, *candidate)),
             );
         }
         None
@@ -543,9 +545,11 @@ impl SymbolTable {
             .is_some_and(|span| span.source_id == reference.source_id);
         local
             || (!module.is_valid() && self.is_ambient_toolchain_symbol(domain))
-            || self
-                .prelude_module_paths(reference.source_id)
-                .any(|path| self.prelude_module_exposes_domain(reference, path, domain))
+            || (self.get(domain).kind == SymbolKind::Domain
+                && self
+                    .source_scoped_bindings_for(reference.source_id)
+                    .iter()
+                    .any(|binding| self.binding_exposes_member(binding, domain)))
     }
 
     pub(super) fn binding_exposes_member(
@@ -672,6 +676,9 @@ impl SymbolTable {
         name: &str,
         reference: SourceSpan,
     ) -> Vec<SymbolHandle> {
+        if candidates.is_empty() {
+            return Vec::new();
+        }
         let current_module = self.source_module(reference.source_id);
         let local = candidates
             .iter()
@@ -698,25 +705,29 @@ impl SymbolTable {
             return local;
         }
         let source_scope = self.source_lookup_scope(reference.source_id);
-        let imported = candidates
-            .iter()
-            .copied()
-            .filter(|candidate| {
-                source_scope.imports.iter().any(|scope| {
-                    let binding = &source_scope.bindings[scope.binding_position];
-                    let logical = &scope.logical;
-                    if !self.import_owner_matches(binding, *candidate) {
-                        return false;
-                    }
-                    self.indexed_display_path(*candidate) == logical.as_str()
-                        || (self.name(*candidate) == name
-                            && !self.source_module(binding.declaration_source).is_valid()
-                            && self
-                                .symbol_provenance_source_span(*candidate)
-                                .is_some_and(|span| binding.declaration_source == span.source_id))
+        let imported = if source_scope.imports.is_empty() {
+            Vec::new()
+        } else {
+            candidates
+                .iter()
+                .copied()
+                .filter(|candidate| {
+                    source_scope.imports.iter().any(|scope| {
+                        let binding = &source_scope.bindings[scope.binding_position];
+                        let logical = &scope.logical;
+                        if !self.import_owner_matches(binding, *candidate) {
+                            return false;
+                        }
+                        self.indexed_display_path(*candidate) == logical.as_str()
+                            || (self.name(*candidate) == name
+                                && !self.source_module(binding.declaration_source).is_valid()
+                                && self.symbol_provenance_source_span(*candidate).is_some_and(
+                                    |span| binding.declaration_source == span.source_id,
+                                ))
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>()
+        };
         if local_domains {
             let mut competing = local;
             for candidate in imported {
@@ -784,9 +795,6 @@ impl SymbolTable {
         let source_scope = self.source_lookup_scope(reference.source_id);
         let import_bindings = &source_scope.imports;
         let needs_candidate_path = qualified || !import_bindings.is_empty();
-        let mut matches = Vec::new();
-        let mut module_local_matches = Vec::new();
-        let mut carrier_domain_matches = Vec::new();
         let index = self.module_scope_index();
         let mut candidate_pool: Vec<(u32, SymbolHandle)> = Vec::new();
         let gather = |pool: &mut Vec<(u32, SymbolHandle)>, key: &str| {
@@ -804,32 +812,51 @@ impl SymbolTable {
             {
                 candidate_pool.extend_from_slice(entries);
             }
-            for scope in import_bindings {
-                let logical = scope.logical.as_str();
-                if let Some(short) = logical.rsplit("::").next()
-                    && let Some(suffix) = name
-                        .strip_prefix(short)
-                        .and_then(|rest| rest.strip_prefix("::"))
-                {
-                    let key = format!("{logical}::{suffix}");
-                    if let Some(entries) = index.by_path.get(key.as_str()) {
-                        candidate_pool.extend_from_slice(entries);
+            if !import_bindings.is_empty() {
+                let mut key = String::new();
+                for scope in import_bindings {
+                    let logical = scope.logical.as_str();
+                    if let Some(short) = logical.rsplit("::").next()
+                        && let Some(suffix) = name
+                            .strip_prefix(short)
+                            .and_then(|rest| rest.strip_prefix("::"))
+                    {
+                        key.clear();
+                        key.reserve(logical.len() + 2 + suffix.len());
+                        key.push_str(logical);
+                        key.push_str("::");
+                        key.push_str(suffix);
+                        if let Some(entries) = index.by_path.get(key.as_str()) {
+                            candidate_pool.extend_from_slice(entries);
+                        }
                     }
-                }
-                if let Some(module_leaf) = scope.module_leaf.as_deref()
-                    && let Some(suffix) = name
-                        .strip_prefix(module_leaf)
-                        .and_then(|rest| rest.strip_prefix("::"))
-                {
-                    let key = format!("{logical}::{suffix}");
-                    if let Some(entries) = index.by_path.get(key.as_str()) {
-                        candidate_pool.extend_from_slice(entries);
+                    if let Some(module_leaf) = scope.module_leaf.as_deref()
+                        && let Some(suffix) = name
+                            .strip_prefix(module_leaf)
+                            .and_then(|rest| rest.strip_prefix("::"))
+                    {
+                        key.clear();
+                        key.reserve(logical.len() + 2 + suffix.len());
+                        key.push_str(logical);
+                        key.push_str("::");
+                        key.push_str(suffix);
+                        if let Some(entries) = index.by_path.get(key.as_str()) {
+                            candidate_pool.extend_from_slice(entries);
+                        }
                     }
                 }
             }
         }
-        candidate_pool.sort_unstable_by_key(|(order, _)| *order);
-        candidate_pool.dedup_by_key(|(order, _)| *order);
+        if candidate_pool.is_empty() {
+            return if qualified { Some(Vec::new()) } else { None };
+        }
+        if candidate_pool.len() > 1 {
+            candidate_pool.sort_unstable_by_key(|(order, _)| *order);
+            candidate_pool.dedup_by_key(|(order, _)| *order);
+        }
+        let mut matches = Vec::new();
+        let mut module_local_matches = Vec::new();
+        let mut carrier_domain_matches = Vec::new();
         for (_, candidate) in candidate_pool {
             let candidate_kind = self.get(candidate).kind;
             let is_module = candidate_kind == SymbolKind::Module;
@@ -997,10 +1024,16 @@ fn joined_members<T: std::fmt::Display>(
     members: impl Iterator<Item = T>,
     separator: &str,
 ) -> String {
-    members
-        .map(|member| member.to_string())
-        .collect::<Vec<_>>()
-        .join(separator)
+    use std::fmt::Write as _;
+
+    let mut joined = String::new();
+    for (index, member) in members.enumerate() {
+        if index > 0 {
+            joined.push_str(separator);
+        }
+        let _ = write!(&mut joined, "{member}");
+    }
+    joined
 }
 
 /*
@@ -1010,8 +1043,14 @@ fn joined_members<T: std::fmt::Display>(
 */
 pub fn same_semantic_name(left: &str, right: &str) -> bool {
     left == right
-        || (!left.contains("::") && right.rsplit("::").next().is_some_and(|leaf| leaf == left))
-        || (!right.contains("::") && left.rsplit("::").next().is_some_and(|leaf| leaf == right))
+        || (!left.contains("::")
+            && right
+                .strip_suffix(left)
+                .is_some_and(|prefix| prefix.ends_with("::")))
+        || (!right.contains("::")
+            && left
+                .strip_suffix(right)
+                .is_some_and(|prefix| prefix.ends_with("::")))
 }
 
 fn unique(candidates: impl Iterator<Item = SymbolHandle>) -> Option<SymbolHandle> {
