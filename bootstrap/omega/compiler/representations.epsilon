@@ -807,6 +807,8 @@ data OmegaStatementKind {
     case JoinedResult;
     // The match supplies the result of its containing arm.
     case ArmJoin;
+    // A named match arm owns the following statements through arm_scope_ends.
+    case CaseArmBody;
     case Discard;
     case Assembly;
 }
@@ -1027,6 +1029,9 @@ data OmegaExpressionKind {
     case AssemblyInstruction;
     case Match;
     case CaseMatch;
+    // The statement marker, exclusive body end, tail value (-1 for Unit/transfer),
+    // opening brace and closing brace end occupy payloads 0 through 4.
+    case CaseArmBody;
     case JoinedMatchValue;
     case MatchPatternTest;
 }

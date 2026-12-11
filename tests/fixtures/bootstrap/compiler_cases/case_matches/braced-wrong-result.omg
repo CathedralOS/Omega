@@ -1,0 +1,8 @@
+data Choice [copy] { case Item(code:u8); case Empty; }
+machine main()->u8 {
+    let chosen:Choice = Choice::Item { code:42 };
+    match chosen {
+        Choice::Item { code } -> { code },
+        Choice::Empty -> { false },
+    }
+}

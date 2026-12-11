@@ -767,6 +767,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             254 -> math_let_open_paren_token()
             255 -> math_let_colon_token()
             256 -> public_boundary_implementation_machine()
+            257 -> publish_match_arm()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -1054,6 +1055,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             240 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTypeDomain, source.len, source.len)
             242 -> type_missing_at_view_end()
             243 -> incomplete_at_end()
+            257 -> incomplete_at_end()
             251 -> requirement_failure(source.len, source.len)
             252 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstName, source.len, source.len)
             253 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
@@ -7621,8 +7623,25 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine match_arm_block() {
         self.match_frames[self.match_depth - 1].reading_arm_body = 1;
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.named_patterns == 0) &&
-            ((frame.reading_false_arm == 0) || (frame.block_test >= 0) || (frame.first_arm >= 0)) {
+        transition frame.named_patterns {
+            1 -> open_named_block()
+            _ -> scalar_match_block(frame)
+        }
+    }
+    machine open_named_block() {
+        transition self.statement_count < 16384 {
+            true -> enter_named_block(self.statement_count)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine enter_named_block(arm: i32) {
+        self.statements[arm].kind = OmegaStatementKind::CaseArmBody;
+        self.statements[arm].item_index = self.scan.token_start;
+        self.statement_count = arm + 1;
+        transition true { true -> enter_block_arm(arm) }
+    }
+    machine scalar_match_block(frame: OmegaMatchExpressionFrame) {
+        transition (frame.reading_false_arm == 0) || (frame.block_test >= 0) || (frame.first_arm >= 0) {
             true -> match_block_position(frame)
             _ -> incomplete_root()
         }
@@ -7693,8 +7712,57 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine retain_block_result(expression: i32) {
         transition self.statements[self.active_arm_scope].kind {
             OmegaStatementKind::Transition -> finish_transition_body(expression, self.statements[self.active_arm_scope].item_index)
+            OmegaStatementKind::CaseArmBody -> close_named_block(self.active_arm_scope, expression)
             _ -> finish_match_body(expression)
         }
+    }
+    machine close_named_block(arm: i32, expression: i32) {
+        transition (self.statement_count == arm + 1) && (expression >= 0) {
+            true -> named_value_only(arm, expression)
+            _ -> named_body_capacity(arm, expression)
+        }
+    }
+    machine named_value_only(arm: i32, expression: i32) {
+        self.statement_count = arm;
+        transition true { true -> named_block_end(expression) }
+    }
+    machine named_body_capacity(arm: i32, expression: i32) {
+        transition self.expression_count < 16384 {
+            true -> retain_named_body(arm, expression, self.expression_count)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine retain_named_body(arm: i32, expression: i32, index: i32) {
+        let node: OmegaExpressionSyntax = self.expressions[index];
+        node.kind = OmegaExpressionKind::CaseArmBody;
+        node.path_kind = OmegaPathExpressionKind::Name;
+        node.payload0 = arm;
+        node.payload1 = self.statement_count;
+        node.payload2 = expression;
+        node.payload3 = self.statements[arm].item_index;
+        node.payload4 = self.scan.token_end;
+        node.payload5 = 0;
+        self.expressions[index] = node;
+        self.expression_count = index + 1;
+        self.statements[arm].item_index = index;
+        self.arm_scope_ends[arm] = self.statement_count;
+        transition true { true -> named_block_end(index) }
+    }
+    machine named_block_end(expression: i32) {
+        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        self.expression_result = expression;
+        self.expression_consumer = OmegaExpressionConsumer::TransitionResult;
+        self.match_frames[self.match_depth - 1].reading_arm_body = 0;
+        self.active_arm_scope = frame.enclosing_arm;
+        self.local_data_start = frame.saved_local_start;
+        self.local_data_name_start = frame.saved_local_name_start;
+        self.local_data_name_end = frame.saved_local_name_end;
+        self.local_data_is_mutable = frame.saved_local_is_mutable;
+        self.local_data_type_reference = frame.saved_local_type_reference;
+        self.assignment_target_expression = frame.saved_assignment_target;
+        self.statement_start = frame.saved_statement_start;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(257) }
     }
     machine finish_transition_body(expression: i32, target: i32) {
         let first: i32 = self.active_arm_scope + 1;
@@ -7895,6 +7963,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.arm_scope_ends[arm] = self.statement_count;
         transition self.statements[arm].kind {
             OmegaStatementKind::Transition -> transition_arm_join(arm, self.statements[arm].item_index)
+            OmegaStatementKind::CaseArmBody -> close_named_block(arm, -1)
             _ -> match_arm_join()
         }
     }

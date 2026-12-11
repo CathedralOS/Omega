@@ -1891,6 +1891,7 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
+        OmegaExpressionKind::CaseArmBody -> unsupported(row.payload3)
         OmegaExpressionKind::CaseMatch -> return self.check_case_match(source, owner, state_index, before, expression, expected, row)
         OmegaExpressionKind::Match -> match_expr(row)
         OmegaExpressionKind::JoinedMatchValue -> joined_match_value(row)
@@ -5379,6 +5380,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.parser.machine_states[self.local_state_row(state_index)].first_statement +
             statement_offset;
         transition self.parser.statements[statement].kind {
+            OmegaStatementKind::CaseArmBody -> incomplete(4,
+                self.parser.expressions[self.parser.statements[statement].item_index].payload3)
             OmegaStatementKind::Discard -> discard_result(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             OmegaStatementKind::ArmResult -> arm_result(index, state_index, statement_offset, statement)
             OmegaStatementKind::JoinedResult -> joined_terminal(index, state_index, statement_offset)
