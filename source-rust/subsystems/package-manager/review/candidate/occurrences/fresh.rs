@@ -96,7 +96,7 @@ impl PackageReviewRound<'_> {
             )
         };
         let policy = super::super::review_set::encode_policy(&checked.policy).map_err(encoding)?;
-        let policy_bytes = policy.bytes.len();
+        let policy_bytes = policy.byte_len;
         let facts = OccurrenceFacts {
             consumed_units: subject.consumed_units().to_vec(),
             handoff_consumed_units: (!occurrence.purpose.is_product())

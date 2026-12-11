@@ -9,13 +9,13 @@
 */
 
 use crate::declarations::PackageKey;
+use build_consent::source_acquisition::ImmutableSourceResolution;
 use build_providers::acceptance::AcceptedSemanticBinding;
 use package_compilation::build_execution::{
     BuildEvaluationUsage, BuildObservationSummary, RestrictedBuildRequest,
 };
 use package_compilation::{PackageBuildHandoff, PackageSourceConsumptionCommitment};
 use review_evidence::record::{PackagePolicyBaseline, PackagePolicyRow};
-use build_consent::source_acquisition::ImmutableSourceResolution;
 
 use review_evidence::record::SemanticBindingReviewCandidate;
 
@@ -116,7 +116,7 @@ impl CompilerIssuedPackageReview {
 
 pub(super) struct EncodedReviewPolicy {
     pub rows: Vec<PackagePolicyRow>,
-    pub bytes: Vec<u8>,
+    pub byte_len: usize,
     pub commitment: [u8; 32],
 }
 
@@ -127,10 +127,11 @@ pub(super) fn encode_policy(
     let (rows, _) = policy
         .canonical_rows_with_limits(review_evidence::record::PackagePolicyRowLimits::default())?;
     let bytes = policy.canonical_bytes()?;
+    let byte_len = bytes.len();
     let commitment = crate::digest_encoder::content_identity(&bytes);
     Ok(EncodedReviewPolicy {
         rows,
-        bytes,
+        byte_len,
         commitment,
     })
 }

@@ -1,0 +1,277 @@
+// Functional tests for `pm_candidate_review_and_roster`.
+
+use candidate_review_and_roster.omg as cr;
+
+public data Bufs {
+    edges: [|cr|::DependencyEdge; 4];
+    masks: [u8; 4];
+    worklist: [u64; 16];
+    audits: [u64; 4];
+}
+
+public trait CandidateReviewAndRosterTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_roster_derivation_and_admit(
+    bufs: @mutable Bufs
+)
+    satisfies CandidateReviewAndRosterTests::run
+    crashes? Trap
+{
+    // Single package with zero edges uses fast path and yields 1 Product occurrence.
+    let single: |cr|::RosterResult = |cr|::derive_occurrence_roster(1, 0, @bufs.edges[0..0], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
+    require_true(single.status == |cr|::ROSTER_OK && single.occurrence_count == 1);
+    require_true(bufs.masks[0] == |cr|::PURPOSE_PRODUCT_BIT);
+
+    // 2 packages with zero edges -> pkg 1 unreachable.
+    let unreach: |cr|::RosterResult = |cr|::derive_occurrence_roster(2, 0, @bufs.edges[0..0], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
+    require_true(unreach.status == |cr|::ROSTER_ERR_UNREACHABLE);
+
+    // Graph: 0 -(Product)-> 1, 0 -(Build)-> 2, 1 -(Product)-> 3, 2 -(Product)-> 3
+    // Expected masks: 0=Product(1), 1=Product(1), 2=Build(2), 3=Product|Build(3) -> 5 occurrences.
+    bufs.edges[0] = |cr|::DependencyEdge {
+        requester_idx: 0,
+        selected_idx: 1,
+        purpose: |cr|::PURPOSE_PRODUCT
+    };
+    bufs.edges[1] = |cr|::DependencyEdge {
+        requester_idx: 0,
+        selected_idx: 2,
+        purpose: |cr|::PURPOSE_BUILD
+    };
+    bufs.edges[2] = |cr|::DependencyEdge {
+        requester_idx: 1,
+        selected_idx: 3,
+        purpose: |cr|::PURPOSE_PRODUCT
+    };
+    bufs.edges[3] = |cr|::DependencyEdge {
+        requester_idx: 2,
+        selected_idx: 3,
+        purpose: |cr|::PURPOSE_PRODUCT
+    };
+
+    let multi: |cr|::RosterResult = |cr|::derive_occurrence_roster(4, 0, @bufs.edges[..], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
+    require_true(multi.status == |cr|::ROSTER_OK && multi.occurrence_count == 5);
+    require_true(bufs.masks[0] == 1 && bufs.masks[1] == 1 && bufs.masks[2] == 2 && bufs.masks[3] == 3);
+
+    // Build activation check: fails without execution profile on pkg 2, succeeds with one.
+    let deny: |cr|::AdmitResult = |cr|::check_build_activation_admitted(false, @bufs.masks[..], 4);
+    require_true(deny.status == |cr|::ADMIT_ERR_UNSUPPORTED_BUILD_ACTIVATION && deny.offending_pkg_idx == 2);
+    let allow: |cr|::AdmitResult = |cr|::check_build_activation_admitted(true, @bufs.masks[..], 4);
+    require_true(allow.status == |cr|::ADMIT_OK);
+}
+
+machine test_budget_custody_and_fresh_invariants(
+    bufs: @mutable Bufs
+)
+    satisfies CandidateReviewAndRosterTests::run
+    crashes? Trap
+{
+    let b1: |cr|::BudgetResult = |cr|::reserve_policy_budget(1000, 2000);
+    require_true(b1.ok && b1.total == 3000);
+    let b2: |cr|::BudgetResult = |cr|::reserve_policy_budget(|cr|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES, 1);
+    require_true(!b2.ok);
+
+    // Product handoff custody requires bundle_source_commit == review_source_commit.
+    let ok_prod: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+        resolution_matches: true,
+        bundle_package_id: 7,
+        expected_package_id: 7,
+        bundle_purpose: |cr|::PURPOSE_PRODUCT,
+        expected_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_source_commit: 99,
+        review_handoff_commit: 99,
+        review_source_commit: 99
+    };
+    require_true(|cr|::verify_dependency_handoff_custody(ok_prod));
+
+    let bad_prod: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+        resolution_matches: true,
+        bundle_package_id: 7,
+        expected_package_id: 7,
+        bundle_purpose: |cr|::PURPOSE_PRODUCT,
+        expected_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_source_commit: 99,
+        review_handoff_commit: 99,
+        review_source_commit: 100
+    };
+    require_true(!|cr|::verify_dependency_handoff_custody(bad_prod));
+
+    // Build handoff allows distinct review_source_commit as long as handoff commit matches.
+    let ok_build: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+        resolution_matches: true,
+        bundle_package_id: 7,
+        expected_package_id: 7,
+        bundle_purpose: |cr|::PURPOSE_BUILD,
+        expected_purpose: |cr|::PURPOSE_BUILD,
+        bundle_source_commit: 99,
+        review_handoff_commit: 99,
+        review_source_commit: 100
+    };
+    require_true(|cr|::verify_dependency_handoff_custody(ok_build));
+
+    // Compiled occurrence invariants including selection observation check.
+    let occ_ok: |cr|::CompiledOccurrenceCheck = |cr|::CompiledOccurrenceCheck {
+        key_id: 42,
+        subject_root_id: 42,
+        handoff_root_id: 42,
+        purpose: |cr|::PURPOSE_PRODUCT,
+        source_commit: 555,
+        handoff_commit: 555,
+        bundle_pkg_id: 42,
+        bundle_commit: 555,
+        bundle_target: 1,
+        expected_target: 1,
+        bundle_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_exec_profile_present: true,
+        bundle_exec_profile: 1,
+        expected_exec_profile_present: true,
+        expected_exec_profile: 1,
+        has_selection_observation: true,
+        selection_observation_digest: 888,
+        has_observation_summary: true,
+        observation_summary_digest: 888
+    };
+    require_true(|cr|::verify_compiled_occurrence_invariants(occ_ok));
+
+    let occ_bad_obs: |cr|::CompiledOccurrenceCheck = |cr|::CompiledOccurrenceCheck {
+        key_id: 42,
+        subject_root_id: 42,
+        handoff_root_id: 42,
+        purpose: |cr|::PURPOSE_PRODUCT,
+        source_commit: 555,
+        handoff_commit: 555,
+        bundle_pkg_id: 42,
+        bundle_commit: 555,
+        bundle_target: 1,
+        expected_target: 1,
+        bundle_purpose: |cr|::PURPOSE_PRODUCT,
+        bundle_exec_profile_present: true,
+        bundle_exec_profile: 1,
+        expected_exec_profile_present: true,
+        expected_exec_profile: 1,
+        has_selection_observation: true,
+        selection_observation_digest: 888,
+        has_observation_summary: true,
+        observation_summary_digest: 777
+    };
+    require_true(!|cr|::verify_compiled_occurrence_invariants(occ_bad_obs));
+
+    // Keep bufs referenced cleanly.
+    bufs.audits[0] = 10;
+    bufs.audits[1] = 10;
+    bufs.audits[2] = 10;
+    bufs.audits[3] = 10;
+    require_true(|cr|::service_audits_already_converged(@bufs.audits[..], 10));
+    bufs.audits[2] = 20;
+    require_true(!|cr|::service_audits_already_converged(@bufs.audits[..], 10));
+}
+
+machine test_prior_reuse_decisions(
+    bufs: @mutable Bufs
+)
+    satisfies CandidateReviewAndRosterTests::run
+    crashes? Trap
+{
+    let carry: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+        has_prior: true,
+        same_position: true,
+        same_purpose: true,
+        same_build_snapshot: true,
+        same_resolution: true,
+        same_restricted_requests: true,
+        same_eval_usage: true,
+        same_observation_summary: true,
+        same_preparations: true,
+        same_build_handoff: true,
+        same_full_inputs: true,
+        same_source_inputs: true,
+        same_provider_inputs: true,
+        has_retained_source: false
+    };
+    require_true(|cr|::decide_prior_occurrence_action(carry) == |cr|::PRIOR_ACTION_CARRY_FORWARD);
+
+    let reuse_both: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+        has_prior: true,
+        same_position: true,
+        same_purpose: true,
+        same_build_snapshot: true,
+        same_resolution: true,
+        same_restricted_requests: true,
+        same_eval_usage: true,
+        same_observation_summary: true,
+        same_preparations: true,
+        same_build_handoff: true,
+        same_full_inputs: false,
+        same_source_inputs: true,
+        same_provider_inputs: true,
+        has_retained_source: true
+    };
+    require_true(|cr|::decide_prior_occurrence_action(reuse_both) == |cr|::PRIOR_ACTION_REUSE_SOURCE_AND_PROVIDERS);
+
+    let reuse_src: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+        has_prior: true,
+        same_position: true,
+        same_purpose: true,
+        same_build_snapshot: true,
+        same_resolution: true,
+        same_restricted_requests: true,
+        same_eval_usage: true,
+        same_observation_summary: true,
+        same_preparations: true,
+        same_build_handoff: true,
+        same_full_inputs: false,
+        same_source_inputs: true,
+        same_provider_inputs: false,
+        has_retained_source: true
+    };
+    require_true(|cr|::decide_prior_occurrence_action(reuse_src) == |cr|::PRIOR_ACTION_REUSE_SOURCE_ONLY);
+
+    let fresh: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
+        has_prior: true,
+        same_position: true,
+        same_purpose: true,
+        same_build_snapshot: true,
+        same_resolution: true,
+        same_restricted_requests: false,
+        same_eval_usage: true,
+        same_observation_summary: true,
+        same_preparations: true,
+        same_build_handoff: true,
+        same_full_inputs: true,
+        same_source_inputs: true,
+        same_provider_inputs: true,
+        has_retained_source: true
+    };
+    require_true(|cr|::decide_prior_occurrence_action(fresh) == |cr|::PRIOR_ACTION_COMPILE_FRESH);
+
+    bufs.masks[0] = 1;
+    require_true(bufs.masks[0] == 1);
+}
