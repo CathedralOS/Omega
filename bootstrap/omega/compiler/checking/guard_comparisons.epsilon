@@ -866,6 +866,7 @@ machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expecte
     machine non_field() {
         transition offset {
             0 -> return (self.same_scalar_place(expr, expected) == 1) ||
+                (self.same_unsigned_value(expr, expected) == 1) ||
                 ((self.interval_literal(expr) >= 0) && (self.interval_literal(expr) == self.interval_literal(expected)))
             8 -> slice_operand()
             _ -> return 0
