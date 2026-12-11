@@ -1,0 +1,421 @@
+// Machine template contract commitments and portable write-frame BLAKE3 digests.
+// Mirrors `source-rust/subsystems/compiler/psi/machines/effect-contracts/commitment.rs`
+// and the portable commitment hashing helpers of `write_frames.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use effect_contracts.omg as ec;
+
+const DOMAIN_MACHINE_TEMPLATE_V7: [u8; 26] = "omega.machine-template.v7\0";
+const DOMAIN_PUBLISHED_WRITE_FRAME_V1: [u8; 39] = "omega.machine-published-write-frame.v1\0";
+
+public const PWE_STRUCTURAL: u8 = 0u8;
+public const PWE_NATIVE_ADDRESS: u8 = 1u8;
+
+public const PWT_OPAQUE: u8 = 0u8;
+public const PWT_EXACT: u8 = 1u8;
+public const PWT_WHOLE: u8 = 2u8;
+
+public const PWM_INVOKED: u8 = 0u8;
+public const PWM_FORMAL: u8 = 1u8;
+
+public const COMMIT_OK: u8 = 0u8;
+public const COMMIT_ERR_NOT_NORMALIZED: u8 = 1u8;
+public const COMMIT_ERR_OUT_OF_TELESCOPE: u8 = 2u8;
+public const COMMIT_ERR_INVALID_SPAN: u8 = 3u8;
+
+public data BoolDepSlice [copy] {
+    concrete: bool;
+    start: u64;
+    len: u64;
+}
+
+public data PortableFieldStep [copy] {
+    owner_start: u64;
+    owner_len: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data PortableWriteEntry [copy] {
+    kind: u8;
+    authored_parameter: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data PortableWriteFrameTarget [copy] {
+    kind: u8;
+    entry: PortableWriteEntry;
+}
+
+public data PortableWriteFrameMapping [copy] {
+    kind: u8;
+    binder: u32;
+    callee_formal: u32;
+    target: PortableWriteFrameTarget;
+}
+
+public data CommitmentResult [copy] {
+    status: u8;
+    digest: [u8; 32];
+}
+
+machine validate_bool_dep_slice(
+    dep: BoolDepSlice,
+    param_pool: @[u32],
+    parameter_count: u64
+) -> u8 {
+    match dep.start <= param_pool.length && dep.len <= param_pool.length - dep.start {
+        false -> COMMIT_ERR_INVALID_SPAN,
+        true -> {
+            let slice: @[u32] = @param_pool[dep.start..(dep.start + dep.len)];
+            let rc: u8 = |ec|::validate_published_bool_dep(dep.concrete, slice, dep.len, parameter_count);
+            transition rc == |ec|::EC_OK {
+                true -> COMMIT_OK,
+                false -> {
+                    transition rc == |ec|::EC_ERR_NOT_NORMALIZED {
+                        true -> COMMIT_ERR_NOT_NORMALIZED,
+                        false -> COMMIT_ERR_OUT_OF_TELESCOPE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_bool_dep_params_loop(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    param_pool: @[u32],
+    start: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires start <= param_pool.length
+    requires len <= param_pool.length - start
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> true,
+        false -> {
+            |dde|::dde_u64(enc, param_pool[start + idx] as u64);
+            hash_bool_dep_params_loop(enc, param_pool, start, idx + 1u64, len)
+        }
+    }
+}
+
+machine hash_bool_dep_slice(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    dep: BoolDepSlice,
+    param_pool: @[u32]
+) -> bool {
+    match dep.start <= param_pool.length && dep.len <= param_pool.length - dep.start {
+        false -> false,
+        true -> {
+            |dde|::dde_bool(enc, dep.concrete);
+            |dde|::dde_len(enc, dep.len);
+            hash_bool_dep_params_loop(enc, param_pool, dep.start, 0u64, dep.len)
+        }
+    }
+}
+
+machine hash_portable_field_steps_loop(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    field_steps: @[PortableFieldStep],
+    start: u64,
+    idx: u64,
+    len: u64,
+    text_pool: @[u8]
+) -> bool
+    requires start <= field_steps.length
+    requires len <= field_steps.length - start
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> true,
+        false -> {
+            let step: PortableFieldStep = field_steps[start + idx];
+            match step.owner_start <= text_pool.length && step.owner_len <= text_pool.length - step.owner_start {
+                false -> false,
+                true ->
+                    match step.field_start <= text_pool.length && step.field_len <= text_pool.length - step.field_start {
+                        false -> false,
+                        true -> {
+                            |dde|::dde_bytes(enc, @text_pool[step.owner_start..(step.owner_start + step.owner_len)]);
+                            |dde|::dde_bytes(enc, @text_pool[step.field_start..(step.field_start + step.field_len)]);
+                            hash_portable_field_steps_loop(enc, field_steps, start, idx + 1u64, len, text_pool)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine hash_portable_write_path(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    path: PortableWriteEntry,
+    field_steps: @[PortableFieldStep],
+    text_pool: @[u8]
+) -> bool {
+    transition path.kind == PWE_NATIVE_ADDRESS {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_u64(enc, path.authored_parameter as u64);
+            true
+        },
+        false ->
+            match path.fields_start <= field_steps.length && path.fields_len <= field_steps.length - path.fields_start {
+                false -> false,
+                true -> {
+                    |dde|::dde_byte(enc, 0u8);
+                    |dde|::dde_u64(enc, path.authored_parameter as u64);
+                    |dde|::dde_len(enc, path.fields_len);
+                    hash_portable_field_steps_loop(enc, field_steps, path.fields_start, 0u64, path.fields_len, text_pool)
+                }
+            }
+    }
+}
+
+machine hash_portable_entries_loop(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    entries: @[PortableWriteEntry],
+    idx: u64,
+    len: u64,
+    field_steps: @[PortableFieldStep],
+    text_pool: @[u8]
+) -> bool
+    requires len <= entries.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> true,
+        false -> {
+            transition !hash_portable_write_path(enc, entries[idx], field_steps, text_pool) {
+                true -> false,
+                false -> hash_portable_entries_loop(enc, entries, idx + 1u64, len, field_steps, text_pool)
+            }
+        }
+    }
+}
+
+public machine commit_published_write_frame(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    base: [u8; 32],
+    is_some: bool,
+    entries: @[PortableWriteEntry],
+    entries_len: u64,
+    field_steps: @[PortableFieldStep],
+    text_pool: @[u8]
+) -> CommitmentResult
+    requires entries_len <= entries.length
+{
+    mutable zero: [u8; 32];
+    |dde|::dde_init(enc, @DOMAIN_PUBLISHED_WRITE_FRAME_V1[..]);
+    |dde|::dde_raw(enc, @base[..]);
+    transition !is_some {
+        true -> {
+            |dde|::dde_byte(enc, 0u8);
+            CommitmentResult { status: COMMIT_OK, digest: |dde|::dde_finish(enc) }
+        },
+        false -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_len(enc, entries_len);
+            transition !hash_portable_entries_loop(enc, entries, 0u64, entries_len, field_steps, text_pool) {
+                true -> CommitmentResult { status: COMMIT_ERR_INVALID_SPAN, digest: zero },
+                false -> CommitmentResult { status: COMMIT_OK, digest: |dde|::dde_finish(enc) }
+            }
+        }
+    }
+}
+
+machine hash_portable_mappings_loop(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    mappings: @[PortableWriteFrameMapping],
+    idx: u64,
+    len: u64,
+    field_steps: @[PortableFieldStep],
+    text_pool: @[u8]
+) -> bool
+    requires len <= mappings.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> true,
+        false -> {
+            let m: PortableWriteFrameMapping = mappings[idx];
+            transition m.kind == PWM_INVOKED {
+                true -> {
+                    |dde|::dde_byte(enc, 0u8);
+                    |dde|::dde_u64(enc, m.binder as u64);
+                    hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                },
+                false -> {
+                    |dde|::dde_byte(enc, 1u8);
+                    |dde|::dde_u64(enc, m.binder as u64);
+                    |dde|::dde_u64(enc, m.callee_formal as u64);
+                    transition m.target.kind == PWT_OPAQUE {
+                        true -> {
+                            |dde|::dde_byte(enc, 0u8);
+                            hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                        },
+                        false -> {
+                            let tag: u8 = match m.target.kind == PWT_EXACT {
+                                true -> 1u8,
+                                _ -> 2u8
+                            };
+                            |dde|::dde_byte(enc, tag);
+                            transition !hash_portable_write_path(enc, m.target.entry, field_steps, text_pool) {
+                                true -> false,
+                                false -> hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine hash_portable_write_frame_dependency(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    is_some: bool,
+    concrete: @[PortableWriteEntry],
+    concrete_len: u64,
+    mappings: @[PortableWriteFrameMapping],
+    mappings_len: u64,
+    field_steps: @[PortableFieldStep],
+    text_pool: @[u8]
+) -> bool
+    requires concrete_len <= concrete.length
+    requires mappings_len <= mappings.length
+{
+    transition !is_some {
+        true -> {
+            |dde|::dde_byte(enc, 0u8);
+            true
+        },
+        false -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_len(enc, concrete_len);
+            transition !hash_portable_entries_loop(enc, concrete, 0u64, concrete_len, field_steps, text_pool) {
+                true -> false,
+                false -> {
+                    |dde|::dde_len(enc, mappings_len);
+                    hash_portable_mappings_loop(enc, mappings, 0u64, mappings_len, field_steps, text_pool)
+                }
+            }
+        }
+    }
+}
+
+machine check_portable_mapping_binders_loop(
+    mappings: @[PortableWriteFrameMapping],
+    idx: u64,
+    len: u64,
+    parameter_count: u64
+) -> bool
+    requires len <= mappings.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> true,
+        false -> {
+            let b: u64 = mappings[idx].binder as u64;
+            transition b >= parameter_count {
+                true -> false,
+                false -> check_portable_mapping_binders_loop(mappings, idx + 1u64, len, parameter_count)
+            }
+        }
+    }
+}
+
+public machine template_contract_commitment(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    base: [u8; 32],
+    parameter_count: u64,
+    suspension: BoolDepSlice,
+    blocking: BoolDepSlice,
+    crash_trap: BoolDepSlice,
+    crash_panic: BoolDepSlice,
+    termination: BoolDepSlice,
+    param_pool: @[u32],
+    wf_is_some: bool,
+    wf_concrete: @[PortableWriteEntry],
+    wf_concrete_len: u64,
+    wf_mappings: @[PortableWriteFrameMapping],
+    wf_mappings_len: u64,
+    field_steps: @[PortableFieldStep],
+    text_pool: @[u8]
+) -> CommitmentResult
+    requires wf_concrete_len <= wf_concrete.length
+    requires wf_mappings_len <= wf_mappings.length
+{
+    mutable zero: [u8; 32];
+    let v0: u8 = validate_bool_dep_slice(suspension, param_pool, parameter_count);
+    transition v0 != COMMIT_OK {
+        true -> CommitmentResult { status: v0, digest: zero },
+        false -> {
+            let v1: u8 = validate_bool_dep_slice(blocking, param_pool, parameter_count);
+            transition v1 != COMMIT_OK {
+                true -> CommitmentResult { status: v1, digest: zero },
+                false -> {
+                    let v2: u8 = validate_bool_dep_slice(crash_trap, param_pool, parameter_count);
+                    transition v2 != COMMIT_OK {
+                        true -> CommitmentResult { status: v2, digest: zero },
+                        false -> {
+                            let v3: u8 = validate_bool_dep_slice(crash_panic, param_pool, parameter_count);
+                            transition v3 != COMMIT_OK {
+                                true -> CommitmentResult { status: v3, digest: zero },
+                                false -> {
+                                    let v4: u8 = validate_bool_dep_slice(termination, param_pool, parameter_count);
+                                    transition v4 != COMMIT_OK {
+                                        true -> CommitmentResult { status: v4, digest: zero },
+                                        false -> {
+                                            let wf_ok: bool = !wf_is_some || check_portable_mapping_binders_loop(
+                                                wf_mappings,
+                                                0u64,
+                                                wf_mappings_len,
+                                                parameter_count
+                                            );
+                                            transition !wf_ok {
+                                                true -> CommitmentResult { status: COMMIT_ERR_OUT_OF_TELESCOPE, digest: zero },
+                                                false -> {
+                                                    |dde|::dde_init(enc, @DOMAIN_MACHINE_TEMPLATE_V7[..]);
+                                                    |dde|::dde_raw(enc, @base[..]);
+                                                    |dde|::dde_len(enc, parameter_count);
+                                                    let h0: bool = hash_bool_dep_slice(enc, suspension, param_pool);
+                                                    let h1: bool = h0 && hash_bool_dep_slice(enc, blocking, param_pool);
+                                                    let h2: bool = h1 && hash_bool_dep_slice(enc, crash_trap, param_pool);
+                                                    let h3: bool = h2 && hash_bool_dep_slice(enc, crash_panic, param_pool);
+                                                    let h4: bool = h3 && hash_bool_dep_slice(enc, termination, param_pool);
+                                                    let h5: bool = h4 && hash_portable_write_frame_dependency(
+                                                        enc,
+                                                        wf_is_some,
+                                                        wf_concrete,
+                                                        wf_concrete_len,
+                                                        wf_mappings,
+                                                        wf_mappings_len,
+                                                        field_steps,
+                                                        text_pool
+                                                    );
+                                                    transition !h5 {
+                                                        true -> CommitmentResult { status: COMMIT_ERR_INVALID_SPAN, digest: zero },
+                                                        false -> CommitmentResult { status: COMMIT_OK, digest: |dde|::dde_finish(enc) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -107,7 +107,7 @@ fn path_covers<Field: Eq>(prefix: &(u32, Vec<Field>), candidate: &(u32, Vec<Fiel
 
 /// Sort, deduplicate, and prefix-minimize a set of `(formal, fields)` paths in place.
 pub fn normalize_write_frame_paths<Field: Ord>(paths: &mut Vec<(u32, Vec<Field>)>) {
-    if paths.len() <= 1 {
+    if paths.len() <= 1 || is_normalized_write_frame_paths(paths) {
         return;
     }
     paths.sort_unstable();
@@ -134,8 +134,10 @@ pub fn normalize_write_frame_dependency<Field: Ord>(dependency: &mut WriteFrameD
         return;
     };
     normalize_write_frame_paths(&mut term.concrete);
-    term.parameters.sort_unstable();
-    term.parameters.dedup();
+    if term.parameters.len() > 1 && !term.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
+        term.parameters.sort_unstable();
+        term.parameters.dedup();
+    }
 }
 
 pub fn is_normalized_write_frame_dependency<Field: Ord>(
@@ -175,9 +177,44 @@ pub fn join_write_frame_dependency<Field: Ord + Clone>(
         *target = None;
         return;
     };
-    dst.concrete.extend_from_slice(&src.concrete);
-    dst.parameters.extend_from_slice(&src.parameters);
-    normalize_write_frame_dependency(target);
+    if !src.concrete.is_empty() {
+        let already_covered = is_normalized_write_frame_paths(&dst.concrete)
+            && src.concrete.iter().all(|candidate| {
+                dst.concrete
+                    .iter()
+                    .any(|prefix| path_covers(prefix, candidate))
+            });
+        if !already_covered {
+            dst.concrete.extend_from_slice(&src.concrete);
+            normalize_write_frame_paths(&mut dst.concrete);
+        }
+    } else {
+        normalize_write_frame_paths(&mut dst.concrete);
+    }
+    if !src.parameters.is_empty() {
+        if dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
+            if src.parameters.len() == 1 {
+                if let Err(pos) = dst.parameters.binary_search(&src.parameters[0]) {
+                    dst.parameters.insert(pos, src.parameters[0].clone());
+                }
+            } else if !src
+                .parameters
+                .iter()
+                .all(|item| dst.parameters.binary_search(item).is_ok())
+            {
+                dst.parameters.extend_from_slice(&src.parameters);
+                dst.parameters.sort_unstable();
+                dst.parameters.dedup();
+            }
+        } else {
+            dst.parameters.extend_from_slice(&src.parameters);
+            dst.parameters.sort_unstable();
+            dst.parameters.dedup();
+        }
+    } else if dst.parameters.len() > 1 && !dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
+        dst.parameters.sort_unstable();
+        dst.parameters.dedup();
+    }
 }
 
 fn extend_path<Field: Clone>(

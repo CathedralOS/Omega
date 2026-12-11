@@ -1,35 +1,44 @@
 // Functional tests for PSI effect-contract boolean/set dependency algebras and write-frame operations.
 
+use {wire}/digest_encoder.omg as dde;
 use effect_contracts.omg as ec;
 use write_frames.omg as wf;
+use commitment.omg as cm;
 
 public data TestBufs {
     p1: [u32; 8];
     p2: [u32; 8];
     c1: [u32; 8];
+    c2: [u32; 8];
     sel: [u8; 8];
     paths: [|wf|::WritePath; 8];
+    paths2: [|wf|::WritePath; 8];
     mappings: [|wf|::WriteFrameBinderMapping; 8];
+    mappings2: [|wf|::WriteFrameBinderMapping; 8];
     binder_opaque: [u8; 4];
     binder_start: [u64; 4];
     binder_end: [u64; 4];
     callee_paths: [|wf|::WritePath; 8];
     out_paths: [|wf|::WritePath; 8];
+    enc: |dde|::DomainDigestEncoder;
+    param_pool: [u32; 8];
+    pwe: [|cm|::PortableWriteEntry; 4];
+    pwm: [|cm|::PortableWriteFrameMapping; 4];
+    steps: [|cm|::PortableFieldStep; 4];
+    text_pool: [u8; 32];
 }
 
 public trait EffectContractsTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -84,7 +93,6 @@ machine test_bool_and_set_dependency_algebra_and_telescope_validation(
 )
     satisfies EffectContractsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.p1[0u64] = 3u32;
     bufs.p1[1u64] = 1u32;
@@ -136,7 +144,6 @@ machine test_write_frame_path_prefix_minimization_and_compose_target(
 )
     satisfies EffectContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Input paths: (0, [1, 2]), (1, [3]), (0, [1]), (0, [2]), (0, [1, 2])
     // Expected normalized: (0, [1]), (0, [2]), (1, [3]) — (0, [1, 2]) absorbed by (0, [1])!
@@ -175,7 +182,6 @@ machine test_write_frame_evaluate_and_published_validation(
 )
     satisfies EffectContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Concrete path: (0, [1])
     bufs.paths[0u64] = mk_path1(0u32, 1u32);
@@ -236,4 +242,496 @@ machine test_write_frame_evaluate_and_published_validation(
     // Published validation: binder=0 fits telescope_len=1, fails telescope_len=0
     require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 1u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_OK);
     require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 1u64, @bufs.mappings[..], 2u64, 0u64) == |wf|::WF_ERR_OUT_OF_TELESCOPE);
+
+    // Join write-frame dependencies: prefix minimization + mapping deduplication + opaque ceiling
+    bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
+    bufs.paths2[0u64] = mk_path1(0u32, 1u32);
+    bufs.paths2[1u64] = mk_path1(1u32, 3u32);
+    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
+        kind: |wf|::MAP_INVOKED,
+        binder: 0u32,
+        callee_formal: 0u32,
+        target: |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, path: |wf|::empty_path(0u32) }
+    };
+    bufs.mappings2[0u64] = bufs.mappings[0u64];
+    let jwf: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+        false,
+        @mutable bufs.paths[..],
+        1u64,
+        @mutable bufs.mappings[..],
+        1u64,
+        false,
+        @bufs.paths2[..],
+        2u64,
+        @bufs.mappings2[..],
+        1u64
+    );
+    require_true(!jwf.is_opaque && jwf.concrete_count == 2u64 && jwf.mapping_count == 1u64);
+    require_true(bufs.paths[0u64].formal == 0u32 && bufs.paths[0u64].depth == 1u8 && bufs.paths[0u64].f0 == 1u32);
+    require_true(bufs.paths[1u64].formal == 1u32 && bufs.paths[1u64].depth == 1u8 && bufs.paths[1u64].f0 == 3u32);
+
+    let jwf_op: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+        false,
+        @mutable bufs.paths[..],
+        2u64,
+        @mutable bufs.mappings[..],
+        1u64,
+        true,
+        @bufs.paths2[..],
+        0u64,
+        @bufs.mappings2[..],
+        0u64
+    );
+    require_true(jwf_op.is_opaque);
+}
+
+machine fill_digest32(
+    val: u8
+) -> [u8; 32] {
+    [
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val,
+        val
+    ]
+}
+
+machine digests_equal_loop(
+    a: [u8; 32],
+    b: [u8; 32],
+    idx: u64
+) -> bool
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx >= 32u64 {
+        true -> true,
+        false -> {
+            transition a[idx] != b[idx] {
+                true -> false,
+                false -> digests_equal_loop(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine digests_equal(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    digests_equal_loop(a, b, 0u64)
+}
+
+// Test 4: Template contract commitment binds base, telescope, all 5 bool deps, and write frame.
+machine test_template_contract_commitment_and_validation(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    bufs.param_pool[0u64] = 0u32;
+    bufs.param_pool[1u64] = 2u32;
+    bufs.param_pool[2u64] = 1u32;
+
+    let selected: |cm|::BoolDepSlice = |cm|::BoolDepSlice { concrete: false, start: 0u64, len: 1u64 };
+    let absent: |cm|::BoolDepSlice = |cm|::BoolDepSlice { concrete: false, start: 0u64, len: 0u64 };
+    let unsorted: |cm|::BoolDepSlice = |cm|::BoolDepSlice { concrete: false, start: 1u64, len: 2u64 };
+
+    let empty_entry: |cm|::PortableWriteEntry = |cm|::PortableWriteEntry {
+        kind: |cm|::PWE_STRUCTURAL,
+        authored_parameter: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    bufs.pwm[0u64] = |cm|::PortableWriteFrameMapping {
+        kind: |cm|::PWM_INVOKED,
+        binder: 0u32,
+        callee_formal: 0u32,
+        target: |cm|::PortableWriteFrameTarget { kind: |cm|::PWT_OPAQUE, entry: empty_entry }
+    };
+    bufs.pwm[1u64] = |cm|::PortableWriteFrameMapping {
+        kind: |cm|::PWM_FORMAL,
+        binder: 0u32,
+        callee_formal: 0u32,
+        target: |cm|::PortableWriteFrameTarget { kind: |cm|::PWT_EXACT, entry: empty_entry }
+    };
+
+    let base7: [u8; 32] = fill_digest32(7u8);
+    let base6: [u8; 32] = fill_digest32(6u8);
+
+    let r_expected: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        selected,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_expected.status == |cm|::COMMIT_OK);
+
+    // Distinct base digest
+    let r_base6: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base6,
+        1u64,
+        selected,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_base6.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_base6.digest));
+
+    // Distinct parameter_count
+    let r_count2: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        2u64,
+        selected,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_count2.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_count2.digest));
+
+    // Distinct blocking, crash_trap, termination, opaque write_frame, projected write_frame
+    let r_block: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        absent,
+        selected,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_block.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_block.digest));
+
+    let r_trap: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        selected,
+        absent,
+        selected,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_trap.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_trap.digest));
+
+    let r_term: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        selected,
+        absent,
+        absent,
+        absent,
+        selected,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_term.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_term.digest));
+
+    let r_opaque_wf: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        selected,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        false,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_opaque_wf.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_opaque_wf.digest));
+
+    let r_proj_wf: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        1u64,
+        selected,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        2u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_proj_wf.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_proj_wf.digest));
+
+    // Reject out-of-telescope bool dep, unnormalized bool dep, and out-of-telescope write-frame mapping
+    let r_bad_scope: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        0u64,
+        selected,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_bad_scope.status == |cm|::COMMIT_ERR_OUT_OF_TELESCOPE);
+
+    let r_bad_norm: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        4u64,
+        unsorted,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_bad_norm.status == |cm|::COMMIT_ERR_NOT_NORMALIZED);
+
+    let r_bad_wf_scope: |cm|::CommitmentResult = |cm|::template_contract_commitment(
+        @mutable bufs.enc,
+        base7,
+        0u64,
+        absent,
+        absent,
+        absent,
+        absent,
+        absent,
+        @bufs.param_pool[..],
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.pwm[..],
+        1u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(r_bad_wf_scope.status == |cm|::COMMIT_ERR_OUT_OF_TELESCOPE);
+}
+
+// Test 5: Published write-frame commitment distinguishes empty, opaque, structural fields, and native address.
+machine test_commit_published_write_frame_and_set_dep_join(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    // "Entry" (0..5), "at" (5..7), "owner" (7..12)
+    bufs.text_pool[0u64] = 69u8;
+    bufs.text_pool[1u64] = 110u8;
+    bufs.text_pool[2u64] = 116u8;
+    bufs.text_pool[3u64] = 114u8;
+    bufs.text_pool[4u64] = 121u8;
+    bufs.text_pool[5u64] = 97u8;
+    bufs.text_pool[6u64] = 116u8;
+    bufs.text_pool[7u64] = 111u8;
+    bufs.text_pool[8u64] = 119u8;
+    bufs.text_pool[9u64] = 110u8;
+    bufs.text_pool[10u64] = 101u8;
+    bufs.text_pool[11u64] = 114u8;
+
+    bufs.steps[0u64] = |cm|::PortableFieldStep {
+        owner_start: 0u64,
+        owner_len: 5u64,
+        field_start: 5u64,
+        field_len: 2u64
+    };
+    bufs.steps[1u64] = |cm|::PortableFieldStep {
+        owner_start: 0u64,
+        owner_len: 5u64,
+        field_start: 7u64,
+        field_len: 5u64
+    };
+
+    bufs.pwe[0u64] = |cm|::PortableWriteEntry {
+        kind: |cm|::PWE_STRUCTURAL,
+        authored_parameter: 0u32,
+        fields_start: 0u64,
+        fields_len: 1u64
+    };
+    bufs.pwe[1u64] = |cm|::PortableWriteEntry {
+        kind: |cm|::PWE_STRUCTURAL,
+        authored_parameter: 0u32,
+        fields_start: 1u64,
+        fields_len: 1u64
+    };
+    bufs.pwe[2u64] = |cm|::PortableWriteEntry {
+        kind: |cm|::PWE_NATIVE_ADDRESS,
+        authored_parameter: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    let base9: [u8; 32] = fill_digest32(9u8);
+    let r_empty: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
+        @mutable bufs.enc,
+        base9,
+        true,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    let r_opaque: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
+        @mutable bufs.enc,
+        base9,
+        false,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    let r_one: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
+        @mutable bufs.enc,
+        base9,
+        true,
+        @bufs.pwe[..],
+        1u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    let r_two: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
+        @mutable bufs.enc,
+        base9,
+        true,
+        @bufs.pwe[..],
+        2u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    let r_native: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
+        @mutable bufs.enc,
+        base9,
+        true,
+        @bufs.pwe[2u64..3u64],
+        1u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+
+    require_true(r_empty.status == |cm|::COMMIT_OK && r_opaque.status == |cm|::COMMIT_OK);
+    require_true(r_one.status == |cm|::COMMIT_OK && r_two.status == |cm|::COMMIT_OK && r_native.status == |cm|::COMMIT_OK);
+    require_true(!digests_equal(r_empty.digest, r_opaque.digest));
+    require_true(!digests_equal(r_empty.digest, r_one.digest));
+    require_true(!digests_equal(r_one.digest, r_two.digest));
+    require_true(!digests_equal(r_one.digest, r_native.digest));
+
+    // Also exercise bool_dep_insert_parameter and set_dep_join
+    bufs.p1[0u64] = 2u32;
+    let bi: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], 1u64, 0u32);
+    require_true(!bi.concrete && bi.param_count == 2u64 && bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 2u32);
+
+    bufs.c1[0u64] = 1u32;
+    bufs.c1[1u64] = 3u32;
+    bufs.c2[0u64] = 2u32;
+    bufs.c2[1u64] = 3u32;
+    bufs.p1[0u64] = 0u32;
+    bufs.p2[0u64] = 1u32;
+    let sj: |ec|::SetDepResult = |ec|::set_dep_join(@mutable bufs.c1[..], 2u64, @mutable bufs.p1[..], 1u64, @bufs.c2[..], 2u64, @bufs.p2[..], 1u64);
+    require_true(sj.concrete_count == 3u64 && sj.param_count == 2u64);
+    require_true(bufs.c1[0u64] == 1u32 && bufs.c1[1u64] == 2u32 && bufs.c1[2u64] == 3u32);
+    require_true(bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 1u32);
 }
