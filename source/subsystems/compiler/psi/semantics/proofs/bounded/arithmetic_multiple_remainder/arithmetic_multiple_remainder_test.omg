@@ -1,0 +1,82 @@
+use arithmetic_multiple_remainder.omg as mr;
+
+public trait BoundedArithmeticMultipleRemainderTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_known_divisible_and_monomial_sort()
+    satisfies BoundedArithmeticMultipleRemainderTests::run
+    crashes? Trap
+{
+    let m0: u64 = 0u64;
+    assert_true(!|mr|::known_divisible_contains(m0, 1u64));
+    let m1: u64 = |mr|::known_divisible_insert(m0, 1u64);
+    assert_true(|mr|::known_divisible_contains(m1, 1u64));
+    assert_true(!|mr|::known_divisible_contains(m1, 2u64));
+    let m2: u64 = |mr|::known_divisible_insert(m1, 5u64);
+    assert_true(|mr|::known_divisible_contains(m2, 1u64) && |mr|::known_divisible_contains(m2, 5u64));
+
+    let sp: |mr|::SortedPair = |mr|::sort_monomial_pair(7u64, 2u64);
+    assert_true(sp.first == 2u64 && sp.second == 7u64);
+}
+
+public machine test_polynomial_and_disjunctive_factoring()
+    satisfies BoundedArithmeticMultipleRemainderTests::run
+    crashes? Trap
+{
+    let zero_term: |mr|::PolyTerm = |mr|::PolyTerm { v0: |mr|::NO_VAR, v1: |mr|::NO_VAR, coeff: 0i64 };
+
+    // 1. Disjunctive factor divisibility: p = x * y + 16, (x % 8 == 0 \/ y % 8 == 0) |- p % 8 == 0.
+    let xy: |mr|::PolyTerm = |mr|::PolyTerm { v0: 1u64, v1: 2u64, coeff: 1i64 };
+    let c16: |mr|::PolyTerm = |mr|::PolyTerm { v0: |mr|::NO_VAR, v1: |mr|::NO_VAR, coeff: 16i64 };
+    assert_true(|mr|::discharge_factor_disjunction(xy, c16, zero_term, 8i64, 0u64, 1u64, 2u64));
+
+    // 2. Negative twin: p = 2 * x + 1 modulo 2 rejects even under disjunction.
+    let two_x: |mr|::PolyTerm = |mr|::PolyTerm { v0: 1u64, v1: |mr|::NO_VAR, coeff: 2i64 };
+    let one: |mr|::PolyTerm = |mr|::PolyTerm { v0: |mr|::NO_VAR, v1: |mr|::NO_VAR, coeff: 1i64 };
+    assert_true(!|mr|::discharge_factor_disjunction(two_x, one, zero_term, 2i64, 0u64, 1u64, 2u64));
+
+    // 3. Partial disjunction fails when one branch does not cover the monomial (x + 8 under x | 8 \/ y | 8).
+    let only_x: |mr|::PolyTerm = |mr|::PolyTerm { v0: 1u64, v1: |mr|::NO_VAR, coeff: 1i64 };
+    assert_true(!|mr|::discharge_factor_disjunction(only_x, c16, zero_term, 8i64, 0u64, 1u64, 2u64));
+
+    // 4. Zero divisor always rejects.
+    assert_true(!|mr|::discharge_factor_disjunction(xy, zero_term, zero_term, 0i64, 0u64, 1u64, 2u64));
+}
+
+public machine test_numeral_ring_fast_paths()
+    satisfies BoundedArithmeticMultipleRemainderTests::run
+    crashes? Trap
+{
+    assert_true(|mr|::numeral_neg_route(0i64, true) == |mr|::NEG_ROUTE_ZERO);
+    assert_true(|mr|::numeral_neg_route(5i64, true) == |mr|::NEG_ROUTE_BUDGET_POS_REFL);
+    assert_true(|mr|::numeral_neg_route(-5i64, true) == |mr|::NEG_ROUTE_BUDGET_NEG_NEG);
+    assert_true(|mr|::numeral_neg_route(5i64, false) == |mr|::NEG_ROUTE_SUB_FROM_ZERO);
+
+    assert_true(|mr|::numeral_add_route(0i64, 9i64) == |mr|::ADD_ROUTE_ZERO_LEFT);
+    assert_true(|mr|::numeral_add_route(9i64, 0i64) == |mr|::ADD_ROUTE_ZERO_RIGHT);
+    assert_true(|mr|::numeral_add_route(9i64, -9i64) == |mr|::ADD_ROUTE_CANCEL_ZERO);
+    assert_true(|mr|::numeral_add_route(9i64, 4i64) == |mr|::ADD_ROUTE_BINARY_EVAL);
+
+    assert_true(|mr|::numeral_mul_route(0i64, 9i64) == |mr|::MUL_ROUTE_ZERO_LEFT);
+    assert_true(|mr|::numeral_mul_route(9i64, 0i64) == |mr|::MUL_ROUTE_ZERO_RIGHT);
+    assert_true(|mr|::numeral_mul_route(1i64, 9i64) == |mr|::MUL_ROUTE_ONE_LEFT);
+    assert_true(|mr|::numeral_mul_route(9i64, 1i64) == |mr|::MUL_ROUTE_ONE_RIGHT);
+    assert_true(|mr|::numeral_mul_route(9i64, 4i64) == |mr|::MUL_ROUTE_BINARY_EVAL);
+}
