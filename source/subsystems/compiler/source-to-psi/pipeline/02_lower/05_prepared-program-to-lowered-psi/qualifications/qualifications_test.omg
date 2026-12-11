@@ -1,0 +1,431 @@
+use routes.omg as r;
+use catalog.omg as c;
+
+public data Trap {}
+
+public trait Stage05QualificationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_establishment_routes_sort_remap_and_duplicate_refusal()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    mutable routes: [|r|::EstablishmentRouteRow; 3] = [
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
+            declaration_id: 30u64,
+            callable_identity_id: 300u64,
+            original_ordinal: 0u64
+        },
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_EXACT_MACHINE,
+            declaration_id: 10u64,
+            callable_identity_id: 100u64,
+            original_ordinal: 1u64
+        },
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_CHECKED_REQUIREMENT,
+            declaration_id: 20u64,
+            callable_identity_id: 200u64,
+            original_ordinal: 2u64
+        }
+    ];
+    mutable issuers: [|r|::IssuerEntry; 3] = [
+        |r|::IssuerEntry { machine_id: 7u64, ordinal: 0u64 },
+        |r|::IssuerEntry { machine_id: 8u64, ordinal: 1u64 },
+        |r|::IssuerEntry { machine_id: 9u64, ordinal: 2u64 }
+    ];
+    mutable remap: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let res: |r|::EstablishmentRoutesOutcome = |r|::finalize_establishment_routes(
+        |r|::ISSUANCE_ONLY,
+        @mutable routes[..],
+        3u64,
+        @mutable issuers[..],
+        3u64,
+        @mutable remap[..]
+    );
+    assert_eq_u64(res.status, |r|::ROUTE_OK);
+    assert_true(!res.is_unrestricted);
+    assert_eq_u64(res.route_count, 3u64);
+    assert_eq_u64(res.issuer_count, 3u64);
+    // Sorted order: ExactMachine(orig 1) -> 0, CheckedRequirement(orig 2) -> 1, Boundary(orig 0) -> 2.
+    assert_eq_u64(routes[0u64].kind, |r|::ROUTE_KIND_EXACT_MACHINE);
+    assert_eq_u64(routes[1u64].kind, |r|::ROUTE_KIND_CHECKED_REQUIREMENT);
+    assert_eq_u64(routes[2u64].kind, |r|::ROUTE_KIND_BOUNDARY_REQUIREMENT);
+    assert_eq_u64(issuers[0u64].ordinal, 2u64);
+    assert_eq_u64(issuers[1u64].ordinal, 0u64);
+    assert_eq_u64(issuers[2u64].ordinal, 1u64);
+
+    // Duplicate route refuses.
+    mutable dup_routes: [|r|::EstablishmentRouteRow; 2] = [
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_EXACT_MACHINE,
+            declaration_id: 10u64,
+            callable_identity_id: 100u64,
+            original_ordinal: 0u64
+        },
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_EXACT_MACHINE,
+            declaration_id: 10u64,
+            callable_identity_id: 100u64,
+            original_ordinal: 1u64
+        }
+    ];
+    let dup: |r|::EstablishmentRoutesOutcome = |r|::finalize_establishment_routes(
+        |r|::ISSUANCE_ONLY,
+        @mutable dup_routes[..],
+        2u64,
+        @mutable issuers[..],
+        0u64,
+        @mutable remap[..]
+    );
+    assert_eq_u64(dup.status, |r|::ROUTE_ERR_DUPLICATE_ROUTE);
+
+    // Unrestricted & Planned modes.
+    let unres: |r|::EstablishmentRoutesOutcome = |r|::finalize_establishment_routes(
+        |r|::ISSUANCE_UNRESTRICTED,
+        @mutable dup_routes[..],
+        0u64,
+        @mutable issuers[..],
+        0u64,
+        @mutable remap[..]
+    );
+    assert_eq_u64(unres.status, |r|::ROUTE_OK);
+    assert_true(unres.is_unrestricted);
+
+    let planned: |r|::EstablishmentRoutesOutcome = |r|::finalize_establishment_routes(
+        |r|::ISSUANCE_PLANNED,
+        @mutable dup_routes[..],
+        0u64,
+        @mutable issuers[..],
+        0u64,
+        @mutable remap[..]
+    );
+    assert_eq_u64(planned.status, |r|::ROUTE_ERR_PLANNED_REFUSED);
+}
+
+public machine test_dense_domain_and_set_lookups()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    let dense_scalar: [|c|::ScalarDomainRow; 2] = [
+        |c|::ScalarDomainRow {
+            id: 1u64,
+            semantic_domain: 10u64,
+            carrier: 1u64,
+            has_predicate: true,
+            has_establishment_routes: false
+        },
+        |c|::ScalarDomainRow {
+            id: 2u64,
+            semantic_domain: 20u64,
+            carrier: 1u64,
+            has_predicate: false,
+            has_establishment_routes: true
+        }
+    ];
+    let hit1: |c|::FoundIdx = |c|::find_scalar_domain_idx(@dense_scalar[..], 2u64);
+    assert_true(hit1.found);
+    assert_eq_u64(hit1.index, 1u64);
+    let miss1: |c|::FoundIdx = |c|::find_scalar_domain_idx(@dense_scalar[..], 5u64);
+    assert_true(!miss1.found);
+
+    // Sparse sorted structural domains exercise binary-search fallback.
+    let sparse_struct: [|c|::StructuralDomainRow; 3] = [
+        |c|::StructuralDomainRow {
+            id: 2u64,
+            semantic_domain: 100u64,
+            carrier: 5u64,
+            has_establishment_routes: true,
+            has_content_projection: false
+        },
+        |c|::StructuralDomainRow {
+            id: 7u64,
+            semantic_domain: 200u64,
+            carrier: 5u64,
+            has_establishment_routes: true,
+            has_content_projection: true
+        },
+        |c|::StructuralDomainRow {
+            id: 11u64,
+            semantic_domain: 300u64,
+            carrier: 6u64,
+            has_establishment_routes: false,
+            has_content_projection: false
+        }
+    ];
+    let hit2: |c|::FoundIdx = |c|::find_structural_domain_idx(@sparse_struct[..], 7u64);
+    assert_true(hit2.found);
+    assert_eq_u64(hit2.index, 1u64);
+    let hit3: |c|::FoundIdx = |c|::find_structural_domain_idx(@sparse_struct[..], 11u64);
+    assert_true(hit3.found);
+    assert_eq_u64(hit3.index, 2u64);
+    let miss2: |c|::FoundIdx = |c|::find_structural_domain_idx(@sparse_struct[..], 9u64);
+    assert_true(!miss2.found);
+}
+
+public machine test_complete_qualifications_coercions_and_normal_exit()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    let domains: [|c|::ScalarDomainRow; 4] = [
+        |c|::ScalarDomainRow {
+            id: 1u64,
+            semantic_domain: 1u64,
+            carrier: 1u64,
+            has_predicate: false,
+            has_establishment_routes: true
+        },
+        |c|::ScalarDomainRow {
+            id: 2u64,
+            semantic_domain: 2u64,
+            carrier: 1u64,
+            has_predicate: false,
+            has_establishment_routes: true
+        },
+        |c|::ScalarDomainRow {
+            id: 3u64,
+            semantic_domain: 3u64,
+            carrier: 1u64,
+            has_predicate: true,
+            has_establishment_routes: false
+        },
+        |c|::ScalarDomainRow {
+            id: 4u64,
+            semantic_domain: 4u64,
+            carrier: 1u64,
+            has_predicate: false,
+            has_establishment_routes: false
+        }
+    ];
+    // Set 1 = [1], Set 2 = [1, 2, 3, 4], Set 3 = [2, 3]
+    let sets: [|c|::ScalarSetRow; 3] = [
+        |c|::ScalarSetRow { id: 1u64, start: 0u64, len: 1u64 },
+        |c|::ScalarSetRow { id: 2u64, start: 1u64, len: 4u64 },
+        |c|::ScalarSetRow { id: 3u64, start: 5u64, len: 2u64 }
+    ];
+    let set_members: [u64; 7] = [1u64, 1u64, 2u64, 3u64, 4u64, 2u64, 3u64];
+    // Machine 50 is an issuer for domain 2 (route 3), not domain 1.
+    let issuers: [|c|::IssuerBinding; 1] = [|c|::IssuerBinding { machine_id: 50u64, domain_id: 2u64, route_ordinal: 3u64 }];
+    let coercions: [|c|::CoercionRow; 1] = [|c|::CoercionRow { machine_id: 50u64, edge_id: 10u64, argument_ordinal: 0u64, source_val: 100u64, destination_val: 101u64, source_set_id: 1u64, destination_set_id: 2u64 }];
+    let return_edges: [|c|::ReturnEdgeRow; 1] = [|c|::ReturnEdgeRow { edge_id: 20u64, value_id: 101u64 }];
+    mutable out: [|c|::ReturnQualificationOut; 8] = [
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        },
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        },
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        },
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        },
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        },
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        },
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        },
+        |c|::ReturnQualificationOut {
+            site_kind: 0u64,
+            argument_ordinal: 0u64,
+            machine_id: 0u64,
+            edge_id: 0u64,
+            source_val: 0u64,
+            result_val: 0u64,
+            domain_id: 0u64,
+            origin_kind: 0u64,
+            route_ordinal: 0u64
+        }
+    ];
+
+    let res: |c|::CompleteOutcome = |c|::complete_machine_qualifications(
+        50u64,
+        @coercions[..],
+        true,
+        200u64,
+        3u64,
+        @return_edges[..],
+        @domains[..],
+        @sets[..],
+        @set_members[..],
+        @issuers[..],
+        @mutable out[..]
+    );
+    assert_eq_u64(res.status, |c|::QUAL_OK);
+    // 3 new domains from coercion (2=Established(3), 3=Proved, 4=Vacuous; 1 skipped) + 1 NormalExit for routed domain 2.
+    assert_eq_u64(res.emitted_count, 4u64);
+    assert_eq_u64(out[0u64].domain_id, 2u64);
+    assert_eq_u64(out[0u64].origin_kind, |c|::ORIGIN_ESTABLISHED);
+    assert_eq_u64(out[0u64].route_ordinal, 3u64);
+    assert_eq_u64(out[1u64].domain_id, 3u64);
+    assert_eq_u64(out[1u64].origin_kind, |c|::ORIGIN_PROVED);
+    assert_eq_u64(out[2u64].domain_id, 4u64);
+    assert_eq_u64(out[2u64].origin_kind, |c|::ORIGIN_VACUOUS);
+    assert_eq_u64(out[3u64].site_kind, |c|::SITE_NORMAL_EXIT);
+    assert_eq_u64(out[3u64].domain_id, 2u64);
+    assert_eq_u64(out[3u64].origin_kind, |c|::ORIGIN_FORWARDED);
+}
+
+public machine test_structural_establishments_and_scalar_set_interning()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    let s_domains: [|c|::StructuralDomainRow; 3] = [
+        |c|::StructuralDomainRow {
+            id: 1u64,
+            semantic_domain: 1u64,
+            carrier: 1u64,
+            has_establishment_routes: true,
+            has_content_projection: false
+        },
+        |c|::StructuralDomainRow {
+            id: 2u64,
+            semantic_domain: 2u64,
+            carrier: 1u64,
+            has_establishment_routes: true,
+            has_content_projection: true
+        },
+        |c|::StructuralDomainRow {
+            id: 3u64,
+            semantic_domain: 3u64,
+            carrier: 1u64,
+            has_establishment_routes: false,
+            has_content_projection: false
+        }
+    ];
+    let s_issuers: [|c|::IssuerBinding; 2] = [
+        |c|::IssuerBinding { machine_id: 7u64, domain_id: 1u64, route_ordinal: 4u64 },
+        |c|::IssuerBinding { machine_id: 7u64, domain_id: 2u64, route_ordinal: 1u64 }
+    ];
+    let added: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable est_out: [|c|::StructuralEstablishmentOut; 4] = [
+        |c|::StructuralEstablishmentOut { domain_id: 0u64, route_ordinal: 0u64 },
+        |c|::StructuralEstablishmentOut { domain_id: 0u64, route_ordinal: 0u64 },
+        |c|::StructuralEstablishmentOut { domain_id: 0u64, route_ordinal: 0u64 },
+        |c|::StructuralEstablishmentOut { domain_id: 0u64, route_ordinal: 0u64 }
+    ];
+    let est: |c|::EstablishmentsOutcome = |c|::structural_establishments(7u64, @added[..], @s_domains[..], @s_issuers[..], @mutable est_out[..]);
+    assert_eq_u64(est.status, |c|::QUAL_OK);
+    // Domain 2 has content_projection so only domain 1 can be issued.
+    assert_eq_u64(est.emitted_count, 1u64);
+    assert_eq_u64(est_out[0u64].domain_id, 1u64);
+    assert_eq_u64(est_out[0u64].route_ordinal, 4u64);
+
+    // Scalar set interning: empty -> 0, policy on non-int -> err, unsorted duplicate -> reuses id 1, distinct -> id 2.
+    let sets: [|c|::ScalarSetRow; 1] = [|c|::ScalarSetRow { id: 1u64, start: 0u64, len: 2u64 }];
+    let members: [u64; 2] = [2u64, 5u64];
+    mutable cand: [u64; 2] = [5u64, 2u64];
+
+    let empty_res: |c|::InternSetOutcome = |c|::intern_scalar_set(true, false, @mutable cand[..], 0u64, @sets[..], 1u64, @members[..]);
+    assert_eq_u64(empty_res.status, |c|::QUAL_OK);
+    assert_eq_u64(empty_res.set_id, 0u64);
+
+    let bad_pol: |c|::InternSetOutcome = |c|::intern_scalar_set(false, true, @mutable cand[..], 1u64, @sets[..], 1u64, @members[..]);
+    assert_eq_u64(bad_pol.status, |c|::QUAL_ERR_POLICY_NONINTEGER);
+
+    let reused: |c|::InternSetOutcome = |c|::intern_scalar_set(true, false, @mutable cand[..], 2u64, @sets[..], 1u64, @members[..]);
+    assert_eq_u64(reused.status, |c|::QUAL_OK);
+    assert_eq_u64(reused.set_id, 1u64);
+    assert_true(!reused.is_new);
+
+    mutable fresh_cand: [u64; 2] = [9u64, 1u64];
+    let minted: |c|::InternSetOutcome = |c|::intern_scalar_set(true, false, @mutable fresh_cand[..], 2u64, @sets[..], 1u64, @members[..]);
+    assert_eq_u64(minted.status, |c|::QUAL_OK);
+    assert_eq_u64(minted.set_id, 2u64);
+    assert_true(minted.is_new);
+}

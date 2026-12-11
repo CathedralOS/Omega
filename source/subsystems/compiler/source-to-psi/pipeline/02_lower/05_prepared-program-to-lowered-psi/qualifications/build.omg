@@ -1,0 +1,8 @@
+use qualifications_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_qualifications" };
+    _ = builder.tests.group::<|test|::Stage05QualificationsTests::run>();
+}
