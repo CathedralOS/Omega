@@ -59,7 +59,9 @@ pub fn format_paths(paths: &[PathBuf], check: bool) -> Result<FormatReport, Stri
         collect_omg_files(requested_path, &mut source_files)?;
     }
     if source_files.len() > 1 {
-        source_files.sort();
+        if !source_files.is_sorted() {
+            source_files.sort();
+        }
         source_files.dedup();
     }
 
@@ -140,7 +142,9 @@ fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(),
                     .map_err(|error| format!("{}: {error}", path.display()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        child_paths.sort();
+        if !child_paths.is_sorted() {
+            child_paths.sort();
+        }
         for child_path in child_paths {
             let child_metadata = std::fs::metadata(&child_path)
                 .map_err(|error| format!("{}: {error}", child_path.display()))?;
@@ -174,15 +178,15 @@ fn format_diagnostic(
     message: &str,
 ) -> String {
     let bytes_before_error = &bytes[..start_byte_offset.min(bytes.len())];
-    let line_number = 1 + bytes_before_error
-        .iter()
-        .filter(|&&byte| byte == b'\n')
-        .count();
-    let byte_column = 1 + bytes_before_error
-        .rsplit(|&byte| byte == b'\n')
-        .next()
-        .unwrap_or_default()
-        .len();
+    let mut line_number = 1usize;
+    let mut last_line_start = 0usize;
+    for (index, &byte) in bytes_before_error.iter().enumerate() {
+        if byte == b'\n' {
+            line_number += 1;
+            last_line_start = index + 1;
+        }
+    }
+    let byte_column = 1 + (bytes_before_error.len() - last_line_start);
     match path {
         Some(path) => format!(
             "{}:{line_number}:{byte_column}: {message} (bytes {start_byte_offset}..{end_byte_offset})",

@@ -225,4 +225,14 @@ machine fmt_generics_lifetimes_and_no_punct_glue(
     let input: [u8; 142] = "public data BootMemory {}\nmachine f<'a, T>(x: @'a T) -> bool {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
     let expected: [u8; 148] = "public data BootMemory {}\nmachine f<'a, T>(\n    x: @'a T\n) -> bool {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
+
+    // Generic arguments containing `[u8; 4]` exercise the O(1) delim_match jump in compute_generic_brackets.
+    let gen_in: [u8; 57] = "machine g(x: Box<[u8; 4]>) -> u64 { call::<[u8; 4]>(x) }\n";
+    let gen_exp: [u8; 67] = "machine g(\n    x: Box<[u8; 4]>\n) -> u64 {\n    call::<[u8; 4]>(x)\n}\n";
+    require_true(check_format_exact(bufs, @gen_in[..], @gen_exp[..]));
+
+    // Comment-only file exercises the zero-code-token fast path cleanly.
+    let cmt_only: [u8; 16] = "// header only\n\n";
+    let cmt_exp: [u8; 15] = "// header only\n";
+    require_true(check_format_exact(bufs, @cmt_only[..], @cmt_exp[..]));
 }

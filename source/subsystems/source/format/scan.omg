@@ -348,11 +348,12 @@ public machine compute_delim_match(
 public machine compute_generic_brackets(
     src: @[u8],
     tokens: @[|st|::CodeToken],
+    delim_match: @[u32],
     tok_cnt: u64,
     generic_close: @mutable [u32]
 ) {
     zero_arr(generic_close, tok_cnt, 0);
-    walk(src, tokens, tok_cnt, generic_close, 0)
+    walk(src, tokens, delim_match, tok_cnt, generic_close, 0)
 
     machine zero_arr(
         arr: @mutable [u32],
@@ -374,6 +375,7 @@ public machine compute_generic_brackets(
     machine walk(
         src: @[u8],
         tokens: @[|st|::CodeToken],
+        delim_match: @[u32],
         tok_cnt: u64,
         generic_close: @mutable [u32],
         i: u64
@@ -385,18 +387,18 @@ public machine compute_generic_brackets(
             true -> {
                 transition tokens[i].kind == |st|::FK_LT && can_open_generics(src, tokens, i) {
                     true -> {
-                        let close1: u64 = match_generic_close(src, tokens, tok_cnt, i);
+                        let close1: u64 = match_generic_close(src, tokens, delim_match, tok_cnt, i);
                         transition close1 > 0 && close1 - 1 < generic_close.length && i < 4294967294u64 && close1 <= 4294967294u64 {
                             true -> {
                                 let close_idx: u64 = close1 - 1;
                                 generic_close[i] = (close_idx + 1) as u32;
                                 generic_close[close_idx] = (i + 1) as u32;
-                                walk(src, tokens, tok_cnt, generic_close, i + 1)
+                                walk(src, tokens, delim_match, tok_cnt, generic_close, i + 1)
                             },
-                            _ -> walk(src, tokens, tok_cnt, generic_close, i + 1)
+                            _ -> walk(src, tokens, delim_match, tok_cnt, generic_close, i + 1)
                         }
                     },
-                    _ -> walk(src, tokens, tok_cnt, generic_close, i + 1)
+                    _ -> walk(src, tokens, delim_match, tok_cnt, generic_close, i + 1)
                 }
             },
             _ -> {
@@ -446,15 +448,17 @@ public machine compute_generic_brackets(
     machine match_generic_close(
         src: @[u8],
         tokens: @[|st|::CodeToken],
+        delim_match: @[u32],
         tok_cnt: u64,
         lt_idx: u64
     ) -> u64
         requires lt_idx <= tok_cnt
     {
-        scan(src, tokens, tok_cnt, lt_idx, 0, 0, 0)
+        scan(src, tokens, delim_match, tok_cnt, lt_idx, 0, 0, 0)
         machine scan(
             src: @[u8],
             tokens: @[|st|::CodeToken],
+            delim_match: @[u32],
             tok_cnt: u64,
             i: u64,
             angle: u64,
@@ -468,51 +472,62 @@ public machine compute_generic_brackets(
                 true -> {
                     let k: u8 = tokens[i].kind;
                     let flat: bool = paren == 0 && bracket == 0;
-                    transition {
-                        k == |st|::FK_LPAREN -> {
-                            transition paren < 1024 {
-                                true -> scan(src, tokens, tok_cnt, i + 1, angle, paren + 1, bracket),
-                                _ -> 0
-                            }
-                        },
-                        k == |st|::FK_RPAREN -> {
-                            transition paren == 0 {
-                                true -> 0,
-                                _ -> scan(src, tokens, tok_cnt, i + 1, angle, paren - 1, bracket)
-                            }
-                        },
-                        k == |st|::FK_LBRACKET -> {
-                            transition bracket < 1024 {
-                                true -> scan(src, tokens, tok_cnt, i + 1, angle, paren, bracket + 1),
-                                _ -> 0
-                            }
-                        },
-                        k == |st|::FK_RBRACKET -> {
-                            transition bracket == 0 {
-                                true -> 0,
-                                _ -> scan(src, tokens, tok_cnt, i + 1, angle, paren, bracket - 1)
-                            }
-                        },
-                        flat && (k == |st|::FK_LBRACE || k == |st|::FK_RBRACE || k == |st|::FK_SEMI) -> 0,
-                        flat && (k == |st|::FK_AMP2 || k == |st|::FK_PIPE2 || k == |st|::FK_EQ2 || k == |st|::FK_NEQ || k == |st|::FK_LE || k == |st|::FK_GE) ->
-                            0,
-                        flat && k == |st|::FK_LT -> {
-                            transition angle < 1024 {
-                                true -> scan(src, tokens, tok_cnt, i + 1, angle + 1, paren, bracket),
-                                _ -> 0
-                            }
-                        },
-                        flat && k == |st|::FK_GT -> {
-                            transition angle <= 1 {
-                                true ->
-                                    match valid_after_generic_close(src, tokens, tok_cnt, i) && i < 4294967294u64 {
-                                        true -> i + 1,
+                    // O(1) jump over matched `(...)` / `[...]` sub-expressions using `delim_match`
+                    // (mirrors `printer.rs::find_generic_closing_angle_bracket`).
+                    let jump_target: u64 = match flat && (k == |st|::FK_LPAREN || k == |st|::FK_LBRACKET) && i < delim_match.length {
+                        true -> delim_match[i] as u64,
+                        _ -> 0u64
+                    };
+                    transition jump_target > i && jump_target <= tok_cnt && tok_cnt - jump_target < tok_cnt - i {
+                        true -> scan(src, tokens, delim_match, tok_cnt, jump_target, angle, paren, bracket),
+                        _ -> {
+                            transition {
+                                k == |st|::FK_LPAREN -> {
+                                    transition paren < 1024 {
+                                        true -> scan(src, tokens, delim_match, tok_cnt, i + 1, angle, paren + 1, bracket),
                                         _ -> 0
-                                    },
-                                _ -> scan(src, tokens, tok_cnt, i + 1, angle - 1, paren, bracket)
+                                    }
+                                },
+                                k == |st|::FK_RPAREN -> {
+                                    transition paren == 0 {
+                                        true -> 0,
+                                        _ -> scan(src, tokens, delim_match, tok_cnt, i + 1, angle, paren - 1, bracket)
+                                    }
+                                },
+                                k == |st|::FK_LBRACKET -> {
+                                    transition bracket < 1024 {
+                                        true -> scan(src, tokens, delim_match, tok_cnt, i + 1, angle, paren, bracket + 1),
+                                        _ -> 0
+                                    }
+                                },
+                                k == |st|::FK_RBRACKET -> {
+                                    transition bracket == 0 {
+                                        true -> 0,
+                                        _ -> scan(src, tokens, delim_match, tok_cnt, i + 1, angle, paren, bracket - 1)
+                                    }
+                                },
+                                flat && (k == |st|::FK_LBRACE || k == |st|::FK_RBRACE || k == |st|::FK_SEMI) -> 0,
+                                flat && (k == |st|::FK_AMP2 || k == |st|::FK_PIPE2 || k == |st|::FK_EQ2 || k == |st|::FK_NEQ || k == |st|::FK_LE || k == |st|::FK_GE) ->
+                                    0,
+                                flat && k == |st|::FK_LT -> {
+                                    transition angle < 1024 {
+                                        true -> scan(src, tokens, delim_match, tok_cnt, i + 1, angle + 1, paren, bracket),
+                                        _ -> 0
+                                    }
+                                },
+                                flat && k == |st|::FK_GT -> {
+                                    transition angle <= 1 {
+                                        true ->
+                                            match valid_after_generic_close(src, tokens, tok_cnt, i) && i < 4294967294u64 {
+                                                true -> i + 1,
+                                                _ -> 0
+                                            },
+                                        _ -> scan(src, tokens, delim_match, tok_cnt, i + 1, angle - 1, paren, bracket)
+                                    }
+                                },
+                                _ -> scan(src, tokens, delim_match, tok_cnt, i + 1, angle, paren, bracket)
                             }
-                        },
-                        _ -> scan(src, tokens, tok_cnt, i + 1, angle, paren, bracket)
+                        }
                     }
                 },
                 _ -> 0

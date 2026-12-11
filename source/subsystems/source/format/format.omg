@@ -143,9 +143,15 @@ public machine format_text_slices(
         verify_comments: @mutable [|st|::Comment],
         out: @mutable [u8]
     ) -> FormatResult {
-        |sc|::compute_pipe_aliases(tokens, meta.token_count);
-        |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
-        |sc|::compute_generic_brackets(src, tokens, meta.token_count, generic_close);
+        match meta.token_count > 0 {
+            true -> {
+                |sc|::compute_pipe_aliases(tokens, meta.token_count);
+                |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
+                |sc|::compute_generic_brackets(src, tokens, @delim_match[..], meta.token_count, generic_close);
+            },
+            _ -> {
+            }
+        };
         let pres: |pr|::PrintResult = |pr|::print(src, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
         transition !pres.ok || pres.out_len > out.length {
             true -> fail_fmt(FMT_ERR_OUT_CAP, pres.out_len),

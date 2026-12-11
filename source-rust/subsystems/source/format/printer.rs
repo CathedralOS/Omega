@@ -3061,8 +3061,12 @@ fn is_keyword_like_space_before_bracket(text: &str) -> bool {
 /// Precompute 1-based matching delimiter indices for `( )`, `[ ]`, `{ }` in O(N),
 /// and record candidate generic-list opening `<` indices in the same pass.
 fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Vec<usize>) {
+    if tokens.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
     let mut delimiter_partner_indexes = vec![0u32; tokens.len()];
-    let mut unmatched_opening_delimiters: Vec<(usize, PunctuationKind)> = Vec::with_capacity(64);
+    let mut unmatched_opening_delimiters: Vec<(usize, PunctuationKind)> =
+        Vec::with_capacity(tokens.len().min(64));
     let mut candidate_generic_less_indexes = Vec::new();
     for (token_index, token) in tokens.iter().enumerate() {
         match token.kind {
