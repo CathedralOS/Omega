@@ -1,0 +1,8 @@
+use machine_shape_and_components_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_machine_shape_and_components" };
+    _ = builder.tests.group::<|tests|::Stage05MachineShapeAndComponentsTests::run>();
+}

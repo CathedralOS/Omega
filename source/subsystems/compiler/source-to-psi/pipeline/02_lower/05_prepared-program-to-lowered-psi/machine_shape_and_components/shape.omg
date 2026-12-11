@@ -1,0 +1,394 @@
+// Stage 05 machine declaration and shape validation.
+// Mirrors `read/bodies/machine/shape.rs` with zero-allocation single-pass
+// parameter scans and violation-first short-circuiting over flat tables.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_FOREIGN: u64 = 1u64;
+public const STATUS_VIOLATION: u64 = 2u64;
+public const STATUS_UNSERVED: u64 = 3u64;
+
+public const DEFERRED_OTHER: u64 = 0u64;
+public const DEFERRED_LAYOUT_POLICY_STORAGE: u64 = 1u64;
+public const DEFERRED_UNRESOLVED_CALL_TARGET: u64 = 2u64;
+
+public const SUPPLY_CHECKED_BODY: u64 = 0u64;
+public const SUPPLY_BOUNDARY: u64 = 1u64;
+public const SUPPLY_OTHER: u64 = 2u64;
+
+public const PURPOSE_ORDINARY: u64 = 0u64;
+public const PURPOSE_PROVIDER_DEFAULTS: u64 = 1u64;
+
+public const BODY_COMPLETE: u64 = 0u64;
+public const BODY_INCOMPLETE: u64 = 1u64;
+
+public const READING_CLOSED: u64 = 0u64;
+public const READING_IMPLEMENTATION: u64 = 1u64;
+public const READING_PROVIDER: u64 = 2u64;
+public const READING_GENERIC_ENTRY: u64 = 3u64;
+public const READING_APPLIED: u64 = 4u64;
+public const READING_ALTERNATIVE: u64 = 5u64;
+
+public const PARAM_TYPE: u64 = 0u64;
+public const PARAM_IMPLEMENTATION: u64 = 1u64;
+public const PARAM_CONST: u64 = 2u64;
+public const PARAM_PROOF: u64 = 3u64;
+public const PARAM_VALUE: u64 = 4u64;
+public const PARAM_MACHINE_SUPPORTED: u64 = 5u64;
+public const PARAM_MACHINE_REQ_IDENTITY: u64 = 6u64;
+public const PARAM_PROPOSITION: u64 = 7u64;
+
+public data DeferredRefusalRow [copy] {
+    decl_symbol: u64;
+    request_kind: u64;
+    is_violation: bool;
+    detail_code: u64;
+}
+
+public data ServedResult [copy] {
+    status: u64;
+    detail_code: u64;
+}
+
+public data MachineDeclRow [copy] {
+    symbol: u64;
+    is_machine: bool;
+    has_data_owner: bool;
+    has_bodyless_signature: bool;
+    supply_mode: u64;
+    is_sealed_callable: bool;
+    state_span_valid: bool;
+    state_count: u64;
+    first_state_symbol: u64;
+}
+
+public data DeclCheckResult [copy] {
+    status: u64;
+    state_symbol: u64;
+}
+
+public data TypeParamRow [copy] {
+    symbol: u64;
+    kind: u64;
+    is_eligible_enclosing: bool;
+    is_math_sort: bool;
+}
+
+public data MachineShapeInput [copy] {
+    rigid_mode: bool;
+    mathematical_mode: bool;
+    reading_kind: u64;
+    applied_arg_count: u64;
+    has_app_template: bool;
+    all_states_have_callable_template: bool;
+    has_lexical_region_origin: bool;
+    is_admission_claim: bool;
+    supply_mode: u64;
+    purpose: u64;
+    body_is_present: bool;
+    body_status: u64;
+    structural_type_equations_pending: bool;
+    service_reach_installation_bound: bool;
+    service_reach_abstract: bool;
+    has_conformer_requirement: bool;
+    conformer_owner_is_boundary: bool;
+    own_param_span_empty: bool;
+    own_param_start: u64;
+    own_param_len: u64;
+    enclosing_param_start: u64;
+    enclosing_param_len: u64;
+    has_enclosing_conformance: bool;
+    enclosing_span_empty: bool;
+    owned_data_count: u64;
+    conformance_bounds_count: u64;
+    satisfies_count: u64;
+}
+
+public data ParamScanResult [copy] {
+    all_proof: bool;
+    all_generic_entry_supported: bool;
+    all_applied_supported: bool;
+    type_param_count: u64;
+}
+
+// Mirrors Program::served: skips LayoutPolicyStorage and UnresolvedCallTarget
+// under an active alternative, and short-circuits on the first violation while
+// remembering the first non-violation row (matching min_by_key(!is_violation)).
+machine select_served_loop(
+    rows: @[DeferredRefusalRow],
+    decl_symbol: u64,
+    has_alternative: bool,
+    idx: u64,
+    has_non_violation: bool,
+    first_non_violation_code: u64
+) -> ServedResult
+    requires idx <= rows.length
+    terminates?
+{
+    match idx >= rows.length {
+        true ->
+            match has_non_violation {
+                true -> ServedResult {
+                        status: STATUS_UNSERVED,
+                        detail_code: first_non_violation_code
+                    },
+                false -> ServedResult { status: STATUS_OK, detail_code: 0u64 }
+            },
+        false -> {
+            let row: DeferredRefusalRow = rows[idx];
+            let skip: bool = row.decl_symbol != decl_symbol || row.request_kind == DEFERRED_LAYOUT_POLICY_STORAGE || (has_alternative && row.request_kind == DEFERRED_UNRESOLVED_CALL_TARGET);
+            match skip {
+                true -> select_served_loop(rows, decl_symbol, has_alternative, idx + 1u64, has_non_violation, first_non_violation_code),
+                false ->
+                    match row.is_violation {
+                        true -> ServedResult { status: STATUS_VIOLATION, detail_code: row.detail_code },
+                        false ->
+                            match has_non_violation {
+                                true -> select_served_loop(rows, decl_symbol, has_alternative, idx + 1u64, true, first_non_violation_code),
+                                false -> select_served_loop(rows, decl_symbol, has_alternative, idx + 1u64, true, row.detail_code)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine select_served_refusal(
+    rows: @[DeferredRefusalRow],
+    decl_symbol: u64,
+    has_alternative: bool
+) -> ServedResult
+    terminates?
+{
+    select_served_loop(rows, decl_symbol, has_alternative, 0u64, false, 0u64)
+}
+
+// Mirrors Program::declaration.
+public machine validate_machine_declaration(
+    decl: MachineDeclRow
+) -> DeclCheckResult {
+    match decl.symbol == 0u64 || !decl.is_machine {
+        true -> DeclCheckResult { status: STATUS_FOREIGN, state_symbol: 0u64 },
+        false -> {
+            let sealed_boundary_namespace: bool = decl.has_bodyless_signature && decl.supply_mode == SUPPLY_BOUNDARY && decl.is_sealed_callable;
+            match decl.has_data_owner && !sealed_boundary_namespace {
+                true -> DeclCheckResult { status: STATUS_VIOLATION, state_symbol: 0u64 },
+                false ->
+                    match !decl.state_span_valid || decl.state_count == 0u64 {
+                        true -> DeclCheckResult { status: STATUS_FOREIGN, state_symbol: 0u64 },
+                        false ->
+                            match decl.state_count != 1u64 {
+                                true -> DeclCheckResult { status: STATUS_VIOLATION, state_symbol: 0u64 },
+                                false -> DeclCheckResult { status: STATUS_OK, state_symbol: decl.first_state_symbol }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_params_range_loop(
+    params: @[TypeParamRow],
+    cur: u64,
+    end: u64,
+    all_proof: bool,
+    all_ge: bool,
+    all_app: bool,
+    type_count: u64
+) -> ParamScanResult
+    requires cur <= end && end <= params.length
+    requires type_count <= 1000000u64
+    terminates?
+{
+    match cur >= end {
+        true -> ParamScanResult {
+                all_proof: all_proof,
+                all_generic_entry_supported: all_ge,
+                all_applied_supported: all_app,
+                type_param_count: type_count
+            },
+        false -> {
+            let p: TypeParamRow = params[cur];
+            let is_proof: bool = p.kind == PARAM_PROOF;
+            let is_ge_ok: bool = p.kind == PARAM_TYPE || p.kind == PARAM_IMPLEMENTATION || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE
+                || p.kind == PARAM_MACHINE_SUPPORTED;
+            let is_app_ok: bool = p.kind == PARAM_TYPE || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE || p.kind == PARAM_MACHINE_SUPPORTED;
+            let next_count: u64 = match p.kind == PARAM_TYPE && type_count < 1000000u64 {
+                true -> type_count + 1u64,
+                false -> type_count
+            };
+            scan_params_range_loop(params, cur + 1u64, end, all_proof && is_proof, all_ge && is_ge_ok, all_app && is_app_ok, next_count)
+        }
+    }
+}
+
+machine check_enclosing_eligible_loop(
+    params: @[TypeParamRow],
+    cur: u64,
+    end: u64
+) -> bool
+    requires cur <= end && end <= params.length
+    terminates?
+{
+    match cur >= end {
+        true -> true,
+        false ->
+            match !params[cur].is_eligible_enclosing {
+                true -> false,
+                false -> check_enclosing_eligible_loop(params, cur + 1u64, end)
+            }
+    }
+}
+
+machine check_shape_parameters(
+    params: @[TypeParamRow],
+    input: MachineShapeInput,
+    effective_reading: u64
+) -> u64
+    terminates?
+{
+    let own_bad: bool = input.own_param_start > params.length || input.own_param_len > params.length - input.own_param_start || ((input.own_param_len == 0u64) != input.own_param_span_empty);
+    match own_bad {
+        true -> STATUS_FOREIGN,
+        false -> {
+            let own_end: u64 = input.own_param_start + input.own_param_len;
+            let own_scan: ParamScanResult = scan_params_range_loop(params, input.own_param_start, own_end, true, true, true, 0u64);
+            let uses_enclosing: bool = (effective_reading == READING_GENERIC_ENTRY || effective_reading == READING_APPLIED) && input.has_enclosing_conformance;
+            match uses_enclosing {
+                true -> {
+                    let enc_bad: bool = input.enclosing_param_start > params.length || input.enclosing_param_len > params.length - input.enclosing_param_start
+                        || ((input.enclosing_param_len == 0u64) != input.enclosing_span_empty);
+                    match enc_bad {
+                        true -> STATUS_FOREIGN,
+                        false -> {
+                            let enc_end: u64 = input.enclosing_param_start + input.enclosing_param_len;
+                            match !check_enclosing_eligible_loop(params, input.enclosing_param_start, enc_end) {
+                                true -> STATUS_UNSERVED,
+                                false -> {
+                                    let enc_scan: ParamScanResult = scan_params_range_loop(params, input.enclosing_param_start, enc_end, true, true, true, 0u64);
+                                    let total_types: u64 = match own_scan.type_param_count <= 1000000u64 && enc_scan.type_param_count <= 1000000u64 {
+                                        true -> own_scan.type_param_count + enc_scan.type_param_count,
+                                        false -> 1000000u64
+                                    };
+                                    match effective_reading == READING_GENERIC_ENTRY {
+                                        true ->
+                                            match own_scan.all_generic_entry_supported && enc_scan.all_generic_entry_supported {
+                                                true -> STATUS_OK,
+                                                false -> STATUS_UNSERVED
+                                            },
+                                        false ->
+                                            match total_types != input.applied_arg_count {
+                                                true -> STATUS_FOREIGN,
+                                                false ->
+                                                    match own_scan.all_applied_supported && enc_scan.all_applied_supported {
+                                                        true -> STATUS_OK,
+                                                        false -> STATUS_UNSERVED
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match effective_reading == READING_CLOSED || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER {
+                        true ->
+                            match own_scan.all_proof {
+                                true -> STATUS_OK,
+                                false -> STATUS_UNSERVED
+                            },
+                        false ->
+                            match effective_reading == READING_GENERIC_ENTRY {
+                                true ->
+                                    match own_scan.all_generic_entry_supported {
+                                        true -> STATUS_OK,
+                                        false -> STATUS_UNSERVED
+                                    },
+                                false ->
+                                    match own_scan.type_param_count != input.applied_arg_count {
+                                        true -> STATUS_FOREIGN,
+                                        false ->
+                                            match own_scan.all_applied_supported {
+                                                true -> STATUS_OK,
+                                                false -> STATUS_UNSERVED
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Program::machine_shape with single-pass zero-alloc parameter validation.
+public machine validate_machine_shape(
+    params: @[TypeParamRow],
+    input: MachineShapeInput
+) -> u64
+    terminates?
+{
+    let effective_reading: u64 = match input.rigid_mode && input.reading_kind == READING_IMPLEMENTATION {
+        true -> READING_GENERIC_ENTRY,
+        false -> input.reading_kind
+    };
+    match input.has_app_template && !input.all_states_have_callable_template {
+        true -> STATUS_FOREIGN,
+        false ->
+            match input.has_lexical_region_origin {
+                true -> STATUS_FOREIGN,
+                false -> {
+                    let claim: bool = input.mathematical_mode && input.is_admission_claim;
+                    match input.supply_mode != SUPPLY_CHECKED_BODY && !claim {
+                        true -> STATUS_UNSERVED,
+                        false ->
+                            match input.purpose == PURPOSE_PROVIDER_DEFAULTS {
+                                true -> STATUS_VIOLATION,
+                                false ->
+                                    match !claim && (!input.body_is_present || input.body_status != BODY_COMPLETE) {
+                                        true -> STATUS_VIOLATION,
+                                        false ->
+                                            match input.structural_type_equations_pending {
+                                                true -> STATUS_FOREIGN,
+                                                false ->
+                                                    match (input.service_reach_installation_bound || input.service_reach_abstract) && !input.has_conformer_requirement {
+                                                        true -> STATUS_VIOLATION,
+                                                        false -> {
+                                                            let param_status: u64 = check_shape_parameters(params, input, effective_reading);
+                                                            match param_status != STATUS_OK {
+                                                                true -> param_status,
+                                                                false ->
+                                                                    match input.owned_data_count > 0u64 {
+                                                                        true -> STATUS_FOREIGN,
+                                                                        false -> {
+                                                                            let generic_entry: bool = effective_reading == READING_GENERIC_ENTRY;
+                                                                            match input.conformance_bounds_count > 0u64 && !generic_entry {
+                                                                                true -> STATUS_UNSERVED,
+                                                                                false -> {
+                                                                                    let satisfies_allowed: bool = effective_reading == READING_CLOSED
+                                                                                        || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER
+                                                                                        || effective_reading == READING_GENERIC_ENTRY || (input.rigid_mode
+                                                                                        && effective_reading == READING_APPLIED);
+                                                                                    match input.satisfies_count > 0u64 && !satisfies_allowed {
+                                                                                        true -> STATUS_UNSERVED,
+                                                                                        false ->
+                                                                                            match effective_reading == READING_CLOSED && input.has_conformer_requirement
+                                                                                                    && input.conformer_owner_is_boundary {
+                                                                                                true -> STATUS_VIOLATION,
+                                                                                                false -> STATUS_OK
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
