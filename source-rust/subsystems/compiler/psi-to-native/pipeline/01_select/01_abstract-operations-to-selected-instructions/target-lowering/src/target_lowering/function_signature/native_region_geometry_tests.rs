@@ -46,7 +46,7 @@ fn an_opaque_formal_transports_only_its_borrowed_pointer() {
 }
 
 #[test]
-fn direct_byte_view_calls_split_only_the_descriptor_and_keep_public_borrows_indirect() {
+fn direct_byte_views_use_one_descriptor_address_including_x9() {
     use super::structural_signature::StructuralCallSignature;
     use calling_conventions::{
         CallingPolicy, MachineRegister, ValueLocation, ValueShape,
@@ -87,16 +87,25 @@ fn direct_byte_view_calls_split_only_the_descriptor_and_keep_public_borrows_indi
     let ordinary = signature.plan(target, false).unwrap();
     let private = signature.plan(target, true).unwrap();
     assert_eq!(ordinary.parameters[..6], private.parameters[..6]);
-    for (view, registers) in private.parameters[6..]
-        .iter()
-        .zip([[6, 7], [9, 10], [11, 12]])
-    {
+    assert!(private.uses_extended_aarch64_inputs());
+    assert!(
+        private
+            .parameters
+            .iter()
+            .flat_map(|p| &p.locations)
+            .all(|l| l.direct_register().is_some())
+    );
+    for (view, register) in private.parameters[6..].iter().zip([6, 7, 9]) {
         assert_eq!(
             view.locations,
-            [
-                ValueLocation::register(MachineRegister::Aarch64X(registers[0]), 0, 8),
-                ValueLocation::register(MachineRegister::Aarch64X(registers[1]), 8, 8),
-            ]
+            [ValueLocation::indirect(
+                calling_conventions::IndirectPointerLocation::Register(MachineRegister::Aarch64X(
+                    register
+                )),
+                None,
+                16,
+                8,
+            )]
         );
     }
     assert!(matches!(

@@ -699,15 +699,11 @@ pub struct CallPlan {
 impl CallPlan {
     pub fn uses_extended_aarch64_inputs(&self) -> bool {
         self.policy.is_aapcs64()
-            && self.parameters.iter().flat_map(|p| &p.locations).any(|l| {
-                matches!(
-                    l,
-                    ValueLocation::Register {
-                        register: MachineRegister::Aarch64X(9..=15),
-                        ..
-                    }
-                )
-            })
+            && self
+                .parameters
+                .iter()
+                .flat_map(|p| &p.locations)
+                .any(|l| matches!(l.direct_register(), Some(MachineRegister::Aarch64X(9..=15))))
     }
 }
 

@@ -63,18 +63,6 @@ pub fn accepts_graph(
         {
             return false;
         }
-        let shape = if private {
-            let Ok(ty) = structural_types.declaration(semantic.structural_type) else {
-                return false;
-            };
-            calling_conventions::terminal_layout::private_input_shape(
-                shape,
-                &ty.shape,
-                semantic.access,
-            )
-        } else {
-            shape
-        };
         shapes.push(shape);
     }
     // Lowering has selected the convention for this entry. Replay the entire

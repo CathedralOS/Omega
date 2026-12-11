@@ -374,3 +374,41 @@ fn private_aarch64_plans_place_pairs_and_simd_arguments_in_independent_banks() {
         }
     }
 }
+
+#[test]
+fn private_aarch64_borrowed_descriptors_use_one_integer_input_each() {
+    use crate::IndirectPointerLocation;
+
+    let word = ValueShape::integer(8, 8);
+    let view = ValueShape::borrowed_reference(16, 8);
+    let vector = ValueShape::vector128(16);
+    for policy in [CallingPolicy::Aapcs64, CallingPolicy::DarwinAapcs64] {
+        // Match the lowered three_byte_views and mixed_vectors fixture signatures.
+        for (words, vectors, views) in [(6, 0, 3), (10, 2, 1)] {
+            let mut parameters = vec![word; words];
+            parameters.extend(std::iter::repeat_n(vector, vectors));
+            parameters.extend(std::iter::repeat_n(view, views));
+            let signature = call_signature(parameters, Some(word));
+            let plan = crate::evaluate_direct_only_call_plan(policy, &signature).unwrap();
+            assert!(plan.uses_extended_aarch64_inputs());
+
+            let mut integers = (0..8).chain(9..=15).map(MachineRegister::Aarch64X);
+            let mut simd = (0..8).map(MachineRegister::Aarch64V);
+            for placement in plan.parameters {
+                let expected = if placement.shape == view {
+                    ValueLocation::indirect(
+                        IndirectPointerLocation::Register(integers.next().unwrap()),
+                        None,
+                        16,
+                        8,
+                    )
+                } else if placement.shape == vector {
+                    ValueLocation::register(simd.next().unwrap(), 0, 16)
+                } else {
+                    ValueLocation::register(integers.next().unwrap(), 0, 8)
+                };
+                assert_eq!(placement.locations, [expected]);
+            }
+        }
+    }
+}

@@ -663,6 +663,7 @@ pub fn evaluate_direct_only_call_plan(
         integer_slots += match (shape.class, shape.byte_size) {
             (ValueClass::Integer, 1 | 2 | 4 | 8) => 1,
             (ValueClass::Integer | ValueClass::IntegerAggregate, 16) if shape.alignment <= 8 => 2,
+            (class, _) if borrowed_class(class) => 1,
             (ValueClass::Vector128, 16) => 0,
             _ => return evaluate_call_plan(policy, signature),
         };
