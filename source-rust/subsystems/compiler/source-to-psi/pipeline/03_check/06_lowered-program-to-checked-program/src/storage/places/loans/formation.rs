@@ -338,7 +338,7 @@ impl<'a> Storage<'a> {
         &self,
         place: PlaceId,
         at: DescriptorPosition,
-        flow: &std::collections::BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     ) -> Checked<
         Option<(
             semantic_vocabulary::ValueId,

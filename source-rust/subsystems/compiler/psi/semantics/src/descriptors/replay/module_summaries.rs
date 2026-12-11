@@ -16,11 +16,10 @@
 use super::StorageWriteTarget;
 use super::engine::Summary;
 use crate::descriptors::descriptor_results::{
-    DescriptorFlowStep, DescriptorPosition, DescriptorSlotKind,
+    DescriptorFlowStep, DescriptorPosition, DescriptorSlotKind, FlatIdMap,
 };
 use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
 use semantic_vocabulary::MachineId;
-use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use terminal_psi::generic_calls::NominalCallType;
 use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
@@ -44,7 +43,7 @@ pub(crate) struct ReusableSummaries {
     published: Vec<OnceLock<PublishedSummary>>,
     validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
-    prepared_flows: Vec<OnceLock<Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>>>,
+    prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
 }
 
 pub struct ModuleSummaries<'m> {
@@ -65,7 +64,7 @@ pub struct ModuleSummaries<'m> {
     /// Completed per-machine borrowed-storage flow graphs (`prepare_flow`),
     /// shared across passes on the same bundle row family (such as
     /// `reference_ends`, `check_affine`, and `finish_discharge`).
-    prepared_flows: Vec<OnceLock<Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>>>,
+    prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
 }
 
 pub(crate) struct PublishedSummary {
@@ -314,7 +313,7 @@ impl<'m> ModuleSummaries<'m> {
     pub(crate) fn prepared_flow(
         &self,
         machine: MachineId,
-    ) -> Option<Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>> {
+    ) -> Option<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>> {
         self.family?;
         self.prepared_flows.get(self.rank(machine)?)?.get().cloned()
     }
@@ -322,7 +321,7 @@ impl<'m> ModuleSummaries<'m> {
     pub(crate) fn publish_prepared_flow(
         &self,
         machine: MachineId,
-        flow: Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        flow: Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     ) {
         if self.family.is_none() {
             return;

@@ -1,13 +1,13 @@
 use super::{
     DescriptorAnalysis, DescriptorContentsQuery, DescriptorMachine, DescriptorPayloadTarget,
-    descriptor_machine,
+    FlatIdMap, descriptor_machine,
 };
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPosition,
 };
 use semantic_vocabulary::MachineId;
 use semantic_vocabulary::ValueId;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use terminal_psi::StructuralTypeDeclaration;
 
 struct ScalarCaptureEdge {
@@ -552,7 +552,7 @@ pub(crate) fn require_completed_scalar_capture(
 }
 
 fn version_flow_from(
-    flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     entry: DescriptorPosition,
     start: VersionStart,
     observation: DescriptorPosition,

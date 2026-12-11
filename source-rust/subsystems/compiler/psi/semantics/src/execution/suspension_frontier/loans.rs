@@ -9,7 +9,6 @@
 //! and access mode through resumption (`wiki/spec/resources/suspension.md`,
 //! `wiki/spec/terminal-psi/calls_and_outcomes.md#suspension`).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use arena::{Handle, HandleSpan};
@@ -325,20 +324,21 @@ impl LoanGraph {
         let mut analysis = graphs.as_ref().zip(analyses).map(|(graphs, analyses)| {
             analyses.analysis(DescriptorSlotKind::BorrowedStorage, graphs)
         });
-        let flow: Option<Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>> =
-            if let Some(analysis) = analysis.as_mut() {
-                analysis.flow_arc(machine.id).ok().or_else(|| {
-                    graphs
-                        .as_ref()
-                        .and_then(|g| g.machine(machine.id))
-                        .map(|graph| Arc::new(graph.flow.clone()))
-                })
-            } else {
+        let flow: Option<
+            Arc<crate::descriptor_results::FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
+        > = if let Some(analysis) = analysis.as_mut() {
+            analysis.flow_arc(machine.id).ok().or_else(|| {
                 graphs
                     .as_ref()
                     .and_then(|g| g.machine(machine.id))
                     .map(|graph| Arc::new(graph.flow.clone()))
-            };
+            })
+        } else {
+            graphs
+                .as_ref()
+                .and_then(|g| g.machine(machine.id))
+                .map(|graph| Arc::new(graph.flow.clone()))
+        };
         let preds = flow.as_deref().map(FlowPredecessors::new);
         let entry_at = (machine.entry, 0u32);
         let types = rows.type_index();

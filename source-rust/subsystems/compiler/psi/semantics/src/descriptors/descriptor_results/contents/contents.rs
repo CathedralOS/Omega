@@ -1428,12 +1428,11 @@ pub fn descriptor_scalar_arguments(
 
 pub struct DescriptorStoreFlow<'a> {
     pub position: crate::descriptor_lifetimes::DescriptorPosition,
-    pub transfers: &'a mut std::collections::BTreeMap<
+    pub transfers: &'a mut super::FlatIdMap<
         crate::descriptor_lifetimes::DescriptorPosition,
         Vec<DescriptorContentsTransfer>,
     >,
-    pub unresolved:
-        &'a mut std::collections::BTreeSet<crate::descriptor_lifetimes::DescriptorPosition>,
+    pub unresolved: &'a mut super::FlatIdSet<crate::descriptor_lifetimes::DescriptorPosition>,
 }
 
 pub fn descriptor_leaf_store(

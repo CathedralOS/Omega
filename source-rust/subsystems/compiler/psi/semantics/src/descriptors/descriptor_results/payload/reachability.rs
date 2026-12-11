@@ -14,7 +14,7 @@ impl Reachability {
     pub(crate) fn extension_frontier(
         &self,
         previous: &Self,
-        flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     ) -> Option<VecDeque<DescriptorPosition>> {
         if !previous.positions.iter().all(|p| self.contains(*p))
             || !previous
@@ -48,7 +48,7 @@ impl Reachability {
     pub(crate) fn compatible_frontier(
         &self,
         previous: &Self,
-        flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     ) -> Option<VecDeque<DescriptorPosition>> {
         for &(position, ordinal) in &self.edges {
             let edge = flow.get(&position)?.successors.get(ordinal)?;
@@ -161,7 +161,7 @@ impl IncomingFlow {
 }
 
 pub(crate) fn incoming_flow(
-    flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
 ) -> Option<IncomingFlow> {
     let node_count = flow.len();
     let positions: Vec<DescriptorPosition> = flow.keys().copied().collect();
@@ -259,11 +259,11 @@ pub(crate) fn predecessors_with_incoming(
 
 struct QueryFlow<'flow> {
     #[cfg(test)]
-    flow: &'flow BTreeMap<DescriptorPosition, DescriptorFlowStep>,
-    predicates: &'flow BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    bindings: &'flow BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
+    flow: &'flow FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    predicates: &'flow FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
+    bindings: &'flow FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
     parameters: &'flow FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
-    definitions: &'flow BTreeMap<DescriptorPosition, Vec<ValueId>>,
+    definitions: &'flow FlatIdMap<DescriptorPosition, Vec<ValueId>>,
 }
 
 impl QueryFlow<'_> {
@@ -544,7 +544,7 @@ mod flat_tests {
             effects: Vec::new(),
             borrowed_header_ends: Box::new([]),
         };
-        let mut flow = BTreeMap::new();
+        let mut flow = FlatIdMap::new();
         flow.insert(
             p0,
             DescriptorFlowStep {
@@ -568,7 +568,7 @@ mod flat_tests {
         assert_eq!(incoming.incoming_for(2), &[(0, 1), (1, 0)]);
 
         // Missing edge target returns None.
-        let mut broken = BTreeMap::new();
+        let mut broken = FlatIdMap::new();
         broken.insert(
             p0,
             DescriptorFlowStep {

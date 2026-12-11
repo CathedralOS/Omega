@@ -26,8 +26,8 @@ pub(crate) mod provider;
 pub(crate) mod summary_interface;
 use crate::runtime_structural_path_tip;
 pub use analysis::{
-    DescriptorAnalysis, DescriptorSourceObservation, DescriptorSourceObservations,
-    LocalReturnBacking,
+    DescriptorAnalysis, DescriptorPositionObservations, DescriptorSourceObservation,
+    DescriptorSourceObservations, LocalReturnBacking,
 };
 use engine::Replay;
 

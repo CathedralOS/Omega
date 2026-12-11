@@ -139,7 +139,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         ..reference.clone()
     };
     let types = vec![referent, reference, array, pointer, nested];
-    let mut flow = BTreeMap::new();
+    let mut flow = FlatIdMap::new();
     for (index, position) in positions.iter().copied().enumerate() {
         let mut step = DescriptorFlowStep::default();
         if let Some(&target) = positions.get(index + 1) {
@@ -197,28 +197,28 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         ]),
         entry: positions[0],
         flow: flow.clone(),
-        case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
-        case_successors: BTreeMap::new(),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        case_constructors: FlatIdMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
+        case_successors: FlatIdMap::new(),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
+        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: BTreeMap::new(),
-        payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
-        scalar_payload_reads: BTreeMap::new(),
-        payload_edge_predicates: BTreeMap::new(),
-        payload_scalar_bindings: BTreeMap::new(),
-        scalar_payload_writes: BTreeMap::new(),
-        payload_invalidations: BTreeMap::new(),
+        payload_scalar_definitions: FlatIdMap::new(),
+        payload_scalar_postconditions: FlatIdMap::new(),
+        payload_scalar_parameters: FlatIdMap::new(),
+        scalar_payload_reads: FlatIdMap::new(),
+        payload_edge_predicates: FlatIdMap::new(),
+        payload_scalar_bindings: FlatIdMap::new(),
+        scalar_payload_writes: FlatIdMap::new(),
+        payload_invalidations: FlatIdMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
-        calls: BTreeMap::new(),
+        unresolved_contents_writes: FlatIdSet::new(),
+        storage_derivations: FlatIdSet::new(),
+        calls: FlatIdMap::new(),
         normal_exits: vec![positions[2]],
     };
     let mut graph = vec![machine(id)];
@@ -717,29 +717,29 @@ fn bare_machine(
         places,
         place_types: place_types.into_iter().collect(),
         entry,
-        flow: BTreeMap::new(),
-        case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
-        case_successors: BTreeMap::new(),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        flow: FlatIdMap::new(),
+        case_constructors: FlatIdMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
+        case_successors: FlatIdMap::new(),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
+        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: BTreeMap::new(),
-        payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
-        scalar_payload_reads: BTreeMap::new(),
-        payload_edge_predicates: BTreeMap::new(),
-        payload_scalar_bindings: BTreeMap::new(),
-        scalar_payload_writes: BTreeMap::new(),
-        payload_invalidations: BTreeMap::new(),
+        payload_scalar_definitions: FlatIdMap::new(),
+        payload_scalar_postconditions: FlatIdMap::new(),
+        payload_scalar_parameters: FlatIdMap::new(),
+        scalar_payload_reads: FlatIdMap::new(),
+        payload_edge_predicates: FlatIdMap::new(),
+        payload_scalar_bindings: FlatIdMap::new(),
+        scalar_payload_writes: FlatIdMap::new(),
+        payload_invalidations: FlatIdMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations,
-        calls: BTreeMap::new(),
+        unresolved_contents_writes: FlatIdSet::new(),
+        storage_derivations: storage_derivations.into_iter().collect(),
+        calls: FlatIdMap::new(),
         normal_exits: vec![entry],
     }
 }
@@ -826,7 +826,7 @@ fn an_unresolved_write_only_invalidates_returns_it_can_reach() {
         ..Default::default()
     };
     machine.normal_exits.push(normal);
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (entry, step(&[normal, write])),
         (write, step(&[exits_process])),
         (normal, step(&[])),
@@ -834,7 +834,7 @@ fn an_unresolved_write_only_invalidates_returns_it_can_reach() {
     ]);
     // An unknown write at a normal exit counts, including its cleanup.
     for (site, invalidates_return) in [(write, false), (normal, true), (entry, true)] {
-        machine.unresolved_contents_writes = BTreeSet::from([site]);
+        machine.unresolved_contents_writes = FlatIdSet::from([site]);
         let mut replay = Replay::new(&[], std::slice::from_ref(&machine));
         let summary = replay.summary(identity, 0).expect("valid descriptor graph");
         assert_eq!(summary.invalidates_contents, invalidates_return);
@@ -1343,7 +1343,7 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
             parameters: Vec::new(),
             bindings: Vec::new(),
         };
-        outer.flow = BTreeMap::from([
+        outer.flow = FlatIdMap::from([
             (
                 at(0),
                 DescriptorFlowStep {
@@ -1723,7 +1723,7 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
         BTreeMap::from([(returned.root, roster_id), (borrowed.root, borrowed_id)]),
         BTreeSet::from([(point(1), returned.clone(), borrowed.clone())]),
     );
-    caller.flow = BTreeMap::from([
+    caller.flow = FlatIdMap::from([
         (
             point(0),
             DescriptorFlowStep {
@@ -1782,7 +1782,7 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
         BTreeMap::from([(empty.root, roster_id), (unused_input.root, borrowed_id)]),
         BTreeSet::new(),
     );
-    callee.flow = BTreeMap::from([
+    callee.flow = FlatIdMap::from([
         (
             point(0),
             DescriptorFlowStep {
@@ -1879,7 +1879,7 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
         BTreeMap::from([(location(1).root, scalar), (location(2).root, reference)]),
         BTreeSet::from([(entry, location(1), location(2))]),
     );
-    caller.flow = BTreeMap::from([
+    caller.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -1926,7 +1926,7 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
     );
     let mut written = location(1);
     written.path.push(DescriptorPathSegment::Referent);
-    callee.flow = BTreeMap::from([(
+    callee.flow = FlatIdMap::from([(
         entry,
         DescriptorFlowStep {
             definitions: vec![written.clone()],
@@ -1977,7 +1977,7 @@ fn cleanup_actions_replay_in_order_at_their_real_edge_and_normal_exit() {
         (1..=3).map(|raw| (location(raw).root, reference)).collect(),
         BTreeSet::new(),
     );
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -2215,7 +2215,7 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
         )
     };
     let mut caller = machine(caller_id);
-    caller.flow = BTreeMap::from([
+    caller.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -2244,7 +2244,7 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
         )
         .unwrap();
     let mut callee = machine(callee_id);
-    callee.flow = BTreeMap::from([
+    callee.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -3190,7 +3190,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
     )
     .unwrap();
     binding.captured_storage = Some((source.clone(), projection.clone()));
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -3495,7 +3495,7 @@ fn mixed_storage_arrival() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine
         parameters: vec![parameter],
         bindings: vec![binding],
     };
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {

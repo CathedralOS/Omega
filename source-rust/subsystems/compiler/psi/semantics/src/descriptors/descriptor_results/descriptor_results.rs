@@ -118,10 +118,10 @@ pub(crate) use invocation::{
     public_result_slots_indexed, writable_descriptor_slots_indexed,
 };
 pub use replay::{
-    DescriptorAnalysis, DescriptorResultContents, DescriptorSlotInventory, DescriptorSlotKind,
-    DescriptorSourceObservation, DescriptorSourceObservations, DescriptorStoredEffect,
-    DescriptorStoredOrigin, LocalReturnBacking, ModuleSummaries, UnknownContentsKind,
-    UnknownDescriptorContents,
+    DescriptorAnalysis, DescriptorPositionObservations, DescriptorResultContents,
+    DescriptorSlotInventory, DescriptorSlotKind, DescriptorSourceObservation,
+    DescriptorSourceObservations, DescriptorStoredEffect, DescriptorStoredOrigin,
+    LocalReturnBacking, ModuleSummaries, UnknownContentsKind, UnknownDescriptorContents,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -387,11 +387,64 @@ pub fn result_access<'types>(
         .filter(|access| matches!(access, terminal_psi::reading_borrow_pair_pattern!()))
 }
 
-pub(crate) type DescriptorReadQueries =
-    BTreeMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), DescriptorContentsQuery>;
+pub(crate) type DescriptorReadQueries = FlatIdMap<
+    (DescriptorPosition, DescriptorLocation, DescriptorLocation),
+    DescriptorContentsQuery,
+>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlatIdMap<K, V>(Vec<(K, V)>);
+
+pub enum FlatIdMapEntry<'map, K, V> {
+    Occupied(FlatIdMapOccupiedEntry<'map, K, V>),
+    Vacant(FlatIdMapVacantEntry<'map, K, V>),
+}
+
+pub struct FlatIdMapOccupiedEntry<'map, K, V> {
+    rows: &'map mut Vec<(K, V)>,
+    index: usize,
+}
+
+pub struct FlatIdMapVacantEntry<'map, K, V> {
+    rows: &'map mut Vec<(K, V)>,
+    index: usize,
+    key: K,
+}
+
+impl<'map, K, V> FlatIdMapEntry<'map, K, V> {
+    pub fn or_insert(self, default_value: V) -> &'map mut V {
+        match self {
+            Self::Occupied(occupied) => &mut occupied.rows[occupied.index].1,
+            Self::Vacant(vacant) => {
+                let insertion_index = vacant.index;
+                vacant
+                    .rows
+                    .insert(insertion_index, (vacant.key, default_value));
+                &mut vacant.rows[insertion_index].1
+            }
+        }
+    }
+
+    pub fn or_insert_with(self, make_default: impl FnOnce() -> V) -> &'map mut V {
+        match self {
+            Self::Occupied(occupied) => &mut occupied.rows[occupied.index].1,
+            Self::Vacant(vacant) => {
+                let insertion_index = vacant.index;
+                vacant
+                    .rows
+                    .insert(insertion_index, (vacant.key, make_default()));
+                &mut vacant.rows[insertion_index].1
+            }
+        }
+    }
+
+    pub fn or_default(self) -> &'map mut V
+    where
+        V: Default,
+    {
+        self.or_insert_with(V::default)
+    }
+}
 
 impl<K, V> Default for FlatIdMap<K, V> {
     fn default() -> Self {
@@ -412,23 +465,32 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         self.0.len()
     }
 
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
     pub fn get(&self, key: &K) -> Option<&V> {
         self.0
-            .binary_search_by(|(entry, _)| entry.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
             .map(|index| &self.0[index].1)
     }
 
     pub fn contains_key(&self, key: &K) -> bool {
-        self.0.binary_search_by(|(entry, _)| entry.cmp(key)).is_ok()
+        self.0
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
+            .is_ok()
     }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.0.last().is_some_and(|(last, _)| *last < key) {
+        if self.0.last().is_none_or(|(last_key, _)| *last_key < key) {
             self.0.push((key, value));
             return None;
         }
-        match self.0.binary_search_by(|(entry, _)| entry.cmp(&key)) {
+        match self
+            .0
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
             Ok(index) => Some(std::mem::replace(&mut self.0[index].1, value)),
             Err(index) => {
                 self.0.insert(index, (key, value));
@@ -437,18 +499,53 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         }
     }
 
+    pub fn entry(&mut self, key: K) -> FlatIdMapEntry<'_, K, V> {
+        if self.0.last().is_none_or(|(last_key, _)| *last_key < key) {
+            let index = self.0.len();
+            return FlatIdMapEntry::Vacant(FlatIdMapVacantEntry {
+                rows: &mut self.0,
+                index,
+                key,
+            });
+        }
+        match self
+            .0
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
+            Ok(index) => FlatIdMapEntry::Occupied(FlatIdMapOccupiedEntry {
+                rows: &mut self.0,
+                index,
+            }),
+            Err(index) => FlatIdMapEntry::Vacant(FlatIdMapVacantEntry {
+                rows: &mut self.0,
+                index,
+                key,
+            }),
+        }
+    }
+
     pub fn retain(&mut self, mut predicate: impl FnMut(&K, &mut V) -> bool) {
         self.0.retain_mut(|(key, value)| predicate(key, value));
     }
 
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        let index = self.0.binary_search_by(|(entry, _)| entry.cmp(key)).ok()?;
+        let index = self
+            .0
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
+            .ok()?;
         Some(&mut self.0[index].1)
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        let index = self.0.binary_search_by(|(entry, _)| entry.cmp(key)).ok()?;
+        let index = self
+            .0
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
+            .ok()?;
         Some(self.0.remove(index).1)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.0.iter().map(|(_, value)| value)
     }
 
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
@@ -459,8 +556,37 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         self.0.iter().map(|(key, value)| (key, value))
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.0.iter_mut().map(|(key, value)| (&*key, value))
+    }
+
     pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.0.iter().map(|(key, _)| key)
+    }
+
+    fn sort_and_dedup_last_wins(&mut self) {
+        if self.0.len() <= 1 {
+            return;
+        }
+        if !self
+            .0
+            .is_sorted_by(|(left_key, _), (right_key, _)| left_key <= right_key)
+        {
+            self.0
+                .sort_by(|(left_key, _), (right_key, _)| left_key.cmp(right_key));
+        }
+        let mut write_index = 0usize;
+        for read_index in 1..self.0.len() {
+            if self.0[write_index].0 == self.0[read_index].0 {
+                self.0.swap(write_index, read_index);
+            } else {
+                write_index += 1;
+                if write_index != read_index {
+                    self.0.swap(write_index, read_index);
+                }
+            }
+        }
+        self.0.truncate(write_index + 1);
     }
 }
 
@@ -506,33 +632,144 @@ impl<K, V> IntoIterator for FlatIdMap<K, V> {
     }
 }
 
-impl<K: Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
-    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        let mut rows = iter.into_iter().collect::<Vec<_>>();
-        if rows.len() <= 1 {
-            return Self(rows);
-        }
-        if !rows.is_sorted_by(|(left, _), (right, _)| left <= right) {
-            rows.sort_by(|(left, _), (right, _)| left.cmp(right));
-        }
-        let mut write = 0usize;
-        for read in 1..rows.len() {
-            if rows[write].0 == rows[read].0 {
-                rows.swap(write, read);
+impl<K: Ord, V> Extend<(K, V)> for FlatIdMap<K, V> {
+    fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
+        let mut needs_sort = false;
+        for (key, value) in iter {
+            if !needs_sort && self.0.last().is_none_or(|(last_key, _)| *last_key < key) {
+                self.0.push((key, value));
             } else {
-                write += 1;
-                if write != read {
-                    rows.swap(write, read);
-                }
+                needs_sort = true;
+                self.0.push((key, value));
             }
         }
-        rows.truncate(write + 1);
-        Self(rows)
+        if needs_sort {
+            self.sort_and_dedup_last_wins();
+        }
+    }
+}
+
+impl<K: Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+        let mut map = Self::new();
+        map.extend(iter);
+        map
     }
 }
 
 impl<K: Ord, V, const N: usize> From<[(K, V); N]> for FlatIdMap<K, V> {
     fn from(rows: [(K, V); N]) -> Self {
+        rows.into_iter().collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlatIdSet<K>(Vec<K>);
+
+impl<K> Default for FlatIdSet<K> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K: Ord> FlatIdSet<K> {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn contains(&self, key: &K) -> bool {
+        self.0.binary_search(key).is_ok()
+    }
+
+    pub fn insert(&mut self, key: K) -> bool {
+        if self.0.last().is_none_or(|last_key| *last_key < key) {
+            self.0.push(key);
+            return true;
+        }
+        match self.0.binary_search(&key) {
+            Ok(_) => false,
+            Err(index) => {
+                self.0.insert(index, key);
+                true
+            }
+        }
+    }
+
+    pub fn remove(&mut self, key: &K) -> bool {
+        let Ok(index) = self.0.binary_search(key) else {
+            return false;
+        };
+        self.0.remove(index);
+        true
+    }
+
+    pub fn retain(&mut self, mut predicate: impl FnMut(&K) -> bool) {
+        self.0.retain(|key| predicate(key));
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, K> {
+        self.0.iter()
+    }
+}
+
+impl<'a, K> IntoIterator for &'a FlatIdSet<K> {
+    type Item = &'a K;
+    type IntoIter = std::slice::Iter<'a, K>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<K> IntoIterator for FlatIdSet<K> {
+    type Item = K;
+    type IntoIter = std::vec::IntoIter<K>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<K: Ord> Extend<K> for FlatIdSet<K> {
+    fn extend<T: IntoIterator<Item = K>>(&mut self, iter: T) {
+        let mut needs_sort = false;
+        for key in iter {
+            if !needs_sort && self.0.last().is_none_or(|last_key| *last_key < key) {
+                self.0.push(key);
+            } else {
+                needs_sort = true;
+                self.0.push(key);
+            }
+        }
+        if needs_sort {
+            self.0.sort_unstable();
+            self.0.dedup();
+        }
+    }
+}
+
+impl<K: Ord> FromIterator<K> for FlatIdSet<K> {
+    fn from_iter<T: IntoIterator<Item = K>>(iter: T) -> Self {
+        let mut set = Self::new();
+        set.extend(iter);
+        set
+    }
+}
+
+impl<K: Ord, const N: usize> From<[K; N]> for FlatIdSet<K> {
+    fn from(rows: [K; N]) -> Self {
         rows.into_iter().collect()
     }
 }
@@ -544,43 +781,45 @@ pub struct DescriptorMachine {
     pub places: Vec<DescriptorPlace>,
     pub place_types: FlatIdMap<PlaceId, StructuralTypeId>,
     pub entry: DescriptorPosition,
-    pub flow: BTreeMap<DescriptorPosition, DescriptorFlowStep>,
-    pub case_constructors: BTreeMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
+    pub flow: FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    pub case_constructors: FlatIdMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
     /// `EstablishZeroedStructural` operations whose result type contains at
     /// least one zero-initialized sum. Kept symbolically as `(place, type)`
     /// rather than expanding every fixed-array element into `case_constructors`.
-    pub zeroed_case_roots: BTreeMap<DescriptorPosition, (PlaceId, StructuralTypeId)>,
-    pub case_successors: BTreeMap<DescriptorPosition, Vec<(DescriptorCasePredicate, bool)>>,
-    pub originations: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorCallOrigin)>>,
+    pub zeroed_case_roots: FlatIdMap<DescriptorPosition, (PlaceId, StructuralTypeId)>,
+    pub case_successors: FlatIdMap<DescriptorPosition, Vec<(DescriptorCasePredicate, bool)>>,
+    pub originations:
+        FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorCallOrigin)>>,
     pub projections:
-        BTreeMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), Projection>,
+        FlatIdMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), Projection>,
     pub contents_queries: DescriptorReadQueries,
-    pub contents_transfers: BTreeMap<DescriptorPosition, Vec<DescriptorContentsTransfer>>,
-    pub payload_producers: BTreeMap<DescriptorPosition, PlaceId>,
+    pub contents_transfers: FlatIdMap<DescriptorPosition, Vec<DescriptorContentsTransfer>>,
+    pub payload_producers: FlatIdMap<DescriptorPosition, PlaceId>,
     pub payload_entry_predicates: Option<(PropositionContext, Vec<Proposition>)>,
     /// Only literal definitions have rows. Their value IDs are sorted and
     /// unique within this machine. Their ordinals survive calls.
     pub unsigned_index_literals: Vec<(ValueId, u64)>,
-    pub payload_scalar_definitions: BTreeMap<DescriptorPosition, Vec<ValueId>>,
-    pub payload_scalar_postconditions: BTreeMap<DescriptorPosition, Vec<Proposition>>,
+    pub payload_scalar_definitions: FlatIdMap<DescriptorPosition, Vec<ValueId>>,
+    pub payload_scalar_postconditions: FlatIdMap<DescriptorPosition, Vec<Proposition>>,
     pub payload_scalar_parameters: FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
-    pub scalar_payload_reads: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
-    pub payload_edge_predicates: BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    pub payload_scalar_bindings: BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
-    pub scalar_payload_writes: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
-    pub payload_invalidations: BTreeMap<DescriptorPosition, Vec<Option<DescriptorContentsQuery>>>,
+    pub scalar_payload_reads: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
+    pub payload_edge_predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
+    pub payload_scalar_bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
+    pub scalar_payload_writes: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
+    pub payload_invalidations: FlatIdMap<DescriptorPosition, Vec<Option<DescriptorContentsQuery>>>,
     /// Private caller inputs and inline tags that a checked call cannot reach through its arguments.
     pub private_storage: PrivateStorage,
-    pub unresolved_contents_writes: BTreeSet<DescriptorPosition>,
-    pub storage_derivations: BTreeSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
+    pub unresolved_contents_writes: FlatIdSet<DescriptorPosition>,
+    pub storage_derivations:
+        FlatIdSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
     /// Missing is not a call; None is a real invocation whose effects
     /// cannot be represented. Known rows retain their exact ordered owners.
-    pub calls: BTreeMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
+    pub calls: FlatIdMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
     pub normal_exits: Vec<DescriptorPosition>,
 }
 
 pub fn insert_invocation(
-    calls: &mut BTreeMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
+    calls: &mut FlatIdMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
     position: DescriptorPosition,
     call: DescriptorInvocation,
 ) -> Option<()> {
@@ -1850,4 +2089,111 @@ pub(crate) fn terminal_graph_for(
     crate::module_analyses::ModuleAnalyses::new(module)
         .ok()?
         .module_rows(kind, selected_calls)
+}
+
+#[cfg(test)]
+mod flat_table_tests {
+    use super::{FlatIdMap, FlatIdSet};
+
+    #[test]
+    fn flat_id_map_supports_tail_fast_path_out_of_order_and_overwrite() {
+        let mut map = FlatIdMap::new();
+        assert!(map.is_empty());
+        assert_eq!(map.insert(10u32, "ten"), None);
+        assert_eq!(map.insert(20u32, "twenty"), None);
+        assert_eq!(map.insert(5u32, "five"), None);
+        assert_eq!(map.insert(15u32, "fifteen"), None);
+        assert_eq!(map.insert(10u32, "TEN"), Some("ten"));
+        assert_eq!(map.len(), 4);
+        assert_eq!(
+            map.iter()
+                .map(|(&key, &value)| (key, value))
+                .collect::<Vec<_>>(),
+            vec![(5, "five"), (10, "TEN"), (15, "fifteen"), (20, "twenty")]
+        );
+        assert_eq!(
+            map.values().copied().collect::<Vec<_>>(),
+            vec!["five", "TEN", "fifteen", "twenty"]
+        );
+        for (&key, value) in map.iter_mut() {
+            if key == 15 {
+                *value = "FIFTEEN";
+            }
+        }
+        assert_eq!(map.get(&15), Some(&"FIFTEEN"));
+        assert_eq!(map.remove(&10), Some("TEN"));
+        assert_eq!(map.remove(&10), None);
+        map.retain(|&key, _| key != 20);
+        assert_eq!(
+            map.iter()
+                .map(|(&key, &value)| (key, value))
+                .collect::<Vec<_>>(),
+            vec![(5, "five"), (15, "FIFTEEN")]
+        );
+        map.clear();
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn flat_id_map_entry_and_extend_preserve_sorted_last_wins_order() {
+        let mut map = FlatIdMap::<u32, Vec<u32>>::new();
+        map.entry(3).or_default().push(30);
+        map.entry(1).or_insert(vec![10]).push(11);
+        map.entry(2).or_insert_with(|| vec![20]).push(21);
+        map.entry(3).or_insert(vec![99]).push(31);
+        assert_eq!(map[&1], vec![10, 11]);
+        assert_eq!(map[&2], vec![20, 21]);
+        assert_eq!(map[&3], vec![30, 31]);
+
+        let mut extended = FlatIdMap::from([(2u32, "old_two"), (1u32, "one"), (2u32, "two")]);
+        assert_eq!(extended.get(&2), Some(&"two"));
+        extended.extend([(4u32, "four"), (5u32, "five")]);
+        extended.extend([(3u32, "three"), (2u32, "TWO"), (5u32, "FIVE")]);
+        assert_eq!(
+            extended.into_iter().collect::<Vec<_>>(),
+            vec![
+                (1, "one"),
+                (2, "TWO"),
+                (3, "three"),
+                (4, "four"),
+                (5, "FIVE")
+            ]
+        );
+    }
+
+    #[test]
+    fn flat_id_set_supports_sorted_insert_extend_remove_and_retain() {
+        let mut set = FlatIdSet::new();
+        assert!(set.is_empty());
+        assert!(set.insert(10u32));
+        assert!(set.insert(20u32));
+        assert!(!set.insert(20u32));
+        assert!(set.insert(5u32));
+        assert!(set.insert(15u32));
+        assert!(!set.insert(10u32));
+        assert_eq!(set.len(), 4);
+        assert!(set.contains(&15));
+        assert!(!set.contains(&12));
+        assert_eq!(set.iter().copied().collect::<Vec<_>>(), vec![5, 10, 15, 20]);
+
+        assert!(set.remove(&10));
+        assert!(!set.remove(&10));
+        set.retain(|&key| key >= 15);
+        assert_eq!(set.iter().copied().collect::<Vec<_>>(), vec![15, 20]);
+
+        set.extend([25u32, 30u32]);
+        set.extend([12u32, 20u32, 1u32]);
+        assert_eq!(
+            set.iter().copied().collect::<Vec<_>>(),
+            vec![1, 12, 15, 20, 25, 30]
+        );
+        assert_eq!(
+            FlatIdSet::from([3u32, 1u32, 2u32, 1u32])
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        set.clear();
+        assert!(set.is_empty());
+    }
 }

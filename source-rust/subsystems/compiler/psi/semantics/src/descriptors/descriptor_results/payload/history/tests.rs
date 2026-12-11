@@ -49,17 +49,17 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         }],
         place_types: FlatIdMap::from([(root, carrier)]),
         entry: position(1),
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (position(1), step(branches)),
             (position(2), step(&[4])),
             (position(3), step(&[4])),
             (position(4), step(&[])),
         ]),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
+        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: Some((
             semantic_vocabulary::PropositionContext::from_value_types([
                 (ValueId::new(1).unwrap(), ScalarType::Boolean),
@@ -69,21 +69,21 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
             vec![condition(2)],
         )),
         unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: BTreeMap::new(),
-        payload_scalar_postconditions: BTreeMap::from([(position(2), vec![condition(1)])]),
+        payload_scalar_definitions: FlatIdMap::new(),
+        payload_scalar_postconditions: FlatIdMap::from([(position(2), vec![condition(1)])]),
         payload_scalar_parameters: FlatIdMap::new(),
-        scalar_payload_reads: BTreeMap::new(),
-        payload_edge_predicates: BTreeMap::new(),
-        payload_scalar_bindings: BTreeMap::new(),
-        scalar_payload_writes: BTreeMap::new(),
-        payload_invalidations: BTreeMap::new(),
-        case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
-        case_successors: BTreeMap::new(),
+        scalar_payload_reads: FlatIdMap::new(),
+        payload_edge_predicates: FlatIdMap::new(),
+        payload_scalar_bindings: FlatIdMap::new(),
+        scalar_payload_writes: FlatIdMap::new(),
+        payload_invalidations: FlatIdMap::new(),
+        case_constructors: FlatIdMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
+        case_successors: FlatIdMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
-        calls: BTreeMap::new(),
+        unresolved_contents_writes: FlatIdSet::new(),
+        storage_derivations: FlatIdSet::new(),
+        calls: FlatIdMap::new(),
         normal_exits: vec![position(4)],
     };
     let contract = PayloadMembershipContract {
@@ -1031,7 +1031,7 @@ fn facts_after_an_element_store(
     machine.payload_scalar_postconditions.clear();
     machine.entry = arrival;
     machine.normal_exits = vec![after];
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             arrival,
             DescriptorFlowStep {

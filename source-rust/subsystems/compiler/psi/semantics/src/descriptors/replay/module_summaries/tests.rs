@@ -8,7 +8,6 @@ use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlo
 use crate::descriptors::descriptor_results::*;
 use crate::descriptors::replay::engine::{PreparedStateCache, Replay};
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralTypeId};
-use std::collections::{BTreeMap, BTreeSet};
 use std::mem::{Discriminant, discriminant};
 use terminal_psi::StructuralTypeShape;
 
@@ -77,7 +76,7 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             StructuralTypeId::new(2).unwrap(),
         )]),
         entry: point(0),
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (
                 point(0),
                 DescriptorFlowStep {
@@ -96,28 +95,28 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             ),
             (point(1), DescriptorFlowStep::default()),
         ]),
-        case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
-        case_successors: BTreeMap::new(),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        case_constructors: FlatIdMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
+        case_successors: FlatIdMap::new(),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
+        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: BTreeMap::new(),
-        payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
-        scalar_payload_reads: BTreeMap::new(),
-        payload_edge_predicates: BTreeMap::new(),
-        payload_scalar_bindings: BTreeMap::new(),
-        scalar_payload_writes: BTreeMap::new(),
-        payload_invalidations: BTreeMap::new(),
+        payload_scalar_definitions: FlatIdMap::new(),
+        payload_scalar_postconditions: FlatIdMap::new(),
+        payload_scalar_parameters: FlatIdMap::new(),
+        scalar_payload_reads: FlatIdMap::new(),
+        payload_edge_predicates: FlatIdMap::new(),
+        payload_scalar_bindings: FlatIdMap::new(),
+        scalar_payload_writes: FlatIdMap::new(),
+        payload_invalidations: FlatIdMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
-        calls: BTreeMap::new(),
+        unresolved_contents_writes: FlatIdSet::new(),
+        storage_derivations: FlatIdSet::new(),
+        calls: FlatIdMap::new(),
         normal_exits: vec![point(1)],
     };
     match callee {

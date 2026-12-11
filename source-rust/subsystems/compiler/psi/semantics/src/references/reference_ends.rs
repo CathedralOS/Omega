@@ -14,7 +14,7 @@ use crate::descriptor_lifetimes::{
     descriptor_location_lifetime_with_contents_indexed,
 };
 use crate::descriptor_results::{
-    DescriptorAnalysis, DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin,
+    DescriptorAnalysis, DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, FlatIdMap,
 };
 use crate::descriptors::row_source::DescriptorRowSource;
 use crate::module_analyses::DescriptorRows;
@@ -470,7 +470,7 @@ fn candidates_with(
         }
 
         type PreparedFlow = std::sync::Arc<
-            BTreeMap<DescriptorPosition, crate::descriptor_results::DescriptorFlowStep>,
+            FlatIdMap<DescriptorPosition, crate::descriptor_results::DescriptorFlowStep>,
         >;
 
         let initial_ready: Vec<usize> = (0..scc_count)
@@ -883,7 +883,7 @@ impl BlockGraphCycles {
 
 fn analyze_block_graph(
     machine: &terminal_psi::TerminalMachine,
-    flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
 ) -> BlockGraphCycles {
     let count = machine.blocks.len();
     let dense = machine
@@ -1004,7 +1004,7 @@ fn analyze_block_graph(
 pub fn dead_tail_cutoff(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
-    flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
 ) -> DeadTailCutoff {
     build_dead_tail_cutoff(module, None, machine, flow, predecessors, &[])
@@ -1014,7 +1014,7 @@ fn build_dead_tail_cutoff(
     module: &TerminalModule,
     type_index: Option<&StructuralTypeIndex<'_>>,
     machine: &terminal_psi::TerminalMachine,
-    flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
     contents: &[(DescriptorPosition, DescriptorLocation)],
 ) -> DeadTailCutoff {
@@ -1306,7 +1306,7 @@ fn machine_candidates(
     type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     prepared: &crate::descriptor_results::DescriptorMachine,
-    flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     analysis: &mut DescriptorAnalysis<'_>,
 ) -> Result<Candidates, Error> {
     validate_call_owners(type_index, machine, prepared)
@@ -2420,7 +2420,7 @@ fn retained_loan_source(kind: &terminal_psi::OperationKind) -> Option<&Structura
 fn add_dependencies(
     type_index: &StructuralTypeIndex<'_>,
     prepared: &crate::descriptor_results::DescriptorMachine,
-    flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
     acyclic: bool,
     birth: DescriptorPosition,

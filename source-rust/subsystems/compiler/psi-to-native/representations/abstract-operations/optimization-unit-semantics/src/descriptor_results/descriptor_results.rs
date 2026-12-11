@@ -23,7 +23,6 @@ use semantic_vocabulary::{
     BlockId, MachineId, PlaceId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     BoundaryMachineDeclaration, StructuralAccess, StructuralArgument, StructuralPathSegment,
     StructuralTypeDeclaration, StructuralTypeShape,
@@ -35,8 +34,8 @@ use terminal_semantics::descriptor_lifetimes::{
 };
 use terminal_semantics::descriptor_results::{
     self as kernel, DescriptorDefinition, DescriptorInvocationOwner, DescriptorMachine,
-    DescriptorMachineSignature, DescriptorPlace, machine_invocation_for_signature,
-    writable_descriptor_slots,
+    DescriptorMachineSignature, DescriptorPlace, FlatIdMap, FlatIdSet,
+    machine_invocation_for_signature, writable_descriptor_slots,
 };
 use terminal_semantics::runtime_structural_path_tip;
 
@@ -343,17 +342,17 @@ fn adapt<'a>(
             })
             .map(|_| Vec::new()),
         places: Vec::new(),
-        place_types: Default::default(),
-        flow: BTreeMap::new(),
-        case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
-        case_successors: BTreeMap::new(),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
-        payload_invalidations: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        place_types: FlatIdMap::new(),
+        flow: FlatIdMap::new(),
+        case_constructors: FlatIdMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
+        case_successors: FlatIdMap::new(),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
+        payload_invalidations: FlatIdMap::new(),
+        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: function.verified_contract.as_ref().and_then(|contract| {
             Some((
                 semantic_vocabulary::PropositionContext::from_value_types_and_places(
@@ -376,18 +375,18 @@ fn adapt<'a>(
                 contract.requires.clone(),
             ))
         }),
-        scalar_payload_writes: BTreeMap::new(),
-        scalar_payload_reads: BTreeMap::new(),
+        scalar_payload_writes: FlatIdMap::new(),
+        scalar_payload_reads: FlatIdMap::new(),
         unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: BTreeMap::new(),
-        payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: Default::default(),
-        payload_edge_predicates: BTreeMap::new(),
-        payload_scalar_bindings: BTreeMap::new(),
+        payload_scalar_definitions: FlatIdMap::new(),
+        payload_scalar_postconditions: FlatIdMap::new(),
+        payload_scalar_parameters: FlatIdMap::new(),
+        payload_edge_predicates: FlatIdMap::new(),
+        payload_scalar_bindings: FlatIdMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
-        calls: BTreeMap::new(),
+        unresolved_contents_writes: FlatIdSet::new(),
+        storage_derivations: FlatIdSet::new(),
+        calls: FlatIdMap::new(),
         normal_exits: Vec::new(),
     };
     let places_sorted = function

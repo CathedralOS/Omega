@@ -63,7 +63,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         entry: MachineId,
     ) -> Self {
         let mut reachable = reachable.into_iter().copied().collect::<Vec<_>>();
-        if reachable.len() > 1 {
+        if reachable.len() > 1 && !reachable.windows(2).all(|pair| pair[0] < pair[1]) {
             reachable.sort_unstable();
             reachable.dedup();
         }

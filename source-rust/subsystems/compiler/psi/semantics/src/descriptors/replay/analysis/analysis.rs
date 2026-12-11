@@ -113,12 +113,51 @@ pub struct DescriptorAnalysis<'a> {
     storage_queries: StorageQueries,
     flows: Vec<(
         MachineId,
-        std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     )>,
 }
 
-pub type DescriptorSourceObservations =
-    BTreeMap<DescriptorPosition, BTreeMap<DescriptorLocation, DescriptorSourceObservation>>;
+#[derive(Debug, Default)]
+pub struct DescriptorPositionObservations {
+    entries: Vec<(DescriptorLocation, DescriptorSourceObservation)>,
+}
+
+impl DescriptorPositionObservations {
+    pub fn get(&self, location: &DescriptorLocation) -> Option<&DescriptorSourceObservation> {
+        let index = self
+            .entries
+            .binary_search_by(|(entry_location, _)| entry_location.cmp(location))
+            .ok()?;
+        Some(&self.entries[index].1)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &DescriptorSourceObservation> {
+        self.entries.iter().map(|(_, observation)| observation)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct DescriptorSourceObservations {
+    positions: Vec<(DescriptorPosition, DescriptorPositionObservations)>,
+}
+
+impl DescriptorSourceObservations {
+    pub fn get(&self, position: &DescriptorPosition) -> Option<&DescriptorPositionObservations> {
+        let index = self
+            .positions
+            .binary_search_by(|(entry_position, _)| entry_position.cmp(position))
+            .ok()?;
+        Some(&self.positions[index].1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+}
 
 #[derive(Debug)]
 pub struct DescriptorSourceObservation {
@@ -165,7 +204,7 @@ impl<'a> DescriptorAnalysis<'a> {
 
     pub fn source_observations(&mut self, identity: MachineId) -> DescriptorSourceObservations {
         let Some(machine) = self.replay.machine(identity) else {
-            return BTreeMap::new();
+            return DescriptorSourceObservations::default();
         };
         let slots = machine
             .place_types
@@ -178,7 +217,7 @@ impl<'a> DescriptorAnalysis<'a> {
             })
             .flatten()
             .collect::<Vec<_>>();
-        machine
+        let positions = machine
             .flow
             .iter()
             .filter_map(|(position, step)| {
@@ -203,7 +242,7 @@ impl<'a> DescriptorAnalysis<'a> {
                             .any(|source| source.contains(slot) || slot.contains(source))
                     })
                     .cloned()
-                    .collect::<BTreeSet<_>>();
+                    .collect::<Vec<_>>();
                 for source in &demanded {
                     let Some(root) = machine.place_types.get(&source.root) else {
                         continue;
@@ -219,28 +258,30 @@ impl<'a> DescriptorAnalysis<'a> {
                                 matches!(declaration.shape, StructuralTypeShape::Reference { .. })
                             })
                         {
-                            requested.insert(DescriptorLocation {
+                            requested.push(DescriptorLocation {
                                 root: source.root,
                                 path: path.to_vec(),
                             });
                         }
                     }
                 }
-                let current = requested
-                    .iter()
+                if requested.is_empty() {
+                    return None;
+                }
+                requested.sort_unstable();
+                requested.dedup();
+                let entries = requested
+                    .into_iter()
                     .map(|slot| {
-                        (
-                            slot.clone(),
-                            DescriptorSourceObservation {
-                                storage: self.location(identity, *position, slot),
-                                origins: self.symbolic_source_origins(identity, *position, slot),
-                            },
-                        )
+                        let storage = self.location(identity, *position, &slot);
+                        let origins = self.symbolic_source_origins(identity, *position, &slot);
+                        (slot, DescriptorSourceObservation { storage, origins })
                     })
-                    .collect::<BTreeMap<_, _>>();
-                (!current.is_empty()).then_some((*position, current))
+                    .collect::<Vec<_>>();
+                Some((*position, DescriptorPositionObservations { entries }))
             })
-            .collect()
+            .collect();
+        DescriptorSourceObservations { positions }
     }
 
     pub fn new(
@@ -576,7 +617,7 @@ impl<'a> DescriptorAnalysis<'a> {
     pub(crate) fn install_prepared_flow(
         &mut self,
         identity: MachineId,
-        flow: std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        flow: std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     ) {
         if self.flows.last().is_none_or(|(id, _)| *id < identity) {
             self.flows.push((identity, flow));

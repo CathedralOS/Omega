@@ -603,7 +603,7 @@ impl<'a> super::super::Storage<'a> {
     /// and successor arguments continue through their own coordinates.
     pub(super) fn borrow_header_ends(
         &self,
-        flow: &mut BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        flow: &mut FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         verified: Option<&[(EdgeId, PlaceId)]>,
     ) -> Vec<BorrowedHeaderEnd> {
@@ -691,7 +691,7 @@ impl<'a> super::super::Storage<'a> {
     fn refine_proved_fixed_array_stores(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
-        flow: &mut BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        flow: &mut FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
         prove_index: &mut dyn IndexOracle,
     ) -> Checked<()> {
         use terminal_psi::OperationKind;
@@ -884,7 +884,7 @@ impl<'a> super::super::Storage<'a> {
         root: PlaceId,
         path: &[terminal_psi::StructuralPathSegment],
         point: ProgramPoint,
-        _flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        _flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
         prove_index: &mut dyn IndexOracle,
         concerns: Construct,
     ) -> Checked<Option<Vec<terminal_psi::StructuralPathSegment>>> {
@@ -1535,7 +1535,7 @@ impl<'a> super::super::Storage<'a> {
         module: &terminal_psi::TerminalModule,
         formed: &[Formed],
         by_obligation: &[Option<usize>],
-        flow: Option<&BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        flow: Option<&FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     ) -> Checked<()> {
         use terminal_semantics::ReferenceCompletionOccurrence;
         let result = self

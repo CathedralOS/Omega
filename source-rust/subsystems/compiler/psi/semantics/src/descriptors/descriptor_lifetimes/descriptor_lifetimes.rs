@@ -1,3 +1,4 @@
+pub(crate) use crate::descriptor_results::FlatIdMap;
 #[cfg(test)]
 use semantic_vocabulary::{EdgeId, ObligationId};
 #[cfg(test)]

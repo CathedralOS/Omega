@@ -68,7 +68,6 @@ mod tests;
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId, PlaceId};
 use site_effects::{ActiveLoanIndex, PostRetentionLoanIndex, PreparedSiteEffects, holds};
-use std::collections::BTreeMap;
 use terminal_check_tables::edges::Fate;
 use terminal_check_tables::obligations::{Lender, ObligationKind};
 use terminal_check_tables::{
@@ -78,6 +77,7 @@ use terminal_psi::StructuralAccess;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
+use terminal_semantics::descriptor_results::FlatIdMap;
 
 use super::{Backing, Storage, index};
 
@@ -266,7 +266,7 @@ struct CleanupCohorts {
 struct FormedLoans {
     loans: Vec<Formed>,
     header_ends: Vec<BorrowedHeaderEnd>,
-    flow: Option<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+    flow: Option<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
 }
 
 struct BorrowedHeaderEnd {

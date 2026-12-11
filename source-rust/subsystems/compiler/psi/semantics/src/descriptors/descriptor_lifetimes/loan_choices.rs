@@ -3,10 +3,10 @@
 
 use super::{
     DescriptorFlowEdge, DescriptorFlowStep, DescriptorLifetime, DescriptorLocation,
-    DescriptorPosition,
+    DescriptorPosition, FlatIdMap,
 };
 use semantic_vocabulary::{EdgeId, ObligationId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
 
@@ -171,7 +171,7 @@ fn materialize_loan_choice(
 }
 
 pub(crate) fn joined_loan_authority(
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     location: LoanChoiceLocation,
     candidates: &[(ObligationId, &DescriptorLifetime)],
     incoming: Option<(&DescriptorLocation, &DescriptorLifetime)>,

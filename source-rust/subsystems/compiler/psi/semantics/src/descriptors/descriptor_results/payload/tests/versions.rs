@@ -63,28 +63,31 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
         place_types: FlatIdMap::from([(original.root, carrier), (copy.root, carrier)]),
         entry: position(1),
         flow,
-        case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
-        case_successors: BTreeMap::new(),
-        payload_producers: BTreeMap::from([(position(2), original.root), (position(3), copy.root)]),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
+        case_constructors: FlatIdMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
+        case_successors: FlatIdMap::new(),
+        payload_producers: FlatIdMap::from([
+            (position(2), original.root),
+            (position(3), copy.root),
+        ]),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: BTreeMap::new(),
-        payload_scalar_postconditions: BTreeMap::new(),
+        payload_scalar_definitions: FlatIdMap::new(),
+        payload_scalar_postconditions: FlatIdMap::new(),
         payload_scalar_parameters: FlatIdMap::new(),
-        scalar_payload_reads: BTreeMap::new(),
-        payload_edge_predicates: BTreeMap::new(),
-        payload_scalar_bindings: BTreeMap::new(),
-        scalar_payload_writes: BTreeMap::new(),
-        payload_invalidations: BTreeMap::new(),
+        scalar_payload_reads: FlatIdMap::new(),
+        payload_edge_predicates: FlatIdMap::new(),
+        payload_scalar_bindings: FlatIdMap::new(),
+        scalar_payload_writes: FlatIdMap::new(),
+        payload_invalidations: FlatIdMap::new(),
         private_storage: Default::default(),
         unresolved_contents_writes: Default::default(),
         storage_derivations: Default::default(),
-        calls: BTreeMap::new(),
+        calls: FlatIdMap::new(),
         normal_exits: vec![position(5)],
     };
     (types, machine)
@@ -177,7 +180,7 @@ fn scalar_formal_renews_on_arrival_not_between_operations_in_its_block() {
         ..Default::default()
     };
     machine.entry = entry;
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (entry, step(Some(capture))),
         (capture, step(Some(middle))),
         (middle, step(Some(observation))),
@@ -536,7 +539,7 @@ fn completed_shared_observation_preserves_existing_storage_not_replacements() {
     );
 }
 
-fn flow(edges: &[(u64, &[u64])]) -> BTreeMap<DescriptorPosition, DescriptorFlowStep> {
+fn flow(edges: &[(u64, &[u64])]) -> FlatIdMap<DescriptorPosition, DescriptorFlowStep> {
     edges
         .iter()
         .map(|(source, targets)| {
