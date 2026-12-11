@@ -1,0 +1,126 @@
+public const LT_ORIGIN_SPECIALIZED: u8 = 0u8;
+public const LT_ORIGIN_RIGID: u8 = 1u8;
+public const LT_ORIGIN_LEXICAL: u8 = 2u8;
+public const LT_ORIGIN_CAPTURED: u8 = 3u8;
+
+public const NOMINAL_OK: u8 = 0u8;
+public const NOMINAL_SKIPPED: u8 = 1u8;
+public const NOMINAL_ERR_CYCLE: u8 = 2u8;
+
+public const REFINEMENT_OK: u8 = 0u8;
+public const REFINEMENT_SKIPPED_EMPTY: u8 = 1u8;
+public const REFINEMENT_ERR_TELESCOPE: u8 = 2u8;
+
+public data ActiveRequirementPair [copy] {
+    trait_symbol: u64;
+    requirement_symbol: u64;
+}
+
+public data LifetimeRemappingEntry [copy] {
+    src_decl: u64;
+    src_ordinal: u64;
+    dst_decl: u64;
+    dst_ordinal: u64;
+}
+
+public data ResolvedLifetimeChoice [copy] {
+    matched: bool;
+    origin: u8;
+    declaration: u64;
+    ordinal: u64;
+}
+
+public machine contains_active_requirement_loop(
+    active: @[ActiveRequirementPair],
+    count: u64,
+    trait_symbol: u64,
+    requirement_symbol: u64,
+    idx: u64
+) -> bool
+    requires count <= active.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false -> {
+            let entry: ActiveRequirementPair = active[idx];
+            match entry.trait_symbol == trait_symbol && entry.requirement_symbol == requirement_symbol {
+                true -> true,
+                false -> contains_active_requirement_loop(active, count, trait_symbol, requirement_symbol, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine check_nominal_application_entry(
+    has_trait_def: bool,
+    formal_type_param_count: u64,
+    actual_arg_count: u64,
+    has_requirement_sig: bool,
+    active: @[ActiveRequirementPair],
+    active_count: u64,
+    trait_symbol: u64,
+    requirement_symbol: u64
+) -> u8
+    requires active_count <= active.length
+{
+    match !has_trait_def || formal_type_param_count != actual_arg_count || !has_requirement_sig {
+        true -> NOMINAL_SKIPPED,
+        false ->
+            match contains_active_requirement_loop(active, active_count, trait_symbol, requirement_symbol, 0u64) {
+                true -> NOMINAL_ERR_CYCLE,
+                false -> NOMINAL_OK
+            }
+    }
+}
+
+public machine find_region_remapping_rev_loop(
+    remappings: @[LifetimeRemappingEntry],
+    remaining: u64,
+    src_decl: u64,
+    src_ordinal: u64
+) -> ResolvedLifetimeChoice
+    requires remaining <= remappings.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ResolvedLifetimeChoice {
+                matched: false,
+                origin: LT_ORIGIN_LEXICAL,
+                declaration: 0u64,
+                ordinal: 0u64
+            },
+        false -> {
+            let entry: LifetimeRemappingEntry = remappings[remaining - 1u64];
+            match entry.src_decl == src_decl && entry.src_ordinal == src_ordinal {
+                true -> ResolvedLifetimeChoice {
+                        matched: true,
+                        origin: LT_ORIGIN_RIGID,
+                        declaration: entry.dst_decl,
+                        ordinal: entry.dst_ordinal
+                    },
+                false -> find_region_remapping_rev_loop(remappings, remaining - 1u64, src_decl, src_ordinal)
+            }
+        }
+    }
+}
+
+public machine check_refinement_postconditions_entry(
+    declared_param_count: u64,
+    receiving_param_count: u64,
+    declared_type_param_count: u64,
+    receiving_type_param_count: u64,
+    declared_lifetime_count: u64,
+    receiving_lifetime_count: u64,
+    declared_contract_count: u64
+) -> u8 {
+    match declared_param_count != receiving_param_count || declared_type_param_count != receiving_type_param_count || declared_lifetime_count != receiving_lifetime_count {
+        true -> REFINEMENT_ERR_TELESCOPE,
+        false ->
+            match declared_contract_count == 0u64 {
+                true -> REFINEMENT_SKIPPED_EMPTY,
+                false -> REFINEMENT_OK
+            }
+    }
+}

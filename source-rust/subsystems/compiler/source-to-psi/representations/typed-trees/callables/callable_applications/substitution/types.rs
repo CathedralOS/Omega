@@ -20,6 +20,9 @@ impl TypedTrees {
         {
             return Err("refinement postcondition lost its inherited callable telescope");
         }
+        if self.state_signature_contracts(declared).is_empty() {
+            return Ok(());
+        }
         let symbols = std::iter::once((declared.symbol, receiving.symbol))
             .chain(
                 parameters
@@ -260,13 +263,13 @@ impl TypedTrees {
         let definition = self
             .closed_data_definition(application)
             .ok_or("input member lost its closed data application")?;
-        let declaration = definition.symbol;
-        let parameters = definition.lifetime_parameters.clone();
-        if parameters.is_empty() {
+        if definition.lifetime_parameters.is_empty() {
             // The retained member already has its static arguments applied.
             // With no enclosing lifetimes to bind, keep that occurrence.
             return Ok(original);
         }
+        let declaration = definition.symbol;
+        let parameters = definition.lifetime_parameters.clone();
         let application = self
             .type_reference_table
             .unconstrained_type_reference(application);

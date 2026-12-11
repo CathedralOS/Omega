@@ -111,13 +111,25 @@ impl TypedTrees {
     }
 
     pub fn retain_live_trait_callable_applications(&mut self) {
+        let key_of =
+            |declaration: SymbolHandle,
+             application: crate::source_state::type_identity::NormalizedTypeIdentity| {
+                (
+                    (declaration.arena_index(), declaration.generation()),
+                    application,
+                )
+            };
         let mut live = Vec::new();
         for root in self.applied_trait_roots() {
             root.visit(self, &mut |scope| {
-                if let Some(key) = scope.callable_contract_key(self) {
-                    live.push(key);
+                if let Some((declaration, application)) = scope.callable_contract_key(self) {
+                    live.push(key_of(declaration, application));
                 }
             });
+        }
+        if live.len() > 1 {
+            live.sort_unstable();
+            live.dedup();
         }
         let removed = self
             .applied_callable_signatures
@@ -127,7 +139,12 @@ impl TypedTrees {
                     declaration,
                     application,
                     ..
-                } if !live.contains(&(declaration, application)) => Some(handle),
+                } if live
+                    .binary_search(&key_of(declaration, application))
+                    .is_err() =>
+                {
+                    Some(handle)
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();

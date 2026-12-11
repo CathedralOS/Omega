@@ -1,0 +1,204 @@
+public const OWNER_TRAIT: u8 = 0u8;
+public const OWNER_REQ_INSTANCE: u8 = 1u8;
+public const OWNER_REQ_INVOCATION: u8 = 2u8;
+public const OWNER_STATIC_CALLBACK: u8 = 3u8;
+public const OWNER_REALIZATION: u8 = 4u8;
+
+public data LiveContractKey [copy] {
+    declaration: u64;
+    application: u64;
+}
+
+public data AppliedContractRow [copy] {
+    handle: u64;
+    owner_kind: u8;
+    declaration: u64;
+    application: u64;
+    lexical_owner_live: bool;
+}
+
+public machine key_lt(
+    a: LiveContractKey,
+    b: LiveContractKey
+) -> bool {
+    a.declaration < b.declaration || (a.declaration == b.declaration && a.application < b.application)
+}
+
+public machine key_eq(
+    a: LiveContractKey,
+    b: LiveContractKey
+) -> bool {
+    a.declaration == b.declaration && a.application == b.application
+}
+
+public machine sort_live_keys_insert_loop(
+    keys: @mutable [LiveContractKey],
+    pos: u64
+)
+    requires pos < keys.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev: LiveContractKey = keys[pos - 1u64];
+            let curr: LiveContractKey = keys[pos];
+            match key_lt(curr, prev) {
+                true -> {
+                    keys[pos - 1u64] = curr;
+                    keys[pos] = prev;
+                    sort_live_keys_insert_loop(keys, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine sort_live_keys_loop(
+    keys: @mutable [LiveContractKey],
+    count: u64,
+    idx: u64
+)
+    requires count <= keys.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            sort_live_keys_insert_loop(keys, idx);
+            sort_live_keys_loop(keys, count, idx + 1u64)
+        }
+    }
+}
+
+public machine dedup_live_keys_loop(
+    keys: @mutable [LiveContractKey],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= keys.length
+    requires read_idx <= count
+    requires write_idx <= count
+    requires write_idx > 0u64
+    terminates by count - read_idx
+{
+    match read_idx == count {
+        true -> write_idx,
+        false -> {
+            let curr: LiveContractKey = keys[read_idx];
+            let prev: LiveContractKey = keys[write_idx - 1u64];
+            match key_eq(curr, prev) {
+                true -> dedup_live_keys_loop(keys, count, read_idx + 1u64, write_idx),
+                false ->
+                    match write_idx < count {
+                        true -> {
+                            keys[write_idx] = curr;
+                            dedup_live_keys_loop(keys, count, read_idx + 1u64, write_idx + 1u64)
+                        },
+                        false -> write_idx
+                    }
+            }
+        }
+    }
+}
+
+public machine canonicalize_live_keys(
+    keys: @mutable [LiveContractKey],
+    count: u64
+) -> u64
+    requires count <= keys.length
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            sort_live_keys_loop(keys, count, 1u64);
+            dedup_live_keys_loop(keys, count, 1u64, 1u64)
+        }
+    }
+}
+
+public machine bsearch_live_key_loop(
+    keys: @[LiveContractKey],
+    lo: u64,
+    hi: u64,
+    needle: LiveContractKey,
+    fuel: u64
+) -> bool
+    requires hi <= keys.length
+    requires lo <= hi
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let entry: LiveContractKey = keys[mid];
+            match key_eq(entry, needle) {
+                true -> true,
+                false ->
+                    match key_lt(entry, needle) {
+                        true -> bsearch_live_key_loop(keys, mid + 1u64, hi, needle, fuel - 1u64),
+                        false -> bsearch_live_key_loop(keys, lo, mid, needle, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_dead_trait_rows_loop(
+    rows: @[AppliedContractRow],
+    row_count: u64,
+    sorted_live: @[LiveContractKey],
+    live_count: u64,
+    out_dead: @mutable [u64],
+    out_cap: u64,
+    idx: u64,
+    written: u64
+) -> u64
+    requires row_count <= rows.length
+    requires live_count <= sorted_live.length
+    requires out_cap <= out_dead.length
+    requires idx <= row_count
+    requires written <= out_cap
+    terminates by row_count - idx
+{
+    match idx == row_count {
+        true -> written,
+        false -> {
+            let row: AppliedContractRow = rows[idx];
+            match row.owner_kind == OWNER_TRAIT {
+                false -> collect_dead_trait_rows_loop(rows, row_count, sorted_live, live_count, out_dead, out_cap, idx + 1u64, written),
+                true -> {
+                    let needle: LiveContractKey = LiveContractKey { declaration: row.declaration, application: row.application };
+                    let is_live: bool = bsearch_live_key_loop(sorted_live, 0u64, live_count, needle, live_count);
+                    match is_live {
+                        true -> collect_dead_trait_rows_loop(rows, row_count, sorted_live, live_count, out_dead, out_cap, idx + 1u64, written),
+                        false ->
+                            match written < out_cap {
+                                true -> {
+                                    out_dead[written] = row.handle;
+                                    collect_dead_trait_rows_loop(rows, row_count, sorted_live, live_count, out_dead, out_cap, idx + 1u64, written + 1u64)
+                                },
+                                false -> written
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine owner_is_live(
+    row: AppliedContractRow
+) -> bool {
+    match row.owner_kind == OWNER_REQ_INVOCATION || row.owner_kind == OWNER_STATIC_CALLBACK || row.owner_kind == OWNER_REALIZATION {
+        true -> row.lexical_owner_live,
+        false -> true
+    }
+}
