@@ -67,11 +67,45 @@ machine test_services_requests_handoffs_and_frames(
     let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c4, |ps|::PURPOSE_BUILD, 5);
     require_true(!miss.found);
 
-    // Stored handoff slot prefilter & live-hydration check
+    // Stored handoff slot prefilter, digest matching, and bundled reopen decisions
     bufs.slots[0] = |ps|::StoredHandoffSlot { purpose: |ps|::PURPOSE_PRODUCT, target: 1, digest: 111 };
     bufs.slots[1] = |ps|::StoredHandoffSlot { purpose: |ps|::PURPOSE_BUILD, target: 1, digest: 222 };
     require_true(|ps|::has_stored_handoff_slot(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 1));
     require_true(!|ps|::has_stored_handoff_slot(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 2));
+
+    // Product-only bundled record requested for Build-scope activation triggers NeedsLiveBuild.
+    let product_only_reopen: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[0..1], |ps|::PURPOSE_BUILD, 1, 222, false, 4);
+    require_true(product_only_reopen.action == |ps|::HANDOFF_NEEDS_LIVE_BUILD && product_only_reopen.slot_or_settled_index == 4);
+
+    // Matching (purpose, target, digest) reuses the exact stored slot.
+    let build_hit: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 1, 222, false, 4);
+    require_true(build_hit.action == |ps|::HANDOFF_USE_STORED && build_hit.slot_or_settled_index == 1);
+
+    // Digest mismatch on non-live record requests reopen; on live record reuses already-computed inputs.
+    let mismatch_non_live: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 1, 999, false, 4);
+    require_true(mismatch_non_live.action == |ps|::HANDOFF_NEEDS_LIVE_BUILD && mismatch_non_live.slot_or_settled_index == 4);
+    let mismatch_live: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 1, 999, true, 4);
+    require_true(mismatch_live.action == |ps|::HANDOFF_BUILD_FROM_COMPUTED_INPUTS && mismatch_live.slot_or_settled_index == 4);
+
+    // Missing slot on live record builds fresh.
+    let fresh_live: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 2, 222, true, 4);
+    require_true(fresh_live.action == |ps|::HANDOFF_BUILD_LIVE_FRESH && fresh_live.slot_or_settled_index == 4);
+
+    // Child dependency handoff: keep_supplier bypasses stored slot and demands a live Build.
+    let child_keep_non_live: |ps|::HandoffDecision = |ps|::decide_dependency_child_handoff_action(
+        @bufs.slots[..],
+        |ps|::PURPOSE_PRODUCT,
+        1,
+        111,
+        true,
+        false,
+        7
+    );
+    require_true(child_keep_non_live.action == |ps|::HANDOFF_NEEDS_LIVE_BUILD && child_keep_non_live.slot_or_settled_index == 7);
+    let child_keep_live: |ps|::HandoffDecision = |ps|::decide_dependency_child_handoff_action(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 1, 111, true, true, 7);
+    require_true(child_keep_live.action == |ps|::HANDOFF_BUILD_LIVE_FRESH && child_keep_live.slot_or_settled_index == 7);
+    let child_stored_hit: |ps|::HandoffDecision = |ps|::decide_dependency_child_handoff_action(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 1, 111, false, false, 7);
+    require_true(child_stored_hit.action == |ps|::HANDOFF_USE_STORED && child_stored_hit.slot_or_settled_index == 0);
 
     bufs.profiles[0] = 1;
     bufs.profiles[1] = 2;

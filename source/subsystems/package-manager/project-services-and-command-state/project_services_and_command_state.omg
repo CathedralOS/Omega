@@ -45,6 +45,17 @@ public const COMPLETE_ERR_COUNT_MISMATCH: u8 = 1;
 public const COMPLETE_ERR_IDENTITY_MISMATCH: u8 = 2;
 public const COMPLETE_ERR_TARGET_MISMATCH: u8 = 3;
 
+// Bundled handoff resolution decisions (`services.rs::library_handoff`, `dependency_inputs`, `HandoffFailure`)
+public const HANDOFF_USE_STORED: u8 = 0;
+public const HANDOFF_NEEDS_LIVE_BUILD: u8 = 1;
+public const HANDOFF_BUILD_FROM_COMPUTED_INPUTS: u8 = 2;
+public const HANDOFF_BUILD_LIVE_FRESH: u8 = 3;
+
+public data HandoffDecision [copy] {
+    action: u8;
+    slot_or_settled_index: u64;
+}
+
 public data RequestEntry [copy] {
     purpose: u8;
     ordinal: u64;
@@ -252,25 +263,36 @@ public machine upsert_prepared_request(
 // 2. Stored-handoff prefilter, bundled child merge, live-settled gates (`services.rs`)
 // =========================================================================
 
-machine has_slot_loop(
+machine find_slot_loop(
     slots: @[StoredHandoffSlot],
     purpose: u8,
     target: u64,
-    idx: u64
-) -> bool
-    requires idx <= slots.length
-    terminates by slots.length - idx
+    slot_index: u64
+) -> LookupResult
+    requires slot_index <= slots.length
+    ensures !result.found || result.value < slots.length
+    terminates by slots.length - slot_index
 {
-    transition idx < slots.length {
+    transition slot_index < slots.length {
         true -> {
-            let s: StoredHandoffSlot = slots[idx];
-            match s.purpose == purpose && s.target == target {
-                true -> true,
-                false -> has_slot_loop(slots, purpose, target, idx + 1)
+            let slot: StoredHandoffSlot = slots[slot_index];
+            match slot.purpose == purpose && slot.target == target {
+                true -> LookupResult { found: true, value: slot_index },
+                false -> find_slot_loop(slots, purpose, target, slot_index + 1)
             }
         },
-        false -> false
+        false -> LookupResult { found: false, value: 0 }
     }
+}
+
+public machine find_stored_handoff_slot(
+    slots: @[StoredHandoffSlot],
+    purpose: u8,
+    target: u64
+) -> LookupResult
+    ensures !result.found || result.value < slots.length
+{
+    find_slot_loop(slots, purpose, target, 0)
 }
 
 public machine has_stored_handoff_slot(
@@ -278,7 +300,157 @@ public machine has_stored_handoff_slot(
     purpose: u8,
     target: u64
 ) -> bool {
-    has_slot_loop(slots, purpose, target, 0)
+    find_stored_handoff_slot(slots, purpose, target).found
+}
+
+machine find_slot_digest_loop(
+    slots: @[StoredHandoffSlot],
+    purpose: u8,
+    target: u64,
+    digest: u64,
+    slot_index: u64
+) -> LookupResult
+    requires slot_index <= slots.length
+    ensures !result.found || result.value < slots.length
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        true -> {
+            let slot: StoredHandoffSlot = slots[slot_index];
+            match slot.purpose == purpose && slot.target == target && slot.digest == digest {
+                true -> LookupResult { found: true, value: slot_index },
+                false -> find_slot_digest_loop(slots, purpose, target, digest, slot_index + 1)
+            }
+        },
+        false -> LookupResult { found: false, value: 0 }
+    }
+}
+
+public machine match_stored_handoff_digest(
+    slots: @[StoredHandoffSlot],
+    start_slot_index: u64,
+    purpose: u8,
+    target: u64,
+    digest: u64
+) -> LookupResult
+    requires start_slot_index <= slots.length
+    ensures !result.found || result.value < slots.length
+{
+    find_slot_digest_loop(slots, purpose, target, digest, start_slot_index)
+}
+
+// Mirrors `services.rs::HandoffSources::library_handoff`:
+// 1. Find the first `(purpose, target)` candidate slot once.
+// 2. If found, evaluate the digest against `slots[first_slot..]`; on hit, reuse that slot.
+// 3. On digest miss, reopen if non-live (`HANDOFF_NEEDS_LIVE_BUILD`), else build directly
+//    from the already-computed inputs without re-walking dependencies.
+// 4. If no `(purpose, target)` slot exists at all, reopen if non-live, else build fresh.
+public machine decide_library_handoff_action(
+    slots: @[StoredHandoffSlot],
+    purpose: u8,
+    target: u64,
+    inputs_digest: u64,
+    has_live_source: bool,
+    settled_index: u64
+) -> HandoffDecision {
+    let first_slot: LookupResult = find_stored_handoff_slot(slots, purpose, target);
+    match first_slot.found {
+        true -> {
+            let matched: LookupResult = match_stored_handoff_digest(slots, first_slot.value, purpose, target, inputs_digest);
+            match matched.found {
+                true -> HandoffDecision {
+                        action: HANDOFF_USE_STORED,
+                        slot_or_settled_index: matched.value
+                    },
+                false ->
+                    match has_live_source {
+                        true -> HandoffDecision {
+                                action: HANDOFF_BUILD_FROM_COMPUTED_INPUTS,
+                                slot_or_settled_index: settled_index
+                            },
+                        false -> HandoffDecision {
+                                action: HANDOFF_NEEDS_LIVE_BUILD,
+                                slot_or_settled_index: settled_index
+                            }
+                    }
+            }
+        },
+        false ->
+            match has_live_source {
+                true -> HandoffDecision {
+                        action: HANDOFF_BUILD_LIVE_FRESH,
+                        slot_or_settled_index: settled_index
+                    },
+                false -> HandoffDecision {
+                        action: HANDOFF_NEEDS_LIVE_BUILD,
+                        slot_or_settled_index: settled_index
+                    }
+            }
+    }
+}
+
+// Mirrors `services.rs::HandoffSources::dependency_inputs` child handoff gate:
+// `keep_supplier` requires a live supplier Product and skips stored handoffs; otherwise
+// a matching `(purpose, deployment_target, inputs_digest)` reuses the stored handoff,
+// and a non-live miss triggers `HANDOFF_NEEDS_LIVE_BUILD` for `child_index`.
+public machine decide_dependency_child_handoff_action(
+    slots: @[StoredHandoffSlot],
+    purpose: u8,
+    deployment_target: u64,
+    inputs_digest: u64,
+    keep_supplier: bool,
+    has_live_source: bool,
+    child_index: u64
+) -> HandoffDecision {
+    match keep_supplier {
+        true ->
+            match has_live_source {
+                true -> HandoffDecision {
+                        action: HANDOFF_BUILD_LIVE_FRESH,
+                        slot_or_settled_index: child_index
+                    },
+                false -> HandoffDecision {
+                        action: HANDOFF_NEEDS_LIVE_BUILD,
+                        slot_or_settled_index: child_index
+                    }
+            },
+        false -> {
+            let first_slot: LookupResult = find_stored_handoff_slot(slots, purpose, deployment_target);
+            match first_slot.found {
+                true -> {
+                    let matched: LookupResult = match_stored_handoff_digest(slots, first_slot.value, purpose, deployment_target, inputs_digest);
+                    match matched.found {
+                        true -> HandoffDecision {
+                                action: HANDOFF_USE_STORED,
+                                slot_or_settled_index: matched.value
+                            },
+                        false ->
+                            match has_live_source {
+                                true -> HandoffDecision {
+                                        action: HANDOFF_BUILD_LIVE_FRESH,
+                                        slot_or_settled_index: child_index
+                                    },
+                                false -> HandoffDecision {
+                                        action: HANDOFF_NEEDS_LIVE_BUILD,
+                                        slot_or_settled_index: child_index
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match has_live_source {
+                        true -> HandoffDecision {
+                                action: HANDOFF_BUILD_LIVE_FRESH,
+                                slot_or_settled_index: child_index
+                            },
+                        false -> HandoffDecision {
+                                action: HANDOFF_NEEDS_LIVE_BUILD,
+                                slot_or_settled_index: child_index
+                            }
+                    }
+            }
+        }
+    }
 }
 
 machine contains_u64_prefix(
