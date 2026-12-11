@@ -259,6 +259,9 @@ impl<'t> Program<'t> {
 
     /// The quotient a value type is, if it is one read here.
     pub(crate) fn quotient_of(&self, value_type: ValueType) -> Option<&QuotientRecord> {
+        if self.quotients.is_empty() {
+            return None;
+        }
         let ValueType::Record(record, ..) = value_type else {
             return None;
         };
@@ -530,6 +533,9 @@ impl<'t> Program<'t> {
         &self,
         value_type: ValueType,
     ) -> Option<&ExecutableQuotient> {
+        if self.executable_quotients.is_empty() {
+            return None;
+        }
         let ValueType::Record(record, qualification, borrows) = value_type else {
             return None;
         };
@@ -809,8 +815,8 @@ impl<'t> Program<'t> {
                 "quotient representative operation must be pure, terminating, and value-taking",
             ));
         }
-        let cong_sig = self.machine_signature(cong_id)?.clone();
-        if cong_sig.result.is_some() || !is_pure_terminating(&cong_sig) {
+        let cong_sig = self.machine_signature(cong_id)?;
+        if cong_sig.result.is_some() || !is_pure_terminating(cong_sig) {
             return Err(reject(
                 "quotient congruence theorem must be resultless, pure, and terminating",
             ));
@@ -830,8 +836,7 @@ impl<'t> Program<'t> {
             ));
         }
         let mut lowered_arguments = Vec::with_capacity(argument_handles.len());
-        let mut arg_quotients: Vec<Option<ExecutableQuotient>> =
-            Vec::with_capacity(argument_handles.len());
+        let mut arg_is_quotient = Vec::with_capacity(argument_handles.len());
         for (&arg_handle, &param_type) in argument_handles.iter().zip(&rep_sig.parameters) {
             let arg_expected = self.wholly_anonymous(arg_handle).then_some(param_type);
             let arg_expr = self.expression(id, slots, arg_handle, arg_expected)?;
@@ -839,8 +844,8 @@ impl<'t> Program<'t> {
             let arg_type = arg_expr.result.ok_or_else(|| {
                 crate::reject(id, arg_source, "quotient operation argument has no value")
             })?;
-            if let Some(quotient) = self.executable_quotient_of(arg_type).cloned() {
-                if quotient.carrier != param_type {
+            if let Some(carrier) = self.executable_quotient_of(arg_type).map(|q| q.carrier) {
+                if carrier != param_type {
                     return Err(crate::reject(
                         id,
                         arg_source,
@@ -853,10 +858,10 @@ impl<'t> Program<'t> {
                         base: Box::new(arg_expr),
                         field: 0,
                     },
-                    result: Some(quotient.carrier),
+                    result: Some(carrier),
                     source: arg_source,
                 });
-                arg_quotients.push(Some(quotient));
+                arg_is_quotient.push(true);
             } else {
                 if arg_type != param_type {
                     return Err(crate::reject(
@@ -866,7 +871,7 @@ impl<'t> Program<'t> {
                     ));
                 }
                 lowered_arguments.push(arg_expr);
-                arg_quotients.push(None);
+                arg_is_quotient.push(false);
             }
         }
         let constructed_result = {
@@ -885,13 +890,16 @@ impl<'t> Program<'t> {
         let requested_result = expected.or(constructed_result);
         let result_quotient = match (rep_sig.result, requested_result) {
             (Some(rep_result), Some(requested)) => {
-                if let Some(quotient) = self.executable_quotient_of(requested).cloned() {
-                    if quotient.carrier != rep_result {
+                if let Some((record, carrier, relation)) = self
+                    .executable_quotient_of(requested)
+                    .map(|q| (q.record, q.carrier, q.relation))
+                {
+                    if carrier != rep_result {
                         return Err(reject(
                             "quotient result carrier does not match representative return type",
                         ));
                     }
-                    Some(quotient)
+                    Some((record, relation))
                 } else {
                     if requested != rep_result {
                         return Err(reject(
@@ -913,8 +921,8 @@ impl<'t> Program<'t> {
             rep_symbol,
             &rep_sig,
             cong_symbol,
-            &arg_quotients,
-            result_quotient.as_ref(),
+            &arg_is_quotient,
+            result_quotient.map(|(_, relation)| relation),
         )?;
         let call_expr = Expression {
             call_context: None,
@@ -931,7 +939,7 @@ impl<'t> Program<'t> {
             result: rep_sig.result,
             source,
         };
-        if let Some(quotient) = result_quotient {
+        if let Some((record, _)) = result_quotient {
             Ok(Expression {
                 call_context: None,
                 kind: ExpressionKind::Record {
@@ -940,7 +948,7 @@ impl<'t> Program<'t> {
                     fields: vec![(0, call_expr)],
                     erased: Vec::new(),
                 },
-                result: Some(ValueType::record(quotient.record)),
+                result: Some(ValueType::record(record)),
                 source,
             })
         } else {
@@ -959,8 +967,8 @@ impl<'t> Program<'t> {
         rep_symbol: SymbolHandle,
         rep_sig: &crate::body::Signature,
         cong_symbol: SymbolHandle,
-        arg_quotients: &[Option<ExecutableQuotient>],
-        result_quotient: Option<&ExecutableQuotient>,
+        arg_is_quotient: &[bool],
+        result_relation: Option<SymbolHandle>,
     ) -> Checked<()> {
         let typed = self.typed;
         let reject = |what| crate::reject(id, source, what);
@@ -969,10 +977,10 @@ impl<'t> Program<'t> {
             .state_parameters
             .span(cong_state.parameters)
             .ok_or_else(|| foreign(id, "quotient congruence theorem lost its parameters"))?;
-        let mut left_syms = Vec::with_capacity(arg_quotients.len());
-        let mut right_syms = Vec::with_capacity(arg_quotients.len());
+        let mut left_syms = Vec::with_capacity(arg_is_quotient.len());
+        let mut right_syms = Vec::with_capacity(arg_is_quotient.len());
         let mut cursor = 0usize;
-        for (index, quotient) in arg_quotients.iter().enumerate() {
+        for (index, &is_quotient) in arg_is_quotient.iter().enumerate() {
             let expected_ty = rep_sig.parameters[index];
             let first = cong_params
                 .get(cursor)
@@ -985,7 +993,7 @@ impl<'t> Program<'t> {
             }
             cursor += 1;
             left_syms.push(first.symbol);
-            if quotient.is_some() {
+            if is_quotient {
                 let second = cong_params.get(cursor).ok_or_else(|| {
                     reject("quotient congruence theorem missing right representative parameter")
                 })?;
@@ -1020,7 +1028,7 @@ impl<'t> Program<'t> {
                 _ => {}
             }
         }
-        let quotient_arg_count = arg_quotients.iter().filter(|q| q.is_some()).count();
+        let quotient_arg_count = arg_is_quotient.iter().filter(|&&q| q).count();
         let max_requires = quotient_arg_count + 2 * rep_sig.requires.len();
         if requires_count > max_requires {
             return Err(reject(
@@ -1039,8 +1047,8 @@ impl<'t> Program<'t> {
         let ensures_expr = match ensures_fact {
             crate::source_state::domain::ProofFact::Expression(expression) => *expression,
             crate::source_state::domain::ProofFact::Proposition(applied) => {
-                let related = result_quotient.is_some_and(|quotient| {
-                    applied.proposition == quotient.relation && applied.binder_arguments.is_empty()
+                let related = result_relation.is_some_and(|relation| {
+                    applied.proposition == relation && applied.binder_arguments.is_empty()
                 });
                 let [left, right] = table.expression_handles(applied.arguments) else {
                     return Err(reject(
@@ -1069,9 +1077,9 @@ impl<'t> Program<'t> {
             }
         };
         let (left_call_handle, right_call_handle) =
-            match (result_quotient, table.expression(ensures_expr)) {
-                (Some(res_q), ExpressionNode::Call(call))
-                    if call.target_symbol == res_q.relation && !call.receiver.is_valid() =>
+            match (result_relation, table.expression(ensures_expr)) {
+                (Some(relation), ExpressionNode::Call(call))
+                    if call.target_symbol == relation && !call.receiver.is_valid() =>
                 {
                     let args = table.expression_handles(call.arguments);
                     let [left, right] = args else {
