@@ -1,3 +1,1 @@
-exact arithmetic in machine `main` state `entry` local `remaining` may overflow `u64`
-cannot prove the value of this cast is in the domain it adds
-domain `u64::Small` requires `within(5, self)`
+cannot prove the value of this cast is in the domain it adds in machine `main` state `entry` local `value`: domain `u64::Small` requires `within(5, self)`
