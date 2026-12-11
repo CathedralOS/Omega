@@ -405,43 +405,55 @@ public machine validate_selected_provider_plans(
     }
 }
 
-// `O(log N)` binary search in a sorted `u64` slice.
-machine contains_sorted_u64(
-    arr: @[u64],
-    lo: u64,
-    span: u64,
-    target: u64
+// Mirrors `selections.rs::sorted_is_subset_of`: `O(N + M)` two-pointer subset
+// check over strictly sorted `u64` slices with `O(1)` length short-circuit.
+public machine is_sorted_subset_u64(
+    needle: @[u64],
+    haystack: @[u64]
 ) -> bool
-    terminates by span
     reaches none
 {
-    transition span == 0u64 {
+    match needle.length > haystack.length {
         true -> false,
-        false -> {
-            let half: u64 = span / 2u64;
-            match half < span && half <= 18446744073709551615u64 - lo {
-                false -> false,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match mid < arr.length {
-                        false -> false,
-                        true -> {
-                            let v: u64 = arr[mid];
-                            match v == target {
-                                true -> true,
-                                false ->
-                                    match v < target {
-                                        true ->
-                                            match rem >= 1u64 {
-                                                true -> contains_sorted_u64(arr, mid + 1u64, rem - 1u64, target),
-                                                false -> false
-                                            },
-                                        false -> contains_sorted_u64(arr, lo, half, target)
-                                    }
-                            }
-                        }
-                    }
+        false -> walk_subset(needle, 0u64, haystack, 0u64)
+    }
+
+    machine advance_haystack(
+        haystack_slice: @[u64],
+        haystack_index: u64,
+        target: u64
+    ) -> u64
+        requires haystack_index <= haystack_slice.length
+        ensures result >= haystack_index && result <= haystack_slice.length
+        terminates by haystack_slice.length - haystack_index
+    {
+        transition haystack_index < haystack_slice.length {
+            false -> haystack_index,
+            true ->
+                match haystack_slice[haystack_index] < target {
+                    true -> advance_haystack(haystack_slice, haystack_index + 1u64, target),
+                    false -> haystack_index
+                }
+        }
+    }
+
+    machine walk_subset(
+        needle_slice: @[u64],
+        needle_index: u64,
+        haystack_slice: @[u64],
+        haystack_index: u64
+    ) -> bool
+        requires needle_index <= needle_slice.length && haystack_index <= haystack_slice.length
+        terminates by needle_slice.length - needle_index
+    {
+        transition needle_index < needle_slice.length {
+            false -> true,
+            true -> {
+                let target: u64 = needle_slice[needle_index];
+                let matched_index: u64 = advance_haystack(haystack_slice, haystack_index, target);
+                match matched_index < haystack_slice.length && haystack_slice[matched_index] == target {
+                    true -> walk_subset(needle_slice, needle_index + 1u64, haystack_slice, matched_index + 1u64),
+                    false -> false
                 }
             }
         }
@@ -450,7 +462,7 @@ machine contains_sorted_u64(
 
 // Mirrors `selections.rs::with_installation_reach_resolutions`: verifies strict
 // ascending `(requirement_id, plan_fingerprint)` ordering, sorted subset
-// `resolved_row ⊆ upper_bound` via `O(log U)` binary search, and plan presence.
+// `resolved_row ⊆ upper_bound` via `O(U + R)` two-pointer scan, and plan presence.
 public machine validate_installation_reach_resolutions(
     plans: @[SelectedPlanSummary],
     resolutions: @[ReachResolutionRow],
@@ -506,26 +518,6 @@ public machine validate_installation_reach_resolutions(
         }
     }
 
-    machine check_subset(
-        pool: @[u64],
-        u_start: u64,
-        u_span: u64,
-        r_idx: u64,
-        r_end: u64
-    ) -> bool
-        requires r_idx <= r_end && r_end <= pool.length
-        terminates by r_end - r_idx
-    {
-        transition r_idx < r_end {
-            false -> true,
-            true ->
-                match contains_sorted_u64(pool, u_start, u_span, pool[r_idx]) {
-                    false -> false,
-                    true -> check_subset(pool, u_start, u_span, r_idx + 1u64, r_end)
-                }
-        }
-    }
-
     machine check_entries(
         ps: @[SelectedPlanSummary],
         rs: @[ReachResolutionRow],
@@ -545,7 +537,7 @@ public machine validate_installation_reach_resolutions(
                         match row.upper_start <= row.upper_end && row.upper_end <= pool.length && row.resolved_start <= row.resolved_end && row.resolved_end <= pool.length {
                             false -> SEL_ERR_REACH_EXCEEDS_BOUND,
                             true ->
-                                match check_subset(pool, row.upper_start, row.upper_end - row.upper_start, row.resolved_start, row.resolved_end) {
+                                match is_sorted_subset_u64(@pool[row.resolved_start..row.resolved_end], @pool[row.upper_start..row.upper_end]) {
                                     false -> SEL_ERR_REACH_EXCEEDS_BOUND,
                                     true ->
                                         match has_plan(ps, row.plan_fingerprint, 0u64) {
@@ -786,8 +778,8 @@ public machine resolve_selected_requirement(
 
 // Mirrors `selections.rs::resolve_installation_requirement`: resolves an
 // installation requirement against `(requirement_id, plan_fingerprint)`-sorted
-// reach resolutions in `O(log R)` with exact plan-specific -> unique-fallback
-// -> ambiguous vs unresolved error semantics.
+// reach resolutions with one `O(log R)` lower-bound search plus narrow range
+// plan matching (exact plan-specific -> unique-fallback -> ambiguous/unresolved).
 public machine resolve_installation_requirement(
     resolutions: @[ReachResolutionRow],
     specializations: @[SpecializedRequirementRow],
@@ -798,62 +790,34 @@ public machine resolve_installation_requirement(
     reaches none
 {
     let target: TargetRequirementResult = resolve_selected_requirement(specializations, externals, requirement_id);
-    let sel_req: u64 = target.selected_requirement_id;
-    let exact: u64 = search_exact(resolutions, sel_req, plan_fingerprint, 0u64, resolutions.length);
-    match exact < resolutions.length {
-        true -> ReachLookupResult { status: REACH_RESOLVED, row_index: exact },
-        false -> {
-            let first: u64 = lower_bound_req(resolutions, sel_req, 0u64, resolutions.length);
-            match first < resolutions.length && resolutions[first].requirement_id == sel_req {
-                false -> ReachLookupResult { status: REACH_ERR_UNRESOLVED, row_index: resolutions.length },
-                true ->
-                    match first + 1u64 < resolutions.length && resolutions[first + 1u64].requirement_id == sel_req {
-                        true -> ReachLookupResult { status: REACH_ERR_AMBIGUOUS, row_index: resolutions.length },
-                        false -> ReachLookupResult { status: REACH_RESOLVED, row_index: first }
-                    }
-            }
-        }
+    let selected_requirement_id: u64 = target.selected_requirement_id;
+    let range_start: u64 = lower_bound_req(resolutions, selected_requirement_id, 0u64, resolutions.length);
+    match range_start < resolutions.length && resolutions[range_start].requirement_id == selected_requirement_id {
+        false -> ReachLookupResult { status: REACH_ERR_UNRESOLVED, row_index: resolutions.length },
+        true -> scan_plan_range(resolutions, selected_requirement_id, plan_fingerprint, range_start, range_start)
     }
 
-    machine search_exact(
-        arr: @[ReachResolutionRow],
-        req: u64,
-        fp: u64,
-        lo: u64,
-        span: u64
-    ) -> u64
-        terminates by span
+    machine scan_plan_range(
+        rows: @[ReachResolutionRow],
+        target_requirement_id: u64,
+        target_plan_fingerprint: u64,
+        range_start: u64,
+        row_index: u64
+    ) -> ReachLookupResult
+        requires range_start < rows.length && range_start <= row_index && row_index <= rows.length
+        terminates by rows.length - row_index
     {
-        transition span == 0u64 {
-            true -> arr.length,
-            false -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> arr.length,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
-                            false -> arr.length,
-                            true -> {
-                                let r: ReachResolutionRow = arr[mid];
-                                match r.requirement_id == req && r.plan_fingerprint == fp {
-                                    true -> mid,
-                                    false ->
-                                        match r.requirement_id < req || (r.requirement_id == req && r.plan_fingerprint < fp) {
-                                            true ->
-                                                match rem >= 1u64 {
-                                                    true -> search_exact(arr, req, fp, mid + 1u64, rem - 1u64),
-                                                    false -> arr.length
-                                                },
-                                            false -> search_exact(arr, req, fp, lo, half)
-                                        }
-                                }
-                            }
-                        }
-                    }
+        transition row_index < rows.length && rows[row_index].requirement_id == target_requirement_id {
+            true ->
+                match rows[row_index].plan_fingerprint == target_plan_fingerprint {
+                    true -> ReachLookupResult { status: REACH_RESOLVED, row_index: row_index },
+                    false -> scan_plan_range(rows, target_requirement_id, target_plan_fingerprint, range_start, row_index + 1u64)
+                },
+            false ->
+                match row_index == range_start + 1u64 {
+                    true -> ReachLookupResult { status: REACH_RESOLVED, row_index: range_start },
+                    false -> ReachLookupResult { status: REACH_ERR_AMBIGUOUS, row_index: rows.length }
                 }
-            }
         }
     }
 

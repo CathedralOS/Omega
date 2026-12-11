@@ -75,6 +75,33 @@ impl Default for SelectedProviderPlanFacts {
     }
 }
 
+fn sorted_is_subset_of<T: Ord>(needle: &[T], haystack: &[T]) -> bool {
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    let mut haystack_index = 0usize;
+    for item in needle {
+        while haystack_index < haystack.len() && haystack[haystack_index] < *item {
+            haystack_index += 1;
+        }
+        if haystack_index >= haystack.len() || haystack[haystack_index] != *item {
+            return false;
+        }
+        haystack_index += 1;
+    }
+    true
+}
+
+fn lookup_sorted_plan_index(
+    sorted_plans: &[(u64, usize)],
+    report_fingerprint: u64,
+) -> Option<usize> {
+    sorted_plans
+        .binary_search_by_key(&report_fingerprint, |&(fingerprint, _)| fingerprint)
+        .ok()
+        .map(|slot| sorted_plans[slot].1)
+}
+
 fn earliest_duplicate_key_index<K: Ord>(keys: impl ExactSizeIterator<Item = K>) -> Option<usize> {
     if keys.len() <= 1 {
         return None;
@@ -130,7 +157,12 @@ impl SelectedProviderPlanFacts {
                 (plan, fingerprint, plan_digest, schema_digest)
             })
             .collect();
-        if entries.len() > 1 {
+        if entries.len() > 1
+            && !entries.is_sorted_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
+                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
+                    != std::cmp::Ordering::Greater
+            })
+        {
             entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
                 left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
             });
@@ -488,9 +520,19 @@ impl SelectedProviderPlanFacts {
             .position(|&fingerprint| fingerprint == report_fingerprint)
     }
 
-    fn plan_by_report_fingerprint(&self, report_fingerprint: u64) -> Option<&ProviderPlan> {
-        let index = self.plan_index_by_report_fingerprint(report_fingerprint)?;
-        self.plans.get(index)
+    fn sorted_plan_indices_by_fingerprint(&self) -> Vec<(u64, usize)> {
+        let mut plan_indices: Vec<(u64, usize)> = self
+            .plan_report_fingerprints
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(plan_index, fingerprint)| (fingerprint, plan_index))
+            .collect();
+        if plan_indices.len() > 1 && !plan_indices.is_sorted_by_key(|&(fingerprint, _)| fingerprint)
+        {
+            plan_indices.sort_unstable_by_key(|&(fingerprint, _)| fingerprint);
+        }
+        plan_indices
     }
 
     pub fn plan_by_exact_evidence(
@@ -588,6 +630,23 @@ impl SelectedProviderPlanFacts {
                 }
             }
         }
+        let (sorted_plans, sorted_plan_requirements) = if resolutions.len() > 1 {
+            let sorted_plans = self.sorted_plan_indices_by_fingerprint();
+            let total_rows: usize = self.plans.iter().map(|plan| plan.rows.len()).sum();
+            let mut plan_requirements: Vec<(usize, &str)> = Vec::with_capacity(total_rows);
+            for (plan_index, plan) in self.plans.iter().enumerate() {
+                for row in &plan.rows {
+                    plan_requirements
+                        .push((plan_index, plan.identities.text(row.requirement_identity)));
+                }
+            }
+            if plan_requirements.len() > 1 && !plan_requirements.is_sorted() {
+                plan_requirements.sort_unstable();
+            }
+            (Some(sorted_plans), Some(plan_requirements))
+        } else {
+            (None, None)
+        };
         for resolution in &mut resolutions {
             if resolution.requirement_identity.is_absent() {
                 return Err(
@@ -595,36 +654,52 @@ impl SelectedProviderPlanFacts {
                 );
             }
             if resolution.upper_bound.len() > 1 {
-                resolution.upper_bound.sort();
+                if !resolution.upper_bound.is_sorted() {
+                    resolution.upper_bound.sort();
+                }
                 resolution.upper_bound.dedup();
             }
             if resolution.resolved_row.len() > 1 {
-                resolution.resolved_row.sort();
+                if !resolution.resolved_row.is_sorted() {
+                    resolution.resolved_row.sort();
+                }
                 resolution.resolved_row.dedup();
             }
-            if resolution
-                .resolved_row
-                .iter()
-                .any(|service| resolution.upper_bound.binary_search(service).is_err())
-            {
+            if !sorted_is_subset_of(&resolution.resolved_row, &resolution.upper_bound) {
                 return Err(format!(
                     "installation reach for `{}` exceeds its declared upper bound",
                     self.identity_text(resolution.requirement_identity)
                 ));
             }
-            let Some(plan) =
-                self.plan_by_report_fingerprint(resolution.provider_plan_report_identity)
-            else {
+            let plan_index = match &sorted_plans {
+                Some(table) => {
+                    lookup_sorted_plan_index(table, resolution.provider_plan_report_identity)
+                }
+                None => {
+                    self.plan_index_by_report_fingerprint(resolution.provider_plan_report_identity)
+                }
+            };
+            let Some(plan_index) = plan_index else {
                 return Err(format!(
                     "installation reach resolution for `{}` names unselected provider plan {:#018x}",
                     self.identity_text(resolution.requirement_identity),
                     resolution.provider_plan_report_identity
                 ));
             };
-            if !plan.rows.iter().any(|row| {
-                Some(plan.identities.text(row.requirement_identity))
-                    == self.identities.text(resolution.requirement_identity)
-            }) {
+            let plan = &self.plans[plan_index];
+            let requirement_present = match (
+                &sorted_plan_requirements,
+                self.identities.text(resolution.requirement_identity),
+            ) {
+                (Some(table), Some(requirement_text)) => {
+                    table.binary_search(&(plan_index, requirement_text)).is_ok()
+                }
+                (Some(_), None) => false,
+                (None, requirement_text) => plan.rows.iter().any(|row| {
+                    Some(plan.identities.text(row.requirement_identity)) == requirement_text
+                }),
+            };
+            if !requirement_present {
                 return Err(format!(
                     "installation reach resolution for `{}` is absent from selected provider plan `{}`",
                     self.identity_text(resolution.requirement_identity),
@@ -687,6 +762,52 @@ impl SelectedProviderPlanFacts {
                 }
             }
         }
+        let (sorted_plans, sorted_plan_rows) = if rows.len() > 1 {
+            let sorted_plans = self.sorted_plan_indices_by_fingerprint();
+            let total_rows: usize = self.plans.iter().map(|plan| plan.rows.len()).sum();
+            let mut plan_rows: Vec<(usize, &str, usize)> = Vec::with_capacity(total_rows);
+            for (plan_index, plan) in self.plans.iter().enumerate() {
+                for (row_index, plan_row) in plan.rows.iter().enumerate() {
+                    plan_rows.push((
+                        plan_index,
+                        plan.identities.text(plan_row.requirement_identity),
+                        row_index,
+                    ));
+                }
+            }
+            if plan_rows.len() > 1
+                && !plan_rows.is_sorted_by_key(|&(plan_index, requirement_text, _)| {
+                    (plan_index, requirement_text)
+                })
+            {
+                plan_rows.sort_unstable_by_key(|&(plan_index, requirement_text, _)| {
+                    (plan_index, requirement_text)
+                });
+            }
+            (Some(sorted_plans), Some(plan_rows))
+        } else {
+            (None, None)
+        };
+        let row_binding_matches = |plan: &ProviderPlan,
+                                   plan_row: &crate::plans::ProviderPlanRow,
+                                   row: &SelectedRequirementSpecialization|
+         -> bool {
+            match &plan_row.binding {
+                crate::plans::ProviderBinding::CheckedAdapter {
+                    machine_identity, ..
+                } => {
+                    Some(plan.identity_text(*machine_identity))
+                        == self.identities.text(row.selected_machine_identity)
+                }
+                crate::plans::ProviderBinding::Import { .. }
+                | crate::plans::ProviderBinding::CompilerIntrinsic { .. }
+                | crate::plans::ProviderBinding::Syscall { .. } => {
+                    row.selected_machine_identity == row.selected_requirement_identity
+                        && row.machine_identity == row.selected_requirement_identity
+                }
+                _ => false,
+            }
+        };
         for row in &rows {
             if self
                 .external_requirement_application(self.identity_text(row.requirement_identity))
@@ -701,33 +822,42 @@ impl SelectedProviderPlanFacts {
             {
                 return Err("selected requirement specialization has an empty identity".into());
             }
-            let Some(plan) = self.plan_by_report_fingerprint(row.provider_plan_report_identity)
-            else {
+            let plan_index = match &sorted_plans {
+                Some(table) => lookup_sorted_plan_index(table, row.provider_plan_report_identity),
+                None => self.plan_index_by_report_fingerprint(row.provider_plan_report_identity),
+            };
+            let Some(plan_index) = plan_index else {
                 return Err(format!(
                     "selected requirement specialization for `{}` names unselected provider plan {:#018x}",
                     self.identity_text(row.requirement_identity),
                     row.provider_plan_report_identity
                 ));
             };
-            let bound = plan.rows.iter().any(|plan_row| {
-                Some(plan.identities.text(plan_row.requirement_identity))
-                    == self.identities.text(row.selected_requirement_identity)
-                    && match &plan_row.binding {
-                        crate::plans::ProviderBinding::CheckedAdapter {
-                            machine_identity, ..
-                        } => {
-                            Some(plan.identity_text(*machine_identity))
-                                == self.identities.text(row.selected_machine_identity)
-                        }
-                        crate::plans::ProviderBinding::Import { .. }
-                        | crate::plans::ProviderBinding::CompilerIntrinsic { .. }
-                        | crate::plans::ProviderBinding::Syscall { .. } => {
-                            row.selected_machine_identity == row.selected_requirement_identity
-                                && row.machine_identity == row.selected_requirement_identity
-                        }
-                        _ => false,
-                    }
-            });
+            let plan = &self.plans[plan_index];
+            let bound = match (
+                &sorted_plan_rows,
+                self.identities.text(row.selected_requirement_identity),
+            ) {
+                (Some(table), Some(selected_requirement_text)) => {
+                    let start = table.partition_point(|&(entry_plan, entry_req, _)| {
+                        (entry_plan, entry_req) < (plan_index, selected_requirement_text)
+                    });
+                    table[start..]
+                        .iter()
+                        .take_while(|&&(entry_plan, entry_req, _)| {
+                            entry_plan == plan_index && entry_req == selected_requirement_text
+                        })
+                        .any(|&(_, _, row_index)| {
+                            row_binding_matches(plan, &plan.rows[row_index], row)
+                        })
+                }
+                (Some(_), None) => false,
+                (None, selected_requirement_text) => plan.rows.iter().any(|plan_row| {
+                    Some(plan.identities.text(plan_row.requirement_identity))
+                        == selected_requirement_text
+                        && row_binding_matches(plan, plan_row, row)
+                }),
+            };
             if !bound {
                 return Err(format!(
                     "selected requirement specialization for `{}` is absent from selected provider plan `{}`",
@@ -750,24 +880,54 @@ impl SelectedProviderPlanFacts {
         if previous_len == 0 {
             return self;
         }
-        self.specialized_requirement_rows.retain(|specialization| {
-            !self
-                .plans
-                .iter()
-                .zip(&self.plan_report_fingerprints)
-                .any(|(plan, &fingerprint)| {
-                    fingerprint == specialization.provider_plan_report_identity
-                        && plan.rows.iter().any(|row| {
-                            matches!(
-                                row.binding,
-                                crate::plans::ProviderBinding::CheckedAdapter { .. }
-                            ) && Some(plan.identities.text(row.requirement_identity))
-                                == self
-                                    .identities
-                                    .text(specialization.selected_requirement_identity)
-                        })
-                })
-        });
+        if previous_len > 1 {
+            let mut checked_adapter_rows: Vec<(u64, &str)> = Vec::new();
+            for (plan, &fingerprint) in self.plans.iter().zip(&self.plan_report_fingerprints) {
+                for row in &plan.rows {
+                    if matches!(
+                        row.binding,
+                        crate::plans::ProviderBinding::CheckedAdapter { .. }
+                    ) {
+                        checked_adapter_rows
+                            .push((fingerprint, plan.identities.text(row.requirement_identity)));
+                    }
+                }
+            }
+            if checked_adapter_rows.len() > 1 && !checked_adapter_rows.is_sorted() {
+                checked_adapter_rows.sort_unstable();
+            }
+            let identities = &self.identities;
+            self.specialized_requirement_rows.retain(|specialization| {
+                let Some(requirement_text) =
+                    identities.text(specialization.selected_requirement_identity)
+                else {
+                    return true;
+                };
+                checked_adapter_rows
+                    .binary_search(&(
+                        specialization.provider_plan_report_identity,
+                        requirement_text,
+                    ))
+                    .is_err()
+            });
+        } else {
+            self.specialized_requirement_rows.retain(|specialization| {
+                !self.plans.iter().zip(&self.plan_report_fingerprints).any(
+                    |(plan, &fingerprint)| {
+                        fingerprint == specialization.provider_plan_report_identity
+                            && plan.rows.iter().any(|row| {
+                                matches!(
+                                    row.binding,
+                                    crate::plans::ProviderBinding::CheckedAdapter { .. }
+                                ) && Some(plan.identities.text(row.requirement_identity))
+                                    == self
+                                        .identities
+                                        .text(specialization.selected_requirement_identity)
+                            })
+                    },
+                )
+            });
+        }
         if self.specialized_requirement_rows.len() != previous_len {
             self.refresh_report_fingerprint();
         }
@@ -953,6 +1113,34 @@ impl SelectedProviderPlanFacts {
                 }
             }
         }
+        let (sorted_plans, sorted_plan_rows, all_plan_requirements) = if rows.len() > 1 {
+            let sorted_plans = self.sorted_plan_indices_by_fingerprint();
+            let total_rows: usize = self.plans.iter().map(|plan| plan.rows.len()).sum();
+            let mut plan_rows: Vec<(usize, &str, usize)> = Vec::with_capacity(total_rows);
+            let mut requirement_names: Vec<&str> = Vec::with_capacity(total_rows);
+            for (plan_index, plan) in self.plans.iter().enumerate() {
+                for (row_index, plan_row) in plan.rows.iter().enumerate() {
+                    let requirement_text = plan.identities.text(plan_row.requirement_identity);
+                    plan_rows.push((plan_index, requirement_text, row_index));
+                    requirement_names.push(requirement_text);
+                }
+            }
+            if plan_rows.len() > 1
+                && !plan_rows.is_sorted_by_key(|&(plan_index, requirement_text, _)| {
+                    (plan_index, requirement_text)
+                })
+            {
+                plan_rows.sort_unstable_by_key(|&(plan_index, requirement_text, _)| {
+                    (plan_index, requirement_text)
+                });
+            }
+            if requirement_names.len() > 1 && !requirement_names.is_sorted() {
+                requirement_names.sort_unstable();
+            }
+            (Some(sorted_plans), Some(plan_rows), Some(requirement_names))
+        } else {
+            (None, None, None)
+        };
         for row in &rows {
             if row.selected_requirement_identity.is_absent()
                 || row.requirement_identity.is_absent()
@@ -962,35 +1150,77 @@ impl SelectedProviderPlanFacts {
                     "closed external requirement lost its distinct source identities".into(),
                 );
             }
-            let plan_index = self
-                .plan_index_by_report_fingerprint(row.provider_plan_report_identity)
-                .ok_or("closed external requirement names an unselected plan")?;
+            let plan_index = match &sorted_plans {
+                Some(table) => lookup_sorted_plan_index(table, row.provider_plan_report_identity),
+                None => self.plan_index_by_report_fingerprint(row.provider_plan_report_identity),
+            }
+            .ok_or("closed external requirement names an unselected plan")?;
             let plan = &self.plans[plan_index];
             if self.plan_digests[plan_index] != row.provider_plan_digest {
                 return Err("closed external requirement substituted its selected plan".into());
             }
-            let mut matching = plan.rows.iter().filter(|selected| {
-                Some(plan.identities.text(selected.requirement_identity))
-                    == self.identities.text(row.selected_requirement_identity)
-            });
-            let selected = matching
-                .next()
-                .ok_or("closed external requirement lost its selected row")?;
-            if matching.next().is_some()
-                || !matches!(selected.binding, ProviderBinding::Import { .. })
-            {
-                return Err(
-                    "closed external requirement requires exactly one selected Import row".into(),
-                );
-            }
+            let selected = match (
+                &sorted_plan_rows,
+                self.identities.text(row.selected_requirement_identity),
+            ) {
+                (Some(table), Some(selected_requirement_text)) => {
+                    let start = table.partition_point(|&(entry_plan, entry_req, _)| {
+                        (entry_plan, entry_req) < (plan_index, selected_requirement_text)
+                    });
+                    let matches = &table[start..];
+                    let match_count = matches
+                        .iter()
+                        .take_while(|&&(entry_plan, entry_req, _)| {
+                            entry_plan == plan_index && entry_req == selected_requirement_text
+                        })
+                        .count();
+                    if match_count == 0 {
+                        return Err("closed external requirement lost its selected row".into());
+                    }
+                    let selected_row = &plan.rows[matches[0].2];
+                    if match_count > 1
+                        || !matches!(selected_row.binding, ProviderBinding::Import { .. })
+                    {
+                        return Err(
+                            "closed external requirement requires exactly one selected Import row"
+                                .into(),
+                        );
+                    }
+                    selected_row
+                }
+                (Some(_), None) => {
+                    return Err("closed external requirement lost its selected row".into());
+                }
+                (None, selected_requirement_text) => {
+                    let mut matching = plan.rows.iter().filter(|selected| {
+                        Some(plan.identities.text(selected.requirement_identity))
+                            == selected_requirement_text
+                    });
+                    let selected_row = matching
+                        .next()
+                        .ok_or("closed external requirement lost its selected row")?;
+                    if matching.next().is_some()
+                        || !matches!(selected_row.binding, ProviderBinding::Import { .. })
+                    {
+                        return Err(
+                            "closed external requirement requires exactly one selected Import row"
+                                .into(),
+                        );
+                    }
+                    selected_row
+                }
+            };
+            let _ = selected;
             let requirement = self.identity_text(row.requirement_identity);
-            if self.specialized_requirement_row(requirement).is_some()
-                || self.plans.iter().any(|candidate| {
+            let conflicts_with_plan_row = match &all_plan_requirements {
+                Some(table) => table.binary_search(&requirement).is_ok(),
+                None => self.plans.iter().any(|candidate| {
                     candidate.rows.iter().any(|selected| {
                         candidate.identities.text(selected.requirement_identity) == requirement
                     })
-                })
-            {
+                }),
+            };
+            if self.specialized_requirement_row(requirement).is_some() || conflicts_with_plan_row {
                 return Err(
                     "closed external requirement conflicts with another selected requirement"
                         .into(),
@@ -1028,27 +1258,6 @@ impl SelectedProviderPlanFacts {
         Some(first)
     }
 
-    fn installation_reach_resolution_for_plan(
-        &self,
-        provider_plan_report_identity: u64,
-        requirement_identity: &str,
-    ) -> Option<&InstallationReachResolution> {
-        let requirement_identity = self.selected_requirement_identity(requirement_identity);
-        let index = self
-            .installation_reach_resolutions
-            .binary_search_by(|resolution| {
-                self.identity_text(resolution.requirement_identity)
-                    .cmp(requirement_identity)
-                    .then_with(|| {
-                        resolution
-                            .provider_plan_report_identity
-                            .cmp(&provider_plan_report_identity)
-                    })
-            })
-            .ok()?;
-        Some(&self.installation_reach_resolutions[index])
-    }
-
     /// Resolve every root dependency against this exact selected installation.
     /// The portable upper bound and the selected row must describe the same
     /// requirement. Known services are recovered from this artifact's catalogue.
@@ -1078,7 +1287,9 @@ impl SelectedProviderPlanFacts {
             .iter()
             .map(|row| Ok((service_identity(row)?, row.id)))
             .collect::<Result<Vec<_>, String>>()?;
-        services.sort_unstable_by_key(|(identity, _)| *identity);
+        if services.len() > 1 && !services.is_sorted_by_key(|&(identity, _)| identity) {
+            services.sort_unstable_by_key(|(identity, _)| *identity);
+        }
         if services.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("root installation reach has competing service identities".into());
         }
@@ -1108,7 +1319,9 @@ impl SelectedProviderPlanFacts {
                     service_identity(&module.interfaces.services[position])
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            upper.sort_unstable();
+            if upper.len() > 1 && !upper.is_sorted() {
+                upper.sort_unstable();
+            }
             if !upper
                 .iter()
                 .copied()
@@ -1127,8 +1340,12 @@ impl SelectedProviderPlanFacts {
                 resolved.push(services[position].1);
             }
         }
-        resolved.sort_unstable();
-        resolved.dedup();
+        if resolved.len() > 1 {
+            if !resolved.is_sorted() {
+                resolved.sort_unstable();
+            }
+            resolved.dedup();
+        }
         Ok(resolved)
     }
 
@@ -1137,34 +1354,37 @@ impl SelectedProviderPlanFacts {
         requirement_identity: &str,
         provider_plan_report_identity: u64,
     ) -> Result<&InstallationReachResolution, String> {
-        if let Some(row) = self.installation_reach_resolution_for_plan(
-            provider_plan_report_identity,
-            requirement_identity,
-        ) {
-            return Ok(row);
-        }
-        if let Some(row) = self.installation_reach_resolution(requirement_identity) {
-            return Ok(row);
-        }
         let selected_identity = self.selected_requirement_identity(requirement_identity);
-        let start = self
+        let range_start = self
             .installation_reach_resolutions
             .partition_point(|resolution| {
                 self.identity_text(resolution.requirement_identity) < selected_identity
             });
-        if self
-            .installation_reach_resolutions
-            .get(start)
-            .is_some_and(|resolution| {
-                self.identity_text(resolution.requirement_identity) == selected_identity
-            })
-        {
+        let range_end = range_start
+            + self.installation_reach_resolutions[range_start..]
+                .iter()
+                .take_while(|resolution| {
+                    self.identity_text(resolution.requirement_identity) == selected_identity
+                })
+                .count();
+        if range_start == range_end {
             return Err(format!(
-                "installation reach requirement `{requirement_identity}` is provided by multiple plans, none matching plan {provider_plan_report_identity:#018x}"
+                "installation reach requirement `{requirement_identity}` remains unresolved at final admission"
             ));
         }
+        let matching_slice = &self.installation_reach_resolutions[range_start..range_end];
+        if let Ok(exact_offset) = matching_slice
+            .binary_search_by_key(&provider_plan_report_identity, |resolution| {
+                resolution.provider_plan_report_identity
+            })
+        {
+            return Ok(&matching_slice[exact_offset]);
+        }
+        if matching_slice.len() == 1 {
+            return Ok(&matching_slice[0]);
+        }
         Err(format!(
-            "installation reach requirement `{requirement_identity}` remains unresolved at final admission"
+            "installation reach requirement `{requirement_identity}` is provided by multiple plans, none matching plan {provider_plan_report_identity:#018x}"
         ))
     }
 }
@@ -1277,12 +1497,9 @@ fn selected_closure_identity_digest(
             encoder.string(owner);
         }
         encoder.len(plan.row_numeric_realizations.len());
-        let mut rows = plan
-            .rows
-            .iter()
-            .zip(&plan.row_numeric_realizations)
-            .collect::<Vec<_>>();
-        rows.sort_by(|(left, _), (right, _)| {
+        let paired_len = plan.rows.len().min(plan.row_numeric_realizations.len());
+        let row_order = |left: &crate::plans::ProviderPlanRow,
+                         right: &crate::plans::ProviderPlanRow| {
             left.method
                 .cmp(&right.method)
                 .then_with(|| {
@@ -1293,11 +1510,29 @@ fn selected_closure_identity_digest(
                     left.requirement_lifetime_partition
                         .cmp(&right.requirement_lifetime_partition)
                 })
-        });
-        for (_, realization) in rows {
-            encoder.bool(realization.is_some());
-            if let Some(realization) = realization {
-                encoder.string(realization);
+        };
+        if paired_len <= 1
+            || plan.rows[..paired_len]
+                .is_sorted_by(|left, right| row_order(left, right) != std::cmp::Ordering::Greater)
+        {
+            for realization in &plan.row_numeric_realizations[..paired_len] {
+                encoder.bool(realization.is_some());
+                if let Some(realization) = realization {
+                    encoder.string(realization);
+                }
+            }
+        } else {
+            let mut rows = plan
+                .rows
+                .iter()
+                .zip(&plan.row_numeric_realizations)
+                .collect::<Vec<_>>();
+            rows.sort_by(|(left, _), (right, _)| row_order(left, right));
+            for (_, realization) in rows {
+                encoder.bool(realization.is_some());
+                if let Some(realization) = realization {
+                    encoder.string(realization);
+                }
             }
         }
     }
@@ -1394,6 +1629,18 @@ fn selected_closure_report_fingerprint(
 #[cfg(test)]
 mod installation_tests {
     use super::*;
+
+    #[test]
+    fn sorted_subset_check_handles_empty_equal_disjoint_and_interleaved_slices() {
+        assert!(sorted_is_subset_of::<u64>(&[], &[]));
+        assert!(sorted_is_subset_of(&[], &[1u64, 2, 3]));
+        assert!(!sorted_is_subset_of(&[1u64], &[]));
+        assert!(sorted_is_subset_of(&[1u64, 3, 5], &[1, 2, 3, 4, 5]));
+        assert!(sorted_is_subset_of(&[1u64, 2, 3], &[1, 2, 3]));
+        assert!(!sorted_is_subset_of(&[1u64, 4, 6], &[1, 2, 3, 4, 5]));
+        assert!(!sorted_is_subset_of(&[0u64, 2], &[1, 2, 3]));
+        assert!(!sorted_is_subset_of(&[1u64, 2, 3, 4], &[1, 2, 3]));
+    }
 
     #[test]
     fn installation_dependency_selection_preserves_plan_custody() {
