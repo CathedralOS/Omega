@@ -423,6 +423,14 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         }
     }
     machine choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
+        // Formation requires two bare declaration designators. Only an issued
+        // request joins their source identities, including for another target.
+        transition execute {
+            1 -> issued_choice(target, slot, provider)
+            _ -> return self.bare_provider_operand(slot) && self.bare_provider_operand(provider)
+        }
+    }
+    machine issued_choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
         transition (self.provider_path(source, handle, slot) == 1) && (self.provider_path(source, handle, provider) == 1) {
             true -> choice_service(target, self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service), provider)
             _ -> return 0
@@ -785,12 +793,12 @@ machine OmegaScalarCompiler::run_build_body(@mutable self, source: @[u8], packag
 
 machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8], package: i32,
     machine_id: i32, execute: i32, body: OmegaMachineStateSyntax, handle: OmegaRelativeSpan) -> i32 {
-    transition (execute == 0) || (self.build.calls_active[machine_id] == 0) {
+    transition self.build.calls_active[machine_id] == 0 {
         true -> enter()
         _ -> return 0
     }
     machine enter() {
-        self.build.calls_active[machine_id] = execute;
+        self.build.calls_active[machine_id] = 1;
         transition true { true -> next(0) }
     }
     machine next(offset: i32) {
@@ -876,22 +884,32 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     }
     machine target_helper(offset: i32, name: OmegaRelativeSpan, member: i32) {
         transition (member >= 0) && (self.parser.sources.equal_name(source, handle, self.parser.members[member]) == 1) {
-            true -> resolve_helper(offset, name, self.local_build_machine(source, name))
+            true -> resolve_in_file(offset, name)
             _ -> finish(0)
+        }
+    }
+    machine resolve_in_file(offset: i32, name: OmegaRelativeSpan) {
+        transition machine_id < self.build.first_machine {
+            true -> imported_helper(offset, name)
+            _ -> resolve_helper(offset, name, self.local_build_machine(source, name))
         }
     }
     machine resolve_helper(offset: i32, name: OmegaRelativeSpan, callee: i32) {
         transition callee >= 0 {
             true -> dispatch(offset, callee)
-            _ -> imported_helper(offset, name, callee)
+            _ -> external_name(offset, name, callee)
         }
     }
-    machine imported_helper(offset: i32, name: OmegaRelativeSpan, local_result: i32) {
-        transition (local_result == -1) && (source[name.start] == '|') &&
-            (self.same_package_deferred_build_helper(source, package,
-                self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Machine)) == 1) {
-            true -> next(offset + 1)
+    machine external_name(offset: i32, name: OmegaRelativeSpan, local_result: i32) {
+        transition (local_result == -1) && (source[name.start] == '|') {
+            true -> imported_helper(offset, name)
             _ -> finish(0)
+        }
+    }
+    machine imported_helper(offset: i32, name: OmegaRelativeSpan) {
+        transition true {
+            true -> after(offset, self.run_imported_build_helper(source, package,
+                self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Machine), execute))
         }
     }
     machine dispatch(offset: i32, callee: i32) {
@@ -899,6 +917,10 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     }
     machine after(offset: i32, result: i32) { transition result { 1 -> next(offset + 1) _ -> finish(0) } }
     machine finish(result: i32) { self.build.calls_active[machine_id] = 0; return result; }
+}
+
+machine OmegaScalarCompiler::bare_provider_operand(@mutable self, argument: OmegaStaticMachineArgumentSyntax) -> i32 {
+    transition argument.kind { OmegaStaticMachineArgumentKind::Path{first, count} -> return count > 0 _ -> return 0 }
 }
 
 // The Build handle cannot double as a service or provider name.
@@ -1063,12 +1085,11 @@ machine OmegaScalarCompiler::service_has_requirement(@mutable self, source: @[u8
     }
 }
 
-// A package Build can split hosted/UEFI native bindings into same-package
-// helper files whose bodies were deferred during designator parsing. Verify
-// the helper has the exact BuildPlan signature, belongs to the same package,
-// and contains no Alpha or deployment-affecting Build operations.
-machine OmegaScalarCompiler::same_package_deferred_build_helper(@mutable self, source: @[u8],
-    package: i32, callee: i32) -> i32 {
+// A file-qualified Build helper belongs to the original Product declaration.
+// Materialize only its sealed declaration. The temporary root and machine
+// stay outside both the visible Product prefix and the Build-local suffix.
+machine OmegaScalarCompiler::run_imported_build_helper(@mutable self, source: @[u8], package: i32,
+    callee: i32, execute: i32) -> i32 {
     transition (callee >= 0) && (callee < self.build.first_machine) {
         true -> check_unit(self.parser.machine_items[callee])
         _ -> return 0
@@ -1076,49 +1097,54 @@ machine OmegaScalarCompiler::same_package_deferred_build_helper(@mutable self, s
     machine check_unit(row: OmegaMachineSyntax) {
         let unit: i32 = self.parser.sources.unit_at(row.start);
         transition (unit >= 0) && (self.parser.sources.units[unit].package == package) &&
-            (row.deferred_body.start < row.deferred_body.end) &&
-            (self.ground_builder(source, callee) >= 0) {
-            true -> return self.deferred_helper_unit_non_alpha(source, unit)
+            (self.toolchain_plan_receiver(source, callee,
+                self.parser.members[row.first_path_member]) == 1) {
+            true -> body(row, unit)
             _ -> return 0
         }
     }
+    machine body(row: OmegaMachineSyntax, unit: i32) {
+        transition row.deferred_body.start < row.deferred_body.end {
+            true -> parse(row, unit, self.parser.unit_index, self.parser.root_count)
+            _ -> return self.run_build_body(source, package, callee, execute)
+        }
+    }
+    machine parse(row: OmegaMachineSyntax, unit: i32, previous_unit: i32, roots: i32) {
+        self.parser.unit_index = unit;
+        self.parser.machine_count = self.build.machine_end;
+        self.parser.append_unit(source[0..row.deferred_body.end], row.start);
+        self.parser.unit_index = previous_unit;
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> parsed(row, roots)
+            _ -> restore(roots, -1)
+        }
+    }
+    machine parsed(row: OmegaMachineSyntax, roots: i32) {
+        transition (self.parser.root_count == roots + 1) &&
+            (self.parser.machine_count == self.build.machine_end + 1) {
+            true -> exact(row, roots, self.parser.machine_items[self.build.machine_end])
+            _ -> restore(roots, -1)
+        }
+    }
+    machine exact(row: OmegaMachineSyntax, roots: i32, parsed: OmegaMachineSyntax) {
+        transition (parsed.start == row.start) && (parsed.state_count == 1) &&
+            (self.ground_builder(source, self.build.machine_end) >= 0) {
+            true -> restore(roots, parsed.first_state)
+            _ -> restore(roots, -1)
+        }
+    }
+    machine restore(roots: i32, state: i32) {
+        self.parser.root_count = roots;
+        self.parser.machine_count = self.build.first_machine;
+        transition state >= 0 { true -> retain(state) _ -> return 0 }
+    }
+    machine retain(state: i32) {
+        self.parser.machine_items[callee].first_state = state;
+        self.parser.machine_items[callee].deferred_body.end = 0;
+        self.build.calls_active[callee] = 0;
+        return self.run_build_body(source, package, callee, execute);
+    }
 }
-
-machine OmegaScalarCompiler::deferred_helper_unit_non_alpha(@mutable self, source: @[u8], unit: i32) -> i32 {
-    let row: OmegaSourceUnit = self.parser.sources.units[unit];
-    self.parser.cursor = row.start;
-    transition true { true -> next(row.end) }
-    machine next(end: i32) {
-        transition self.parser.scan_significant_token(source[0..end]) {
-            OmegaParserScanResult::Token -> token(end)
-            OmegaParserScanResult::End -> return 1
-            _ -> return 0
-        }
-    }
-    machine token(end: i32) {
-        transition self.parser.scan.token_kind {
-            OmegaTokenKind::Identifier -> identifier(end, self.parser.scan.token_start, self.parser.scan.token_end)
-            _ -> advance(end)
-        }
-    }
-    machine identifier(end: i32, start: i32, stop: i32) {
-        transition (self.span_equals(source, start, stop, "alpha_bootstrap") == 1) ||
-            (self.span_equals(source, start, stop, "select_provider") == 1) ||
-            (self.span_equals(source, start, stop, "dependency") == 1) ||
-            (self.span_equals(source, start, stop, "ProgramEntry") == 1) ||
-            (self.span_equals(source, start, stop, "PhysicalEntry") == 1) ||
-            (self.span_equals(source, start, stop, "product") == 1) ||
-            (self.span_equals(source, start, stop, "enable_unsafe") == 1) {
-            true -> return 0
-            _ -> advance(end)
-        }
-    }
-    machine advance(end: i32) {
-        self.parser.cursor = self.parser.scan.next_cursor;
-        transition true { true -> next(end) }
-    }
-}
-
 
 // A plain concrete requirement names its owning ordinary trait and a member.
 // An adapter names a free checked-body Product machine. -1 means absent,
