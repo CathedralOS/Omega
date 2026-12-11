@@ -1,0 +1,137 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/declaration_visibility/`.
+
+use declaration_visibility.omg as dv;
+
+public trait DeclarationVisibilityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_visibility_consistency_and_owner_climb()
+    satisfies DeclarationVisibilityTests::run
+    crashes? Trap
+    terminates?
+{
+    let kinds_ok: bool = |dv|::requires_declaration_visibility(|dv|::KIND_MACHINE) && |dv|::requires_declaration_visibility(|dv|::KIND_TYPE_ALIAS)
+        && |dv|::requires_declaration_visibility(|dv|::KIND_WIRE_SCHEMA) && !|dv|::requires_declaration_visibility(|dv|::KIND_OTHER) && !|dv|::requires_declaration_visibility(|dv|::KIND_CONFORMANCE_PARAM);
+
+    let rows: [|dv|::DeclarationVisibilityRow; 5] = [
+        |dv|::DeclarationVisibilityRow { symbol: 10u32, is_public: true },
+        |dv|::DeclarationVisibilityRow { symbol: 10u32, is_public: true },
+        |dv|::DeclarationVisibilityRow { symbol: 20u32, is_public: false },
+        |dv|::DeclarationVisibilityRow { symbol: 30u32, is_public: true },
+        |dv|::DeclarationVisibilityRow { symbol: 30u32, is_public: false }
+    ];
+    let v_pub: u8 = |dv|::consistent_visibility_for_symbol(@rows[..], 10u32);
+    let v_priv: u8 = |dv|::consistent_visibility_for_symbol(@rows[..], 20u32);
+    let v_conf: u8 = |dv|::consistent_visibility_for_symbol(@rows[..], 30u32);
+    let v_miss: u8 = |dv|::consistent_visibility_for_symbol(@rows[..], 99u32);
+
+    // State -> ConformanceParameter -> Machine climbs past wrapper to owning Machine 100.
+    let syms: [|dv|::SymbolParentRow; 3] = [
+        |dv|::SymbolParentRow {
+            symbol: 100u32,
+            kind: |dv|::KIND_MACHINE,
+            parent: 0u32,
+            declaration_owner: 0u32
+        },
+        |dv|::SymbolParentRow {
+            symbol: 101u32,
+            kind: |dv|::KIND_CONFORMANCE_PARAM,
+            parent: 100u32,
+            declaration_owner: 0u32
+        },
+        |dv|::SymbolParentRow {
+            symbol: 102u32,
+            kind: |dv|::KIND_STATE,
+            parent: 101u32,
+            declaration_owner: 0u32
+        }
+    ];
+    let climbed: u32 = |dv|::resolve_declaration_owner_symbol(@syms[..], 102u32);
+
+    require_true(kinds_ok && v_pub == |dv|::VIS_PUBLIC && v_priv == |dv|::VIS_PRIVATE && v_conf == |dv|::VIS_CONFLICT && v_miss == |dv|::VIS_MISSING
+        && climbed == 100u32);
+}
+
+machine test_authored_template_chain_and_cycles()
+    satisfies DeclarationVisibilityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Chain: state 401 -> machine 40 (invoked) -> machine 30 (captured) -> machine 20 (template).
+    let syms: [|dv|::SymbolParentRow; 6] = [
+        |dv|::SymbolParentRow {
+            symbol: 20u32,
+            kind: |dv|::KIND_MACHINE,
+            parent: 0u32,
+            declaration_owner: 0u32
+        },
+        |dv|::SymbolParentRow {
+            symbol: 30u32,
+            kind: |dv|::KIND_MACHINE,
+            parent: 0u32,
+            declaration_owner: 0u32
+        },
+        |dv|::SymbolParentRow {
+            symbol: 40u32,
+            kind: |dv|::KIND_MACHINE,
+            parent: 0u32,
+            declaration_owner: 0u32
+        },
+        |dv|::SymbolParentRow {
+            symbol: 401u32,
+            kind: |dv|::KIND_STATE,
+            parent: 40u32,
+            declaration_owner: 0u32
+        },
+        |dv|::SymbolParentRow {
+            symbol: 50u32,
+            kind: |dv|::KIND_MACHINE,
+            parent: 0u32,
+            declaration_owner: 0u32
+        },
+        |dv|::SymbolParentRow {
+            symbol: 51u32,
+            kind: |dv|::KIND_MACHINE,
+            parent: 0u32,
+            declaration_owner: 0u32
+        }
+    ];
+    let links: [|dv|::InstantiationLink; 4] = [
+        |dv|::InstantiationLink { instance: 40u32, template: 30u32 },
+        |dv|::InstantiationLink { instance: 30u32, template: 20u32 },
+        |dv|::InstantiationLink { instance: 50u32, template: 51u32 },
+        |dv|::InstantiationLink { instance: 51u32, template: 50u32 }
+    ];
+    mutable vis: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let r_chain: |dv|::VisibilityResult = |dv|::resolve_authored_machine_template(@syms[..], @links[..], 401u32, @mutable vis[..]);
+    let r_direct: |dv|::VisibilityResult = |dv|::resolve_authored_machine_template(@syms[..], @links[..], 20u32, @mutable vis[..]);
+    let r_cycle: |dv|::VisibilityResult = |dv|::resolve_authored_machine_template(@syms[..], @links[..], 50u32, @mutable vis[..]);
+
+    // Ambiguous double receipt for machine 40 fails closed with VIS_CONFLICT.
+    let ambig_links: [|dv|::InstantiationLink; 2] = [
+        |dv|::InstantiationLink { instance: 40u32, template: 30u32 },
+        |dv|::InstantiationLink { instance: 40u32, template: 20u32 }
+    ];
+    let r_ambig: |dv|::VisibilityResult = |dv|::resolve_authored_machine_template(@syms[..], @ambig_links[..], 40u32, @mutable vis[..]);
+
+    require_true(r_chain.status == |dv|::VIS_PUBLIC && r_chain.owner_symbol == 20u32 && r_direct.status == |dv|::VIS_PUBLIC && r_direct.owner_symbol == 20u32
+        && r_cycle.status == |dv|::VIS_CYCLE && r_ambig.status == |dv|::VIS_CONFLICT);
+}

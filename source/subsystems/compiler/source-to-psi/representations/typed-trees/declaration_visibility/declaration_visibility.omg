@@ -1,0 +1,345 @@
+// 1:1 port of `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/visibility.rs`.
+// Covers declaration-kind visibility requirements, fail-closed multi-copy consistency checks,
+// parent-owner climbing for fields/variants/states across parameter wrappers, and cycle-checked
+// authored selection visibility resolution through specialization/capture chains and conformance
+// realization ownership.
+// SymbolKind tags matching `visibility.rs`.
+public const KIND_OTHER: u8 = 0u8;
+public const KIND_DATA: u8 = 1u8;
+public const KIND_TYPE_ALIAS: u8 = 2u8;
+public const KIND_CONFORMANCE: u8 = 3u8;
+public const KIND_DOMAIN: u8 = 4u8;
+public const KIND_FIELD: u8 = 5u8;
+public const KIND_VARIANT: u8 = 6u8;
+public const KIND_MACHINE: u8 = 7u8;
+public const KIND_OPERATOR: u8 = 8u8;
+public const KIND_MEASURE: u8 = 9u8;
+public const KIND_PROPOSITION: u8 = 10u8;
+public const KIND_STATE: u8 = 11u8;
+public const KIND_TRAIT: u8 = 12u8;
+public const KIND_CONST: u8 = 13u8;
+public const KIND_WIRE_SCHEMA: u8 = 14u8;
+public const KIND_MATH_DEF: u8 = 15u8;
+public const KIND_CONFORMANCE_PARAM: u8 = 16u8;
+public const KIND_MACHINE_PARAM: u8 = 17u8;
+public const KIND_PROP_MACHINE_PARAM: u8 = 18u8;
+
+// Visibility resolution outcomes.
+public const VIS_MISSING: u8 = 0u8;
+public const VIS_PRIVATE: u8 = 1u8;
+public const VIS_PUBLIC: u8 = 2u8;
+public const VIS_CONFLICT: u8 = 3u8;
+public const VIS_CYCLE: u8 = 4u8;
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+public data SymbolParentRow [copy] {
+    symbol: u32;
+    kind: u8;
+    parent: u32;
+    declaration_owner: u32;
+}
+
+public data InstantiationLink [copy] {
+    instance: u32;
+    template: u32;
+}
+
+public data DeclarationVisibilityRow [copy] {
+    symbol: u32;
+    is_public: bool;
+}
+
+public data VisibilityResult [copy] {
+    status: u8;
+    owner_symbol: u32;
+}
+
+// 1:1 port of `requires_declaration_visibility`.
+public machine requires_declaration_visibility(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind == KIND_DATA || kind == KIND_TYPE_ALIAS || kind == KIND_CONFORMANCE || kind == KIND_DOMAIN || kind == KIND_FIELD || kind == KIND_VARIANT
+        || kind == KIND_MACHINE || kind == KIND_OPERATOR || kind == KIND_MEASURE || kind == KIND_PROPOSITION || kind == KIND_STATE || kind == KIND_TRAIT
+        || kind == KIND_CONST || kind == KIND_WIRE_SCHEMA
+}
+
+// 1:1 port of `consistent_visibility`:
+// requires at least one retained copy for `target_symbol` and identical `is_public` across
+// every copy; conflicting copies fail closed (`VIS_CONFLICT`) and never select a public copy.
+public machine consistent_visibility_for_symbol(
+    rows: @[DeclarationVisibilityRow],
+    target_symbol: u32
+) -> u8
+    reaches none
+{
+    scan(rows, target_symbol, 0u64, false, false)
+
+    machine scan(
+        items: @[DeclarationVisibilityRow],
+        target: u32,
+        idx: u64,
+        seen: bool,
+        first_public: bool
+    ) -> u8
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        match idx < items.length {
+            false ->
+                match seen {
+                    false -> VIS_MISSING,
+                    true ->
+                        match first_public {
+                            true -> VIS_PUBLIC,
+                            false -> VIS_PRIVATE
+                        }
+                },
+            true -> {
+                let row: DeclarationVisibilityRow = items[idx];
+                match row.symbol == target {
+                    false -> scan(items, target, idx + 1u64, seen, first_public),
+                    true ->
+                        match seen {
+                            false -> scan(items, target, idx + 1u64, true, row.is_public),
+                            true ->
+                                match row.is_public == first_public {
+                                    true -> scan(items, target, idx + 1u64, true, first_public),
+                                    false -> VIS_CONFLICT
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Lookup a symbol's metadata row index (or `rows.length` if absent).
+machine find_symbol_row(
+    rows: @[SymbolParentRow],
+    sym: u32,
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> rows.length,
+        true ->
+            match rows[idx].symbol == sym {
+                true -> idx,
+                false -> find_symbol_row(rows, sym, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of parent climbing in `declaration_visibility` for `Field | Variant | State`:
+// climbs to parent, skipping `ConformanceParameter | MachineParameter | PropositionMachineParameter`
+// wrapper binders until reaching the owning declaration symbol.
+public machine resolve_declaration_owner_symbol(
+    symbols: @[SymbolParentRow],
+    start_symbol: u32
+) -> u32
+    reaches none
+{
+    let budget: u64 = symbols.length;
+    climb(symbols, start_symbol, budget)
+
+    machine is_param_wrapper(
+        kind: u8
+    ) -> bool
+        reaches none
+    {
+        kind == KIND_CONFORMANCE_PARAM || kind == KIND_MACHINE_PARAM || kind == KIND_PROP_MACHINE_PARAM
+    }
+
+    machine skip_wrappers(
+        rows: @[SymbolParentRow],
+        cur: u32,
+        budget: u64
+    ) -> u32
+        reaches none
+        terminates by budget
+    {
+        match cur == INVALID_SYMBOL || budget == 0u64 {
+            true -> INVALID_SYMBOL,
+            false -> {
+                let pos: u64 = find_symbol_row(rows, cur, 0u64);
+                match pos < rows.length {
+                    false -> INVALID_SYMBOL,
+                    true -> {
+                        let row: SymbolParentRow = rows[pos];
+                        match is_param_wrapper(row.kind) {
+                            false -> cur,
+                            true -> skip_wrappers(rows, row.parent, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine climb(
+        rows: @[SymbolParentRow],
+        cur: u32,
+        budget: u64
+    ) -> u32
+        reaches none
+        terminates by budget
+    {
+        match cur == INVALID_SYMBOL || budget == 0u64 {
+            true -> INVALID_SYMBOL,
+            false -> {
+                let pos: u64 = find_symbol_row(rows, cur, 0u64);
+                match pos < rows.length {
+                    false -> INVALID_SYMBOL,
+                    true -> {
+                        let row: SymbolParentRow = rows[pos];
+                        let is_member: bool = row.kind == KIND_FIELD || row.kind == KIND_VARIANT || row.kind == KIND_STATE;
+                        match is_member {
+                            false -> cur,
+                            true -> {
+                                let next: u32 = skip_wrappers(rows, row.parent, budget - 1u64);
+                                climb(rows, next, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `authored_selection_visibility` template chain walk:
+// peels `State -> Machine`, follows unique `instance -> template` links (with zero-work
+// 0-hop / 1-hop fast paths and cycle refusal), and returns the final authored machine
+// declaration symbol (or `VIS_CYCLE` / `VIS_MISSING`).
+public machine resolve_authored_machine_template(
+    symbols: @[SymbolParentRow],
+    links: @[InstantiationLink],
+    start_symbol: u32,
+    visited: @mutable [u32]
+) -> VisibilityResult
+    reaches none
+{
+    match start_symbol == INVALID_SYMBOL {
+        true -> VisibilityResult { status: VIS_MISSING, owner_symbol: INVALID_SYMBOL },
+        false -> {
+            let start_pos: u64 = find_symbol_row(symbols, start_symbol, 0u64);
+            match start_pos < symbols.length {
+                false -> VisibilityResult { status: VIS_MISSING, owner_symbol: INVALID_SYMBOL },
+                true -> {
+                    let row: SymbolParentRow = symbols[start_pos];
+                    let machine_sym: u32 = match row.kind == KIND_STATE {
+                        true -> row.parent,
+                        false -> start_symbol
+                    };
+                    let m_pos: u64 = find_symbol_row(symbols, machine_sym, 0u64);
+                    match m_pos < symbols.length {
+                        false -> VisibilityResult { status: VIS_MISSING, owner_symbol: INVALID_SYMBOL },
+                        true ->
+                            match symbols[m_pos].kind != KIND_MACHINE {
+                                true -> VisibilityResult { status: VIS_PUBLIC, owner_symbol: start_symbol },
+                                false -> {
+                                    let max_steps: u64 = visited.length;
+                                    walk_links(symbols, links, machine_sym, visited, 0u64, max_steps)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_unique_template(
+        edges: @[InstantiationLink],
+        inst: u32,
+        idx: u64,
+        hits: u64,
+        found_tmpl: u32
+    ) -> VisibilityResult
+        requires idx <= edges.length, hits <= idx
+        reaches none
+        terminates by edges.length - idx
+    {
+        match idx < edges.length {
+            false ->
+                match hits {
+                    0u64 -> VisibilityResult { status: VIS_MISSING, owner_symbol: INVALID_SYMBOL },
+                    1u64 -> VisibilityResult { status: VIS_PUBLIC, owner_symbol: found_tmpl },
+                    _ -> VisibilityResult { status: VIS_CONFLICT, owner_symbol: INVALID_SYMBOL }
+                },
+            true ->
+                match edges[idx].instance == inst {
+                    false -> find_unique_template(edges, inst, idx + 1u64, hits, found_tmpl),
+                    true -> find_unique_template(edges, inst, idx + 1u64, hits + 1u64, edges[idx].template)
+                }
+        }
+    }
+
+    machine seen(
+        buf: @[u32],
+        count: u64,
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= count, count <= buf.length
+        reaches none
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> false,
+            true ->
+                match buf[idx] == needle {
+                    true -> true,
+                    false -> seen(buf, count, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk_links(
+        syms: @[SymbolParentRow],
+        edges: @[InstantiationLink],
+        cur: u32,
+        vis: @mutable [u32],
+        vis_len: u64,
+        budget: u64
+    ) -> VisibilityResult
+        requires vis_len <= vis.length
+        reaches none
+        terminates by budget
+    {
+        match seen(vis, vis_len, cur, 0u64) {
+            true -> VisibilityResult { status: VIS_CYCLE, owner_symbol: INVALID_SYMBOL },
+            false -> {
+                let link: VisibilityResult = find_unique_template(edges, cur, 0u64, 0u64, INVALID_SYMBOL);
+                match link.status {
+                    0u8 -> VisibilityResult { status: VIS_PUBLIC, owner_symbol: cur },
+                    3u8 -> VisibilityResult { status: VIS_CONFLICT, owner_symbol: INVALID_SYMBOL },
+                    _ ->
+                        match link.owner_symbol == cur {
+                            true -> VisibilityResult { status: VIS_PUBLIC, owner_symbol: cur },
+                            false -> {
+                                let t_pos: u64 = find_symbol_row(syms, link.owner_symbol, 0u64);
+                                match t_pos < syms.length && syms[t_pos].kind == KIND_MACHINE {
+                                    false -> VisibilityResult { status: VIS_MISSING, owner_symbol: INVALID_SYMBOL },
+                                    true ->
+                                        match budget == 0u64 || vis_len >= vis.length {
+                                            true -> VisibilityResult { status: VIS_CYCLE, owner_symbol: INVALID_SYMBOL },
+                                            false -> {
+                                                vis[vis_len] = cur;
+                                                walk_links(syms, edges, link.owner_symbol, vis, vis_len + 1u64, budget - 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

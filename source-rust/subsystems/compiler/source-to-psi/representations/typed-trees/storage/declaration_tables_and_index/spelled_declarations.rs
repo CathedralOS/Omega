@@ -250,6 +250,13 @@ impl DomainDeclarationTable {
         }
     }
 
+    pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<DomainDefinition>] {
+        if !symbol.is_valid() {
+            return &[];
+        }
+        shared_index_get(&self.by_symbol, &symbol)
+    }
+
     pub(crate) fn first_position_for_symbol(
         &self,
         roster: HandleSpan<DomainDefinition>,

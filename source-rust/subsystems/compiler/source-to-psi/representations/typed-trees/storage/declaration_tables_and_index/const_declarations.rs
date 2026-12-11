@@ -239,6 +239,10 @@ impl ConstDeclarationTable {
             .map(|offset| offset as usize)
     }
 
+    pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<ConstDeclaration>] {
+        shared_index_get(&self.by_symbol, &symbol)
+    }
+
     pub(crate) fn handles_for_evaluation_entry(
         &self,
         entry: Handle<Machine>,

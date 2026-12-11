@@ -405,6 +405,13 @@ impl DataDefinitionTable {
         *self = Self::from_rooted_arena(arena.into());
     }
 
+    pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<DataDefinition>] {
+        if !symbol.is_valid() {
+            return &[];
+        }
+        shared_index_get(&self.by_symbol, &symbol)
+    }
+
     pub(crate) fn first_position_for_symbol(
         &self,
         roster: HandleSpan<DataDefinition>,

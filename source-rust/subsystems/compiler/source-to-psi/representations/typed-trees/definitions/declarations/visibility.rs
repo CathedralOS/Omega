@@ -94,8 +94,21 @@ pub fn authored_selection_visibility(
     if !template.is_valid() || program.symbols.get(template).kind != SymbolKind::Machine {
         return None;
     }
-    let mut visited = vec![declaration];
-    declaration = template;
+    let Some(next_origin) = program.machine_instantiation(template).ok()? else {
+        return authored_machine_visibility(program, template);
+    };
+    let next_template = next_origin.template();
+    if next_template == template {
+        return authored_machine_visibility(program, template);
+    }
+    if !next_template.is_valid()
+        || program.symbols.get(next_template).kind != SymbolKind::Machine
+        || next_template == declaration
+    {
+        return None;
+    }
+    let mut visited = vec![declaration, template];
+    declaration = next_template;
     while !visited.contains(&declaration) {
         visited.push(declaration);
         let Some(origin) = program.machine_instantiation(declaration).ok()? else {
@@ -133,8 +146,24 @@ pub fn declaration_visibility(
     program: &TypedTrees,
     mut symbol: SymbolHandle,
 ) -> Option<DeclarationVisibility> {
+    if !symbol.is_valid() {
+        return None;
+    }
     loop {
         let kind = program.symbols.get(symbol).kind;
+        macro_rules! indexed_visibility {
+            ($table:ident, $kind:literal) => {
+                consistent_visibility(
+                    $kind,
+                    program
+                        .tables
+                        .$table
+                        .handles_for_symbol(symbol)
+                        .iter()
+                        .map(|&handle| program.tables.$table.get(handle).is_public),
+                )
+            };
+        }
         macro_rules! retained_visibility {
             ($table:ident, $kind:literal) => {
                 consistent_visibility(
@@ -149,15 +178,15 @@ pub fn declaration_visibility(
             };
         }
         match kind {
-            SymbolKind::Data => return retained_visibility!(data_definitions, "data"),
+            SymbolKind::Data => return indexed_visibility!(data_definitions, "data"),
             SymbolKind::MathematicalDefinition => {
-                return retained_visibility!(mathematical_definitions, "mathematical definition");
+                return indexed_visibility!(mathematical_definitions, "mathematical definition");
             }
             SymbolKind::TypeAlias => return retained_visibility!(type_aliases, "type alias"),
-            SymbolKind::Conformance => return retained_visibility!(conformances, "conformance"),
-            SymbolKind::Domain => return retained_visibility!(domain_definitions, "domain"),
-            SymbolKind::Machine => return retained_visibility!(machines, "machine"),
-            SymbolKind::Operator => return retained_visibility!(operators, "operator"),
+            SymbolKind::Conformance => return indexed_visibility!(conformances, "conformance"),
+            SymbolKind::Domain => return indexed_visibility!(domain_definitions, "domain"),
+            SymbolKind::Machine => return indexed_visibility!(machines, "machine"),
+            SymbolKind::Operator => return indexed_visibility!(operators, "operator"),
             SymbolKind::Measure => {
                 return program
                     .tables
@@ -169,9 +198,9 @@ pub fn declaration_visibility(
                         is_public: false,
                     });
             }
-            SymbolKind::Proposition => return retained_visibility!(propositions, "proposition"),
-            SymbolKind::Trait => return retained_visibility!(traits, "trait"),
-            SymbolKind::Const => return retained_visibility!(const_declarations, "const"),
+            SymbolKind::Proposition => return indexed_visibility!(propositions, "proposition"),
+            SymbolKind::Trait => return indexed_visibility!(traits, "trait"),
+            SymbolKind::Const => return indexed_visibility!(const_declarations, "const"),
             SymbolKind::WireSchema => return retained_visibility!(wire_schemas, "wire schema"),
             SymbolKind::Field | SymbolKind::Variant | SymbolKind::State => {
                 let mut parent = program.symbols.get(symbol).parent;
