@@ -614,6 +614,335 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
 }
 
 #[test]
+fn late_vzeroupper_preserves_normalized_foreign_call_floating_control_envelope_and_skips_barriers()
+{
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+    use operation_evidence::provenance::EffectLink;
+    use semantic_vocabulary::OperationId;
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let copy_key = keys.copy_i64;
+    let copy_row = env.constraint(copy_key).unwrap();
+    let zero_key = keys.zero_bytes.unwrap();
+    let zero_row = env.constraint(zero_key).unwrap();
+    let fence_key = keys.atomic_fence.unwrap();
+    let fence_row = env.constraint(fence_key).unwrap();
+    let ret_key = keys.return_unit;
+    let gpr_class = copy_row.operands[0].class;
+
+    let result_shape = ValueShape::integer(8, 8);
+    let boundary_entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature {
+            parameters: Vec::new(),
+            result: Some(result_shape),
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+
+    let foreign_operation = OperationId::new(16).unwrap();
+    let result_value = ValueId::new(18).unwrap();
+    let control_slot = LocalStorageSlotId::Boundary {
+        operation: foreign_operation,
+    };
+
+    let buffer_ptr = VirtualRegisterId(0);
+    let buffer_len = VirtualRegisterId(1);
+    let zero_scratch = VirtualRegisterId(2);
+    let call_raw_result = VirtualRegisterId(3);
+    let copied_result = VirtualRegisterId(4);
+    let normalized_result = VirtualRegisterId(5);
+
+    let vregs = vec![
+        VirtualRegister {
+            id: buffer_ptr,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: buffer_len,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(2).unwrap(),
+                parameter_index: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: zero_scratch,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: call_raw_result,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(3),
+                source_value: result_value,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: copied_result,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(4),
+                source_value: result_value,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: normalized_result,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(6),
+                source_value: result_value,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let mut op_provenance = SelectedInstructionProvenance::default();
+    op_provenance.operations.push(foreign_operation);
+    let mut value_only_provenance = SelectedInstructionProvenance::default();
+    value_only_provenance.values.push(result_value);
+    let mut op_and_value_provenance = SelectedInstructionProvenance::default();
+    op_and_value_provenance.operations.push(foreign_operation);
+    op_and_value_provenance.values.push(result_value);
+
+    let instructions = vec![
+        // ZeroBytes dirties YMM on x86-64 AVX2, activating module late VZeroUpper.
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::ZeroBytes,
+            constraint: zero_key,
+            operands: vec![
+                op_from(zero_row, 0, buffer_ptr),
+                op_from(zero_row, 1, buffer_len),
+                op_from(zero_row, 2, zero_scratch),
+            ],
+            implicit_uses: zero_row.implicit_uses.clone(),
+            implicit_defs: zero_row.implicit_defs.clone(),
+            clobbers: zero_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        // Non-call barrier: must NOT receive a bogus VZeroUpper before it.
+        SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::AtomicFence,
+            constraint: fence_key,
+            operands: Vec::new(),
+            implicit_uses: fence_row.implicit_uses.clone(),
+            implicit_defs: fence_row.implicit_defs.clone(),
+            clobbers: fence_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        // Floating-control save + normalized foreign call + copy + restore + normalization.
+        SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::SaveFloatingControl { slot: control_slot },
+            constraint: ret_key,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: op_provenance.clone(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::NormalizedForeignCall {
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                ordinal: 0,
+            },
+            constraint: ret_key,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: call_raw_result,
+                access: RegisterOperandAccess::Def,
+                class: gpr_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: op_and_value_provenance.clone(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(4),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_key,
+            operands: vec![
+                op_from(copy_row, 0, call_raw_result),
+                op_from(copy_row, 1, copied_result),
+            ],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: value_only_provenance,
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(5),
+            kind: SelectedInstructionKind::RestoreFloatingControl { slot: control_slot },
+            constraint: ret_key,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: op_provenance,
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(6),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: copy_key,
+            operands: vec![
+                op_from(copy_row, 0, copied_result),
+                op_from(copy_row, 1, normalized_result),
+            ],
+            implicit_uses: copy_row.implicit_uses.clone(),
+            implicit_defs: copy_row.implicit_defs.clone(),
+            clobbers: copy_row.clobbers.clone(),
+            provenance: op_and_value_provenance,
+        },
+    ];
+
+    let mut function = base_function(
+        vec![SelectedLocalStorageSlot {
+            id: control_slot,
+            byte_size: 8,
+            alignment: 8,
+        }],
+        vregs,
+        instructions,
+        SelectedInstructionId(7),
+        ret_key,
+    );
+    Arc::make_mut(&mut function.contracts)
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            instruction: SelectedInstructionId(3),
+            invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_operation),
+            call: target_vocabulary::LegalizedNormalizedForeignCall {
+                suspension_crossing: None,
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                provider_execution:
+                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                        1,
+                        2,
+                        3,
+                        4,
+                    )
+                    .unwrap()
+                    .into(),
+                binding: target_vocabulary::NormalizedForeignCallBinding {
+                    boundary_entry_plan,
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator: target::normalize_foreign_locator(
+                            target::ForeignLocatorCandidate::PeByName {
+                                library: b"kernel32.dll".to_vec(),
+                                export: b"CreateFileW".to_vec(),
+                            },
+                            target::TargetProfile::WindowsX64,
+                        )
+                        .unwrap(),
+                        receipt: [0u8; 32],
+                        requirement_identity: "CreateFileW".to_string(),
+                    },
+                },
+                scalar_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                structural_indices: Vec::new(),
+                descriptor_input: None,
+                result: target_vocabulary::TargetBoundaryResult::Scalar(
+                    target_vocabulary::TargetUnitScalarHomeRequirement {
+                        defining_operation: foreign_operation,
+                        source_value: result_value,
+                        scalar_type: i64_ty(),
+                        shape: result_shape,
+                    },
+                ),
+                callbacks: Vec::new(),
+            },
+            effect: EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+
+    promote_and_simplify(std::slice::from_mut(&mut function), &env).unwrap();
+
+    let kinds: Vec<_> = function.blocks[0]
+        .instructions
+        .iter()
+        .map(|inst| inst.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::ZeroBytes,
+            SelectedInstructionKind::AtomicFence,
+            SelectedInstructionKind::VZeroUpper,
+            SelectedInstructionKind::SaveFloatingControl { slot: control_slot },
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                ordinal: 0,
+            },
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionKind::RestoreFloatingControl { slot: control_slot },
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionKind::VZeroUpper,
+        ]
+    );
+
+    let record = &function.normalized_foreign_calls[0];
+    let transport = selected_instructions::calls::normalized_foreign::return_transport::resolve(
+        &function,
+        &function.blocks[0],
+        record,
+    )
+    .expect("return_transport::resolve must succeed after late VZeroUpper insertion");
+    assert_eq!(transport.restore_position, Some(6));
+    let save_position =
+        selected_instructions::calls::normalized_foreign::return_transport::save_position(
+            &function,
+            &function.blocks[0],
+            record,
+            transport.call_position,
+        )
+        .expect("return_transport::save_position must succeed after late VZeroUpper insertion");
+    assert_eq!(save_position, 3);
+}
+
+#[test]
 fn scalar_float_promotion_rebinds_gpr_result_origin_to_float_to_bits() {
     use selected_instructions::{IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation};
     use semantic_vocabulary::IeeeFloatFormat;
