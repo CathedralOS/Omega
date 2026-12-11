@@ -1,0 +1,8 @@
+use signature_fuel_and_lifted_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_signature_fuel_and_lifted" };
+    _ = builder.tests.group::<|tests|::Stage05SignatureFuelAndLiftedTests::run>();
+}

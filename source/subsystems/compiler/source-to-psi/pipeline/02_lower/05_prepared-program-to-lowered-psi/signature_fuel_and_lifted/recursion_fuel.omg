@@ -1,0 +1,346 @@
+// Stage 05 computed-descent fuel recursion, fuel bound, recursive equation, and unfolding scripts.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/recursion_fuel.rs.
+
+public machine fuel_ok(
+) -> u64 {
+    0u64
+}
+public machine fuel_err_not_data(
+) -> u64 {
+    1u64
+}
+public machine fuel_err_mutual_data(
+) -> u64 {
+    2u64
+}
+public machine fuel_err_no_natural_order(
+) -> u64 {
+    3u64
+}
+public machine fuel_err_no_inhabitant(
+) -> u64 {
+    4u64
+}
+public machine fuel_err_missing_zero_or_succ(
+) -> u64 {
+    5u64
+}
+public machine fuel_err_bad_measure(
+) -> u64 {
+    6u64
+}
+public machine fuel_err_bad_dispatch_arm(
+) -> u64 {
+    7u64
+}
+public machine fuel_err_field_condition(
+) -> u64 {
+    8u64
+}
+public machine fuel_err_crashing_arm(
+) -> u64 {
+    9u64
+}
+
+public data FuelDataShape [copy] {
+    is_data: bool;
+    is_mutual: bool;
+    case_count: u64;
+    case_arities: [u64; 4];
+    case_has_recursive: [bool; 4];
+}
+
+public data FuelShapeCheck [copy] {
+    status: u64;
+    zero_case: u64;
+    succ_case: u64;
+}
+
+public data FuelPlanInput [copy] {
+    callable_count: u64;
+    formal_count: u64;
+    measure_slot: u64;
+    has_natural_order: bool;
+    has_inhabitant: bool;
+    shape: FuelDataShape;
+}
+
+public data FuelPlanResult [copy] {
+    status: u64;
+    over_fuel_arity: u64;
+    bound_total_formals: u64;
+    equation_formal_index: u64;
+    zero_case: u64;
+    succ_case: u64;
+    skipped_empty_callable_scope: bool;
+}
+
+public data UnfoldingArmSpec [copy] {
+    case_id: u64;
+    has_condition: bool;
+    is_crash: bool;
+    has_value_expr: bool;
+}
+
+public data UnfoldingInput [copy] {
+    has_ranked: bool;
+    ranked_case: u64;
+    ranked_arity: u64;
+    depth: u64;
+    measure_slot: u64;
+    has_dispatch: bool;
+    dispatch_subject_slot: u64;
+    dispatch_has_default: bool;
+    arm_count: u64;
+    arms: [UnfoldingArmSpec; 4];
+}
+
+public data UnfoldingResult [copy] {
+    status: u64;
+    matched_ranked_arm: bool;
+    split_general_dispatch: bool;
+    skipped_zero_depth_shift: bool;
+    cites_arm_value: bool;
+}
+
+machine find_case_with_arity_loop(
+    arities: @[u64; 4],
+    case_count: u64,
+    target_arity: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < case_count && idx < 4u64 {
+        true ->
+            match arities[idx] == target_arity {
+                true -> idx,
+                false -> find_case_with_arity_loop(arities, case_count, target_arity, idx + 1u64)
+            },
+        false -> 4u64
+    }
+}
+
+public machine validate_fuel_shape(
+    shape: @FuelDataShape
+) -> FuelShapeCheck
+    terminates?
+{
+    match shape.is_data {
+        false -> FuelShapeCheck {
+                status: fuel_err_not_data(),
+                zero_case: 0u64,
+                succ_case: 0u64
+            },
+        true ->
+            match shape.is_mutual {
+                true -> FuelShapeCheck {
+                        status: fuel_err_mutual_data(),
+                        zero_case: 0u64,
+                        succ_case: 0u64
+                    },
+                false -> {
+                    let zero_case: u64 = find_case_with_arity_loop(@shape.case_arities, shape.case_count, 0u64, 0u64);
+                    let succ_case: u64 = find_case_with_arity_loop(@shape.case_arities, shape.case_count, 1u64, 0u64);
+                    match zero_case < 4u64 && succ_case < 4u64 {
+                        true -> FuelShapeCheck {
+                                status: fuel_ok(),
+                                zero_case: zero_case,
+                                succ_case: succ_case
+                            },
+                        false -> FuelShapeCheck {
+                                status: fuel_err_missing_zero_or_succ(),
+                                zero_case: 0u64,
+                                succ_case: 0u64
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Plans `by_fuel`, `bound`, and `equation` arities and fast paths.
+public machine plan_by_fuel(
+    input: @FuelPlanInput
+) -> FuelPlanResult
+    terminates?
+{
+    let skipped_scope: bool = input.callable_count == 0u64;
+    match input.measure_slot < input.formal_count && input.formal_count < 1000u64 && input.callable_count < 1000u64 {
+        false ->
+            FuelPlanResult {
+                status: fuel_err_bad_measure(),
+                over_fuel_arity: 0u64,
+                bound_total_formals: 0u64,
+                equation_formal_index: 0u64,
+                zero_case: 0u64,
+                succ_case: 0u64,
+                skipped_empty_callable_scope: skipped_scope
+            },
+        true -> {
+            let check: FuelShapeCheck = validate_fuel_shape(@input.shape);
+            match check.status == fuel_ok() {
+                false ->
+                    FuelPlanResult {
+                        status: check.status,
+                        over_fuel_arity: 0u64,
+                        bound_total_formals: 0u64,
+                        equation_formal_index: 0u64,
+                        zero_case: 0u64,
+                        succ_case: 0u64,
+                        skipped_empty_callable_scope: skipped_scope
+                    },
+                true ->
+                    match input.has_natural_order {
+                        false ->
+                            FuelPlanResult {
+                                status: fuel_err_no_natural_order(),
+                                over_fuel_arity: 0u64,
+                                bound_total_formals: 0u64,
+                                equation_formal_index: 0u64,
+                                zero_case: 0u64,
+                                succ_case: 0u64,
+                                skipped_empty_callable_scope: skipped_scope
+                            },
+                        true ->
+                            match input.has_inhabitant {
+                                false ->
+                                    FuelPlanResult {
+                                        status: fuel_err_no_inhabitant(),
+                                        over_fuel_arity: 0u64,
+                                        bound_total_formals: 0u64,
+                                        equation_formal_index: 0u64,
+                                        zero_case: 0u64,
+                                        succ_case: 0u64,
+                                        skipped_empty_callable_scope: skipped_scope
+                                    },
+                                true -> {
+                                    let all: u64 = input.callable_count + input.formal_count;
+                                    FuelPlanResult {
+                                        status: fuel_ok(),
+                                        over_fuel_arity: all + 1u64,
+                                        bound_total_formals: all + 1u64,
+                                        equation_formal_index: input.callable_count + input.measure_slot,
+                                        zero_case: check.zero_case,
+                                        succ_case: check.succ_case,
+                                        skipped_empty_callable_scope: skipped_scope
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_unfolding_arms_loop(
+    arms: @[UnfoldingArmSpec; 4],
+    arm_count: u64,
+    target_case: u64,
+    match_count: @mutable u64,
+    matched_idx: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < arm_count && idx < 4u64 {
+        true -> {
+            match arms[idx].case_id == target_case {
+                true -> {
+                    let c: u64 = $match_count;
+                    match c < 100u64 {
+                        true -> {
+                            $match_count = c + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    $matched_idx = idx;
+                },
+                false -> {
+                }
+            };
+            scan_unfolding_arms_loop(arms, arm_count, target_case, match_count, matched_idx, idx + 1u64)
+        },
+        false -> true
+    }
+}
+
+// Plans `unfolding_case`, skipping slot shifts when `depth == 0` and validating
+// single unconditioned non-crashing arm selection when dispatching on the ranked formal.
+public machine plan_unfolding_case(
+    input: @UnfoldingInput
+) -> UnfoldingResult
+    terminates?
+{
+    let skipped_shift: bool = input.depth == 0u64;
+    let on_ranked: bool = input.has_ranked && input.has_dispatch && !input.dispatch_has_default && input.dispatch_subject_slot == input.measure_slot;
+    match input.has_dispatch {
+        false ->
+            UnfoldingResult {
+                status: fuel_ok(),
+                matched_ranked_arm: false,
+                split_general_dispatch: false,
+                skipped_zero_depth_shift: skipped_shift,
+                cites_arm_value: false
+            },
+        true ->
+            match on_ranked {
+                false ->
+                    UnfoldingResult {
+                        status: fuel_ok(),
+                        matched_ranked_arm: false,
+                        split_general_dispatch: true,
+                        skipped_zero_depth_shift: skipped_shift,
+                        cites_arm_value: false
+                    },
+                true -> {
+                    mutable match_count: u64 = 0u64;
+                    mutable matched_idx: u64 = 4u64;
+                    _ = scan_unfolding_arms_loop(@input.arms, input.arm_count, input.ranked_case, @mutable match_count, @mutable matched_idx, 0u64);
+                    match match_count == 1u64 && matched_idx < 4u64 {
+                        false ->
+                            UnfoldingResult {
+                                status: fuel_err_bad_dispatch_arm(),
+                                matched_ranked_arm: false,
+                                split_general_dispatch: false,
+                                skipped_zero_depth_shift: skipped_shift,
+                                cites_arm_value: false
+                            },
+                        true -> {
+                            let arm: UnfoldingArmSpec = input.arms[matched_idx];
+                            match arm.has_condition {
+                                true ->
+                                    UnfoldingResult {
+                                        status: fuel_err_field_condition(),
+                                        matched_ranked_arm: false,
+                                        split_general_dispatch: false,
+                                        skipped_zero_depth_shift: skipped_shift,
+                                        cites_arm_value: false
+                                    },
+                                false ->
+                                    match arm.is_crash {
+                                        true ->
+                                            UnfoldingResult {
+                                                status: fuel_err_crashing_arm(),
+                                                matched_ranked_arm: false,
+                                                split_general_dispatch: false,
+                                                skipped_zero_depth_shift: skipped_shift,
+                                                cites_arm_value: false
+                                            },
+                                        false ->
+                                            UnfoldingResult {
+                                                status: fuel_ok(),
+                                                matched_ranked_arm: true,
+                                                split_general_dispatch: false,
+                                                skipped_zero_depth_shift: skipped_shift,
+                                                cites_arm_value: arm.has_value_expr
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
