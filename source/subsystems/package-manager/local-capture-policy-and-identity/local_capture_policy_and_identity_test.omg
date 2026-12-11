@@ -1,0 +1,164 @@
+use local_capture_policy_and_identity.omg as lc;
+
+public trait LocalCapturePolicyAndIdentityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_frozen_entry(
+) -> |lc|::FrozenEntry {
+    |lc|::FrozenEntry {
+        path_key: 0u64,
+        node_kind: |lc|::NODE_DIRECTORY,
+        executable: false,
+        byte_len: 0u64
+    }
+}
+
+public machine test_excluded_from_capture_and_root_control_file()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable name: [u8; 64] = |lc|::zero64();
+
+    // ".git" excluded at root and nested under LocalPackage, NEVER under ExactMaterialized
+    name[0u64] = 46u8;
+    name[1u64] = 103u8;
+    name[2u64] = 105u8;
+    name[3u64] = 116u8;
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0u64, @name, 4u64));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 3u64, @name, 4u64));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_EXACT_MATERIALIZED, 0u64, @name, 4u64));
+
+    // "target" excluded only at root under LocalPackage
+    name[0u64] = 116u8;
+    name[1u64] = 97u8;
+    name[2u64] = 114u8;
+    name[3u64] = 103u8;
+    name[4u64] = 101u8;
+    name[5u64] = 116u8;
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0u64, @name, 6u64));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 4u64, @name, 6u64));
+
+    // "OmEgA.LoCk" (case-insensitive) excluded only at root under LocalPackage
+    name[0u64] = 79u8;
+    name[1u64] = 109u8;
+    name[2u64] = 69u8;
+    name[3u64] = 103u8;
+    name[4u64] = 65u8;
+    name[5u64] = 46u8;
+    name[6u64] = 76u8;
+    name[7u64] = 111u8;
+    name[8u64] = 67u8;
+    name[9u64] = 107u8;
+    assert_true(|lc|::is_root_control_file(@name, 10u64));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0u64, @name, 10u64));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 2u64, @name, 10u64));
+}
+
+public machine test_canonical_relative_path_bytes_single_alloc()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable src: [u8; 64] = |lc|::zero64();
+    // "src\\sub//a.omg/" (15 bytes) -> "src/sub/a.omg" (13 bytes)
+    src[0u64] = 115u8;
+    src[1u64] = 114u8;
+    src[2u64] = 99u8;
+    src[3u64] = 92u8;
+    src[4u64] = 115u8;
+    src[5u64] = 117u8;
+    src[6u64] = 98u8;
+    src[7u64] = 47u8;
+    src[8u64] = 47u8;
+    src[9u64] = 97u8;
+    src[10u64] = 46u8;
+    src[11u64] = 111u8;
+    src[12u64] = 109u8;
+    src[13u64] = 103u8;
+    src[14u64] = 47u8;
+
+    let res: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@src, 15u64);
+    assert_true(res.len == 13u64);
+    assert_true(res.component_heap_allocs == 0u64);
+    assert_true(res.bytes[3u64] == 47u8);
+    assert_true(res.bytes[7u64] == 47u8);
+    assert_true(res.bytes[8u64] == 97u8);
+    assert_true(res.bytes[12u64] == 103u8);
+}
+
+public machine test_frozen_package_identity_and_fast_paths()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|lc|::FrozenEntry; 4] = [
+        empty_frozen_entry(),
+        empty_frozen_entry(),
+        empty_frozen_entry(),
+        empty_frozen_entry()
+    ];
+    entries[0u64] = |lc|::FrozenEntry {
+        path_key: 10u64,
+        node_kind: |lc|::NODE_DIRECTORY,
+        executable: false,
+        byte_len: 0u64
+    };
+    entries[1u64] = |lc|::FrozenEntry {
+        path_key: 20u64,
+        node_kind: |lc|::NODE_FILE,
+        executable: false,
+        byte_len: 120u64
+    };
+    entries[2u64] = |lc|::FrozenEntry {
+        path_key: 30u64,
+        node_kind: |lc|::NODE_FILE,
+        executable: true,
+        byte_len: 80u64
+    };
+
+    // Already sorted, zero symlinks -> skips sort and symlink canonicalization pass!
+    let ok: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 3u64, 250u64);
+    assert_true(ok.err == |lc|::ID_OK);
+    assert_true(ok.file_count == 2u64);
+    assert_true(ok.byte_count == 200u64);
+    assert_true(ok.was_already_sorted);
+    assert_true(ok.skipped_symlink_pass);
+    assert_true(ok.cached_selection_identity);
+
+    // Byte budget enforcement
+    let over: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 3u64, 150u64);
+    assert_true(over.err == |lc|::ID_TOO_MANY_BYTES);
+
+    // Adding a symlink disables symlink-pass skip; unsorted order disables already-sorted skip
+    entries[3u64] = |lc|::FrozenEntry {
+        path_key: 15u64,
+        node_kind: |lc|::NODE_SYMLINK,
+        executable: false,
+        byte_len: 0u64
+    };
+    let with_link: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 4u64, 250u64);
+    assert_true(with_link.err == |lc|::ID_OK);
+    assert_true(with_link.file_count == 3u64);
+    assert_true(!with_link.was_already_sorted);
+    assert_true(!with_link.skipped_symlink_pass);
+    assert_true(with_link.commitment != ok.commitment);
+}

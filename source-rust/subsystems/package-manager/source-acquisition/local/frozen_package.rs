@@ -7,7 +7,7 @@ use crate::source_acquisition::tree::ResolvedLocalSource;
 use crate::source_acquisition::tree::capture::{
     SourceTreePolicy, canonical_relative_path_bytes, excluded_from_capture,
 };
-use crate::source_acquisition::tree::filesystem::{io_error, raw_os_bytes};
+use crate::source_acquisition::tree::filesystem::io_error;
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use std::path::Path;
 use std::sync::Arc;
@@ -62,9 +62,12 @@ impl CapturedLocalSource {
             .into_iter()
             .map(|(path, node)| (canonical_relative_path_bytes(&path), path, node))
             .collect();
-        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if !entries.is_sorted_by(|a, b| a.0 <= b.0) {
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
         let mut identity = SourceIdentityHasher::new(entries.len());
         let mut file_count = 0;
+        let mut has_symlink = false;
         for (path, _, node) in &entries {
             match node {
                 CapturedSourceNode::Directory => {
@@ -75,17 +78,20 @@ impl CapturedLocalSource {
                     file_count += 1;
                 }
                 CapturedSourceNode::Symlink { target } => {
-                    identity.add_symlink(path, &raw_os_bytes(target.as_os_str()));
+                    identity.add_symlink(path, target.as_os_str().as_encoded_bytes());
                     file_count += 1;
+                    has_symlink = true;
                 }
             }
         }
         let tree = CapturedSourceTree::new(entries.into_iter().map(|(_, path, node)| (path, node)))
             .map_err(|error| io_error(&root, error))?;
-        for (path, node) in tree.entries() {
-            if matches!(node, CapturedSourceNode::Symlink { .. }) {
-                tree.canonicalize(path)
-                    .map_err(|error| io_error(&root.join(path), error))?;
+        if has_symlink {
+            for (path, node) in tree.entries() {
+                if matches!(node, CapturedSourceNode::Symlink { .. }) {
+                    tree.canonicalize(path)
+                        .map_err(|error| io_error(&root.join(path), error))?;
+                }
             }
         }
         let (byte_count, content_identity) = identity.finish();
@@ -98,9 +104,7 @@ impl CapturedLocalSource {
                 content_identity,
             },
             tree: Arc::new(tree),
-            selection_identity: super::selection_identity(
-                &crate::source_acquisition::selection::SourceCaptureRequest::entire_tree(),
-            ),
+            selection_identity: super::entire_tree_selection_identity(),
         })
     }
 }
@@ -115,7 +119,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_between_members_cannot_escape_the_projected_package() {
-        let root = crate::source_acquisition::test_support::temp_root("workspace-link-between-members");
+        let root =
+            crate::source_acquisition::test_support::temp_root("workspace-link-between-members");
         fs::create_dir_all(root.join("first")).unwrap();
         fs::create_dir_all(root.join("second")).unwrap();
         fs::write(root.join("second/source.omg"), "private sibling").unwrap();

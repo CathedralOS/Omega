@@ -24,9 +24,7 @@ use crate::source_acquisition::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSou
 use crate::source_acquisition::tree::filesystem::{
     CapturedEntryObservation, require_unchanged_entry,
 };
-use crate::source_acquisition::tree::filesystem::{
-    IoResultAt, io_error, open_captured_directory, raw_os_bytes,
-};
+use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_captured_directory};
 
 /// Cap retained capability directory handles so deep or wide trees never press
 /// against host file-descriptor limits while still avoiding per-file root walks.
@@ -489,7 +487,7 @@ fn process_verify_task<'a>(
                 .verify_entry(&record.metadata, &closing_metadata, &display_path)?;
 
             if let Some(listed_names) = &record.listed_names {
-                let mut closed_names: Vec<OsString> = Vec::new();
+                let mut closed_names: Vec<OsString> = Vec::with_capacity(listed_names.len());
                 for entry in directory.entries().at(&display_path)? {
                     let name = entry.at(&display_path)?.file_name();
                     if !excluded_from_capture(context.policy, &record.relative_path, &name) {
@@ -643,12 +641,12 @@ pub(super) fn push_entry(
 }
 
 pub(crate) fn canonical_relative_path_bytes(relative: &Path) -> Vec<u8> {
-    let mut encoded = Vec::new();
+    let mut encoded = Vec::with_capacity(relative.as_os_str().as_encoded_bytes().len());
     for component in relative.components() {
         if !encoded.is_empty() {
             encoded.push(b'/');
         }
-        encoded.extend_from_slice(raw_os_bytes(component.as_os_str()).as_slice());
+        encoded.extend_from_slice(component.as_os_str().as_encoded_bytes());
     }
     encoded
 }
