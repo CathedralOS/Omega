@@ -5781,7 +5781,7 @@ public machine check_callable_contract_compat(
         terminates?
     {
         let cd: |ptab|::ContractSpan = prog.contracts[slot];
-        transition cd.kind == want_k && contract_matches(src, prog, left, right, s, l, cd.start, cd.len) {
+        transition cd.kind == want_k && contract_matches(src, prog, left, right, s, l, cd.start, cd.len, want_k) {
             true -> true,
             _ -> walk_d(src, prog, left, right, df, dc, want_k, s, l, j + 1)
         }
@@ -5794,7 +5794,8 @@ public machine check_callable_contract_compat(
         ls: u64,
         ll: u64,
         rs: u64,
-        rl: u64
+        rl: u64,
+        clause_kind: u8
     ) -> bool
         terminates?
     {
@@ -5804,10 +5805,82 @@ public machine check_callable_contract_compat(
                 mutable lt: |lex|::SmallTokenStream;
                 mutable rt: |lex|::SmallTokenStream;
                 let ok: bool = |lex|::lex_slice_small(@src[ls..ls + ll], @mutable lt) && |lex|::lex_slice_small(@src[rs..rs + rl], @mutable rt);
-                match ok && lt.count == rt.count {
-                    true -> compare_tokens(src, prog, left, right, @lt, @rt, ls, rs, 1),
+                match {
+                    ok && lt.count == rt.count -> compare_tokens(src, prog, left, right, @lt, @rt, ls, rs, 1),
+                    ok && clause_kind == |arena|::CONTRACT_ENSURES && lt.count == 3 && rt.count == 5 ->
+                        unsigned_offset_implies_bound(src, prog, left, right, @lt, @rt, ls, rs),
                     _ -> false
                 }
+            },
+            _ -> false
+        }
+    }
+    // A mathematical sum of a u64 input and a nonnegative literal is at
+    // least the input. Match the input by parameter ordinal on both sides.
+    machine unsigned_offset_implies_bound(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        requirement: |ptab|::Decl,
+        implementation: |ptab|::Decl,
+        expected: @|lex|::SmallTokenStream,
+        actual: @|lex|::SmallTokenStream,
+        expected_start: u64,
+        actual_start: u64
+    ) -> bool
+        terminates?
+    {
+        let expected_result: |lex|::Token = expected.tokens[1];
+        let actual_result: |lex|::Token = actual.tokens[1];
+        let expected_input: |lex|::Token = expected.tokens[3];
+        let actual_input: |lex|::Token = actual.tokens[3];
+        let offset: |lex|::Token = actual.tokens[5];
+        let result_name: [u8; 6] = "result";
+        let expected_slot: u64 = match expected_start <= src.length && expected_input.start <= src.length - expected_start && expected_input.kind == |lex|::TOK_IDENT {
+            true -> param_slot(src, prog, requirement, expected_start + expected_input.start, expected_input.len, 0),
+            _ -> 0
+        };
+        let actual_slot: u64 = match actual_start <= src.length && actual_input.start <= src.length - actual_start && actual_input.kind == |lex|::TOK_IDENT {
+            true -> param_slot(src, prog, implementation, actual_start + actual_input.start, actual_input.len, 0),
+            _ -> 0
+        };
+        let result_terms: bool = expected_start <= src.length && expected_result.start <= src.length - expected_start && actual_start <= src.length
+            && actual_result.start <= src.length - actual_start && span_eq_lit(
+            src,
+            expected_start + expected_result.start,
+            expected_result.len,
+            @result_name[..]
+        ) && span_eq_lit(src, actual_start + actual_result.start, actual_result.len, @result_name[..]);
+        let valid_offset: bool = match actual_start <= src.length && offset.start <= src.length - actual_start && offset.kind == |lex|::TOK_INT {
+            true -> {
+                let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, actual_start + offset.start, offset.len);
+                parsed.ok && (parsed.suf_kind == |lex|::INT_SUF_NONE || parsed.suf_kind == |lex|::INT_SUF_U64)
+            },
+            _ -> false
+        };
+        result_terms && expected.tokens[2].kind == |lex|::TOK_GE && actual.tokens[2].kind == |lex|::TOK_EQ2 && actual.tokens[4].kind == |lex|::TOK_PLUS
+            && valid_offset && expected_slot > 0 && expected_slot == actual_slot && uses_u64_terms(src, prog, requirement, expected_slot) && uses_u64_terms(
+            src,
+            prog,
+            implementation,
+            actual_slot
+        )
+    }
+    machine uses_u64_terms(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl,
+        parameter_slot: u64
+    ) -> bool
+        terminates?
+    {
+        transition parameter_slot > 0 && declaration.first_param < |arena|::MAX_PARAMS && parameter_slot - 1 < |arena|::MAX_PARAMS - declaration.first_param {
+            true -> {
+                let parameter: |ptab|::Param = prog.params[declaration.first_param + (parameter_slot - 1)];
+                resolve_fast_builtin(src, parameter.type_start, parameter.type_len) == |psi|::TY_U64 && resolve_fast_builtin(
+                    src,
+                    declaration.ret_type_start,
+                    declaration.ret_type_len
+                ) == |psi|::TY_U64
             },
             _ -> false
         }
