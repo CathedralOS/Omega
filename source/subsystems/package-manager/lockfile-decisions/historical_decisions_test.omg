@@ -1,0 +1,333 @@
+use historical_decisions.omg as hd;
+
+public trait HistoricalDecisionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_dec(
+) -> |hd|::PolicyDecisionRow {
+    |hd|::PolicyDecisionRow {
+        subject_kind: |hd|::SUBJ_ROOT_ROLE,
+        digest_hi: 0u64,
+        digest_lo: 0u64,
+        disposition: |hd|::DISP_ACCEPT
+    }
+}
+
+public machine test_canonical_text_length_and_strict_order()
+    satisfies HistoricalDecisionsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|hd|::decimal_digit_count(0u64) == 1u64);
+    assert_true(|hd|::decimal_digit_count(9u64) == 1u64);
+    assert_true(|hd|::decimal_digit_count(10u64) == 2u64);
+    assert_true(|hd|::decimal_digit_count(99u64) == 2u64);
+    assert_true(|hd|::decimal_digit_count(100u64) == 3u64);
+    assert_true(|hd|::decimal_digit_count(65536u64) == 5u64);
+
+    let limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 16384u64, maximum_decisions: 128u64 };
+    let d0: |hd|::PolicyDecisionRow = empty_dec();
+    let ordered: [|hd|::PolicyDecisionRow; 16] = [
+        |hd|::PolicyDecisionRow {
+            subject_kind: |hd|::SUBJ_ROOT_ROLE,
+            digest_hi: 0u64,
+            digest_lo: 0u64,
+            disposition: |hd|::DISP_ACCEPT
+        },
+        |hd|::PolicyDecisionRow {
+            subject_kind: |hd|::SUBJ_SOURCE_REPLACEMENT,
+            digest_hi: 1u64,
+            digest_lo: 2u64,
+            disposition: |hd|::DISP_REJECT
+        },
+        |hd|::PolicyDecisionRow {
+            subject_kind: |hd|::SUBJ_ROW,
+            digest_hi: 1u64,
+            digest_lo: 1u64,
+            disposition: |hd|::DISP_ACCEPT
+        },
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+
+    // baseline=none: 25 + 72 + 14 + 76 + 12 + 4 = 203; lines: 26 + 100 + 85 = 211; total = 414.
+    let len_none: |hd|::LengthCheckOutcome = |hd|::canonical_text_length(77u64, 77u64, false, @ordered, 3u64, limits);
+    assert_true(len_none.status == |hd|::DEC_OK);
+    assert_true(len_none.canonical_bytes == 414u64);
+
+    // baseline=64 hex chars adds exactly 60 bytes -> 474.
+    let len_base: |hd|::LengthCheckOutcome = |hd|::canonical_text_length(77u64, 77u64, true, @ordered, 3u64, limits);
+    assert_true(len_base.status == |hd|::DEC_OK);
+    assert_true(len_base.canonical_bytes == 474u64);
+
+    // Source mismatch rejected.
+    let len_src_err: |hd|::LengthCheckOutcome = |hd|::canonical_text_length(77u64, 88u64, false, @ordered, 3u64, limits);
+    assert_true(len_src_err.status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH);
+
+    // Exact tight ceiling passes (414), one byte tighter fails (413).
+    let exact_lim: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 414u64, maximum_decisions: 128u64 };
+    let tight_lim: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 413u64, maximum_decisions: 128u64 };
+    assert_true(|hd|::canonical_text_length(77u64, 77u64, false, @ordered, 3u64, exact_lim).status == |hd|::DEC_OK);
+    assert_true(|hd|::canonical_text_length(77u64, 77u64, false, @ordered, 3u64, tight_lim).status == |hd|::ERR_BYTE_LIMIT_EXCEEDED);
+
+    // Duplicate RootRole rejected as non-canonical.
+    let dup: [|hd|::PolicyDecisionRow; 16] = [
+        ordered[0],
+        ordered[0],
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+    assert_true(|hd|::canonical_text_length(77u64, 77u64, false, @dup, 2u64, limits).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+
+    // Reversed subjects rejected as non-canonical.
+    let rev: [|hd|::PolicyDecisionRow; 16] = [
+        ordered[2],
+        ordered[1],
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+    assert_true(|hd|::canonical_text_length(77u64, 77u64, false, @rev, 2u64, limits).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+}
+
+public machine test_capture_policy_zero_alloc_ceiling_and_mismatches()
+    satisfies HistoricalDecisionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let d0: |hd|::PolicyDecisionRow = empty_dec();
+    let supplied: [|hd|::PolicyDecisionRow; 16] = [
+        |hd|::PolicyDecisionRow {
+            subject_kind: |hd|::SUBJ_ROOT_ROLE,
+            digest_hi: 0u64,
+            digest_lo: 0u64,
+            disposition: |hd|::DISP_ACCEPT
+        },
+        |hd|::PolicyDecisionRow {
+            subject_kind: |hd|::SUBJ_ROW,
+            digest_hi: 5u64,
+            digest_lo: 9u64,
+            disposition: |hd|::DISP_REJECT
+        },
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+    let limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+
+    // Valid capture validates ceiling with zero formatted-text allocations.
+    let ok_cap: |hd|::CapturePolicyOutcome = |hd|::capture_policy_decisions(10u64, 10u64, 20u64, 20u64, false, @supplied, 2u64, limits);
+    assert_true(ok_cap.status == |hd|::DEC_OK);
+    assert_true(ok_cap.captured_count == 2u64);
+    assert_true(ok_cap.canonical_bytes == 314u64);
+    assert_true(ok_cap.text_allocations == 0u64);
+
+    // Source subject mismatch.
+    assert_true(|hd|::capture_policy_decisions(10u64, 11u64, 20u64, 20u64, false, @supplied, 2u64, limits).status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH);
+    // Resolution comparison mismatch.
+    assert_true(|hd|::capture_policy_decisions(10u64, 10u64, 20u64, 21u64, false, @supplied, 2u64, limits).status == |hd|::ERR_RESOLUTION_MISMATCH);
+    // Decision limit exceeded.
+    let tiny_dec: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 1u64 };
+    assert_true(|hd|::capture_policy_decisions(10u64, 10u64, 20u64, 20u64, false, @supplied, 2u64, tiny_dec).status == |hd|::ERR_DECISION_LIMIT_EXCEEDED);
+    // Byte limit pre-check (50 / 26 == 1 < 2).
+    let tiny_bytes: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 50u64, maximum_decisions: 16u64 };
+    assert_true(|hd|::capture_policy_decisions(10u64, 10u64, 20u64, 20u64, false, @supplied, 2u64, tiny_bytes).status == |hd|::ERR_BYTE_LIMIT_EXCEEDED);
+}
+
+public machine test_recovery_usage_framing_and_decimal_parser()
+    satisfies HistoricalDecisionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Decimal parser tests.
+    let zero_buf: [u8; 16] = [
+        48u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let p_zero: |hd|::DecimalParseOutcome = |hd|::parse_canonical_decimal(@zero_buf, 1u64);
+    assert_true(p_zero.status == |hd|::DEC_OK && p_zero.value == 0u64);
+
+    let lead_zero: [u8; 16] = [
+        48u8,
+        55u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|hd|::parse_canonical_decimal(@lead_zero, 2u64).status == |hd|::ERR_INVALID_FRAMING);
+
+    let num_42: [u8; 16] = [
+        52u8,
+        50u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let p_42: |hd|::DecimalParseOutcome = |hd|::parse_canonical_decimal(@num_42, 2u64);
+    assert_true(p_42.status == |hd|::DEC_OK && p_42.value == 42u64);
+
+    let bad_chr: [u8; 16] = [
+        52u8,
+        97u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|hd|::parse_canonical_decimal(@bad_chr, 2u64).status == |hd|::ERR_INVALID_FRAMING);
+
+    // Recovery framing & usage accounting.
+    let d0: |hd|::PolicyDecisionRow = empty_dec();
+    let decs: [|hd|::PolicyDecisionRow; 16] = [
+        |hd|::PolicyDecisionRow {
+            subject_kind: |hd|::SUBJ_ROOT_ROLE,
+            digest_hi: 0u64,
+            digest_lo: 0u64,
+            disposition: |hd|::DISP_ACCEPT
+        },
+        |hd|::PolicyDecisionRow {
+            subject_kind: |hd|::SUBJ_ROW,
+            digest_hi: 3u64,
+            digest_lo: 4u64,
+            disposition: |hd|::DISP_ACCEPT
+        },
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+    let limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+
+    let r_ok: |hd|::RecoveryOutcome = |hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 115u64, 2u64, @decs, true, limits, 128u64);
+    assert_true(r_ok.status == |hd|::DEC_OK);
+    assert_true(r_ok.decisions == 2u64);
+    assert_true(r_ok.owned_bytes == 80u64);
+
+    // Tight owned_bytes limit rejects (80 > 64).
+    assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 115u64, 2u64, @decs, true, limits, 64u64).status == |hd|::ERR_ALLOCATION_LIMIT_EXCEEDED);
+    // Wrong version rejected.
+    assert_true(|hd|::recover_decisions_framing(314u64, 1u64, 77u64, 77u64, 115u64, 2u64, @decs, true, limits, 128u64).status == |hd|::ERR_UNSUPPORTED_VERSION);
+    // Body too short for declared_count (30 / 26 == 1 < 2).
+    assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 30u64, 2u64, @decs, true, limits, 128u64).status == |hd|::ERR_INVALID_FRAMING);
+    // Missing exact "end\n" rejected.
+    assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 115u64, 2u64, @decs, false, limits, 128u64).status == |hd|::ERR_INVALID_FRAMING);
+}

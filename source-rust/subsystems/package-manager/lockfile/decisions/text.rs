@@ -13,11 +13,11 @@ use std::fmt::Write;
 const HEADER: &str = "omega-policy-decisions 2\n";
 
 impl HistoricalPackagePolicyDecisions {
-    pub fn canonical_text(
+    pub(super) fn canonical_text_length(
         &self,
         subject: &CanonicalSourceClosureSubject,
         limits: HistoricalPackagePolicyLimits,
-    ) -> Result<String, Error> {
+    ) -> Result<usize, Error> {
         let limits = limits.bounded();
         if self.source_subject() != subject.fingerprint() {
             return Err(Error::SourceSubjectMismatch);
@@ -25,16 +25,25 @@ impl HistoricalPackagePolicyDecisions {
         if self.decisions.len() > limits.maximum_decisions {
             return Err(Error::DecisionLimitExceeded);
         }
-        let baseline = self
-            .baseline_source_subject
-            .map_or_else(|| "none".to_owned(), |digest| Hex(&digest).to_string());
-        let prefix = format!(
-            "{HEADER}source {}\nbaseline {baseline}\ncomparison {}\ndecisions {}\n",
-            self.source_subject.to_hex(),
-            Hex(&self.comparison),
-            self.decisions.len()
-        );
-        let mut length = prefix.len() + "end\n".len();
+        let baseline_length = if self.baseline_source_subject.is_some() {
+            64
+        } else {
+            "none".len()
+        };
+        let mut length = HEADER.len()
+            + "source ".len()
+            + 64
+            + 1
+            + "baseline ".len()
+            + baseline_length
+            + 1
+            + "comparison ".len()
+            + 64
+            + 1
+            + "decisions ".len()
+            + decimal_digit_count(self.decisions.len())
+            + 1
+            + "end\n".len();
         let mut previous = None;
         for decision in &self.decisions {
             validate_order(previous, decision.subject)?;
@@ -57,9 +66,34 @@ impl HistoricalPackagePolicyDecisions {
         if length > limits.maximum_bytes {
             return Err(Error::ByteLimitExceeded);
         }
+        Ok(length)
+    }
+
+    pub fn canonical_text(
+        &self,
+        subject: &CanonicalSourceClosureSubject,
+        limits: HistoricalPackagePolicyLimits,
+    ) -> Result<String, Error> {
+        let length = self.canonical_text_length(subject, limits)?;
         let mut text = String::new();
         crate::reserve!(text, length, Error);
-        text.push_str(&prefix);
+        write!(
+            text,
+            "{HEADER}source {}\nbaseline ",
+            Hex(self.source_subject.as_bytes())
+        )
+        .expect("preallocated text");
+        match self.baseline_source_subject {
+            Some(digest) => write!(text, "{}", Hex(&digest)).expect("preallocated text"),
+            None => text.push_str("none"),
+        }
+        write!(
+            text,
+            "\ncomparison {}\ndecisions {}\n",
+            Hex(&self.comparison),
+            self.decisions.len()
+        )
+        .expect("preallocated text");
         for decision in &self.decisions {
             text.push_str("decision ");
             match decision.subject {
@@ -193,6 +227,15 @@ fn parse_disposition(
         Some("reject") => Ok(ReviewOnlyRootPolicyDisposition::RejectCandidateChange),
         _ => Err(Error::InvalidFraming),
     }
+}
+
+fn decimal_digit_count(mut value: usize) -> usize {
+    let mut digits = 1usize;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
 }
 
 fn disposition_token(disposition: ReviewOnlyRootPolicyDisposition) -> &'static str {
