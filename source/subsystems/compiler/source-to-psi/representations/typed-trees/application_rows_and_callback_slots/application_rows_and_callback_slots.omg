@@ -1,0 +1,206 @@
+// Pure-Omega port of typed-trees applied callable invocation-group ordered
+// list maintenance (insert, O(1) same-key replace, unlink) and private
+// callback slot eligibility invariants.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/storage/application_rows.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/private_callback_slots.rs`
+
+public const NO_SLOT: u64 = 18446744073709551615u64;
+
+public const PURPOSE_NONE: u8 = 0u8;
+public const PURPOSE_MACHINE: u8 = 1u8;
+public const PURPOSE_REQUIREMENT: u8 = 2u8;
+public const PURPOSE_CALLBACK: u8 = 3u8;
+
+public const BINDER_OTHER: u8 = 0u8;
+public const BINDER_MACHINE_REQ_ID: u8 = 1u8;
+public const BINDER_CONST_CALLABLE_INFO: u8 = 2u8;
+
+public data RowIndexKeys [copy] {
+    instance_symbol: u32;
+    template_symbol: u32;
+    invocation: u32;
+    purpose: u8;
+    lexical_owner: u32;
+}
+
+public data GroupEndpoints [copy] {
+    first: u64;
+    last: u64;
+}
+
+public data PrivateCallbackSlotPacket [copy] {
+    has_const_literal: bool;
+    has_evidence_projection: bool;
+    has_application: bool;
+    has_authored_app: bool;
+    is_core_private_callback_slot: bool;
+    type_params_empty: bool;
+    lifetime_params_empty: bool;
+    trait_lifetime_args_empty: bool;
+    rows_empty: bool;
+    trait_arg_count: u64;
+    layout_matches_required_app: bool;
+    requirement_is_boundary_state: bool;
+    has_expected_layout: bool;
+    expected_layout_symbol: u32;
+    actual_layout_symbol: u32;
+}
+
+public data CallbackRequirementBinderPacket [copy] {
+    binder_kind: u8;
+    requirement_is_named: bool;
+    requirement_is_const_call: bool;
+    call_is_reflect_callable: bool;
+    call_arg_count: u64;
+    operand_has_application: bool;
+}
+
+// 1:1 port of the same-key O(1) in-place replace predicate in
+// `AppliedCallableTable::replace`.
+public machine replace_preserves_index_keys(
+    old_keys: RowIndexKeys,
+    new_keys: RowIndexKeys
+) -> bool
+    reaches none
+{
+    old_keys.instance_symbol == new_keys.instance_symbol && old_keys.template_symbol == new_keys.template_symbol && old_keys.invocation == new_keys.invocation
+        && old_keys.purpose == new_keys.purpose && old_keys.lexical_owner == new_keys.lexical_owner
+}
+
+// 1:1 port of `AppliedCallableTable::publish_row` ordered singly-linked list
+// insertion: keeps rows strictly ascending by slot index with O(1) tail append.
+public machine insert_ordered_row(
+    endpoints: GroupEndpoints,
+    slot: u64,
+    next_links: @mutable [u64]
+) -> GroupEndpoints
+    requires slot < next_links.length
+    reaches none
+{
+    next_links[slot] = NO_SLOT;
+    match endpoints.last == NO_SLOT {
+        true -> GroupEndpoints { first: slot, last: slot },
+        false ->
+            match endpoints.last < slot && endpoints.last < next_links.length {
+                true -> {
+                    next_links[endpoints.last] = slot;
+                    GroupEndpoints { first: endpoints.first, last: slot }
+                },
+                false -> {
+                    let max_steps: u64 = next_links.length;
+                    insert_middle(endpoints.first, endpoints.last, NO_SLOT, endpoints.first, slot, next_links, max_steps)
+                }
+            }
+    }
+
+    machine insert_middle(
+        head: u64,
+        tail: u64,
+        prev: u64,
+        cur: u64,
+        target: u64,
+        links: @mutable [u64],
+        fuel: u64
+    ) -> GroupEndpoints
+        requires target < links.length
+        reaches none
+        terminates by fuel
+    {
+        match fuel == 0u64 || cur == NO_SLOT || cur >= links.length || !(cur < target) {
+            true -> {
+                links[target] = cur;
+                match prev != NO_SLOT && prev < links.length {
+                    true -> {
+                        links[prev] = target;
+                        GroupEndpoints { first: head, last: tail }
+                    },
+                    false -> GroupEndpoints { first: target, last: tail }
+                }
+            },
+            false -> insert_middle(head, tail, cur, links[cur], target, links, fuel - 1u64)
+        }
+    }
+}
+
+// 1:1 port of `AppliedCallableTable::remove_row` singly-linked list unlink:
+// updates `first`, `last`, and predecessor next link while clearing `links[slot]`.
+public machine unlink_row(
+    endpoints: GroupEndpoints,
+    slot: u64,
+    next_links: @mutable [u64]
+) -> GroupEndpoints
+    requires slot < next_links.length
+    reaches none
+{
+    let max_steps: u64 = next_links.length;
+    scan(endpoints.first, endpoints.last, NO_SLOT, endpoints.first, slot, next_links, max_steps)
+
+    machine scan(
+        head: u64,
+        tail: u64,
+        prev: u64,
+        cur: u64,
+        target: u64,
+        links: @mutable [u64],
+        fuel: u64
+    ) -> GroupEndpoints
+        requires target < links.length
+        reaches none
+        terminates by fuel
+    {
+        match fuel == 0u64 || cur == NO_SLOT || cur >= links.length {
+            true -> GroupEndpoints { first: head, last: tail },
+            false ->
+                match cur == target {
+                    false -> scan(head, tail, cur, links[cur], target, links, fuel - 1u64),
+                    true -> {
+                        let succ: u64 = links[target];
+                        let new_head: u64 = match prev != NO_SLOT && prev < links.length {
+                            true -> {
+                                links[prev] = succ;
+                                head
+                            },
+                            false -> succ
+                        };
+                        let new_tail: u64 = match tail == target {
+                            true -> prev,
+                            false -> tail
+                        };
+                        links[target] = NO_SLOT;
+                        GroupEndpoints { first: new_head, last: new_tail }
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 port of the closed memberless `PrivateCallbackSlot` validation in
+// `TypedTrees::close_private_callback_slot`.
+public machine validate_private_callback_slot(
+    p: PrivateCallbackSlotPacket
+) -> bool
+    reaches none
+{
+    !p.has_const_literal && !p.has_evidence_projection && !p.has_application && !p.has_authored_app && p.is_core_private_callback_slot && p.type_params_empty
+        && p.lifetime_params_empty && p.trait_lifetime_args_empty && p.rows_empty && p.trait_arg_count == 3u64 && p.layout_matches_required_app
+        && p.requirement_is_boundary_state && (!p.has_expected_layout || p.expected_layout_symbol == p.actual_layout_symbol)
+}
+
+// 1:1 port of `TypedTrees::private_callback_slot_requirement_symbol`
+// binder-kind eligibility checks.
+public machine validate_callback_requirement_binder(
+    p: CallbackRequirementBinderPacket
+) -> bool
+    reaches none
+{
+    match p.binder_kind == BINDER_MACHINE_REQ_ID {
+        true -> p.requirement_is_named,
+        false ->
+            match p.binder_kind == BINDER_CONST_CALLABLE_INFO {
+                true -> p.requirement_is_const_call && p.call_is_reflect_callable && p.call_arg_count == 1u64 && !p.operand_has_application,
+                false -> false
+            }
+    }
+}
