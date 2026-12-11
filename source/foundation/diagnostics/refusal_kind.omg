@@ -411,13 +411,11 @@ public const REFUSAL_CLI_BUILD_COMMAND_FAILED: u16 = 1u16;
 public const REFUSAL_CLI_EXECUTION_COMPILATION_FAILED: u16 = 2u16;
 public const REFUSAL_CLI_SAVED_PROGRAM_INVALID: u16 = 3u16;
 
-// Write the stable machine-readable identity for `kind` into `out[pos..]`.
+// Write the stable machine-readable identity for `kind` into `output[write_offset..]`.
 public machine refusal_kind_write_identity(
     kind: RefusalKind,
-    out: @mutable [u8],
-    pos: u64
-) -> |rids|::IdentityCopyResult
-    terminates?
-{
-    |rids|::write_identity(kind.family, kind.code, out, pos)
+    output: @mutable [u8],
+    write_offset: u64
+) -> |rids|::IdentityCopyResult {
+    |rids|::write_identity(kind.family, kind.code, output, write_offset)
 }

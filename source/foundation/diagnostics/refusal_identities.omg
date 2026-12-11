@@ -774,71 +774,66 @@ public data IdentityCopyResult [copy] {
 public machine write_identity(
     family: u8,
     code: u16,
-    out: @mutable [u8],
-    pos: u64
-) -> IdentityCopyResult
-    terminates?
-{
+    output: @mutable [u8],
+    write_offset: u64
+) -> IdentityCopyResult {
     match family >= 1u8 && family <= 14u8 && code >= 1u16 {
-        true -> lookup(family as u64, code as u64, out, pos),
-        _ -> IdentityCopyResult { ok: false, next_pos: pos }
+        true -> lookup(family as u64, code as u64, output, write_offset),
+        _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
     }
 
     machine lookup(
-        fam: u64,
-        code: u64,
-        out: @mutable [u8],
-        pos: u64
+        family_index: u64,
+        code_value: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> IdentityCopyResult
-        requires fam >= 1 && fam <= 14 && code >= 1
-        terminates?
+        requires family_index >= 1 && family_index <= 14 && code_value >= 1
     {
-        let cnt: u64 = FAMILY_COUNT[fam] as u64;
-        match code <= cnt {
-            true -> copy_entry((FAMILY_BASE[fam] as u64) + (code - 1), out, pos),
-            _ -> IdentityCopyResult { ok: false, next_pos: pos }
+        let family_count: u64 = FAMILY_COUNT[family_index] as u64;
+        match code_value <= family_count {
+            true -> copy_entry((FAMILY_BASE[family_index] as u64) + (code_value - 1), output, write_offset),
+            _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
         }
     }
 
     machine copy_entry(
-        idx: u64,
-        out: @mutable [u8],
-        pos: u64
-    ) -> IdentityCopyResult
-        terminates?
-    {
-        match idx < 361 {
+        entry_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> IdentityCopyResult {
+        match entry_index < 361 {
             true -> {
-                let start: u64 = ID_START[idx] as u64;
-                let len: u64 = ID_LEN[idx] as u64;
+                let start: u64 = ID_START[entry_index] as u64;
+                let len: u64 = ID_LEN[entry_index] as u64;
                 match start <= 12479 && len <= 12479 - start {
-                    true -> copy_loop(start, start + len, out, pos),
-                    _ -> IdentityCopyResult { ok: false, next_pos: pos }
+                    true -> copy_loop(start, start + len, output, write_offset),
+                    _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
                 }
             },
-            _ -> IdentityCopyResult { ok: false, next_pos: pos }
+            _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
         }
     }
 
     machine copy_loop(
-        src_i: u64,
-        src_end: u64,
-        out: @mutable [u8],
-        pos: u64
+        source_index: u64,
+        source_end: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> IdentityCopyResult
-        requires src_i <= src_end && src_end <= 12479
-        terminates?
+        requires source_index <= source_end && source_end <= 12479
+        terminates by source_end - source_index
     {
-        transition src_i < src_end {
+        transition source_index < source_end {
             true ->
-                match pos < out.length {
+                match write_offset < output.length {
                     true -> {
-                        out[pos] = ID_POOL[src_i];
-                        copy_loop(src_i + 1, src_end, out, pos + 1)
+                        output[write_offset] = ID_POOL[source_index];
+                        copy_loop(source_index + 1, source_end, output, write_offset + 1)
                     },
-                    _ -> IdentityCopyResult { ok: false, next_pos: pos }
+                    _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
                 },
-            _ -> IdentityCopyResult { ok: true, next_pos: pos }
+            _ -> IdentityCopyResult { ok: true, next_pos: write_offset }
         }
     }
 }

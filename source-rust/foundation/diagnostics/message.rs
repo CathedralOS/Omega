@@ -102,7 +102,23 @@ where
 }
 
 pub fn join_messages(diagnostics: &[Diagnostic]) -> String {
-    join_display(diagnostics, "; ", |diagnostic| diagnostic.message.as_str())
+    if diagnostics.is_empty() {
+        return String::new();
+    }
+    let separator_bytes = (diagnostics.len() - 1) * 2;
+    let total_bytes: usize = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.len())
+        .sum::<usize>()
+        .saturating_add(separator_bytes);
+    let mut joined_messages = String::with_capacity(total_bytes);
+    for (diagnostic_index, diagnostic) in diagnostics.iter().enumerate() {
+        if diagnostic_index > 0 {
+            joined_messages.push_str("; ");
+        }
+        joined_messages.push_str(&diagnostic.message);
+    }
+    joined_messages
 }
 
 #[cfg(test)]
