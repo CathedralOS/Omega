@@ -1864,7 +1864,7 @@ machine test_check_m10_increasing_to_and_callees(
     let ok5n: bool = !compile_and_check(@t5_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
 
     let stalled: [u8; 175] = "use {omega}/language/core/math/nat.omg; machine scan(cursor:u64)->u64 terminates by cursor -> |nat|::Nat::IncreasingTo(8){transition cursor==8{true->scan(cursor+1),_->cursor}}";
-    let ok_stalled: bool = !compile_and_check(@stalled[..], ts, prog, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+    let ok_stalled: bool = !compile_and_check(@stalled[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
 
     let inc_alias: [u8; 192] = "use {omega}/language/core/math/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |order|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
     let ok_inc_alias: bool = compile_and_check_mono(@inc_alias[..], ts, prog, mono, ir, cs);

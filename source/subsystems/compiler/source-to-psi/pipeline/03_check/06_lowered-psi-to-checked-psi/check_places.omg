@@ -1974,11 +1974,12 @@ public machine check_field_read_inst(
     {
         let ty: u16 = |psi|::strip_domains(prog, ins.type_id);
         transition cs.place_live[base] == 1 {
-            true -> reuse_large(ir, idx, dst, pid, f_idx, ins.imm, ins.type_id, ty, cs),
+            true -> reuse_large(prog, ir, idx, dst, pid, f_idx, ins.imm, ins.type_id, ty, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_UNINIT_READ, idx, ins.src_tok)
         }
     }
     machine reuse_large(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         idx: u64,
         dst: u64,
@@ -2001,9 +2002,52 @@ public machine check_field_read_inst(
             _ -> {
             }
         };
-        transition seen {
-            true -> |crel|::set_bounds_from_prior_field_reads(ir, idx, |psi|::OP_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
+        let zii_zero: bool = (ty == |psi|::TY_BOOL || |psi|::int_bit_width(ty) > 0) && is_untouched_zii_field(prog, ir, pid, byte_off, idx);
+        transition {
+            zii_zero -> |cint|::set_val_bounds(dst, |cint|::sm_make(0, 0), |cint|::sm_make(0, 0), cs),
+            seen -> |crel|::set_bounds_from_prior_field_reads(ir, idx, |psi|::OP_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
             _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs)
+        }
+        machine is_untouched_zii_field(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            place_id: u64,
+            field_byte_offset: u64,
+            cursor: u64
+        ) -> bool
+            terminates?
+        {
+            transition cursor > 1 && cursor <= |psi|::MAX_INSTS {
+                true -> {
+                    let prev_index: u64 = cursor - 1;
+                    let inst: |psi|::Inst = ir.insts[prev_index];
+                    let is_ctrl: bool = inst.op == |psi|::OP_BRANCH || inst.op == |psi|::OP_JUMP || inst.op == |psi|::OP_RETURN;
+                    let is_zero_store: bool = inst.op == |psi|::OP_STORE && inst.dst == place_id && (inst.arg0 == 0 || is_zero_const(ir, inst.arg0, prev_index));
+                    let is_other_store: bool = inst.op == |psi|::OP_STORE && inst.dst == place_id && !is_zero_store;
+                    let is_mut_borrow: bool = (inst.op == |psi|::OP_BORROW || inst.op == |psi|::OP_BORROW_FIELD) && inst.arg0 == place_id && inst.imm != 0;
+                    let fw_base: u16 = |psi|::strip_domains(prog, inst.type_id);
+                    let fw_scalar: bool = fw_base == |psi|::TY_BOOL || |psi|::int_bit_width(fw_base) > 0 || |psi|::is_float_type(fw_base);
+                    let overlaps_fw: bool = inst.op == |psi|::OP_FIELD_WRITE && inst.dst == place_id && (inst.imm == field_byte_offset || (!fw_scalar
+                        && inst.imm <= field_byte_offset));
+                    let is_index_write: bool = inst.op == |psi|::OP_INDEX_WRITE && inst.dst == place_id;
+                    transition {
+                        is_zero_store -> true,
+                        is_ctrl || is_other_store || is_mut_borrow || overlaps_fw || is_index_write -> false,
+                        _ -> is_untouched_zii_field(prog, ir, place_id, field_byte_offset, prev_index)
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine is_zero_const(
+            ir: @|psi|::TerminalMachine,
+            value_id: u64,
+            before: u64
+        ) -> bool
+            terminates?
+        {
+            let def_index: u64 = |psi|::defining_inst(ir, value_id, before);
+            def_index > 0 && def_index < |psi|::MAX_INSTS && ir.insts[def_index].op == |psi|::OP_CONST_INT && ir.insts[def_index].imm == 0
         }
     }
     machine check_slot(
