@@ -7667,6 +7667,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine value_match_block_position(frame: OmegaMatchExpressionFrame) {
         transition frame.consumer {
             OmegaExpressionConsumer::LocalDataInitialValue -> value_match_block_empty(frame)
+            OmegaExpressionConsumer::TransitionResult -> nested_value_match_root(self.match_depth - 1)
             _ -> incomplete_root()
         }
     }
@@ -7680,6 +7681,134 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             true -> select_statement_arm(frame)
             _ -> incomplete_root()
         }
+    }
+    // A nested value match whose arm opens a `{ ... }` block can be promoted
+    // into the enclosing `let` initializer's joined match when every enclosing
+    // frame up to that `let` is a plain value match with an empty expression
+    // stack. Pure expression-only nested matches remain `MatchExpr`.
+    machine nested_value_match_root(idx: i32) {
+        let depth: i32 = self.suspended_expression_frame_count - (self.match_depth - idx);
+        let frame: OmegaMatchExpressionFrame = self.match_frames[idx];
+        transition (self.parsing_const == 0) && (depth >= 0) &&
+            (frame.named_patterns == 0) &&
+            (self.suspended_expression_frames[depth].values == 0) &&
+            (self.suspended_expression_frames[depth].operators == 0) &&
+            (self.suspended_expression_frames[depth].groups == 0) &&
+            (self.suspended_expression_frames[depth].prefixes == 0) {
+            true -> nested_value_match_step(idx, frame)
+            _ -> incomplete_root()
+        }
+    }
+    machine nested_value_match_step(idx: i32, frame: OmegaMatchExpressionFrame) {
+        transition frame.position {
+            OmegaMatchPosition::Value -> nested_value_match_consumer(idx, frame)
+            _ -> incomplete_root()
+        }
+    }
+    machine nested_value_match_consumer(idx: i32, frame: OmegaMatchExpressionFrame) {
+        transition frame.consumer {
+            OmegaExpressionConsumer::LocalDataInitialValue -> nested_value_match_found(idx, frame)
+            OmegaExpressionConsumer::TransitionResult -> nested_value_match_parent(idx)
+            _ -> incomplete_root()
+        }
+    }
+    machine nested_value_match_found(idx: i32, frame: OmegaMatchExpressionFrame) {
+        transition (frame.reading_false_arm == 0) || (frame.block_test >= 0) || (frame.first_arm >= 0) {
+            true -> promote_value_match_chain(idx)
+            _ -> incomplete_root()
+        }
+    }
+    machine nested_value_match_parent(idx: i32) {
+        transition idx > 0 {
+            true -> nested_value_match_check_parent(idx - 1, self.match_frames[idx - 1])
+            _ -> incomplete_root()
+        }
+    }
+    machine nested_value_match_check_parent(parent: i32, pframe: OmegaMatchExpressionFrame) {
+        transition (pframe.named_patterns == 0) && (pframe.reading_arm_body == 0) &&
+            ((pframe.reading_false_arm == 0) || (pframe.block_test >= 0) || (pframe.first_arm >= 0)) {
+            true -> nested_value_match_root(parent)
+            _ -> incomplete_root()
+        }
+    }
+    machine promote_value_match_chain(idx: i32) {
+        transition idx < self.match_depth - 1 {
+            true -> promote_ancestor_check(idx, self.match_frames[idx])
+            _ -> select_statement_arm(self.match_frames[idx])
+        }
+    }
+    machine promote_ancestor_check(idx: i32, frame: OmegaMatchExpressionFrame) {
+        transition frame.block_test < 0 {
+            true -> promote_flush_arms(idx, frame.first_arm)
+            _ -> promote_mark_child(idx)
+        }
+    }
+    machine promote_flush_arms(idx: i32, arm: i32) {
+        transition arm >= 0 {
+            true -> promote_flush_stmt_cap(idx, arm)
+            _ -> promote_flush_done(idx)
+        }
+    }
+    machine promote_flush_stmt_cap(idx: i32, arm: i32) {
+        transition self.statement_count <= 16380 {
+            true -> promote_flush_expr_cap(idx, arm)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
+        }
+    }
+    machine promote_flush_expr_cap(idx: i32, arm: i32) {
+        let frame: OmegaMatchExpressionFrame = self.match_frames[idx];
+        transition (frame.integer_subject < 0) || (self.expression_count < 16384) {
+            true -> promote_flush_one(idx, self.match_arms[arm])
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine promote_flush_one(idx: i32, value: OmegaValueMatchArm) {
+        let test: i32 = self.push_chain_match_test(idx, value.condition);
+        self.statements[self.statement_count].kind = OmegaStatementKind::ArmResult;
+        self.statements[self.statement_count].item_index = value.value;
+        self.statement_count = self.statement_count + 1;
+        transition true { true -> promote_flush_arms(idx, value.next_arm) }
+    }
+    machine promote_flush_done(idx: i32) {
+        self.match_frames[idx].first_arm = -1;
+        self.match_frames[idx].last_arm = -1;
+        transition self.match_frames[idx].reading_false_arm {
+            1 -> promote_open_otherwise_cap(idx, self.match_frames[idx].block_test)
+            _ -> promote_open_arm_stmt_cap(idx)
+        }
+    }
+    machine promote_open_otherwise_cap(idx: i32, test: i32) {
+        transition self.statement_count < 16384 {
+            true -> promote_open_otherwise(idx, test)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine promote_open_otherwise(idx: i32, test: i32) {
+        self.statements[self.statement_count].kind = OmegaStatementKind::MatchOtherwise;
+        self.statements[self.statement_count].item_index = test;
+        self.statement_count = self.statement_count + 1;
+        transition true { true -> promote_mark_child(idx) }
+    }
+    machine promote_open_arm_stmt_cap(idx: i32) {
+        transition self.statement_count <= 16381 {
+            true -> promote_open_arm_expr_cap(idx)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
+        }
+    }
+    machine promote_open_arm_expr_cap(idx: i32) {
+        let frame: OmegaMatchExpressionFrame = self.match_frames[idx];
+        transition (frame.integer_subject < 0) || (self.expression_count < 16384) {
+            true -> promote_open_arm_emit(idx, frame.subject)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine promote_open_arm_emit(idx: i32, subject: i32) {
+        let test: i32 = self.push_chain_match_test(idx, subject);
+        transition true { true -> promote_mark_child(idx) }
+    }
+    machine promote_mark_child(idx: i32) {
+        self.match_frames[idx + 1].position = OmegaMatchPosition::OtherwiseValue;
+        transition true { true -> promote_value_match_chain(idx + 1) }
     }
     // Both a plain arm and the tail of a block contribute a result at the join.
     machine select_statement_arm(frame: OmegaMatchExpressionFrame) {

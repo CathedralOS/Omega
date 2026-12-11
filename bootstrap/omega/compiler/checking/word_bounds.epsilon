@@ -126,7 +126,9 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     machine cast(inner: i32) {
         let inner_kind: i32 = self.cell_types[49152 + inner];
         transition ((inner_kind == 65) && (omega_word_at_most(-1, 2147483647, maximum, cap_high) == 1)) ||
-            ((inner_kind == 33) && (omega_word_at_most(2147483647, 0, maximum, cap_high) == 1)) {
+            ((inner_kind == 33) && (omega_word_at_most(2147483647, 0, maximum, cap_high) == 1)) ||
+            ((inner_kind == 17) && (omega_word_at_most(32767, 0, maximum, cap_high) == 1)) ||
+            ((inner_kind == 9) && (omega_word_at_most(127, 0, maximum, cap_high) == 1)) {
             true -> return 1
             _ -> return self.prove_word_ceiling(source, state_index, before,
                 inner, maximum, cap_high, guard, truth)

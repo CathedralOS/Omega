@@ -22,7 +22,7 @@ machine omega_integer_policy_carrier(kind: i32) -> i32 {
 }
 
 machine omega_signed_width(kind: i32) -> i32 {
-    transition kind { 33 -> return 32 65 -> return 64 _ -> return 0 }
+    transition kind { 9 -> return 8 17 -> return 16 33 -> return 32 65 -> return 64 _ -> return 0 }
 }
 
 // Type names and literal suffixes resolve through the same canonical spelling.
@@ -35,7 +35,13 @@ machine OmegaScalarCompiler::integer_carrier(@mutable self, source: @[u8], start
         transition self.span_equals(source, start, end, "i32") { 1 -> return 33 _ -> signed_word() }
     }
     machine signed_word() {
-        transition self.span_equals(source, start, end, "i64") { 1 -> return 65 _ -> return 0 }
+        transition self.span_equals(source, start, end, "i64") { 1 -> return 65 _ -> signed_byte() }
+    }
+    machine signed_byte() {
+        transition self.span_equals(source, start, end, "i8") { 1 -> return 9 _ -> signed_half() }
+    }
+    machine signed_half() {
+        transition self.span_equals(source, start, end, "i16") { 1 -> return 17 _ -> return 0 }
     }
     machine first(byte: i32) {
         transition (byte >= '1') && (byte <= '9') {

@@ -1295,6 +1295,8 @@ machine OmegaScalarCompiler::scan_scalar_literal(
     machine low_word(low: i32) {
         transition (expected == 32) || (expected == 64) || (expected == 65) ||
             ((expected == 33) && (low >= 0)) ||
+            ((expected == 17) && (low >= 0) && (low <= 32767)) ||
+            ((expected == 9) && (low >= 0) && (low <= 127)) ||
             ((low >= 0) && (low <= omega_subword_ceiling(omega_unsigned_width(expected)))) {
             true -> narrow()
             _ -> out_of_range()
@@ -1922,7 +1924,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine match_pattern_first(row: OmegaExpressionSyntax, kind: i32) {
-        transition (omega_unsigned_width(kind) > 0) || (kind == 33) || (kind == 65) {
+        transition (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0) {
             true -> match_pattern_first_check(row, kind)
             _ -> match_pattern_bad_subject(row, kind)
         }
@@ -1985,7 +1987,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine subject_match(row: OmegaExpressionSyntax, kind: i32) {
-        transition (omega_unsigned_width(kind) > 0) || (kind == 33) {
+        transition (omega_unsigned_width(kind) > 0) || (kind == 9) || (kind == 17) || (kind == 33) {
             true -> check_subject(row, kind)
             _ -> other_subject(row, kind)
         }
@@ -2088,7 +2090,8 @@ machine OmegaScalarCompiler::check_value(
         transition true { true -> retain(OmegaCheckedValueKind::WideLiteral, self.const_lows[const_idx]) }
     }
     machine retain_narrow_const(const_idx: i32) {
-        transition (self.const_types[const_idx] == 33) && (self.const_highs[const_idx] == -1) {
+        transition ((self.const_types[const_idx] == 9) || (self.const_types[const_idx] == 17) ||
+            (self.const_types[const_idx] == 33)) && (self.const_highs[const_idx] == -1) {
             true -> retain(OmegaCheckedValueKind::NegativeI32Literal, self.const_lows[const_idx])
             _ -> retain(OmegaCheckedValueKind::Literal, self.const_lows[const_idx])
         }
@@ -5686,7 +5689,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.expression_type(source, index, state_index, statement_offset, subject)) }
     }
     machine dynamic_type(index: i32, state_index: i32, first: i32, last: i32, subject: i32, kind: i32) {
-        transition (kind == 1) || (kind == 33) || (omega_unsigned_width(kind) > 0) {
+        transition (kind == 1) || (kind == 9) || (kind == 17) || (kind == 33) || (omega_unsigned_width(kind) > 0) {
             true -> dynamic_value(index, state_index, first, last, subject, kind)
             _ -> dynamic_sum(index, state_index, first, last, kind)
         }
@@ -10844,7 +10847,47 @@ machine OmegaScalarCompiler::eval_const_expr(
         transition expected {
             65 -> signed_magnitude(u, self.parser.expressions[u.operand])
             33 -> negate_operand(u, self.parser.expressions[u.operand])
+            17 -> negate_narrow(u, self.parser.expressions[u.operand], 32768)
+            9 -> negate_narrow(u, self.parser.expressions[u.operand], 128)
             _ -> unsigned_negation(u)
+        }
+    }
+    machine negate_narrow(u: OmegaUnaryExpressionSyntax, op: OmegaExpressionSyntax, limit: i32) {
+        transition op.kind {
+            OmegaExpressionKind::Integer -> negate_narrow_carrier(u.operator_start, op, limit, self.literal_carrier(source, op))
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine negate_narrow_carrier(start: i32, op: OmegaExpressionSyntax, limit: i32, carrier: i32) {
+        transition carrier {
+            0 -> negate_narrow_digits(start, op.payload0, op.payload1, limit)
+            _ -> negate_narrow_match(start, op, limit, carrier)
+        }
+    }
+    machine negate_narrow_match(start: i32, op: OmegaExpressionSyntax, limit: i32, carrier: i32) {
+        transition carrier == expected {
+            true -> negate_narrow_digits(start, op.payload0, op.payload2, limit)
+            _ -> negate_bad_carrier(op)
+        }
+    }
+    machine negate_narrow_digits(start: i32, first: i32, end: i32, limit: i32) {
+        self.scan_scalar_literal(source, first, end, 32);
+        transition self.literal_status {
+            1 -> negate_narrow_zero(start, self.literal_value, limit)
+            2 -> unsupported(start)
+            _ -> rejected(12, start)
+        }
+    }
+    machine negate_narrow_zero(start: i32, magnitude: i32, limit: i32) {
+        transition magnitude == 0 {
+            true -> done(0, 0)
+            _ -> negate_narrow_range(start, magnitude, limit)
+        }
+    }
+    machine negate_narrow_range(start: i32, magnitude: i32, limit: i32) {
+        transition (magnitude > 0) && (magnitude <= limit) {
+            true -> done(0 - magnitude, -1)
+            _ -> rejected(12, start)
         }
     }
     machine signed_magnitude(u: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
