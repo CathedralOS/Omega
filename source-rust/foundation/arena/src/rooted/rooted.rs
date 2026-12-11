@@ -685,29 +685,35 @@ impl<T> RootedArena<T> {
                 let right_storage = right_page.storage_view();
                 if left_storage.items.len() != right_storage.items.len() {
                     return self.stored_rows().zip(other.stored_rows()).all(
-                        |((left, lg, lo), (right, rg, ro))| {
-                            lg == rg && lo == ro && {
-                                let left_row = self.record(*left);
-                                let right_row = other.record(*right);
-                                std::ptr::eq(left_row, right_row) || left_row == right_row
-                            }
+                        |(
+                            (left_record_ref, left_generation, left_occupied),
+                            (right_record_ref, right_generation, right_occupied),
+                        )| {
+                            left_generation == right_generation
+                                && left_occupied == right_occupied
+                                && {
+                                    let left_row = self.record(*left_record_ref);
+                                    let right_row = other.record(*right_record_ref);
+                                    std::ptr::eq(left_row, right_row) || left_row == right_row
+                                }
                         },
                     );
                 }
                 for slot in 0..left_storage.items.len() {
-                    let lg = left_storage
+                    let left_generation = left_storage
                         .slots
                         .map_or(left_storage.fresh_generation, |slots| {
                             slots.generations[slot]
                         });
-                    let rg = right_storage
+                    let right_generation = right_storage
                         .slots
                         .map_or(right_storage.fresh_generation, |slots| {
                             slots.generations[slot]
                         });
-                    let lo = left_storage.slots.is_none_or(|slots| slots.occupied[slot]);
-                    let ro = right_storage.slots.is_none_or(|slots| slots.occupied[slot]);
-                    if lg != rg || lo != ro {
+                    let left_occupied = left_storage.slots.is_none_or(|slots| slots.occupied[slot]);
+                    let right_occupied =
+                        right_storage.slots.is_none_or(|slots| slots.occupied[slot]);
+                    if left_generation != right_generation || left_occupied != right_occupied {
                         return false;
                     }
                     let left_row = self.record(left_storage.items[slot]);
@@ -719,15 +725,18 @@ impl<T> RootedArena<T> {
             }
             return true;
         }
-        self.stored_rows()
-            .zip(other.stored_rows())
-            .all(|((left, lg, lo), (right, rg, ro))| {
-                lg == rg && lo == ro && {
-                    let left_row = self.record(*left);
-                    let right_row = other.record(*right);
+        self.stored_rows().zip(other.stored_rows()).all(
+            |(
+                (left_record_ref, left_generation, left_occupied),
+                (right_record_ref, right_generation, right_occupied),
+            )| {
+                left_generation == right_generation && left_occupied == right_occupied && {
+                    let left_row = self.record(*left_record_ref);
+                    let right_row = other.record(*right_record_ref);
                     std::ptr::eq(left_row, right_row) || left_row == right_row
                 }
-            })
+            },
+        )
     }
 }
 
@@ -793,8 +802,13 @@ impl<T: PartialEq> PartialEq for RootedArena<T> {
             && self.fresh_generation == other.fresh_generation
             && self.free_slots == other.free_slots
             && self.stored_rows().zip(other.stored_rows()).all(
-                |((left, lg, lo), (right, rg, ro))| {
-                    lg == rg && lo == ro && self.record(*left) == other.record(*right)
+                |(
+                    (left_record_ref, left_generation, left_occupied),
+                    (right_record_ref, right_generation, right_occupied),
+                )| {
+                    left_generation == right_generation
+                        && left_occupied == right_occupied
+                        && self.record(*left_record_ref) == other.record(*right_record_ref)
                 },
             )
     }

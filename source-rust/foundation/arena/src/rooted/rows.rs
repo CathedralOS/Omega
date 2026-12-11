@@ -126,7 +126,7 @@ impl<'arena, T> RootRows<'arena, T> {
             && self
                 .iter()
                 .zip(prefix.iter())
-                .all(|(row, prefix)| row == prefix)
+                .all(|(row, prefix_row)| row == prefix_row)
     }
 
     /// Compare two logical row views whose rows satisfy `Eq`, skipping shared
@@ -144,11 +144,11 @@ impl<'arena, T> RootRows<'arena, T> {
     where
         T: Eq,
     {
-        let prefix_len = prefix.len();
-        if prefix_len > self.len() {
+        let prefix_row_count = prefix.len();
+        if prefix_row_count > self.len() {
             return false;
         }
-        if prefix_len == 0 {
+        if prefix_row_count == 0 {
             return true;
         }
         if let (
@@ -156,39 +156,41 @@ impl<'arena, T> RootRows<'arena, T> {
             RowSource::Retained(right_arena, right_span),
         ) = (self.source, prefix.source)
         {
-            let left_start = left_span.start().arena_index() as usize - 1;
-            let right_start = right_span.start().arena_index() as usize - 1;
-            if std::ptr::eq(left_arena, right_arena) && left_start == right_start {
+            let left_start_slot = left_span.start().arena_index() as usize - 1;
+            let right_start_slot = right_span.start().arena_index() as usize - 1;
+            if std::ptr::eq(left_arena, right_arena) && left_start_slot == right_start_slot {
                 return true;
             }
-            if left_start == right_start
+            if left_start_slot == right_start_slot
                 && (left_arena.batches_prefix_covers(right_arena)
                     || right_arena.batches_prefix_covers(left_arena))
             {
-                let end = left_start + prefix_len;
-                let mut slot = left_start;
-                while slot < end {
-                    let page = slot / super::ASSOCIATIONS_PER_PAGE;
-                    let page_end = ((page + 1) * super::ASSOCIATIONS_PER_PAGE).min(end);
-                    if left_arena.shares_association_page(right_arena, page) {
-                        slot = page_end;
+                let prefix_end_slot = left_start_slot + prefix_row_count;
+                let mut current_slot = left_start_slot;
+                while current_slot < prefix_end_slot {
+                    let association_page_index = current_slot / super::ASSOCIATIONS_PER_PAGE;
+                    let page_end_slot = ((association_page_index + 1)
+                        * super::ASSOCIATIONS_PER_PAGE)
+                        .min(prefix_end_slot);
+                    if left_arena.shares_association_page(right_arena, association_page_index) {
+                        current_slot = page_end_slot;
                         continue;
                     }
-                    for index in slot..page_end {
-                        let left_row = left_arena.record_at_slot(index);
-                        let right_row = right_arena.record_at_slot(index);
+                    for row_slot in current_slot..page_end_slot {
+                        let left_row = left_arena.record_at_slot(row_slot);
+                        let right_row = right_arena.record_at_slot(row_slot);
                         if !std::ptr::eq(left_row, right_row) && left_row != right_row {
                             return false;
                         }
                     }
-                    slot = page_end;
+                    current_slot = page_end_slot;
                 }
                 return true;
             }
         }
         self.iter()
             .zip(prefix.iter())
-            .all(|(row, prefix)| std::ptr::eq(row, prefix) || row == prefix)
+            .all(|(row, prefix_row)| std::ptr::eq(row, prefix_row) || row == prefix_row)
     }
 
     pub fn to_vec(self) -> Vec<T>
