@@ -7760,6 +7760,7 @@ data ContentTermResult [copy] {
     ok: bool;
     count: u64;
     next_token: u64;
+    domain_mask: u64;
     start_values: [u64; 2];
     end_values: [u64; 2];
 }
@@ -7824,9 +7825,9 @@ machine lower_content_identity(
             },
         _ -> 0
     };
-    match predicate_value > 0 {
+    match predicate_value > 0 && left_term.domain_mask != 0 && left_term.domain_mask == right_term.domain_mask {
         true -> {
-            ir.has_content_identity = 1;
+            ir.content_conserved_mask = ir.content_conserved_mask | left_term.domain_mask;
         },
         _ -> {
         }
@@ -8108,12 +8109,17 @@ machine lower_content_identity(
                     _ -> ContentTermResult { ok: false, .. }
                 };
                 let closed: bool = second_leaf.ok && second_leaf.next_token < 4095 && |lcor|::ctok_kind(tokens, second_leaf.next_token) == |lex|::TOK_RPAREN;
+                let same_domain: bool = first_leaf.domain_mask == second_leaf.domain_mask;
                 match closed {
                     true ->
                         ContentTermResult {
                             ok: true,
                             count: 2,
                             next_token: second_leaf.next_token + 1,
+                            domain_mask: match same_domain {
+                                true -> first_leaf.domain_mask,
+                                _ -> 0
+                            },
                             start_values: [first_leaf.start_values[0], second_leaf.start_values[0]],
                             end_values: [first_leaf.end_values[0], second_leaf.end_values[0]]
                         },
@@ -8149,6 +8155,10 @@ machine lower_content_identity(
         ) && |lcor|::ctok_kind(tokens, cursor + 3) == |lex|::TOK_LPAREN;
         let domain_start: u64 = match header_ok {
             true -> |lcor|::ctok_abs_start(tokens, cursor, base),
+            _ -> 0
+        };
+        let domain_len: u64 = match header_ok {
+            true -> |lcor|::ctok_len(tokens, cursor),
             _ -> 0
         };
         let content_start: u64 = match header_ok {
@@ -8188,7 +8198,23 @@ machine lower_content_identity(
         transition projection_decl > 0 && projection_decl < |arena|::MAX_DECLS && subject_token < 4092 {
             true ->
                 match is_interval {
-                    true -> lower_interval_leaf(src, program, tokens, subject_token, has_old, position, base, subst_decl, subst_call_args, result_value, ir),
+                    true ->
+                        lower_interval_leaf(
+                            src,
+                            program,
+                            tokens,
+                            domain_start,
+                            domain_len,
+                            scope_file,
+                            subject_token,
+                            has_old,
+                            position,
+                            base,
+                            subst_decl,
+                            subst_call_args,
+                            result_value,
+                            ir
+                        ),
                     _ -> lower_counted_leaf(src, program, tokens, projection_decl, subject_token, has_old, position, ir)
                 },
             _ -> ContentTermResult { ok: false, .. }
@@ -8230,6 +8256,7 @@ machine lower_content_identity(
                     ok: true,
                     count: 1,
                     next_token: after_old_rp + 1,
+                    domain_mask: 0,
                     start_values: [unit_value, 0],
                     end_values: [0, 0]
                 },
@@ -8241,6 +8268,9 @@ machine lower_content_identity(
         src: @[u8],
         program: @|pops|::ProgramArena,
         tokens: @|lex|::SmallTokenStream,
+        domain_start: u64,
+        domain_len: u64,
+        scope_file: u64,
         subject_token: u64,
         has_old: bool,
         position: u64,
@@ -8375,11 +8405,21 @@ machine lower_content_identity(
             true -> |lcor|::emit_val_inst_local(|psi|::OP_MATH_BINOP, |psi|::TY_INT, start_val, len_val, |psi|::MATH_OP_ADD, position, ir),
             _ -> 0
         };
+        let domain_bit: u8 = match region_decl > 0 && region_decl < |arena|::MAX_DECLS && domain_len > 0 {
+            true -> |psi|::lookup_domain_bit_in_file(src, program, |psi|::TY_DATA_BASE + (region_decl as u16), domain_start, domain_len, scope_file),
+            _ -> 255
+        };
+        let leaf_domain_mask: u64 = match domain_bit < 64 {
+            true -> |arena|::bit_u64(domain_bit),
+            _ -> 0
+        };
         transition end_val > 0 && after_old_rp < 4095 {
-            true -> ContentTermResult {
+            true ->
+                ContentTermResult {
                     ok: true,
                     count: 1,
                     next_token: after_old_rp + 1,
+                    domain_mask: leaf_domain_mask,
                     start_values: [start_val, 0],
                     end_values: [end_val, 0]
                 },

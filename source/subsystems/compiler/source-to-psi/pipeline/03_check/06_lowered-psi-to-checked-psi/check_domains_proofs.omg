@@ -150,7 +150,7 @@ public machine check_admit_domain_inst(
     ) -> bool
         terminates?
     {
-        transition ir.has_content_identity != 0 && add_mask != 0 {
+        transition add_mask != 0 && (ir.content_conserved_mask & add_mask) == add_mask {
             true -> scan_param(prog, ir, add_mask, 1),
             _ -> false
         }
@@ -7082,8 +7082,55 @@ machine proves_float_bits_round_trip(
 {
     let def: u64 = |psi|::defining_inst(ir, value, before);
     transition def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_CMP_EQ {
-        true -> (round_trip_side(ir, cs, ir.insts[def].arg0, ir.insts[def].arg1, def) || round_trip_side(ir, cs, ir.insts[def].arg1, ir.insts[def].arg0, def)),
+        true ->
+            (round_trip_side(ir, cs, ir.insts[def].arg0, ir.insts[def].arg1, def) || round_trip_side(ir, cs, ir.insts[def].arg1, ir.insts[def].arg0, def)
+                || same_recast_deref(ir, cs, ir.insts[def].arg0, ir.insts[def].arg1, def)),
         _ -> false
+    }
+    machine same_recast_deref(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        left_val: u64,
+        right_val: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let left_place: u64 = recast_deref_source_place(ir, left_val, before);
+        let right_place: u64 = recast_deref_source_place(ir, right_val, before);
+        let left_def: u64 = |psi|::defining_inst(ir, left_val, before);
+        let right_def: u64 = |psi|::defining_inst(ir, right_val, before);
+        left_place > 0 && left_place < |psi|::MAX_PLACES && left_place == right_place && cs.place_ver[left_place] == 0 && left_def > 0 && left_def < |psi|::MAX_INSTS
+            && right_def > 0 && right_def < |psi|::MAX_INSTS && ir.insts[left_def].type_id == ir.insts[right_def].type_id
+    }
+    machine recast_deref_source_place(
+        ir: @|psi|::TerminalMachine,
+        value_id: u64,
+        before: u64
+    ) -> u64
+        terminates?
+    {
+        let def_idx: u64 = |psi|::defining_inst(ir, value_id, before);
+        transition def_idx > 0 && def_idx < |psi|::MAX_INSTS && ir.insts[def_idx].op == |psi|::OP_DEREF_READ {
+            true -> {
+                let view_def: u64 = find_place_store_value_def(ir, ir.insts[def_idx].arg0, def_idx);
+                let recast_def: u64 = match view_def > 0 && view_def < |psi|::MAX_INSTS && (ir.insts[view_def].op == |psi|::OP_READ || ir.insts[view_def].op == |psi|::OP_MOVE) {
+                    true -> find_place_store_value_def(ir, ir.insts[view_def].arg0, view_def),
+                    _ -> view_def
+                };
+                match recast_def > 0 && recast_def < |psi|::MAX_INSTS && ir.insts[recast_def].op == |psi|::OP_RECAST {
+                    true -> {
+                        let borrow_def: u64 = |psi|::defining_inst(ir, ir.insts[recast_def].arg0, recast_def);
+                        match borrow_def > 0 && borrow_def < |psi|::MAX_INSTS && ir.insts[borrow_def].op == |psi|::OP_BORROW {
+                            true -> ir.insts[borrow_def].arg0,
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
     }
     machine round_trip_side(
         ir: @|psi|::TerminalMachine,
