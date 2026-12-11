@@ -1,0 +1,314 @@
+public data ArgumentStepKind [copy] {
+    case Invalid;
+    case Argument;
+    case Member;
+}
+
+public data ArgumentStep [copy] {
+    kind: ArgumentStepKind;
+    ordinal: u32;
+}
+
+public data StaticArgNode [copy] {
+    symbol: u32;
+    has_application: bool;
+    args_start: u64;
+    args_len: u64;
+    has_member: bool;
+    member_node: u64;
+}
+
+public data TypeSlotKind [copy] {
+    case Declaration;
+    case ArrayExtent;
+}
+
+public data TypeRefShape [copy] {
+    case Named;
+    case Generic;
+    case FixedArrayConstParam;
+    case FixedArrayConstCall;
+    case Other;
+}
+
+public data SymbolSelectionResult [copy] {
+    ok: bool;
+    symbol: u32;
+    err_code: u8;
+}
+
+public data OperandRole [copy] {
+    case None;
+    case BoundarySubject;
+    case Provider;
+    case Requirement;
+    case TestRequirement;
+    case RootGrantSubject;
+}
+
+public data ResolvedRoleResult [copy] {
+    ok: bool;
+    role: OperandRole;
+}
+
+public data PreparedOperandRow [copy] {
+    handle: u32;
+    owner: u32;
+    role: OperandRole;
+    operand_hash: u64;
+    env_hash: u64;
+}
+
+public data PreparedLookup [copy] {
+    found: bool;
+    handle: u32;
+}
+
+machine walk_argument_steps(
+    nodes: @[StaticArgNode],
+    steps: @[ArgumentStep],
+    step_idx: u64,
+    cur_node: u64
+) -> SymbolSelectionResult
+    requires step_idx <= steps.length && cur_node < nodes.length
+    terminates by steps.length - step_idx
+{
+    match step_idx == steps.length {
+        true -> {
+            let sym: u32 = nodes[cur_node].symbol;
+            match sym == 0u32 {
+                true -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 5u8 },
+                false -> SymbolSelectionResult { ok: true, symbol: sym, err_code: 0u8 }
+            }
+        },
+        false -> {
+            let cur: StaticArgNode = nodes[cur_node];
+            match !cur.has_application {
+                true -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 2u8 },
+                false -> {
+                    let st: ArgumentStep = steps[step_idx];
+                    let k: ArgumentStepKind = st.kind;
+                    match k {
+                        ArgumentStepKind::Invalid -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 3u8 },
+                        ArgumentStepKind::Argument -> {
+                            let ord: u64 = st.ordinal as u64;
+                            let start: u64 = cur.args_start;
+                            match ord < cur.args_len {
+                                true ->
+                                    match start <= 4294967295u64 && ord <= 4294967295u64 {
+                                        true -> {
+                                            let next_node: u64 = start + ord;
+                                            match next_node < nodes.length {
+                                                true -> walk_argument_steps(nodes, steps, step_idx + 1u64, next_node),
+                                                false -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 4u8 }
+                                            }
+                                        },
+                                        false -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 4u8 }
+                                    },
+                                false -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 4u8 }
+                            }
+                        },
+                        ArgumentStepKind::Member ->
+                            match cur.has_member && cur.member_node < nodes.length {
+                                true -> walk_argument_steps(nodes, steps, step_idx + 1u64, cur.member_node),
+                                false -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 4u8 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_argument_path_symbol(
+    nodes: @[StaticArgNode],
+    root_count: u64,
+    argument_ordinal: u32,
+    steps: @[ArgumentStep]
+) -> SymbolSelectionResult {
+    match steps.length == 0u64 {
+        true -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 1u8 },
+        false -> {
+            let first: ArgumentStep = steps[0u64];
+            let fk: ArgumentStepKind = first.kind;
+            let first_ok: bool = match fk {
+                ArgumentStepKind::Argument -> first.ordinal == argument_ordinal,
+                ArgumentStepKind::Invalid -> false,
+                ArgumentStepKind::Member -> false
+            };
+            match !first_ok {
+                true -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 1u8 },
+                false -> {
+                    let ord: u64 = argument_ordinal as u64;
+                    match ord < root_count && ord < nodes.length {
+                        true -> walk_argument_steps(nodes, steps, 1u64, ord),
+                        false -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 4u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_type_slot_symbol(
+    in_actual_argument: bool,
+    in_program: bool,
+    slot: TypeSlotKind,
+    shape: TypeRefShape,
+    target_symbol: u32
+) -> SymbolSelectionResult {
+    match !in_actual_argument {
+        true -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 6u8 },
+        false ->
+            match !in_program {
+                true -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 7u8 },
+                false -> {
+                    let sl: TypeSlotKind = slot;
+                    let sh: TypeRefShape = shape;
+                    let matched: bool = match sl {
+                        TypeSlotKind::Declaration ->
+                            match sh {
+                                TypeRefShape::Named -> true,
+                                TypeRefShape::Generic -> true,
+                                TypeRefShape::FixedArrayConstParam -> false,
+                                TypeRefShape::FixedArrayConstCall -> false,
+                                TypeRefShape::Other -> false
+                            },
+                        TypeSlotKind::ArrayExtent ->
+                            match sh {
+                                TypeRefShape::FixedArrayConstParam -> true,
+                                TypeRefShape::FixedArrayConstCall -> true,
+                                TypeRefShape::Named -> false,
+                                TypeRefShape::Generic -> false,
+                                TypeRefShape::Other -> false
+                            }
+                    };
+                    match !matched || target_symbol == 0u32 {
+                        true -> SymbolSelectionResult { ok: false, symbol: 0u32, err_code: 8u8 },
+                        false -> SymbolSelectionResult { ok: true, symbol: target_symbol, err_code: 0u8 }
+                    }
+                }
+            }
+    }
+}
+
+public machine resolve_declaration_role(
+    role: OperandRole,
+    is_conformance: bool,
+    is_trait_requirement: bool
+) -> ResolvedRoleResult {
+    let r: OperandRole = role;
+    match r {
+        OperandRole::RootGrantSubject ->
+            match is_conformance {
+                true -> ResolvedRoleResult { ok: true, role: OperandRole::Provider },
+                false ->
+                    match is_trait_requirement {
+                        true -> ResolvedRoleResult { ok: true, role: OperandRole::Requirement },
+                        false -> ResolvedRoleResult { ok: false, role: OperandRole::None }
+                    }
+            },
+        OperandRole::None -> ResolvedRoleResult { ok: true, role: OperandRole::None },
+        OperandRole::BoundarySubject -> ResolvedRoleResult { ok: true, role: OperandRole::BoundarySubject },
+        OperandRole::Provider -> ResolvedRoleResult { ok: true, role: OperandRole::Provider },
+        OperandRole::Requirement -> ResolvedRoleResult { ok: true, role: OperandRole::Requirement },
+        OperandRole::TestRequirement -> ResolvedRoleResult { ok: true, role: OperandRole::TestRequirement }
+    }
+}
+
+machine role_eq(
+    a: OperandRole,
+    b: OperandRole
+) -> bool {
+    let ka: OperandRole = a;
+    let kb: OperandRole = b;
+    match ka {
+        OperandRole::None ->
+            match kb {
+                OperandRole::None -> true,
+                OperandRole::BoundarySubject -> false,
+                OperandRole::Provider -> false,
+                OperandRole::Requirement -> false,
+                OperandRole::TestRequirement -> false,
+                OperandRole::RootGrantSubject -> false
+            },
+        OperandRole::BoundarySubject ->
+            match kb {
+                OperandRole::BoundarySubject -> true,
+                OperandRole::None -> false,
+                OperandRole::Provider -> false,
+                OperandRole::Requirement -> false,
+                OperandRole::TestRequirement -> false,
+                OperandRole::RootGrantSubject -> false
+            },
+        OperandRole::Provider ->
+            match kb {
+                OperandRole::Provider -> true,
+                OperandRole::None -> false,
+                OperandRole::BoundarySubject -> false,
+                OperandRole::Requirement -> false,
+                OperandRole::TestRequirement -> false,
+                OperandRole::RootGrantSubject -> false
+            },
+        OperandRole::Requirement ->
+            match kb {
+                OperandRole::Requirement -> true,
+                OperandRole::None -> false,
+                OperandRole::BoundarySubject -> false,
+                OperandRole::Provider -> false,
+                OperandRole::TestRequirement -> false,
+                OperandRole::RootGrantSubject -> false
+            },
+        OperandRole::TestRequirement ->
+            match kb {
+                OperandRole::TestRequirement -> true,
+                OperandRole::None -> false,
+                OperandRole::BoundarySubject -> false,
+                OperandRole::Provider -> false,
+                OperandRole::Requirement -> false,
+                OperandRole::RootGrantSubject -> false
+            },
+        OperandRole::RootGrantSubject ->
+            match kb {
+                OperandRole::RootGrantSubject -> true,
+                OperandRole::None -> false,
+                OperandRole::BoundarySubject -> false,
+                OperandRole::Provider -> false,
+                OperandRole::Requirement -> false,
+                OperandRole::TestRequirement -> false
+            }
+    }
+}
+
+machine find_prepared_step(
+    rows: @[PreparedOperandRow],
+    owner: u32,
+    role: OperandRole,
+    operand_hash: u64,
+    env_hash: u64,
+    idx: u64
+) -> PreparedLookup
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> PreparedLookup { found: false, handle: 0u32 },
+        false -> {
+            let row: PreparedOperandRow = rows[idx];
+            match row.owner == owner && role_eq(row.role, role) && row.operand_hash == operand_hash && row.env_hash == env_hash {
+                true -> PreparedLookup { found: true, handle: row.handle },
+                false -> find_prepared_step(rows, owner, role, operand_hash, env_hash, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine find_prepared_product_operand(
+    rows: @[PreparedOperandRow],
+    owner: u32,
+    role: OperandRole,
+    operand_hash: u64,
+    env_hash: u64
+) -> PreparedLookup {
+    find_prepared_step(rows, owner, role, operand_hash, env_hash, 0u64)
+}

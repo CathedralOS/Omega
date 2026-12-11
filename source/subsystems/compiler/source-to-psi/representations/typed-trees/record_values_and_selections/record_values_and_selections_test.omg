@@ -1,0 +1,252 @@
+use record_values.omg as rv;
+use product_selections.omg as ps;
+
+public trait RecordValuesAndSelectionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_slot_view_and_alias_chains()
+    satisfies RecordValuesAndSelectionsTests::run
+    crashes? Trap
+{
+    let scopes_ok: [|rv|::InheritedScopeRow; 2] = [
+        |rv|::InheritedScopeRow {
+            is_boundary: true,
+            trait_symbol: 10u32,
+            matches_application: true,
+            has_witness_field: false,
+            reaches_closed: true,
+            crashes_closed: true
+        },
+        |rv|::InheritedScopeRow {
+            is_boundary: false,
+            trait_symbol: 10u32,
+            matches_application: true,
+            has_witness_field: false,
+            reaches_closed: true,
+            crashes_closed: true
+        }
+    ];
+    let r_ok: |rv|::SlotViewResult = |rv|::resolve_boundary_slot_view(true, false, false, 10u32, true, @scopes_ok[..]);
+    let is_ok: bool = match r_ok.status {
+        |rv|::SlotViewStatus::Ok -> true,
+        _ -> false
+    };
+    require_true(is_ok && r_ok.parent_index == 1u64);
+
+    // Ambiguous double inheritance is rejected immediately.
+    let scopes_ambig: [|rv|::InheritedScopeRow; 2] = [
+        |rv|::InheritedScopeRow {
+            is_boundary: false,
+            trait_symbol: 10u32,
+            matches_application: true,
+            has_witness_field: false,
+            reaches_closed: true,
+            crashes_closed: true
+        },
+        |rv|::InheritedScopeRow {
+            is_boundary: false,
+            trait_symbol: 10u32,
+            matches_application: true,
+            has_witness_field: false,
+            reaches_closed: true,
+            crashes_closed: true
+        }
+    ];
+    let r_ambig: |rv|::SlotViewResult = |rv|::resolve_boundary_slot_view(true, false, false, 10u32, true, @scopes_ambig[..]);
+    require_true(
+        match r_ambig.status {
+            |rv|::SlotViewStatus::Ambiguous -> true,
+            _ -> false
+        }
+    );
+
+    // Same trait with mismatched args returns MismatchedArguments, not DoesNotInherit.
+    let scopes_mismatch: [|rv|::InheritedScopeRow; 1] = [|rv|::InheritedScopeRow { is_boundary: false, trait_symbol: 10u32, matches_application: false, has_witness_field: false, reaches_closed: true, crashes_closed: true }];
+    let r_mm: |rv|::SlotViewResult = |rv|::resolve_boundary_slot_view(true, false, false, 10u32, true, @scopes_mismatch[..]);
+    require_true(
+        match r_mm.status {
+            |rv|::SlotViewStatus::MismatchedArguments -> true,
+            _ -> false
+        }
+    );
+
+    // Witness field takes precedence over open crashes/reaches.
+    let scopes_witness: [|rv|::InheritedScopeRow; 1] = [|rv|::InheritedScopeRow { is_boundary: false, trait_symbol: 10u32, matches_application: true, has_witness_field: true, reaches_closed: false, crashes_closed: false }];
+    let r_wit: |rv|::SlotViewResult = |rv|::resolve_boundary_slot_view(true, false, false, 10u32, true, @scopes_witness[..]);
+    require_true(
+        match r_wit.status {
+            |rv|::SlotViewStatus::WitnessField -> true,
+            _ -> false
+        }
+    );
+
+    // Const alias chain: 1 -> 2 -> 99 (resolved), plus 3 -> 4 -> 3 (cycle).
+    let chain: [|rv|::ConstChainNode; 4] = [
+        |rv|::ConstChainNode {
+            symbol: 1u32,
+            schema_matches: true,
+            evaluated_conformance: 0u32,
+            init_is_valid: true,
+            init_is_name: true,
+            init_target: 2u32
+        },
+        |rv|::ConstChainNode {
+            symbol: 2u32,
+            schema_matches: true,
+            evaluated_conformance: 99u32,
+            init_is_valid: false,
+            init_is_name: false,
+            init_target: 0u32
+        },
+        |rv|::ConstChainNode {
+            symbol: 3u32,
+            schema_matches: true,
+            evaluated_conformance: 0u32,
+            init_is_valid: true,
+            init_is_name: true,
+            init_target: 4u32
+        },
+        |rv|::ConstChainNode {
+            symbol: 4u32,
+            schema_matches: true,
+            evaluated_conformance: 0u32,
+            init_is_valid: true,
+            init_is_name: true,
+            init_target: 3u32
+        }
+    ];
+    mutable seen: [u32; 8] = zero_value::<[u32; 8]>();
+    let w1: |rv|::ChainWalkResult = |rv|::walk_const_alias_chain(@chain[..], @mutable seen[..], 1u32);
+    require_true(
+        match w1.status {
+            |rv|::ChainWalkStatus::Resolved -> true,
+            _ -> false
+        }
+    );
+    require_true(w1.terminal_symbol == 99u32 && w1.hops == 2u64);
+
+    let w_cyc: |rv|::ChainWalkResult = |rv|::walk_const_alias_chain(@chain[..], @mutable seen[..], 3u32);
+    require_true(
+        match w_cyc.status {
+            |rv|::ChainWalkStatus::Cycle -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_product_selections_and_roles()
+    satisfies RecordValuesAndSelectionsTests::run
+    crashes? Trap
+{
+    // Node 0: root arg with 2 sub-args at [1..3]; node 2 has member -> node 3 (symbol 777).
+    let nodes: [|ps|::StaticArgNode; 4] = [
+        |ps|::StaticArgNode {
+            symbol: 10u32,
+            has_application: true,
+            args_start: 1u64,
+            args_len: 2u64,
+            has_member: false,
+            member_node: 0u64
+        },
+        |ps|::StaticArgNode {
+            symbol: 20u32,
+            has_application: false,
+            args_start: 0u64,
+            args_len: 0u64,
+            has_member: false,
+            member_node: 0u64
+        },
+        |ps|::StaticArgNode {
+            symbol: 30u32,
+            has_application: true,
+            args_start: 0u64,
+            args_len: 0u64,
+            has_member: true,
+            member_node: 3u64
+        },
+        |ps|::StaticArgNode {
+            symbol: 777u32,
+            has_application: false,
+            args_start: 0u64,
+            args_len: 0u64,
+            has_member: false,
+            member_node: 0u64
+        }
+    ];
+    let steps: [|ps|::ArgumentStep; 3] = [
+        |ps|::ArgumentStep { kind: |ps|::ArgumentStepKind::Argument, ordinal: 0u32 },
+        |ps|::ArgumentStep { kind: |ps|::ArgumentStepKind::Argument, ordinal: 1u32 },
+        |ps|::ArgumentStep { kind: |ps|::ArgumentStepKind::Member, ordinal: 0u32 }
+    ];
+    let sel: |ps|::SymbolSelectionResult = |ps|::select_argument_path_symbol(@nodes[..], 1u64, 0u32, @steps[..]);
+    require_true(sel.ok && sel.symbol == 777u32);
+
+    // Mismatched root ordinal fails with err_code 1.
+    let bad_ord: |ps|::SymbolSelectionResult = |ps|::select_argument_path_symbol(@nodes[..], 1u64, 1u32, @steps[..]);
+    require_true(!bad_ord.ok && bad_ord.err_code == 1u8);
+
+    // Type slot selection.
+    let t_ok: |ps|::SymbolSelectionResult = |ps|::select_type_slot_symbol(
+        true,
+        true,
+        |ps|::TypeSlotKind::ArrayExtent,
+        |ps|::TypeRefShape::FixedArrayConstCall,
+        55u32
+    );
+    require_true(t_ok.ok && t_ok.symbol == 55u32);
+    let t_bad: |ps|::SymbolSelectionResult = |ps|::select_type_slot_symbol(
+        true,
+        true,
+        |ps|::TypeSlotKind::Declaration,
+        |ps|::TypeRefShape::FixedArrayConstCall,
+        55u32
+    );
+    require_true(!t_bad.ok && t_bad.err_code == 8u8);
+
+    // RootGrantSubject role resolution + prepared operand lookup.
+    let r_prov: |ps|::ResolvedRoleResult = |ps|::resolve_declaration_role(|ps|::OperandRole::RootGrantSubject, true, false);
+    require_true(
+        r_prov.ok && match r_prov.role {
+            |ps|::OperandRole::Provider -> true,
+            _ -> false
+        }
+    );
+    let r_err: |ps|::ResolvedRoleResult = |ps|::resolve_declaration_role(|ps|::OperandRole::RootGrantSubject, false, false);
+    require_true(!r_err.ok);
+
+    let prep: [|ps|::PreparedOperandRow; 2] = [
+        |ps|::PreparedOperandRow {
+            handle: 11u32,
+            owner: 5u32,
+            role: |ps|::OperandRole::Provider,
+            operand_hash: 1000u64,
+            env_hash: 2000u64
+        },
+        |ps|::PreparedOperandRow {
+            handle: 22u32,
+            owner: 5u32,
+            role: |ps|::OperandRole::Requirement,
+            operand_hash: 1000u64,
+            env_hash: 2000u64
+        }
+    ];
+    let lk: |ps|::PreparedLookup = |ps|::find_prepared_product_operand(@prep[..], 5u32, |ps|::OperandRole::Requirement, 1000u64, 2000u64);
+    require_true(lk.found && lk.handle == 22u32);
+}

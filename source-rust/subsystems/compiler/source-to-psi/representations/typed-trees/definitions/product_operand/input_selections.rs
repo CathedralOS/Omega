@@ -50,11 +50,11 @@ impl ProductInputSelection {
                 return Err("static input has no retained operand target");
             }
             ProductInputSelectionTarget::Argument(path) => {
-                if !matches!(program.product_input_argument_steps.span_or_empty(*path).first(), Some(ProductArgumentStep::Argument(index)) if *index == self.argument_ordinal)
+                let steps = program.product_input_argument_steps.span_or_empty(*path);
+                if !matches!(steps.first(), Some(ProductArgumentStep::Argument(index)) if *index == self.argument_ordinal)
                 {
                     return Err("Product input selection lost its actual argument ordinal");
                 }
-                let steps = program.product_input_argument_steps.span_or_empty(*path);
                 let mut argument = arguments
                     .get(self.argument_ordinal as usize)
                     .ok_or("static input has a foreign original argument ordinal")?;
@@ -83,8 +83,9 @@ impl ProductInputSelection {
                 let actual = arguments
                     .get(self.argument_ordinal as usize)
                     .ok_or("Product type input selection lost its actual argument ordinal")?;
-                #[derive(Default)]
                 struct Inputs {
+                    target: TypeReferenceHandle,
+                    found: bool,
                     types: crate::storage::HandleSet<crate::source_state::types::TypeReferenceNode>,
                     expressions:
                         crate::storage::HandleSet<crate::source_state::expression::ExpressionNode>,
@@ -94,9 +95,19 @@ impl ProductInputSelection {
                 }
                 impl crate::source_state::references::TypedReferences for Inputs {
                     fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
+                        if self.found {
+                            return false;
+                        }
+                        if reference == self.target {
+                            self.found = true;
+                            return false;
+                        }
                         self.types.insert(reference)
                     }
                     fn expression(&mut self, expression: ExpressionHandle) -> bool {
+                        if self.found {
+                            return false;
+                        }
                         self.expressions.insert(expression)
                     }
                     fn proof_fact(
@@ -112,13 +123,18 @@ impl ProductInputSelection {
                         false
                     }
                 }
-                let mut inputs = Inputs::default();
+                let mut inputs = Inputs {
+                    target: *reference,
+                    found: false,
+                    types: Default::default(),
+                    expressions: Default::default(),
+                };
                 crate::source_state::references::visit_static_argument(
                     program,
                     &mut inputs,
                     actual,
                 );
-                if !inputs.types.contains(reference) {
+                if !inputs.found {
                     return Err(
                         "Product type selection is not a retained input of its actual argument",
                     );

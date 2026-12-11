@@ -1,0 +1,8 @@
+use record_values_and_selections_test.omg as rvst;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_record_values_and_selections" };
+    _ = builder.tests.group::<|rvst|::RecordValuesAndSelectionsTests::run>();
+}

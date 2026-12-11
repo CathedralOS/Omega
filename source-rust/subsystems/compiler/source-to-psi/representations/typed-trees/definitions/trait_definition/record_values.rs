@@ -153,60 +153,59 @@ impl TypedTrees {
         let scopes =
             crate::source_state::service_declarations::projection::inherited_scopes(self, root)
                 .map_err(|diagnostic| diagnostic.message)?;
-        let mut same_trait = Vec::new();
-        let mut matched = Vec::new();
+        let mut saw_same_trait = false;
+        let mut matched: Option<AppliedTraitScope<'program>> = None;
         for scope in scopes.into_iter().skip(1) {
             if scope.declaration.is_boundary
                 || scope.declaration.symbol != required.declaration.symbol
             {
                 continue;
             }
-            same_trait.push(scope.clone());
+            saw_same_trait = true;
             if !closed_schema || required.same_application(self, &scope) {
-                matched.push(scope);
-            }
-        }
-        let parent = match matched.len() {
-            0 => {
-                if same_trait.is_empty() {
+                if matched.is_some() {
                     return Err(format!(
-                        "boundary trait `{}` does not inherit `{}`",
+                        "boundary trait `{}` inherits `{}` ambiguously",
                         declaration.name.as_str(),
                         required.declaration.name.as_str(),
                     ));
                 }
+                matched = Some(scope);
+            }
+        }
+        let Some(parent) = matched else {
+            if !saw_same_trait {
                 return Err(format!(
-                    "boundary trait `{}` inherits `{}` with different arguments than required",
+                    "boundary trait `{}` does not inherit `{}`",
                     declaration.name.as_str(),
                     required.declaration.name.as_str(),
                 ));
             }
-            1 => matched.pop().expect("single matched parent"),
-            _ => {
-                return Err(format!(
-                    "boundary trait `{}` inherits `{}` ambiguously",
-                    declaration.name.as_str(),
-                    required.declaration.name.as_str(),
-                ));
-            }
+            return Err(format!(
+                "boundary trait `{}` inherits `{}` with different arguments than required",
+                declaration.name.as_str(),
+                required.declaration.name.as_str(),
+            ));
         };
         let mut has_witness_field = false;
         let mut open_contract: Option<String> = None;
         parent
             .try_visit(self, &mut |scope| {
-                if scope.declaration.has_value_fields(self) {
+                if !has_witness_field && scope.declaration.has_value_fields(self) {
                     has_witness_field = true;
                 }
-                for signature in self.trait_machine_signatures(scope.declaration) {
-                    if let Err(missing) = self.requirement_has_closed_boundary_contract(signature) {
-                        open_contract.get_or_insert_with(|| {
-                            format!(
+                if !has_witness_field && open_contract.is_none() {
+                    for signature in self.trait_machine_signatures(scope.declaration) {
+                        if let Err(missing) = self.requirement_has_closed_boundary_contract(signature)
+                        {
+                            open_contract = Some(format!(
                                 "boundary trait `{}` inherits ordinary requirement `{}::{}` which {missing}",
                                 declaration.name.as_str(),
                                 scope.declaration.name.as_str(),
                                 signature.name.as_str(),
-                            )
-                        });
+                            ));
+                            break;
+                        }
                     }
                 }
                 Ok(())
