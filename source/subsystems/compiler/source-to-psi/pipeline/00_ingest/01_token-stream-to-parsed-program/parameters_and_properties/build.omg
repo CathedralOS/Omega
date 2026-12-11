@@ -1,0 +1,8 @@
+use parameters_and_properties_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_parameters_and_properties" };
+    _ = builder.tests.group::<|parameters_and_properties_test|::Stage01ParametersAndPropertiesTests::run>();
+}

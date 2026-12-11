@@ -79,7 +79,7 @@ pub(crate) fn parse_structural_machine_contract<'tokens, 'source>(
             ));
     }
     let contract = syntax_trees::item::StateSignature {
-        name: name.clone(),
+        name,
         lifetime_parameters: nested_generic_parameters.lifetime_parameters,
         type_parameters: nested_type_parameters,
         parameters,
@@ -108,6 +108,9 @@ pub(crate) fn validate_machine_parameter_contracts(
     type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
     input: Input<'_, '_>,
 ) -> Result<(), crate::errors::parse_error::ParseError> {
+    if type_parameters.is_empty() {
+        return Ok(());
+    }
     if let Some(missing) = syntax_trees
         .items
         .type_parameters(type_parameters)
