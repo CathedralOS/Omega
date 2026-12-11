@@ -1,0 +1,250 @@
+public data TerminalResultKind [copy] {
+    case Unit;
+    case Scalar;
+    case Structural;
+}
+
+public data ProofFormalSourceKind [copy] {
+    case ValueParameter;
+    case GenericParameter;
+}
+
+public data TypeShapeSummaryKind [copy] {
+    case TypeParameter;
+    case Opaque;
+    case BorrowingOpaque;
+    case Reference;
+    case PrimitiveScalar;
+    case AtomicCell;
+    case ByteSeqBorrowedView;
+    case ByteSeqBoundedView;
+    case ByteSeqBoundedOwned;
+    case Record;
+    case FixedArray;
+    case ElementView;
+    case Sum;
+    case Mixed;
+    case TargetSum;
+}
+
+public data CauseNormalizeSummary [copy] {
+    truncated_len: u64;
+    emitted_len: u64;
+    collapsed_quotes: u64;
+    collapsed_number_runs: u64;
+}
+
+public machine should_bypass_diagnostic_grouping(
+    diagnostic_count: u64,
+    all_running_registered_tests: bool
+) -> bool {
+    diagnostic_count <= 1u64 || all_running_registered_tests
+}
+
+public machine grouped_display_count(
+    verbose: bool,
+    group_len: u64
+) -> u64 {
+    match group_len == 0u64 {
+        true -> 0u64,
+        false ->
+            match verbose {
+                true -> group_len,
+                false -> 1u64
+            }
+    }
+}
+
+public machine omitted_peer_count(
+    verbose: bool,
+    group_len: u64
+) -> u64 {
+    match verbose || group_len <= 1u64 {
+        true -> 0u64,
+        false -> group_len - 1u64
+    }
+}
+
+public machine is_ascii_digit(
+    byte: u8
+) -> bool {
+    byte >= 48u8 && byte <= 57u8
+}
+
+machine matches_pattern_at_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64,
+    offset: u64
+) -> bool
+    requires start <= haystack.length
+    requires offset <= needle.length
+    requires needle.length <= haystack.length - start
+    terminates by needle.length - offset
+{
+    match offset < needle.length {
+        false -> true,
+        true ->
+            match haystack[start + offset] == needle[offset] {
+                false -> false,
+                true -> matches_pattern_at_loop(haystack, needle, start, offset + 1u64)
+            }
+    }
+}
+
+machine find_pattern_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= haystack.length
+    ensures result <= haystack.length
+    terminates by haystack.length - idx
+{
+    match needle.length == 0u64 {
+        true -> idx,
+        false ->
+            match idx < haystack.length {
+                false -> haystack.length,
+                true ->
+                    match needle.length <= haystack.length - idx {
+                        false -> haystack.length,
+                        true ->
+                            match matches_pattern_at_loop(haystack, needle, idx, 0u64) {
+                                true -> idx,
+                                false -> find_pattern_loop(haystack, needle, idx + 1u64)
+                            }
+                    }
+            }
+    }
+}
+
+public machine find_cause_cutoff(
+    message: @[u8]
+) -> u64
+    ensures result <= message.length
+{
+    // Markers: " while reading " (15 bytes) and "; " (2 bytes).
+    let while_reading: [u8; 15] = [
+        32u8,
+        119u8,
+        104u8,
+        105u8,
+        108u8,
+        101u8,
+        32u8,
+        114u8,
+        101u8,
+        97u8,
+        100u8,
+        105u8,
+        110u8,
+        103u8,
+        32u8
+    ];
+    let semi_space: [u8; 2] = [59u8, 32u8];
+    let pos_while: u64 = find_pattern_loop(message, @while_reading[..], 0u64);
+    let pos_semi: u64 = find_pattern_loop(message, @semi_space[..], 0u64);
+    match pos_while < pos_semi {
+        true -> pos_while,
+        false -> pos_semi
+    }
+}
+
+machine normalize_cause_loop(
+    message: @[u8],
+    limit: u64,
+    idx: u64,
+    in_quotes: bool,
+    in_digits: bool,
+    emitted: u64,
+    quotes: u64,
+    runs: u64
+) -> CauseNormalizeSummary
+    requires limit <= message.length
+    requires idx <= limit
+    requires emitted <= idx
+    requires quotes <= idx
+    requires runs <= idx
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> CauseNormalizeSummary {
+                truncated_len: limit,
+                emitted_len: emitted,
+                collapsed_quotes: quotes,
+                collapsed_number_runs: runs
+            },
+        true -> {
+            let b: u8 = message[idx];
+            match b == 96u8 {
+                true ->
+                    match in_quotes {
+                        false -> normalize_cause_loop(message, limit, idx + 1u64, true, false, emitted + 1u64, quotes + 1u64, runs),
+                        true -> normalize_cause_loop(message, limit, idx + 1u64, false, false, emitted, quotes, runs)
+                    },
+                false ->
+                    match in_quotes {
+                        true -> normalize_cause_loop(message, limit, idx + 1u64, true, in_digits, emitted, quotes, runs),
+                        false ->
+                            match is_ascii_digit(b) {
+                                true ->
+                                    match in_digits {
+                                        false -> normalize_cause_loop(message, limit, idx + 1u64, false, true, emitted + 1u64, quotes, runs + 1u64),
+                                        true -> normalize_cause_loop(message, limit, idx + 1u64, false, true, emitted, quotes, runs)
+                                    },
+                                false -> normalize_cause_loop(message, limit, idx + 1u64, false, false, emitted + 1u64, quotes, runs)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine summarize_normalized_cause(
+    message: @[u8]
+) -> CauseNormalizeSummary {
+    let cutoff: u64 = find_cause_cutoff(message);
+    normalize_cause_loop(message, cutoff, 0u64, false, false, 0u64, 0u64, 0u64)
+}
+
+public machine result_kind_code(
+    kind: TerminalResultKind
+) -> u64 {
+    match kind {
+        TerminalResultKind::Unit -> 0u64,
+        TerminalResultKind::Scalar -> 1u64,
+        TerminalResultKind::Structural -> 2u64
+    }
+}
+
+public machine proof_formal_source_is_generic(
+    kind: ProofFormalSourceKind
+) -> bool {
+    match kind {
+        ProofFormalSourceKind::ValueParameter -> false,
+        ProofFormalSourceKind::GenericParameter -> true
+    }
+}
+
+public machine type_shape_has_cases(
+    kind: TypeShapeSummaryKind
+) -> bool {
+    match kind {
+        TypeShapeSummaryKind::Sum -> true,
+        TypeShapeSummaryKind::Mixed -> true,
+        TypeShapeSummaryKind::TargetSum -> true,
+        _ -> false
+    }
+}
+
+public machine type_shape_is_byte_sequence(
+    kind: TypeShapeSummaryKind
+) -> bool {
+    match kind {
+        TypeShapeSummaryKind::ByteSeqBorrowedView -> true,
+        TypeShapeSummaryKind::ByteSeqBoundedView -> true,
+        TypeShapeSummaryKind::ByteSeqBoundedOwned -> true,
+        _ -> false
+    }
+}
