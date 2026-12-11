@@ -207,6 +207,19 @@ The ordinary planner independently selected those bytes in Build scope.
 Removing the registration kept the successor path and produced an empty
 registration list on Epsilon.
 
+The elected 7,021-byte `product.omg` has 46 Build statements. Executing its
+unchanged body in the isolated ground evaluator selected application `omega`.
+The first request, at byte 1,424 (line 29), enabled `ControlFlowCleanup`. The
+ten executed requests reproduced the ordinary planner's mask
+`472877960873902206`. Four subsequent path registrations were issued before
+the local named `interpreter` at byte 3,124 required a spelling also present
+in the target vocabulary. This body observation supplies the package name
+independently. The ordinary planner's 17 registered Product edges and the
+complete deployment's custody and dependency checks have separate receipts.
+The ordinary Build selects the toolchain module
+`compiler/<build-prelude>/Optimizations/mod.omg`, SHA-256
+`b6638997fdeac3f1d3512283db153ff956d8d195607a9e78113b6b77672e582b`.
+
 ```sh
 python3 tests/bootstrap/independent/hosted_build_stage.py /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"

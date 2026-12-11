@@ -6,6 +6,7 @@ machine Main::observe_stage(@mutable self) {
     transition mode {
         0 -> self.observe_preparation(self.console.remaining_input)
         1 -> self.observe_leading_imports(self.console.remaining_input)
+        2 -> self.observe_optimization_bodies(self.console.remaining_input)
         _ -> self.console.exit_process(2)
     }
 }
@@ -87,4 +88,94 @@ machine Main::observe_word(@mutable self, value: i32) {
     self.console.write_byte((value >> 8) & 255);
     self.console.write_byte((value >> 16) & 255);
     self.console.write_byte((value >> 24) & 255);
+}
+
+// These isolated Build bodies use independently supplied package names.
+// Each record is u16 source length, u8 package-name length, source, name.
+machine Main::observe_optimization_bodies(@mutable self, records: @[u8]) {
+    transition true { true -> next(0) }
+    machine next(offset: i32) {
+        transition offset == records.len { true -> return _ -> header(offset) }
+    }
+    machine header(offset: i32) {
+        transition offset + 3 <= records.len {
+            true -> record(offset + 3, records[offset] + (records[offset + 1] << 8), records[offset + 2])
+            _ -> self.console.exit_process(3)
+        }
+    }
+    machine record(start: i32, size: i32, name_size: i32) {
+        transition (name_size > 0) && (start + size + name_size <= records.len) {
+            true -> body(start, size, start + size + name_size)
+            _ -> self.console.exit_process(3)
+        }
+    }
+    machine body(start: i32, size: i32, end: i32) {
+        self.observe_optimization_body(records[start..end], size);
+        transition true { true -> next(end) }
+    }
+}
+
+machine Main::observe_optimization_body(@mutable self, source: @[u8], size: i32) {
+    self.compiler.parser.parse_view(source[0..size]);
+    self.compiler.build.checking_scope = 1;
+    self.compiler.build.is_application = 1;
+    self.compiler.build.preparing_stage = 0;
+    self.compiler.build.successor_expression = -1;
+    self.compiler.build.first_machine = 0;
+    self.compiler.build.machine_end = self.compiler.parser.machine_count;
+    self.compiler.build.name.end = 0;
+    self.compiler.build.registration_count = 0;
+    self.compiler.build.service_count = 0;
+    self.compiler.reset_build_optimizations();
+    self.compiler.parser.sources.packages[0].name.start = size;
+    self.compiler.parser.sources.packages[0].name.end = source.len;
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Complete -> roots()
+        _ -> publish(0)
+    }
+    machine roots() {
+        transition self.compiler.parser.root_count == self.compiler.parser.use_count + self.compiler.build.machine_end {
+            true -> definitions(0, -1)
+            _ -> publish(0)
+        }
+    }
+    machine definitions(index: i32, entry: i32) {
+        transition index < self.compiler.build.machine_end {
+            true -> definition(index, entry, self.compiler.parser.members[self.compiler.parser.machine_items[index].first_path_member])
+            _ -> activate(entry)
+        }
+    }
+    machine definition(index: i32, entry: i32, name: OmegaRelativeSpan) {
+        self.compiler.build.calls_active[index] = 0;
+        transition (self.compiler.ground_builder(source, index) >= 0) &&
+            (self.compiler.local_build_machine(source, name) == index) {
+            true -> elected(index, entry, name)
+            _ -> publish(0)
+        }
+    }
+    machine elected(index: i32, entry: i32, name: OmegaRelativeSpan) {
+        transition self.compiler.build_spelling(source, name, "build") {
+            1 -> definitions(index + 1, index)
+            _ -> definitions(index + 1, entry)
+        }
+    }
+    machine activate(entry: i32) {
+        self.compiler.parser.machine_count = 0;
+        transition entry >= 0 { true -> publish(self.compiler.run_build_body(source, 0, entry, 1)) _ -> publish(0) }
+    }
+    machine publish(result: i32) {
+        self.observe_word(result);
+        self.observe_word(self.compiler.build.name.end);
+        self.observe_word(self.compiler.build.registration_count);
+        self.observe_word(self.compiler.build.first_optimization);
+        self.observe_word(self.compiler.build.optimization_count);
+        transition true { true -> tags(1) }
+    }
+    machine tags(tag: i32) {
+        transition tag < 64 { true -> selected(tag) _ -> return }
+    }
+    machine selected(tag: i32) {
+        transition self.compiler.build.optimization_selected[tag] { 1 -> publish_tag(tag) _ -> tags(tag + 1) }
+    }
+    machine publish_tag(tag: i32) { self.observe_word(tag); transition true { true -> tags(tag + 1) } }
 }

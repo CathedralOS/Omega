@@ -42,3 +42,47 @@ fn enable_machine() -> String {
     );
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seed_build_selection_tags_and_issuer_match_the_installed_prelude() {
+        let implementation = include_str!(
+            "../../../../../../../bootstrap/omega/compiler/construction/optimizations.epsilon"
+        );
+        let catalog: Vec<_> = implementation
+            .lines()
+            .filter_map(|line| {
+                let (tag, case) = line.trim().split_once(" -> candidate(tag, \"")?;
+                Some((tag.parse::<u8>().unwrap(), case.strip_suffix("\")").unwrap()))
+            })
+            .collect();
+        assert_eq!(catalog.len(), Optimization::ALL.len());
+        for ((tag, case), optimization) in catalog.iter().zip(Optimization::ALL) {
+            assert_eq!(*case, optimization.build_case_name());
+            assert_eq!(*tag, optimization as u8);
+        }
+
+        let installed = super::super::build_prelude();
+        let modules: Vec<_> = installed
+            .modules
+            .iter()
+            .filter(|(namespace, _)| *namespace == "Optimizations")
+            .collect();
+        let [(_, module)] = modules.as_slice() else {
+            panic!("expected one toolchain Optimizations module");
+        };
+        let enable = "public machine enable(optimizations: @mutable Optimizations, optimization: Optimization) {\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = optimizations.selected[slot] +| 1u8;\n}\n";
+        assert_eq!(module.matches(enable).count(), 1);
+        for (slot, (_, case)) in catalog.iter().enumerate() {
+            assert_eq!(
+                module
+                    .matches(&format!("        Optimization::{case} -> {slot}u64,\n"))
+                    .count(),
+                1
+            );
+        }
+    }
+}

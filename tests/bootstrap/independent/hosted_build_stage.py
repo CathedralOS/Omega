@@ -21,6 +21,66 @@ def words(record, width):
     return struct.iter_unpack('<' + 'I' * width, record)
 
 
+def optimization_controls(successor):
+    assign = b'builder.product=BuildProduct::Application{name:"omega"}; '
+    call = b'Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);'
+    def stage(operations, helpers=b'', prefix=b''):
+        return prefix + b'machine build(builder:@mutable BuildPlan){ ' + assign + operations + b' } ' + helpers
+    helper = b'machine profile(builder:@mutable BuildPlan){ ' + call + b' }'
+    return [
+        ('hosted', successor),
+        ('active', stage(b'profile(builder);', helper)),
+        ('inactive', stage(b'', helper)),
+        ('wrong-owner', stage(call.replace(b'Optimizations::', b'Foreign::'))),
+        ('bare-installed-owner', stage(call, prefix=b'use substitute.omg as Optimizations; ')),
+        ('file-qualified-owner', stage(call.replace(b'Optimizations::', b'|Optimizations|::'),
+                                       prefix=b'use substitute.omg as Optimizations; ')),
+        ('local-owner', stage(call, prefix=b'data Optimizations {} ')),
+        ('local-plan', stage(call, prefix=b'data BuildPlan {} ')),
+        ('wrong-handle', stage(call.replace(b'@mutable builder.', b'@mutable other.'))),
+        ('shared', stage(call.replace(b'@mutable builder.', b'@builder.'))),
+        ('wrong-choice', stage(call.replace(b'ControlFlowCleanup', b'UnknownChoice'))),
+        ('duplicate', stage(call + b' ' + call)),
+    ]
+
+
+def observe_optimizations(run, name, successor, reference):
+    controls = optimization_controls(successor)
+    inputs = bytearray()
+    for _, body in controls:
+        inputs.extend(struct.pack('<HB', len(body), len(name)))
+        inputs.extend(body + name)
+    out = run('executed-optimizations', 2, bytes(inputs))
+    result = {}
+    offset = 0
+    for case, body in controls:
+        accepted, name_end, registrations, first, count = struct.unpack_from('<3IiI', out, offset)
+        offset += 20
+        tags = struct.unpack_from('<' + 'I' * count, out, offset)
+        offset += 4 * count
+        result[case] = dict(accepted=accepted, name_end=name_end, registrations=registrations,
+                            first=first, tags=list(tags), mask=sum(1 << tag for tag in tags))
+        if count and (first < 0 or body[first:first + len(b'Optimizations')] != b'Optimizations'):
+            raise ValueError(f'{case}: invalid first selected operation coordinate')
+    if offset != len(out):
+        raise ValueError('trailing Build selection observations')
+    if result['hosted']['mask'] != reference['optimization_mask']:
+        raise ValueError(f'hosted Build selections differ from the ordinary profile: {result["hosted"]}')
+    if result['active']['tags'] != [1] or not result['active']['accepted']:
+        raise ValueError('reached Build helper did not select the expected tag')
+    if not result['inactive']['accepted'] or result['inactive']['tags']:
+        raise ValueError('an uncalled Build helper issued a selection')
+    for case, _ in controls[3:-1]:
+        if case == 'bare-installed-owner':
+            if not result[case]['accepted'] or result[case]['tags'] != [1]:
+                raise ValueError('a file alias hid the independently installed namespace')
+        elif result[case]['accepted'] or result[case]['tags']:
+            raise ValueError(f'{case}: accepted an unauthorized selection')
+    if result['duplicate']['accepted'] or result['duplicate']['tags'] != [1]:
+        raise ValueError('duplicate selection was accepted')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('replay', type=Path, help='successful replay_hosted_build.py output')
@@ -92,7 +152,10 @@ def main():
     call = b'    _ = |dependency|::add(builder, system);\n'
     if source.count(call) != 1 or preparing('without-add', source.replace(call, b'')) != (path, []):
         raise ValueError('removing the executed registration must preserve only the successor path')
-    print(json.dumps({'revision': reference['revision'], 'successor': path, 'build_inputs': observed}))
+    selections = observe_optimizations(run, manifest['packages'][owner]['name'].encode(), successor, reference)
+    (work / 'optimization-observations.json').write_text(json.dumps(selections, indent=2) + '\n')
+    print(json.dumps({'revision': reference['revision'], 'successor': path, 'build_inputs': observed,
+                      'executed_optimization_mask': selections['hosted']['mask']}))
 
 
 if __name__ == '__main__':

@@ -369,11 +369,19 @@ def rooted_application_cases():
         else:
             length, = struct.unpack_from('<I', wire, 32)
             position = wire[-length:].index(fallback if entry_unit else build)
+            if isinstance(outcome, bytes):
+                position += build.index(outcome)
         return name, wire, b'\0' + struct.pack('<II', 2, position)
 
     yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
     yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
     yield trial('build-bound-entry', outcome=42)
+    enable = b'Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);'
+    helper = b'machine profile(builder:@mutable BuildPlan){' + enable + b'}'
+    yield trial('build-inactive-optimization', config + helper, outcome=42)
+    yield trial('build-selected-optimization-awaits-backend', config[:-1] + b'profile(builder);}' + helper,
+                outcome=enable)
+
     wasm_targets = (b'wasm32_wasi', b'wasm32_freestanding', b'wasm32_wasi_p2', b'wasm64_wasi', b'wasm64_freestanding')
     wasm_bindings = b''.join(b'Build::bind(builder,' + target + b'::ProgramEntry,|main_file|::entry_start);'
                              for target in wasm_targets)
