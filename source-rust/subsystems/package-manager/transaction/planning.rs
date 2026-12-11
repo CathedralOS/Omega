@@ -12,7 +12,6 @@ use crate::resolution::graph::{CanonicalDependencySourceRequest, CanonicalSource
 use crate::review::inspect_source::PackageSourceRequest;
 use crate::review::inspect_source::SourceAdapter;
 use build_consent::source_acquisition::GitSourceRequest;
-use std::collections::HashSet;
 use std::path::Path;
 
 pub(super) struct Plan {
@@ -190,6 +189,29 @@ fn root_dependency_requests(
     &requests[start..end]
 }
 
+fn insert_sorted_unique<'a>(seen: &mut Vec<&'a PackageKey>, package: &'a PackageKey) -> bool {
+    if let Some(&last) = seen.last() {
+        match last.cmp(package) {
+            std::cmp::Ordering::Less => {
+                seen.push(package);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {
+                return match seen[..seen.len() - 1].binary_search(&package) {
+                    Ok(_) => false,
+                    Err(insert_at) => {
+                        seen.insert(insert_at, package);
+                        true
+                    }
+                };
+            }
+        }
+    }
+    seen.push(package);
+    true
+}
+
 fn select_packages(
     subject: &CanonicalSourceClosureSubject,
     names: &[String],
@@ -198,8 +220,8 @@ fn select_packages(
     let root_edges = root_dependency_requests(subject);
     let packages = subject.packages();
     let mut selected: Vec<PackageKey> = Vec::with_capacity(names.len());
-    let mut seen_large: Option<HashSet<&PackageKey>> =
-        (names.len() > 4).then(|| HashSet::with_capacity(names.len()));
+    let mut seen_large: Option<Vec<&PackageKey>> =
+        (names.len() > 4).then(|| Vec::with_capacity(names.len()));
     let mut aliased = Vec::new();
     for name in names {
         aliased.clear();
@@ -226,7 +248,7 @@ fn select_packages(
             }
             let package = candidate.key();
             let is_duplicate = if let Some(seen) = &mut seen_large {
-                !seen.insert(package)
+                !insert_sorted_unique(seen, package)
             } else {
                 selected.contains(package)
             };
@@ -243,7 +265,7 @@ fn select_packages(
             }
             for &package in &aliased {
                 let is_duplicate = if let Some(seen) = &mut seen_large {
-                    !seen.insert(package)
+                    !insert_sorted_unique(seen, package)
                 } else {
                     selected.contains(package)
                 };
