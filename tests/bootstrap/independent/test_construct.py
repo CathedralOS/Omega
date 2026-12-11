@@ -11,6 +11,41 @@ from replay_hosted_build import selected_product_packet
 
 
 class ConstructionInputTests(unittest.TestCase):
+    def test_guest_refusal_locations_include_builds_and_shared_product_boundaries(self):
+        wire, manifest = construct.compiler_input(with_build_sources=True)
+
+        def locations(offset):
+            frame = b'\0' + struct.pack('<II', 2, offset)
+            tape, report = construct.construction_observation(frame, wire, manifest)
+            self.assertEqual((tape, report['epsilon_exit'], report['source_offset']), (b'', 2, offset))
+            return report['reported_source_locations']
+
+        first, second = manifest['units'][:2]
+        self.assertEqual(first['end'], second['start'])
+        previous_end, next_start = locations(second['start'])
+        self.assertEqual((previous_end['path'], previous_end['end_of_file']), (first['path'], True))
+        self.assertEqual((next_start['kind'], next_start['ordinal'], next_start['byte'],
+                          next_start['line'], next_start['byte_column']), ('Product', second['id'], 0, 1, 1))
+        build = manifest['build_units'][0]
+        [site] = locations(build['source_start'])
+        root = manifest['packages'][build['supplier']]['root']
+        self.assertEqual((site['kind'], site['path'], site['sha256']), ('Build', root + '/' + build['path'], build['sha256']))
+        pos = wire.index(b'\n', site['wire_offset']) - site['wire_offset'] + 1
+        [next_line] = locations(build['source_start'] + pos)
+        self.assertEqual((next_line['line'], next_line['byte_column']), (2, 1))
+        self.assertEqual(locations(build['path_start'] + 1), [])
+        self.assertEqual(construct.construction_observation(bytes(5) + b'tape', wire, manifest), (b'tape', {'epsilon_exit': 0}))
+
+    def test_product_only_guest_location_and_short_refusal(self):
+        wire, manifest = construct.compiler_input()
+        unit = manifest['units'][0]
+        observation = b'\0' + struct.pack('<II', 1, unit['start'] + 1)
+        _, report = construct.construction_observation(observation, wire, manifest)
+        [site] = report['reported_source_locations']
+        self.assertEqual((site['kind'], site['path'], site['byte']), ('Product', unit['path'], 1))
+        short = b'\0' + struct.pack('<I', 3)
+        self.assertEqual(construct.construction_observation(short, wire, manifest), (b'', {'epsilon_exit': 3}))
+
     def test_each_entry_receives_its_own_sources_and_builds(self):
         for product_cli, root in ((False, 'source/application/construction'),
                                   (True, 'source/application')):

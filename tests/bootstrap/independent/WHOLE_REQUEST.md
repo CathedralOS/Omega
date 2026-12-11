@@ -93,6 +93,22 @@ resident set of 1,992,531,968 bytes. Its nine-byte result had SHA-256
 `c843fa133505aa0c18cab580e634a6646d770231b9eea2c6409cd16419e1597c`.
 The cold chain still needs a first-generation tape from this packet.
 
+The next seed-origin constructor, built from `8c63b59a3f47`, had Linux ELF
+SHA-256 `fbc960723e26bd8cbdcb80922ee21f17c8174ba5b545adff6ef19e2eb7a58fbd`.
+The unchanged 357-unit packet ran for 2,537 seconds. Generation one passed
+the earlier type-row refusal and returned guest status 2 with nine output
+bytes. Arena byte 3,596,049 (wire byte 3,603,365) is the start of the selected
+`source/application/construction/build.omg`. The Build replay uses this
+location when it lacks a more specific diagnostic. The failing operation
+still needs a separate trace.
+
+The construction and generation reports include `reported_source_locations`
+for a guest source offset. Each candidate identifies the captured Product or
+Build file, its digest, its zero-based byte offset and its one-based line
+and byte column. At a shared boundary the preceding file can report end of
+file at the same byte where the next file starts. An offset in metadata can
+have an empty candidate list.
+
 A later scalar constructor executed the field-to-local-to-local return and two
 payload arms using the same local name independently. Their 419- and 785-byte
 tapes each exited 42 under the Linux seed and the Alpha reference. The ordinary
