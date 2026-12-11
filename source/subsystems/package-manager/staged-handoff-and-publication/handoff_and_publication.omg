@@ -1,0 +1,816 @@
+/*
+Staged Build handoff, dependency settlement, checked lock publication, and workspace check discovery.
+
+1:1 port of:
+  - `project/dependency_executions.rs` (`SettledRegistration::matches`, `require_programs`, `remember_settled`)
+  - `project/successor_inputs.rs` (`successor_inputs`)
+  - `project/stages.rs` (`StagedGrants::admits`)
+  - `lockfile/publication/checked/checked.rs` (`publish_reviewed_package_change`, `verify_staged_review`, `verify_live_dependencies`)
+  - `review/package_change/package_change.rs` (`PackageChangeReview::propose_lock_target`)
+  - `project/workspace_check.rs` (`discover_check_root`, sorted member/name dedup with ascending append fast path)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+
+public const PURPOSE_PRODUCT: u8 = 0;
+public const PURPOSE_BUILD: u8 = 1;
+
+// RestrictedBuildOperation tags (`stages.rs`)
+public const OP_SEND_DATAGRAM: u8 = 1;
+public const OP_RECV_DATAGRAM: u8 = 2;
+public const OP_PROGRAM_LAUNCH: u8 = 3;
+public const OP_SCOPED_FS: u8 = 4;
+public const OP_UNSCOPED_FS: u8 = 5;
+
+// BuildNetworkInvocation tags
+public const NET_DENIED: u8 = 0;
+public const NET_GRANTED_ANY: u8 = 1;
+public const NET_GRANTED_PEER: u8 = 2;
+
+// Common OK
+public const STATUS_OK: u8 = 0;
+
+// Settled execution errors (`dependency_executions.rs`)
+public const ERR_REUSED_CAPTURE_MISMATCH: u8 = 1;
+public const ERR_INCOMPATIBLE_BUILD_RESULT: u8 = 2;
+public const ERR_CAPACITY: u8 = 3;
+
+// Successor input errors (`successor_inputs.rs`)
+public const ERR_DEMAND_NOT_PREPARED: u8 = 10;
+public const ERR_DEMAND_INSTANCE_MISMATCH: u8 = 11;
+public const ERR_DUPLICATE_STAGED_ALIAS: u8 = 12;
+public const ERR_PREPARED_WITHOUT_REGISTRATION: u8 = 13;
+
+// Publication / proposal errors (`checked.rs` + `package_change.rs`)
+public const ERR_ASSOCIATION_MISMATCH: u8 = 20;
+public const ERR_PLAN_OTHER_PROJECT: u8 = 21;
+public const ERR_LOCK_CHANGED_DURING_REVIEW: u8 = 22;
+public const ERR_BUILD_CHANGED_DURING_REVIEW: u8 = 23;
+public const ERR_EMPTY_OR_OVERBOUND_TARGETS: u8 = 24;
+public const ERR_WOULD_DROP_ACCEPTED_TARGET: u8 = 25;
+public const ERR_STAGED_REVIEW_MISMATCH: u8 = 26;
+public const ERR_BASELINE_FINGERPRINT_MISMATCH: u8 = 27;
+public const ERR_COMPILER_IDENTITY_CHANGED: u8 = 28;
+public const ERR_RESOLUTION_MISMATCH: u8 = 29;
+public const ERR_REJECTED_CHANGES: u8 = 30;
+public const ERR_LIVE_DEPENDENCY_CHANGED: u8 = 31;
+public const ERR_LIVE_ROOT_CHANGED: u8 = 32;
+
+// Workspace check discovery / member errors (`workspace_check.rs`)
+public const ENTRY_ABSENT: u8 = 0;
+public const ENTRY_REGULAR_OR_SYMLINK: u8 = 1;
+public const ENTRY_DIRECTORY_OR_OTHER: u8 = 2;
+
+public const ERR_NOT_REGULAR_BUILD_ENTRY: u8 = 40;
+public const ERR_MULTIPLE_ENCLOSING_BUILDS: u8 = 41;
+public const ERR_NO_ENCLOSING_BUILD: u8 = 42;
+public const ERR_DUPLICATE_WORKSPACE_ITEM: u8 = 43;
+
+public const MAX_SETTLED: u64 = 16;
+public const MAX_PREPARED: u64 = 16;
+public const MAX_TARGETS: u64 = 8;
+
+// =========================================================================
+// 1. Settled dependency registration & join (`dependency_executions.rs`)
+// =========================================================================
+
+public data SettledRegistration [copy] {
+    has_network: bool;
+    network_ptr_id: u64;
+    granted_programs_mask: u64;
+    directories_hash: u64;
+    has_delegated_fs: bool;
+    delegated_fs_hash: u64;
+}
+
+public machine settled_registration_matches(
+    prior: SettledRegistration,
+    backing: SettledRegistration
+) -> bool {
+    let same_net: bool = match prior.has_network && backing.has_network {
+        true -> {
+            prior.network_ptr_id == backing.network_ptr_id
+        },
+        false -> {
+            !prior.has_network && !backing.has_network
+        }
+    };
+    let same_fs: bool = match prior.has_delegated_fs && backing.has_delegated_fs {
+        true -> {
+            prior.delegated_fs_hash == backing.delegated_fs_hash
+        },
+        false -> {
+            !prior.has_delegated_fs && !backing.has_delegated_fs
+        }
+    };
+    same_net && prior.granted_programs_mask == backing.granted_programs_mask && prior.directories_hash == backing.directories_hash && same_fs
+}
+
+// `require_programs`: every granted program bit must be present in `used`.
+public machine require_programs_satisfied(
+    used_mask: u64,
+    granted_mask: u64
+) -> bool {
+    (granted_mask & used_mask) == granted_mask
+}
+
+public data SettledSourceEntry [copy] {
+    source_id: u64;
+    capture_digest: u64;
+    source_inputs_hash: u64;
+    product_and_obs_hash: u64;
+    registration_count: u64;
+    handoff_mask: u64;
+    has_graph: bool;
+    has_live_source: bool;
+}
+
+public data RememberSettledResult [copy] {
+    err: u8;
+    index: u64;
+    new_len: u64;
+}
+
+machine find_settled_source_loop(
+    settled: @[SettledSourceEntry],
+    len: u64,
+    source_id: u64,
+    idx: u64
+) -> u64
+    requires len <= settled.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match settled[idx].source_id == source_id {
+                true -> idx,
+                false -> find_settled_source_loop(settled, len, source_id, idx + 1u64)
+            }
+        },
+        false -> len
+    }
+}
+
+public machine remember_settled(
+    settled: @mutable [SettledSourceEntry; 16],
+    len: u64,
+    incoming: SettledSourceEntry
+) -> RememberSettledResult
+    requires len <= MAX_SETTLED
+{
+    let found: u64 = find_settled_source_loop(@settled[..], len, incoming.source_id, 0u64);
+    transition found < len && found < MAX_SETTLED {
+        true -> {
+            let earlier: SettledSourceEntry = settled[found];
+            match incoming.capture_digest != earlier.capture_digest {
+                true -> RememberSettledResult { err: ERR_REUSED_CAPTURE_MISMATCH, index: found, new_len: len },
+                false -> {
+                    match incoming.source_inputs_hash != earlier.source_inputs_hash || incoming.product_and_obs_hash != earlier.product_and_obs_hash {
+                        true -> RememberSettledResult {
+                                err: ERR_INCOMPATIBLE_BUILD_RESULT,
+                                index: found,
+                                new_len: len
+                            },
+                        false -> {
+                            let merged_regs: u64 = match earlier.registration_count <= 1000000u64 && incoming.registration_count <= 1000000u64 {
+                                true -> {
+                                    earlier.registration_count + incoming.registration_count
+                                },
+                                false -> earlier.registration_count
+                            };
+                            settled[found] = SettledSourceEntry {
+                                source_id: earlier.source_id,
+                                capture_digest: earlier.capture_digest,
+                                source_inputs_hash: earlier.source_inputs_hash,
+                                product_and_obs_hash: earlier.product_and_obs_hash,
+                                registration_count: merged_regs,
+                                handoff_mask: earlier.handoff_mask | incoming.handoff_mask,
+                                has_graph: earlier.has_graph || incoming.has_graph,
+                                has_live_source: earlier.has_live_source || incoming.has_live_source
+                            };
+                            RememberSettledResult { err: STATUS_OK, index: found, new_len: len }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition len < MAX_SETTLED {
+                true -> {
+                    settled[len] = incoming;
+                    RememberSettledResult { err: STATUS_OK, index: len, new_len: len + 1u64 }
+                },
+                false -> RememberSettledResult { err: ERR_CAPACITY, index: 0, new_len: len }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. StagedGrants::admits (`stages.rs`)
+// =========================================================================
+
+public data StagedGrants [copy] {
+    network_kind: u8;
+    network_peer_id: u64;
+    program_launch: bool;
+}
+
+public machine staged_grants_admits(
+    grants: StagedGrants,
+    op_kind: u8,
+    peer_id: u64
+) -> bool {
+    transition op_kind == OP_SEND_DATAGRAM || op_kind == OP_RECV_DATAGRAM {
+        true -> {
+            grants.network_kind == NET_GRANTED_PEER && grants.network_peer_id == peer_id
+        },
+        false -> {
+            match op_kind == OP_PROGRAM_LAUNCH {
+                true -> grants.program_launch,
+                false -> false
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 3. Staged Build successor inputs (`successor_inputs.rs`)
+// =========================================================================
+
+public data DemandedSource [copy] {
+    purpose: u8;
+    request_ordinal: u64;
+    package_identity: u64;
+}
+
+public data PreparedEntry [copy] {
+    purpose: u8;
+    ordinal: u64;
+    settled_identity: u64;
+}
+
+public data IssuedDepRequest [copy] {
+    purpose: u8;
+    alias_id: u64;
+    forwarded: bool;
+}
+
+public data AliasKey [copy] {
+    purpose: u8;
+    alias_id: u64;
+}
+
+public data SuccessorInputsSummary [copy] {
+    err: u8;
+    library_count: u64;
+    input_count: u64;
+}
+
+machine find_prepared_loop(
+    prepared: @[PreparedEntry],
+    prep_count: u64,
+    purpose: u8,
+    ordinal: u64,
+    idx: u64
+) -> u64
+    requires prep_count <= prepared.length, idx <= prep_count
+    terminates by prep_count - idx
+{
+    transition idx < prep_count {
+        true -> {
+            let p: PreparedEntry = prepared[idx];
+            match p.purpose == purpose && p.ordinal == ordinal {
+                true -> idx,
+                false -> find_prepared_loop(prepared, prep_count, purpose, ordinal, idx + 1u64)
+            }
+        },
+        false -> prep_count
+    }
+}
+
+machine check_demanded_sources_loop(
+    demands: @[DemandedSource],
+    demand_count: u64,
+    prepared: @[PreparedEntry],
+    prep_count: u64,
+    idx: u64
+) -> u8
+    requires demand_count <= demands.length, prep_count <= prepared.length, idx <= demand_count
+    terminates by demand_count - idx
+{
+    transition idx < demand_count {
+        false -> STATUS_OK,
+        true -> {
+            let d: DemandedSource = demands[idx];
+            let pos: u64 = find_prepared_loop(prepared, prep_count, d.purpose, d.request_ordinal, 0u64);
+            transition pos < prep_count && pos < prepared.length {
+                false -> ERR_DEMAND_NOT_PREPARED,
+                true -> {
+                    match prepared[pos].settled_identity != d.package_identity {
+                        true -> ERR_DEMAND_INSTANCE_MISMATCH,
+                        false -> check_demanded_sources_loop(demands, demand_count, prepared, prep_count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine alias_seen_loop(
+    seen: @[AliasKey],
+    count: u64,
+    purpose: u8,
+    alias_id: u64,
+    idx: u64
+) -> bool
+    requires count <= seen.length, idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let k: AliasKey = seen[idx];
+            match k.purpose == purpose && k.alias_id == alias_id {
+                true -> true,
+                false -> alias_seen_loop(seen, count, purpose, alias_id, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+data IssuedScanResult [copy] {
+    err: u8;
+    issued_count: u64;
+    library_count: u64;
+}
+
+machine scan_issued_requests_loop(
+    issued: @[IssuedDepRequest],
+    issued_len: u64,
+    idx: u64,
+    lib_count: u64,
+    alias_count: u64,
+    seen_aliases: @mutable [AliasKey; 16]
+) -> IssuedScanResult
+    requires issued_len <= issued.length, idx <= issued_len, alias_count <= MAX_PREPARED
+    terminates by issued_len - idx
+{
+    transition idx < issued_len {
+        false -> IssuedScanResult {
+                err: STATUS_OK,
+                issued_count: issued_len,
+                library_count: lib_count
+            },
+        true -> {
+            let req: IssuedDepRequest = issued[idx];
+            match alias_seen_loop(@seen_aliases[..], alias_count, req.purpose, req.alias_id, 0u64) {
+                true -> IssuedScanResult {
+                        err: ERR_DUPLICATE_STAGED_ALIAS,
+                        issued_count: idx,
+                        library_count: lib_count
+                    },
+                false -> {
+                    transition alias_count < MAX_PREPARED {
+                        false -> IssuedScanResult {
+                                err: ERR_CAPACITY,
+                                issued_count: idx,
+                                library_count: lib_count
+                            },
+                        true -> {
+                            seen_aliases[alias_count] = AliasKey { purpose: req.purpose, alias_id: req.alias_id };
+                            let adds_lib: bool = req.forwarded || req.purpose == PURPOSE_PRODUCT;
+                            let next_libs: u64 = match adds_lib && lib_count < issued_len {
+                                true -> {
+                                    lib_count + 1u64
+                                },
+                                false -> lib_count
+                            };
+                            scan_issued_requests_loop(issued, issued_len, idx + 1u64, next_libs, alias_count + 1u64, seen_aliases)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_demanded_loop(
+    demands: @[DemandedSource],
+    demand_count: u64,
+    purpose: u8,
+    ordinal: u64,
+    idx: u64
+) -> bool
+    requires demand_count <= demands.length, idx <= demand_count
+    terminates by demand_count - idx
+{
+    transition idx < demand_count {
+        true -> {
+            let d: DemandedSource = demands[idx];
+            match d.purpose == purpose && d.request_ordinal == ordinal {
+                true -> true,
+                false -> is_demanded_loop(demands, demand_count, purpose, ordinal, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+// Mirrors the short-circuit `purpose.is_product() || demanded` filter in `successor_inputs.rs`.
+machine collect_prepared_inputs_loop(
+    prepared: @[PreparedEntry],
+    prep_count: u64,
+    demands: @[DemandedSource],
+    demand_count: u64,
+    idx: u64,
+    kept: u64
+) -> u64
+    requires prep_count <= prepared.length, demand_count <= demands.length, idx <= prep_count, kept <= prep_count
+    terminates by prep_count - idx
+{
+    transition idx < prep_count {
+        false -> kept,
+        true -> {
+            let p: PreparedEntry = prepared[idx];
+            let keep: bool = p.purpose == PURPOSE_PRODUCT || is_demanded_loop(demands, demand_count, p.purpose, p.ordinal, 0u64);
+            let next_kept: u64 = match keep && kept < prep_count {
+                true -> {
+                    kept + 1u64
+                },
+                false -> kept
+            };
+            collect_prepared_inputs_loop(prepared, prep_count, demands, demand_count, idx + 1u64, next_kept)
+        }
+    }
+}
+
+public machine validate_successor_inputs(
+    demands: @[DemandedSource],
+    demand_count: u64,
+    prepared: @[PreparedEntry],
+    prep_count: u64,
+    issued: @[IssuedDepRequest],
+    issued_len: u64,
+    seen_aliases_scratch: @mutable [AliasKey; 16]
+) -> SuccessorInputsSummary
+    requires demand_count <= demands.length, prep_count <= prepared.length, issued_len <= issued.length
+{
+    let derr: u8 = check_demanded_sources_loop(demands, demand_count, prepared, prep_count, 0u64);
+    transition derr != STATUS_OK {
+        true -> SuccessorInputsSummary { err: derr, library_count: 0, input_count: 0 },
+        false -> {
+            let iscan: IssuedScanResult = scan_issued_requests_loop(issued, issued_len, 0u64, 0u64, 0u64, seen_aliases_scratch);
+            match iscan.err != STATUS_OK {
+                true -> SuccessorInputsSummary { err: iscan.err, library_count: 0, input_count: 0 },
+                false -> {
+                    match iscan.issued_count != prep_count {
+                        true -> SuccessorInputsSummary {
+                                err: ERR_PREPARED_WITHOUT_REGISTRATION,
+                                library_count: 0,
+                                input_count: 0
+                            },
+                        false -> {
+                            let kept: u64 = collect_prepared_inputs_loop(prepared, prep_count, demands, demand_count, 0u64, 0u64);
+                            SuccessorInputsSummary {
+                                err: STATUS_OK,
+                                library_count: iscan.library_count,
+                                input_count: kept
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 4. Checked publication & proposal guards (`checked.rs` + `package_change.rs`)
+// =========================================================================
+
+public data ReviewTargetRecord [copy] {
+    target_id: u32;
+    has_root_custody: bool;
+    root_is_external_local: bool;
+    requested_root_id: u64;
+    lineage_root_id: u64;
+    lineage_context_id: u64;
+    request_context_id: u64;
+    root_content_digest: u64;
+    recomputed_baseline_fp: u64;
+    recorded_changes_fp: u64;
+    recorded_compiler_id: u64;
+    resolution_comparison_fp: u64;
+    all_required_accepted: bool;
+}
+
+public data PublicationCheckInput [copy] {
+    tx_project_root_id: u64;
+    stage_live_root_id: u64;
+    stage_requested_root_id: u64;
+    stage_replacement_is_build_omg: bool;
+    stage_expected_digest: u64;
+    replacement_expected_digest: u64;
+    stage_replacement_digest: u64;
+    replacement_actual_digest: u64;
+    planned_root_id: u64;
+    before_lock_matches_accepted: bool;
+    before_build_digest: u64;
+    stage_normalized_content_digest: u64;
+    current_compiler_id: u64;
+    maximum_targets: u64;
+    live_dependencies_unchanged: bool;
+    live_root_unchanged: bool;
+}
+
+machine target_in_reviews_loop(
+    reviews: @[ReviewTargetRecord],
+    review_count: u64,
+    target_id: u32,
+    idx: u64
+) -> bool
+    requires review_count <= reviews.length, idx <= review_count
+    terminates by review_count - idx
+{
+    transition idx < review_count {
+        true -> {
+            match reviews[idx].target_id == target_id {
+                true -> true,
+                false -> target_in_reviews_loop(reviews, review_count, target_id, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine check_no_dropped_targets_loop(
+    accepted_targets: @[u32],
+    accepted_count: u64,
+    reviews: @[ReviewTargetRecord],
+    review_count: u64,
+    idx: u64
+) -> bool
+    requires accepted_count <= accepted_targets.length, review_count <= reviews.length, idx <= accepted_count
+    terminates by accepted_count - idx
+{
+    transition idx < accepted_count {
+        false -> true,
+        true -> {
+            match target_in_reviews_loop(reviews, review_count, accepted_targets[idx], 0u64) {
+                true -> check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine propose_lock_target_check(
+    rec: ReviewTargetRecord,
+    current_compiler_id: u64
+) -> u8 {
+    transition rec.recorded_compiler_id != current_compiler_id {
+        true -> ERR_COMPILER_IDENTITY_CHANGED,
+        false -> {
+            match rec.resolution_comparison_fp != rec.recorded_changes_fp {
+                true -> ERR_RESOLUTION_MISMATCH,
+                false -> {
+                    match rec.all_required_accepted {
+                        true -> STATUS_OK,
+                        false -> ERR_REJECTED_CHANGES
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_reviews_loop(
+    inp: PublicationCheckInput,
+    reviews: @[ReviewTargetRecord],
+    review_count: u64,
+    idx: u64
+) -> u8
+    requires review_count <= reviews.length, idx <= review_count
+    terminates by review_count - idx
+{
+    transition idx < review_count {
+        false -> STATUS_OK,
+        true -> {
+            let r: ReviewTargetRecord = reviews[idx];
+            let staged_ok: bool = r.has_root_custody && r.root_is_external_local && r.requested_root_id == inp.stage_requested_root_id && r.lineage_root_id == inp.stage_live_root_id
+                && r.lineage_context_id == r.request_context_id && r.root_content_digest == inp.stage_normalized_content_digest;
+            match staged_ok {
+                false -> ERR_STAGED_REVIEW_MISMATCH,
+                true -> {
+                    match r.recomputed_baseline_fp != r.recorded_changes_fp {
+                        true -> ERR_BASELINE_FINGERPRINT_MISMATCH,
+                        false -> {
+                            let prop_err: u8 = propose_lock_target_check(r, inp.current_compiler_id);
+                            match prop_err != STATUS_OK {
+                                true -> prop_err,
+                                false -> verify_reviews_loop(inp, reviews, review_count, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_reviewed_package_publication(
+    inp: PublicationCheckInput,
+    accepted_targets: @[u32],
+    accepted_count: u64,
+    reviews: @[ReviewTargetRecord],
+    review_count: u64
+) -> u8
+    requires accepted_count <= accepted_targets.length, review_count <= reviews.length
+{
+    let assoc_ok: bool = inp.tx_project_root_id == inp.stage_live_root_id && inp.stage_replacement_is_build_omg && inp.stage_expected_digest == inp.replacement_expected_digest
+        && inp.stage_replacement_digest == inp.replacement_actual_digest;
+    transition !assoc_ok {
+        true -> ERR_ASSOCIATION_MISMATCH,
+        false -> {
+            match inp.planned_root_id != inp.stage_live_root_id {
+                true -> ERR_PLAN_OTHER_PROJECT,
+                false -> {
+                    match !inp.before_lock_matches_accepted {
+                        true -> ERR_LOCK_CHANGED_DURING_REVIEW,
+                        false -> {
+                            match inp.before_build_digest != inp.replacement_expected_digest {
+                                true -> ERR_BUILD_CHANGED_DURING_REVIEW,
+                                false -> {
+                                    match review_count == 0u64 || review_count > inp.maximum_targets {
+                                        true -> ERR_EMPTY_OR_OVERBOUND_TARGETS,
+                                        false -> {
+                                            match !check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, 0u64) {
+                                                true -> ERR_WOULD_DROP_ACCEPTED_TARGET,
+                                                false -> {
+                                                    let rev_err: u8 = verify_reviews_loop(inp, reviews, review_count, 0u64);
+                                                    match rev_err != STATUS_OK {
+                                                        true -> rev_err,
+                                                        false -> {
+                                                            match !inp.live_dependencies_unchanged {
+                                                                true -> ERR_LIVE_DEPENDENCY_CHANGED,
+                                                                false -> {
+                                                                    match !inp.live_root_unchanged {
+                                                                        true -> ERR_LIVE_ROOT_CHANGED,
+                                                                        false -> STATUS_OK
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 5. Workspace check root discovery & sorted member dedup (`workspace_check.rs`)
+// =========================================================================
+
+public data DiscoverRootResult [copy] {
+    err: u8;
+    selected_depth: u64;
+}
+
+machine discover_check_root_loop(
+    ancestor_entries: @[u8],
+    count: u64,
+    idx: u64,
+    has_selected: bool,
+    selected_depth: u64
+) -> DiscoverRootResult
+    requires count <= ancestor_entries.length, idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {
+            match has_selected {
+                true -> DiscoverRootResult { err: STATUS_OK, selected_depth: selected_depth },
+                false -> DiscoverRootResult { err: ERR_NO_ENCLOSING_BUILD, selected_depth: 0 }
+            }
+        },
+        true -> {
+            let kind: u8 = ancestor_entries[idx];
+            match kind == ENTRY_ABSENT {
+                true -> discover_check_root_loop(ancestor_entries, count, idx + 1u64, has_selected, selected_depth),
+                false -> {
+                    match kind != ENTRY_REGULAR_OR_SYMLINK {
+                        true -> DiscoverRootResult { err: ERR_NOT_REGULAR_BUILD_ENTRY, selected_depth: idx },
+                        false -> {
+                            match has_selected {
+                                true -> DiscoverRootResult {
+                                        err: ERR_MULTIPLE_ENCLOSING_BUILDS,
+                                        selected_depth: selected_depth
+                                    },
+                                false -> discover_check_root_loop(ancestor_entries, count, idx + 1u64, true, idx)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine discover_check_root(
+    ancestor_entries: @[u8],
+    count: u64
+) -> DiscoverRootResult
+    requires count <= ancestor_entries.length
+{
+    discover_check_root_loop(ancestor_entries, count, 0u64, false, 0u64)
+}
+
+// Sorted unique insertion with O(1) ascending-append fast path (mirrors Rust backport in `workspace_check.rs`).
+public data SortedInsertResult [copy] {
+    err: u8;
+    new_len: u64;
+}
+
+machine find_insert_pos_loop(
+    buf: @[u64],
+    len: u64,
+    key: u64,
+    idx: u64
+) -> u64
+    requires len <= buf.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match buf[idx] >= key {
+                true -> idx,
+                false -> find_insert_pos_loop(buf, len, key, idx + 1u64)
+            }
+        },
+        false -> len
+    }
+}
+
+machine shift_right_loop(
+    buf: @mutable [u64; 16],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur, cur < MAX_PREPARED
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_right_loop(buf, pos, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine insert_sorted_unique_id(
+    buf: @mutable [u64; 16],
+    len: u64,
+    key: u64
+) -> SortedInsertResult
+    requires len <= MAX_PREPARED
+{
+    transition len > 0u64 && buf[len - 1u64] < key {
+        true -> {
+            transition len < MAX_PREPARED {
+                true -> {
+                    buf[len] = key;
+                    SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
+                },
+                false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
+            }
+        },
+        false -> {
+            let pos: u64 = find_insert_pos_loop(@buf[..], len, key, 0u64);
+            transition pos < len && pos < MAX_PREPARED && buf[pos] == key {
+                true -> SortedInsertResult { err: ERR_DUPLICATE_WORKSPACE_ITEM, new_len: len },
+                false -> {
+                    transition len < MAX_PREPARED && pos <= len {
+                        true -> {
+                            shift_right_loop(buf, pos, len);
+                            buf[pos] = key;
+                            SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
+                        },
+                        false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
+                    }
+                }
+            }
+        }
+    }
+}

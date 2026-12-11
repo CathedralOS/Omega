@@ -1,0 +1,8 @@
+use staged_handoff_and_publication_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_staged_handoff_and_publication" };
+    _ = builder.tests.group::<|test|::StagedHandoffAndPublicationTests::run, |test|::with_handoff_bufs>();
+}

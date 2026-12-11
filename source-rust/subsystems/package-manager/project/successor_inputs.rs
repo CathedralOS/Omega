@@ -47,7 +47,8 @@ impl SourceHost<'_, '_> {
         };
         let mut libraries = Vec::new();
         let mut ordinals = [0usize; 2];
-        let mut aliases: Vec<(DependencyPurpose, String)> = Vec::new();
+        let mut aliases: Vec<(DependencyPurpose, String)> =
+            Vec::with_capacity(services.requests.len());
         let mut issued_count = 0;
         for issued in returned.requests() {
             let BuildRequest::Dependency {
@@ -64,17 +65,14 @@ impl SourceHost<'_, '_> {
             *ordinal += 1;
             issued_count += 1;
             let settled = &services.host.settled[index];
-            let name = alias
-                .as_ref()
-                .map_or_else(
-                    || settled.declaration.package_name(),
-                    |alias| alias.as_str(),
-                )
-                .to_owned();
-            match aliases.binary_search_by(|(existing_purpose, existing_name)| {
+            let name = alias.as_ref().map_or_else(
+                || settled.declaration.package_name(),
+                |alias| alias.as_str(),
+            );
+            let insert_pos = match aliases.binary_search_by(|(existing_purpose, existing_name)| {
                 existing_purpose
                     .cmp(purpose)
-                    .then_with(|| existing_name.as_str().cmp(name.as_str()))
+                    .then_with(|| existing_name.as_str().cmp(name))
             }) {
                 Ok(_) => {
                     return Err(format!(
@@ -83,18 +81,23 @@ impl SourceHost<'_, '_> {
                     )
                     .into());
                 }
-                Err(insert_pos) => aliases.insert(insert_pos, (*purpose, name.clone())),
-            }
+                Err(insert_pos) => insert_pos,
+            };
+            let owned_name = name.to_owned();
             if let Some(binding) = issued.forwarded() {
+                aliases.insert(insert_pos, (*purpose, owned_name));
                 libraries.push(binding.library().attenuated(max_reach)?);
             } else if purpose.is_product() {
+                aliases.insert(insert_pos, (*purpose, owned_name.clone()));
                 let input = services.host.library_input(
                     index,
                     DependencyPurpose::Build,
-                    name,
+                    owned_name,
                     max_reach.clone(),
                 )?;
                 libraries.push(SuppliedBuildLibrary::new(source.clone(), input)?);
+            } else {
+                aliases.insert(insert_pos, (*purpose, owned_name));
             }
         }
         if issued_count != prepared.len() {
@@ -110,12 +113,13 @@ impl SourceHost<'_, '_> {
                 .iter()
                 .map(|registration| registration.request()),
         )?;
-        let mut inputs = Vec::new();
+        let mut inputs = Vec::with_capacity(prepared.len());
         for ((purpose, ordinal), prepared) in prepared {
-            let demanded = returned.demanded_sources().iter().any(|registered| {
-                registered.purpose == purpose && registered.request_ordinal == ordinal
-            });
-            if purpose.is_product() || demanded {
+            if purpose.is_product()
+                || returned.demanded_sources().iter().any(|registered| {
+                    registered.purpose == purpose && registered.request_ordinal == ordinal
+                })
+            {
                 let request = issued
                     .requests(purpose)
                     .get(ordinal)

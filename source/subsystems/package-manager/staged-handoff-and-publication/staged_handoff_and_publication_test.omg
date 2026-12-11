@@ -1,0 +1,330 @@
+// Functional tests for `pm_staged_handoff_and_publication`.
+
+use handoff_and_publication.omg as hp;
+
+public data HandoffTestBufs {
+    settled: [|hp|::SettledSourceEntry; 16];
+    demands: [|hp|::DemandedSource; 8];
+    prepared: [|hp|::PreparedEntry; 8];
+    issued: [|hp|::IssuedDepRequest; 8];
+    seen_aliases: [|hp|::AliasKey; 16];
+    accepted_targets: [u32; 8];
+    reviews: [|hp|::ReviewTargetRecord; 8];
+    ancestors: [u8; 8];
+    sorted_ids: [u64; 16];
+}
+
+public trait StagedHandoffAndPublicationTests {
+    machine run(
+        bufs: @mutable HandoffTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable HandoffTestBufs) crashes? Trap;
+
+public machine with_handoff_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: HandoffTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: SettledRegistration::matches, require_programs, remember_settled, StagedGrants::admits.
+machine test_settled_executions_and_staged_grants(
+    bufs: @mutable HandoffTestBufs
+)
+    satisfies StagedHandoffAndPublicationTests::run
+    crashes? Trap
+{
+    let reg_a: |hp|::SettledRegistration = |hp|::SettledRegistration {
+        has_network: true,
+        network_ptr_id: 1001,
+        granted_programs_mask: 5,
+        directories_hash: 77,
+        has_delegated_fs: false,
+        delegated_fs_hash: 0
+    };
+    let reg_same: |hp|::SettledRegistration = reg_a;
+    let reg_diff_arc: |hp|::SettledRegistration = |hp|::SettledRegistration {
+        has_network: true,
+        network_ptr_id: 1002,
+        granted_programs_mask: 5,
+        directories_hash: 77,
+        has_delegated_fs: false,
+        delegated_fs_hash: 0
+    };
+    let reg_no_net: |hp|::SettledRegistration = |hp|::SettledRegistration {
+        has_network: false,
+        network_ptr_id: 0,
+        granted_programs_mask: 5,
+        directories_hash: 77,
+        has_delegated_fs: false,
+        delegated_fs_hash: 0
+    };
+    require_true(|hp|::settled_registration_matches(reg_a, reg_same));
+    require_true(!|hp|::settled_registration_matches(reg_a, reg_diff_arc));
+    require_true(!|hp|::settled_registration_matches(reg_a, reg_no_net));
+
+    require_true(|hp|::require_programs_satisfied(7u64, 5u64));
+    require_true(!|hp|::require_programs_satisfied(4u64, 5u64));
+
+    let e0: |hp|::SettledSourceEntry = |hp|::SettledSourceEntry {
+        source_id: 42,
+        capture_digest: 900,
+        source_inputs_hash: 111,
+        product_and_obs_hash: 222,
+        registration_count: 1,
+        handoff_mask: 1,
+        has_graph: false,
+        has_live_source: false
+    };
+    let r1: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 0u64, e0);
+    require_true(r1.err == |hp|::STATUS_OK && r1.index == 0u64 && r1.new_len == 1u64);
+
+    // Compatible second settlement merges registrations, handoffs, graph, and live source.
+    let e0_merge: |hp|::SettledSourceEntry = |hp|::SettledSourceEntry {
+        source_id: 42,
+        capture_digest: 900,
+        source_inputs_hash: 111,
+        product_and_obs_hash: 222,
+        registration_count: 2,
+        handoff_mask: 4,
+        has_graph: true,
+        has_live_source: true
+    };
+    let r2: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, e0_merge);
+    require_true(r2.err == |hp|::STATUS_OK && r2.index == 0u64 && r2.new_len == 1u64);
+    require_true(bufs.settled[0].registration_count == 3u64 && bufs.settled[0].handoff_mask == 5u64 && bufs.settled[0].has_graph && bufs.settled[0].has_live_source);
+
+    // Capture digest drift refuses.
+    mutable bad_cap: |hp|::SettledSourceEntry = e0;
+    bad_cap.capture_digest = 901;
+    let r3: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, bad_cap);
+    require_true(r3.err == |hp|::ERR_REUSED_CAPTURE_MISMATCH);
+
+    // Incompatible product/observations refuses.
+    mutable bad_prod: |hp|::SettledSourceEntry = e0;
+    bad_prod.product_and_obs_hash = 223;
+    let r4: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, bad_prod);
+    require_true(r4.err == |hp|::ERR_INCOMPATIBLE_BUILD_RESULT);
+
+    // StagedGrants::admits
+    let grants: |hp|::StagedGrants = |hp|::StagedGrants {
+        network_kind: |hp|::NET_GRANTED_PEER,
+        network_peer_id: 88,
+        program_launch: true
+    };
+    require_true(|hp|::staged_grants_admits(grants, |hp|::OP_SEND_DATAGRAM, 88u64));
+    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_RECV_DATAGRAM, 89u64));
+    require_true(|hp|::staged_grants_admits(grants, |hp|::OP_PROGRAM_LAUNCH, 0u64));
+    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_SCOPED_FS, 0u64));
+    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_UNSCOPED_FS, 0u64));
+}
+
+// Test 2: successor_inputs validation, alias scoping per purpose, and product-or-demanded selection.
+machine test_successor_inputs_handoff(
+    bufs: @mutable HandoffTestBufs
+)
+    satisfies StagedHandoffAndPublicationTests::run
+    crashes? Trap
+{
+    // Prepared: Product#0 (id 10), Build#0 (id 20, demanded), Build#1 (id 30, not demanded)
+    bufs.prepared[0] = |hp|::PreparedEntry {
+        purpose: |hp|::PURPOSE_PRODUCT,
+        ordinal: 0,
+        settled_identity: 10
+    };
+    bufs.prepared[1] = |hp|::PreparedEntry {
+        purpose: |hp|::PURPOSE_BUILD,
+        ordinal: 0,
+        settled_identity: 20
+    };
+    bufs.prepared[2] = |hp|::PreparedEntry {
+        purpose: |hp|::PURPOSE_BUILD,
+        ordinal: 1,
+        settled_identity: 30
+    };
+
+    bufs.demands[0] = |hp|::DemandedSource {
+        purpose: |hp|::PURPOSE_BUILD,
+        request_ordinal: 0,
+        package_identity: 20
+    };
+
+    // Issued: same alias_id 7 across Product & Build is ALLOWED; Build#1 is forwarded so 2 libraries emitted.
+    bufs.issued[0] = |hp|::IssuedDepRequest {
+        purpose: |hp|::PURPOSE_PRODUCT,
+        alias_id: 7,
+        forwarded: false
+    };
+    bufs.issued[1] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_BUILD, alias_id: 7, forwarded: false };
+    bufs.issued[2] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_BUILD, alias_id: 8, forwarded: true };
+
+    let ok: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
+        @bufs.demands[..],
+        1u64,
+        @bufs.prepared[..],
+        3u64,
+        @bufs.issued[..],
+        3u64,
+        @mutable bufs.seen_aliases
+    );
+    require_true(ok.err == |hp|::STATUS_OK && ok.library_count == 2u64 && ok.input_count == 2u64);
+
+    // Duplicate alias within Build purpose refuses.
+    bufs.issued[2].alias_id = 7;
+    let dup: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
+        @bufs.demands[..],
+        1u64,
+        @bufs.prepared[..],
+        3u64,
+        @bufs.issued[..],
+        3u64,
+        @mutable bufs.seen_aliases
+    );
+    require_true(dup.err == |hp|::ERR_DUPLICATE_STAGED_ALIAS);
+
+    // Demanded package identity mismatch refuses.
+    bufs.issued[2].alias_id = 8;
+    bufs.demands[0].package_identity = 99;
+    let mismatch: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
+        @bufs.demands[..],
+        1u64,
+        @bufs.prepared[..],
+        3u64,
+        @bufs.issued[..],
+        3u64,
+        @mutable bufs.seen_aliases
+    );
+    require_true(mismatch.err == |hp|::ERR_DEMAND_INSTANCE_MISMATCH);
+
+    // Prepared dependency without registration refuses.
+    bufs.demands[0].package_identity = 20;
+    let extra_prep: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
+        @bufs.demands[..],
+        1u64,
+        @bufs.prepared[..],
+        3u64,
+        @bufs.issued[..],
+        2u64,
+        @mutable bufs.seen_aliases
+    );
+    require_true(extra_prep.err == |hp|::ERR_PREPARED_WITHOUT_REGISTRATION);
+}
+
+// Test 3: Checked package publication, lock target proposal, and workspace check discovery/dedup.
+machine test_checked_publication_and_workspace_check(
+    bufs: @mutable HandoffTestBufs
+)
+    satisfies StagedHandoffAndPublicationTests::run
+    crashes? Trap
+{
+    mutable inp: |hp|::PublicationCheckInput = |hp|::PublicationCheckInput {
+        tx_project_root_id: 500,
+        stage_live_root_id: 500,
+        stage_requested_root_id: 501,
+        stage_replacement_is_build_omg: true,
+        stage_expected_digest: 1000,
+        replacement_expected_digest: 1000,
+        stage_replacement_digest: 2000,
+        replacement_actual_digest: 2000,
+        planned_root_id: 500,
+        before_lock_matches_accepted: true,
+        before_build_digest: 1000,
+        stage_normalized_content_digest: 3000,
+        current_compiler_id: 777,
+        maximum_targets: 8,
+        live_dependencies_unchanged: true,
+        live_root_unchanged: true
+    };
+
+    bufs.accepted_targets[0] = 1u32;
+    bufs.accepted_targets[1] = 2u32;
+
+    let base_rec: |hp|::ReviewTargetRecord = |hp|::ReviewTargetRecord {
+        target_id: 1u32,
+        has_root_custody: true,
+        root_is_external_local: true,
+        requested_root_id: 501,
+        lineage_root_id: 500,
+        lineage_context_id: 600,
+        request_context_id: 600,
+        root_content_digest: 3000,
+        recomputed_baseline_fp: 4000,
+        recorded_changes_fp: 4000,
+        recorded_compiler_id: 777,
+        resolution_comparison_fp: 4000,
+        all_required_accepted: true
+    };
+    bufs.reviews[0] = base_rec;
+    bufs.reviews[1] = base_rec;
+    bufs.reviews[1].target_id = 2u32;
+
+    require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 2u64) == |hp|::STATUS_OK);
+
+    // Dropping accepted target 2 refuses.
+    require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 1u64) == |hp|::ERR_WOULD_DROP_ACCEPTED_TARGET);
+
+    // Baseline fingerprint drift refuses.
+    bufs.reviews[1].recomputed_baseline_fp = 4001;
+    require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 2u64) == |hp|::ERR_BASELINE_FINGERPRINT_MISMATCH);
+    bufs.reviews[1].recomputed_baseline_fp = 4000;
+
+    // Compiler identity drift refuses.
+    bufs.reviews[1].recorded_compiler_id = 778;
+    require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 2u64) == |hp|::ERR_COMPILER_IDENTITY_CHANGED);
+    bufs.reviews[1].recorded_compiler_id = 777;
+
+    // Rejected policy changes refuses.
+    bufs.reviews[1].all_required_accepted = false;
+    require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 2u64) == |hp|::ERR_REJECTED_CHANGES);
+    bufs.reviews[1].all_required_accepted = true;
+
+    // Live dependency mutation refuses.
+    inp.live_dependencies_unchanged = false;
+    require_true(|hp|::verify_reviewed_package_publication(inp, @bufs.accepted_targets[..], 2u64, @bufs.reviews[..], 2u64) == |hp|::ERR_LIVE_DEPENDENCY_CHANGED);
+
+    // Workspace check root discovery: single enclosing entry at depth 2.
+    bufs.ancestors[0] = |hp|::ENTRY_ABSENT;
+    bufs.ancestors[1] = |hp|::ENTRY_ABSENT;
+    bufs.ancestors[2] = |hp|::ENTRY_REGULAR_OR_SYMLINK;
+    bufs.ancestors[3] = |hp|::ENTRY_ABSENT;
+    let d1: |hp|::DiscoverRootResult = |hp|::discover_check_root(@bufs.ancestors[..], 4u64);
+    require_true(d1.err == |hp|::STATUS_OK && d1.selected_depth == 2u64);
+
+    // Multiple enclosing entries refuses.
+    bufs.ancestors[3] = |hp|::ENTRY_REGULAR_OR_SYMLINK;
+    let d2: |hp|::DiscoverRootResult = |hp|::discover_check_root(@bufs.ancestors[..], 4u64);
+    require_true(d2.err == |hp|::ERR_MULTIPLE_ENCLOSING_BUILDS);
+
+    // Non-regular entry refuses.
+    bufs.ancestors[1] = |hp|::ENTRY_DIRECTORY_OR_OTHER;
+    let d3: |hp|::DiscoverRootResult = |hp|::discover_check_root(@bufs.ancestors[..], 4u64);
+    require_true(d3.err == |hp|::ERR_NOT_REGULAR_BUILD_ENTRY);
+
+    // Sorted unique insert: ascending fast path + middle insertion + duplicate rejection.
+    let s1: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 0u64, 10u64);
+    require_true(s1.err == |hp|::STATUS_OK && s1.new_len == 1u64);
+    let s2: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 1u64, 30u64);
+    require_true(s2.err == |hp|::STATUS_OK && s2.new_len == 2u64);
+    let s3: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 2u64, 20u64);
+    require_true(s3.err == |hp|::STATUS_OK && s3.new_len == 3u64);
+    require_true(bufs.sorted_ids[0] == 10u64 && bufs.sorted_ids[1] == 20u64 && bufs.sorted_ids[2] == 30u64);
+    let s4: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 3u64, 20u64);
+    require_true(s4.err == |hp|::ERR_DUPLICATE_WORKSPACE_ITEM && s4.new_len == 3u64);
+}
