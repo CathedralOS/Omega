@@ -1,10 +1,9 @@
 # Validation subjects
 
-A check validates every declaration in its subject packages plus the full
-semantic dependency closure those declarations require, either freshly or by
-[exact-key reuse of a dependency slice](#what-this-rule-does-not-do). Anything
-outside that set is not covered. A passing check therefore guarantees that every
-subject declaration and every declaration it depends on is valid.
+A check validates the declarations in its subject scope plus the full semantic
+dependency closure those declarations require, either freshly or by
+[exact-key reuse of a dependency slice](#what-this-rule-does-not-do). A passing
+check guarantees that every declaration in that scope and closure is valid.
 
 Ordinary Product builds and checks defer [registered test](testing.md) bodies,
 their adapters, and their private machine dependencies. When the request
@@ -30,8 +29,9 @@ package a subject. A dependency stays a dependency.
 
 ## Closure
 
-The closure starts from every declaration of every subject (including unused
-ones), the Build and preparation entries executed, the product entries, and the
+The closure starts from the declarations of every subject, including unused
+ones except for the registered-test deferral above. It also starts from the
+Build and preparation entries executed, the product entries, and the
 obligations of Build selections. From there it follows calls, callable values,
 callbacks, initialization and cleanup, types and invariants, contracts, proofs
 and lemmas, selected conformances with their operations and laws, layouts, and
@@ -153,11 +153,11 @@ distribution from package ownership and compiler custody.
 
 ## Admission and release
 
-A package revision is checked in full whenever it is a subject: during its own
-development, in a workspace check, and during project admission, update, or
-audit. Full-package validation covers every declaration in the revision and its
-obligations, including unused ones; an invalid declaration is a validation
-failure, not an acceptance option. Admission checks only the revision being
+A package revision is checked in full during project admission, update, or
+audit. Development and workspace checks follow their requested subject scope
+and the registered-test rule above. Full-package validation covers every
+declaration in the revision and its obligations, including unused ones. An
+invalid declaration fails validation. Admission checks only the revision being
 admitted—editing a consumer never promotes unchanged dependencies to subjects.
 A sample corpus is not a full-package check. Release validation checks each
 bundled library as a subject through the ordinary package-root route (with the

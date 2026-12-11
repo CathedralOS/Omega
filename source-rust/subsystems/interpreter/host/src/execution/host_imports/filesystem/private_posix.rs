@@ -28,9 +28,9 @@ use terminal_interpreter::{
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult, StructuralAccess};
 
 use super::super::borrowed_storage::{CapturedStorage, StorageTransfer};
+use super::super::matches_c_library_symbol;
 use super::{
-    FilesystemContext, Formal, TerminalRuntimeError, glibc_realpath, matches_parameters,
-    matches_platform_c_symbol, rejection,
+    FilesystemContext, Formal, TerminalRuntimeError, glibc_realpath, matches_parameters, rejection,
 };
 
 #[derive(Clone, Copy)]
@@ -238,7 +238,7 @@ impl PrivatePosixLibcImport {
             if let Some(private) = context.private() {
                 private.borrow_mut().select_darwin();
             }
-            if matches_platform_c_symbol(
+            if matches_c_library_symbol(
                 binding,
                 b"__error",
                 &[b"/usr/lib/libSystem.B.dylib"],
@@ -434,7 +434,7 @@ impl PrivatePosixLibcImport {
                 ];
                 let mut found = None;
                 for &(symbol, op, params, res) in candidates {
-                    if matches_platform_c_symbol(
+                    if matches_c_library_symbol(
                         binding,
                         symbol,
                         &[b"/usr/lib/libSystem.B.dylib"],

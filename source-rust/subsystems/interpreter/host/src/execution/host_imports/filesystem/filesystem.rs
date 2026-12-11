@@ -22,7 +22,9 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-use super::{TerminalRuntimeError, matches_platform_c_symbol, native_provider::rejection};
+#[cfg(target_os = "macos")]
+use super::matches_platform_c_symbol;
+use super::{TerminalRuntimeError, native_provider::rejection};
 use crate::execution::TerminalFilesystemDelegation;
 
 pub(super) mod darwin_mapped;

@@ -570,7 +570,8 @@ machine build(builder: @mutable BuildPlan) {{
         )
     }
 
-    const SYSTEM_PRIVATE_MAIN: &str = r#"use {omega}/language/core/authority/filesystem_authority.omg as authority;
+    const SYSTEM_PRIVATE_MAIN: &str = r#"use fs_tests.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 public trait Checks {
     machine file()
