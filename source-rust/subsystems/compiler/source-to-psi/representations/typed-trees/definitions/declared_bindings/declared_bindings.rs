@@ -297,10 +297,74 @@ impl TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<&crate::source_state::statement::TableLocalData> {
-        let positions = self.local_data_positions_for_symbol(symbol);
-        let &[(machine, state, statement)] = positions.as_slice() else {
+        let candidates = self.statement_table.local_handles_for_symbol(symbol);
+        if candidates.is_empty() || !self.state_bindings_well_formed() {
             return None;
-        };
+        }
+        let machine_roster = self.roots.machines;
+        let live_machines = self.tables.machines.span_or_empty(machine_roster).len() as u32;
+        if live_machines == 0 {
+            return None;
+        }
+        let mut found: Option<(u32, u32, u32)> = None;
+        let mut duplicate = false;
+        for &stmt_handle in candidates {
+            if duplicate {
+                return None;
+            }
+            if !self.statement_table.statement_is_valid(stmt_handle) {
+                continue;
+            }
+            self.tables.machine_states.for_each_state_owning_statement(
+                stmt_handle,
+                |state_handle| {
+                    if duplicate {
+                        return;
+                    }
+                    let Some(state) = self.tables.machine_states.try_get(state_handle) else {
+                        return;
+                    };
+                    let live_statements =
+                        self.statement_table.statements(state.statement_nodes).len() as u32;
+                    let Some(stmt_offset) =
+                        roster_offset(state.statement_nodes, live_statements, stmt_handle)
+                    else {
+                        return;
+                    };
+                    for &machine_handle in self.tables.machines.machines_owning_state(state_handle)
+                    {
+                        let Some(machine_offset) =
+                            roster_offset(machine_roster, live_machines, machine_handle)
+                        else {
+                            continue;
+                        };
+                        let machine = self.tables.machines.get(machine_handle);
+                        let live_states = self
+                            .tables
+                            .machine_states
+                            .span_or_empty(machine.states)
+                            .len() as u32;
+                        if let Some(state_offset) =
+                            roster_offset(machine.states, live_states, state_handle)
+                        {
+                            let position = (machine_offset, state_offset, stmt_offset);
+                            match found {
+                                None => found = Some(position),
+                                Some(existing) if existing == position => {}
+                                Some(_) => {
+                                    duplicate = true;
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                },
+            );
+        }
+        if duplicate {
+            return None;
+        }
+        let (machine, state, statement) = found?;
         let machine = self
             .tables
             .machines
@@ -324,6 +388,9 @@ impl TypedTrees {
         symbol: SymbolHandle,
         head_symbol: SymbolHandle,
     ) -> Option<TypeReferenceHandle> {
+        if !symbol.is_valid() && !head_symbol.is_valid() {
+            return None;
+        }
         if symbol.is_valid()
             && let Some(constant) = self.const_declaration_by_symbol(symbol)
         {

@@ -1,0 +1,189 @@
+use declared_binding_lookup.omg as dbl;
+use numeric_declaration_resolver.omg as ndr;
+
+public trait DeclaredBindingsAndNumericsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_hybrid_binding_lookup_and_unique_local_position()
+    satisfies DeclaredBindingsAndNumericsTests::run
+    crashes? Trap
+{
+    let params: [u64; 2] = [10u64, 20u64];
+    let locals: [u64; 3] = [0u64, 30u64, 40u64];
+    let empty_idx: [u64; 1] = [0u64];
+
+    // Direct linear scan (param_count + stmt_count = 5 <= 32).
+    let r_param: |dbl|::BindingLookupResult = |dbl|::binding_lookup_hybrid(
+        @params[..],
+        100u64,
+        2u64,
+        @locals[..],
+        200u64,
+        3u64,
+        @empty_idx[..],
+        0u64,
+        @empty_idx[..],
+        0u64,
+        20u64
+    );
+    require_true(r_param.status == |dbl|::BINDING_UNIQUE_PARAM && r_param.ordinal == 1u64);
+
+    let r_local: |dbl|::BindingLookupResult = |dbl|::binding_lookup_hybrid(
+        @params[..],
+        100u64,
+        2u64,
+        @locals[..],
+        200u64,
+        3u64,
+        @empty_idx[..],
+        0u64,
+        @empty_idx[..],
+        0u64,
+        30u64
+    );
+    require_true(r_local.status == |dbl|::BINDING_UNIQUE_LOCAL && r_local.ordinal == 1u64);
+
+    // Indexed route (param_count + stmt_count = 40 > 32).
+    let big_params: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let big_locals: [u64; 40] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let idx_params: [u64; 2] = [50u64, 102u64];
+    let idx_locals_none: [u64; 1] = [999u64];
+    let idx_locals_dup: [u64; 1] = [205u64];
+
+    let r_idx_param: |dbl|::BindingLookupResult = |dbl|::binding_lookup_hybrid(
+        @big_params[..],
+        100u64,
+        4u64,
+        @big_locals[..],
+        200u64,
+        40u64,
+        @idx_params[..],
+        2u64,
+        @idx_locals_none[..],
+        1u64,
+        77u64
+    );
+    require_true(r_idx_param.status == |dbl|::BINDING_UNIQUE_PARAM && r_idx_param.ordinal == 2u64);
+
+    // Param + local match in indexed route -> BINDING_DUPLICATE.
+    let r_idx_dup: |dbl|::BindingLookupResult = |dbl|::binding_lookup_hybrid(
+        @big_params[..],
+        100u64,
+        4u64,
+        @big_locals[..],
+        200u64,
+        40u64,
+        @idx_params[..],
+        2u64,
+        @idx_locals_dup[..],
+        1u64,
+        77u64
+    );
+    require_true(r_idx_dup.status == |dbl|::BINDING_DUPLICATE);
+
+    // Zero-alloc unique local coordinate lookup deduplicates equal coords and rejects distinct ones.
+    let c1: |dbl|::LocalCoord = |dbl|::LocalCoord { machine_offset: 2u64, state_offset: 0u64, stmt_offset: 5u64 };
+    let c2: |dbl|::LocalCoord = |dbl|::LocalCoord { machine_offset: 2u64, state_offset: 1u64, stmt_offset: 5u64 };
+    let dedup_coords: [|dbl|::LocalCoord; 2] = [c1, c1];
+    let u_ok: |dbl|::UniqueLocalCoordResult = |dbl|::unique_local_position_lookup(@dedup_coords[..], 2u64);
+    require_true(u_ok.status == |dbl|::COORD_UNIQUE && u_ok.coord.stmt_offset == 5u64);
+
+    let dup_coords: [|dbl|::LocalCoord; 2] = [c1, c2];
+    let u_dup: |dbl|::UniqueLocalCoordResult = |dbl|::unique_local_position_lookup(@dup_coords[..], 2u64);
+    require_true(u_dup.status == |dbl|::COORD_DUPLICATE);
+}
+
+public machine test_numeric_declaration_resolver_and_conversions()
+    satisfies DeclaredBindingsAndNumericsTests::run
+    crashes? Trap
+{
+    // "F32", "from_i64" with Wrapping -> clamps to Exact.
+    let ns_f32: [u8; 3] = [70u8, 51u8, 50u8];
+    let nm_from_i64: [u8; 8] = [102u8, 114u8, 111u8, 109u8, 95u8, 105u8, 54u8, 52u8];
+    let r1: |ndr|::NumericResolveResult = |ndr|::resolve_numeric_declaration(@ns_f32[..], 3u64, @nm_from_i64[..], 8u64, |ndr|::DOMAIN_WRAPPING, false);
+    require_true(r1.intrinsic_kind == |ndr|::INTRINSIC_CONVERSION && r1.source.kind == |ndr|::NUM_KIND_SIGNED && r1.source.bits == 64u64 && r1.target.kind == |ndr|::NUM_KIND_F32
+        && r1.effective_domain == |ndr|::DOMAIN_EXACT);
+
+    // "I257", "from_f64" with Saturating -> preserves Saturating and arbitrary 257-bit width.
+    let ns_i257: [u8; 4] = [73u8, 50u8, 53u8, 55u8];
+    let nm_from_f64: [u8; 8] = [102u8, 114u8, 111u8, 109u8, 95u8, 102u8, 54u8, 52u8];
+    let r2: |ndr|::NumericResolveResult = |ndr|::resolve_numeric_declaration(@ns_i257[..], 4u64, @nm_from_f64[..], 8u64, |ndr|::DOMAIN_SATURATING, false);
+    require_true(r2.intrinsic_kind == |ndr|::INTRINSIC_CONVERSION && r2.source.kind == |ndr|::NUM_KIND_F64 && r2.target.kind == |ndr|::NUM_KIND_SIGNED
+        && r2.target.bits == 257u64 && r2.effective_domain == |ndr|::DOMAIN_SATURATING);
+
+    // "I257", "from_f64" with Wrapping -> rejected.
+    let r2_wrap: |ndr|::NumericResolveResult = |ndr|::resolve_numeric_declaration(@ns_i257[..], 4u64, @nm_from_f64[..], 8u64, |ndr|::DOMAIN_WRAPPING, false);
+    require_true(r2_wrap.intrinsic_kind == |ndr|::INTRINSIC_NONE);
+
+    // "F32", "negate" -> INTRINSIC_NEGATION.
+    let nm_negate: [u8; 6] = [110u8, 101u8, 103u8, 97u8, 116u8, 101u8];
+    let r_neg: |ndr|::NumericResolveResult = |ndr|::resolve_numeric_declaration(@ns_f32[..], 3u64, @nm_negate[..], 6u64, |ndr|::DOMAIN_EXACT, false);
+    require_true(r_neg.intrinsic_kind == |ndr|::INTRINSIC_NEGATION);
+
+    // "I257", "negate" -> rejected (integer namespace).
+    let r_int_neg: |ndr|::NumericResolveResult = |ndr|::resolve_numeric_declaration(@ns_i257[..], 4u64, @nm_negate[..], 6u64, |ndr|::DOMAIN_EXACT, false);
+    require_true(r_int_neg.intrinsic_kind == |ndr|::INTRINSIC_NONE);
+
+    // "F32", "from_f32" -> rejected (identity conversion).
+    let nm_from_f32: [u8; 8] = [102u8, 114u8, 111u8, 109u8, 95u8, 102u8, 51u8, 50u8];
+    let r_self: |ndr|::NumericResolveResult = |ndr|::resolve_numeric_declaration(@ns_f32[..], 3u64, @nm_from_f32[..], 8u64, |ndr|::DOMAIN_EXACT, false);
+    require_true(r_self.intrinsic_kind == |ndr|::INTRINSIC_NONE);
+}
