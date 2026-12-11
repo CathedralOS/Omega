@@ -11,15 +11,13 @@ public trait ProofScopeTests {
     machine run(
         bufs: @mutable ProofScopeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProofScopeTestFn = machine(bufs: @mutable ProofScopeTestBufs) crashes? Trap terminates?;
+public data ProofScopeTestFn = machine(bufs: @mutable ProofScopeTestBufs) crashes? Trap;
 
 public machine with_proof_scope_bufs<const Test: ProofScopeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProofScopeTestBufs;
     Test(@mutable bufs);
@@ -44,7 +42,6 @@ machine setup_valid_base(
     m: @mutable |ps|::ProofScopeModel
 )
     reaches none
-    terminates?
 {
     // 2 valid non-empty identities (1-based: 1 and 2).
     m.identity_nonempty[0] = true;
@@ -193,7 +190,6 @@ public machine test_proof_scope_headers_and_recursion(
 )
     satisfies ProofScopeTests::run
     crashes? Trap
-    terminates?
 {
     setup_valid_base(@mutable bufs.model);
     assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
@@ -238,7 +234,6 @@ public machine test_proof_scope_ownership_callables_and_bindings(
 )
     satisfies ProofScopeTests::run
     crashes? Trap
-    terminates?
 {
     setup_valid_base(@mutable bufs.model);
     assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);

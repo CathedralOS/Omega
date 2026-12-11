@@ -17,15 +17,13 @@ public trait MathProofSlotsTests {
     machine run(
         bufs: @mutable MathProofSlotsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data MathProofSlotsTestFn = machine(bufs: @mutable MathProofSlotsTestBufs) crashes? Trap terminates?;
+public data MathProofSlotsTestFn = machine(bufs: @mutable MathProofSlotsTestBufs) crashes? Trap;
 
 public machine with_math_proof_slots_bufs<const Test: MathProofSlotsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: MathProofSlotsTestBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ machine setup_valid_module(
     m: @mutable |mp|::MpModuleModel
 )
     reaches none
-    terminates?
 {
     m.identities[0] = 0u64;
     m.identities[1] = 101u64;
@@ -137,7 +134,6 @@ public machine test_identity_table_and_term_row_interner(
 )
     satisfies MathProofSlotsTests::run
     crashes? Trap
-    terminates?
 {
     // Positive identity table: [0, 10, 20, 30, 40].
     bufs.ids[0] = 0u64;
@@ -190,7 +186,6 @@ public machine test_math_proof_slot_collection_and_binding(
 )
     satisfies MathProofSlotsTests::run
     crashes? Trap
-    terminates?
 {
     setup_valid_module(@mutable bufs.actual);
     setup_valid_module(@mutable bufs.expected);
@@ -230,7 +225,6 @@ public machine test_indexed_theorem_roots_carriers_and_grants(
 )
     satisfies MathProofSlotsTests::run
     crashes? Trap
-    terminates?
 {
     // Carrier indexing & O(log C) binary search on unsorted carriers.
     mutable carriers: [|mp|::MpCarrierRow; 3] = [

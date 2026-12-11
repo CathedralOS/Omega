@@ -11,15 +11,13 @@ public trait TargetLayoutsTests {
     machine run(
         bufs: @mutable TargetLayoutsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TargetLayoutsTestFn = machine(bufs: @mutable TargetLayoutsTestBufs) crashes? Trap terminates?;
+public data TargetLayoutsTestFn = machine(bufs: @mutable TargetLayoutsTestBufs) crashes? Trap;
 
 public machine with_target_layouts_bufs<const Test: TargetLayoutsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TargetLayoutsTestBufs;
     Test(@mutable bufs);
@@ -44,7 +42,6 @@ machine setup_valid_record_and_overlay(
     m: @mutable |tl|::TargetLayoutsModel
 )
     reaches none
-    terminates?
 {
     m.identities_valid[0] = true;
     m.identities_valid[1] = true;
@@ -233,7 +230,6 @@ public machine test_target_layouts_record_and_overlay_contracts(
 )
     satisfies TargetLayoutsTests::run
     crashes? Trap
-    terminates?
 {
     setup_valid_record_and_overlay(@mutable bufs.model);
     assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
@@ -300,7 +296,6 @@ public machine test_target_layouts_tagged_sum_contracts(
 )
     satisfies TargetLayoutsTests::run
     crashes? Trap
-    terminates?
 {
     setup_valid_record_and_overlay(@mutable bufs.model);
 
