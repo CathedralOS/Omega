@@ -373,8 +373,66 @@ impl<'base> ConstantSelection<'base> {
     }
 }
 
-pub(crate) type GenericApplicationSubstitution =
-    std::collections::HashMap<String, syntax_trees::types::TypeReferenceHandle>;
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GenericApplicationSubstitution(
+    Vec<(String, syntax_trees::types::TypeReferenceHandle)>,
+);
+
+impl GenericApplicationSubstitution {
+    pub(crate) fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.0
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(key))
+            .is_ok()
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&syntax_trees::types::TypeReferenceHandle> {
+        self.0
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(key))
+            .ok()
+            .map(|index| &self.0[index].1)
+    }
+
+    pub(crate) fn insert(&mut self, key: String, value: syntax_trees::types::TypeReferenceHandle) {
+        match self
+            .0
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(key.as_str()))
+        {
+            Ok(index) => self.0[index].1 = value,
+            Err(index) => self.0.insert(index, (key, value)),
+        }
+    }
+}
+
+impl std::ops::Index<&str> for GenericApplicationSubstitution {
+    type Output = syntax_trees::types::TypeReferenceHandle;
+
+    fn index(&self, key: &str) -> &Self::Output {
+        self.get(key)
+            .expect("generic application substitution key missing")
+    }
+}
+
+impl FromIterator<(String, syntax_trees::types::TypeReferenceHandle)>
+    for GenericApplicationSubstitution
+{
+    fn from_iter<T: IntoIterator<Item = (String, syntax_trees::types::TypeReferenceHandle)>>(
+        iter: T,
+    ) -> Self {
+        let mut out = Self::new();
+        for (key, value) in iter {
+            out.insert(key, value);
+        }
+        out
+    }
+}
 
 /*
     Whether `type_reference` still spells one of the bound parameter names.

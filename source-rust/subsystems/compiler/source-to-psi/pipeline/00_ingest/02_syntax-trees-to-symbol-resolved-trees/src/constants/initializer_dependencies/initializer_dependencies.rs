@@ -13,14 +13,11 @@ use crate::source_resolved::{
     expression::{ExpressionHandle, ExpressionNode},
 };
 use crate::tables::body_expressions;
-use arena::{BuildIndexHasher, Handle};
+use arena::Handle;
 use source_text::SourceSpan;
-use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::iter::once;
 use symbols::{SymbolHandle, SymbolKind};
-
-type FastHashMap<K, V> = HashMap<K, V, BuildIndexHasher>;
-type FastHashSet<K> = HashSet<K, BuildIndexHasher>;
 
 #[inline]
 fn sym_key(symbol: SymbolHandle) -> (u32, u32) {
@@ -32,24 +29,156 @@ fn span_key(span: SourceSpan) -> (usize, usize, usize) {
     (span.source_id.0, span.span.start, span.span.end)
 }
 
+struct FnvHasher(u64);
+
+impl FnvHasher {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+
+    #[inline]
+    fn hash_of<K: Hash>(key: &K) -> u64 {
+        let mut hasher = Self(Self::OFFSET);
+        key.hash(&mut hasher);
+        hasher.0
+    }
+}
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(Self::PRIME);
+        }
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Flat open-addressed hash-cached set for O(1) visited/dedup checks.
+struct FlatKeySet<K> {
+    keys: Vec<(u64, K)>,
+    slots: Vec<u32>,
+}
+
+impl<K> Default for FlatKeySet<K> {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<K: Eq + Hash> FlatKeySet<K> {
+    const EMPTY: u32 = u32::MAX;
+
+    fn with_capacity(capacity: usize) -> Self {
+        if capacity == 0 {
+            return Self::default();
+        }
+        let slot_count = (capacity * 2).next_power_of_two().max(8);
+        Self {
+            keys: Vec::with_capacity(capacity),
+            slots: vec![Self::EMPTY; slot_count],
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    fn grow(&mut self) {
+        let new_len = (self.slots.len() * 2).max(8);
+        let mask = new_len - 1;
+        let mut new_slots = vec![Self::EMPTY; new_len];
+        for (index, &(hash, _)) in self.keys.iter().enumerate() {
+            let mut slot = (hash as usize) & mask;
+            while new_slots[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            new_slots[slot] = index as u32;
+        }
+        self.slots = new_slots;
+    }
+
+    fn contains(&self, key: &K) -> bool {
+        if self.slots.is_empty() {
+            return false;
+        }
+        let hash = FnvHasher::hash_of(key);
+        let mask = self.slots.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.slots[slot];
+            if entry == Self::EMPTY {
+                return false;
+            }
+            let (stored_hash, stored_key) = &self.keys[entry as usize];
+            if *stored_hash == hash && stored_key == key {
+                return true;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, key: K) -> bool {
+        if (self.keys.len() + 1) * 2 > self.slots.len() {
+            self.grow();
+        }
+        let hash = FnvHasher::hash_of(&key);
+        let mask = self.slots.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.slots[slot];
+            if entry == Self::EMPTY {
+                let index = self.keys.len() as u32;
+                self.keys.push((hash, key));
+                self.slots[slot] = index;
+                return true;
+            }
+            let (stored_hash, stored_key) = &self.keys[entry as usize];
+            if *stored_hash == hash && *stored_key == key {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 #[derive(Default)]
 struct OrderedSymbolSet {
     order: Vec<SymbolHandle>,
-    seen: FastHashSet<(u32, u32)>,
+    slots: Vec<SymbolHandle>,
 }
 
 impl OrderedSymbolSet {
     fn contains(&self, symbol: SymbolHandle) -> bool {
-        self.seen.contains(&sym_key(symbol))
+        symbol.is_valid()
+            && self
+                .slots
+                .get(symbol.arena_index() as usize)
+                .is_some_and(|recorded| *recorded == symbol)
     }
 
     fn insert(&mut self, symbol: SymbolHandle) -> bool {
-        if self.seen.insert(sym_key(symbol)) {
-            self.order.push(symbol);
-            true
-        } else {
-            false
+        if !symbol.is_valid() {
+            return false;
         }
+        let slot = symbol.arena_index() as usize;
+        if self.slots.len() <= slot {
+            self.slots.resize(slot + 1, SymbolHandle::invalid());
+        }
+        if self.slots[slot] == symbol {
+            return false;
+        }
+        self.slots[slot] = symbol;
+        self.order.push(symbol);
+        true
     }
 
     fn iter(&self) -> std::slice::Iter<'_, SymbolHandle> {
@@ -61,18 +190,41 @@ impl OrderedSymbolSet {
     }
 }
 
+struct UniqueSymbolIndex<'program, T> {
+    rows: Vec<((u32, u32), Result<&'program T, ()>)>,
+}
+
+impl<'program, T> UniqueSymbolIndex<'program, T> {
+    fn get(&self, key: (u32, u32)) -> Option<Result<&'program T, ()>> {
+        self.rows
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| self.rows[index].1)
+    }
+}
+
 fn build_unique_index<'program, T>(
     capacity: usize,
     items: impl Iterator<Item = &'program T>,
     symbol_of: impl Fn(&T) -> SymbolHandle,
-) -> FastHashMap<(u32, u32), Result<&'program T, ()>> {
-    let mut map = FastHashMap::with_capacity_and_hasher(capacity, BuildIndexHasher);
+) -> UniqueSymbolIndex<'program, T> {
+    let mut rows = Vec::with_capacity(capacity);
     for item in items {
-        map.entry(sym_key(symbol_of(item)))
-            .and_modify(|slot| *slot = Err(()))
-            .or_insert(Ok(item));
+        rows.push((sym_key(symbol_of(item)), Ok(item)));
     }
-    map
+    rows.sort_unstable_by_key(|(key, _)| *key);
+    let mut write = 0usize;
+    for read in 0..rows.len() {
+        let entry = rows[read];
+        if write > 0 && rows[write - 1].0 == entry.0 {
+            rows[write - 1].1 = Err(());
+        } else {
+            rows[write] = entry;
+            write += 1;
+        }
+    }
+    rows.truncate(write);
+    UniqueSymbolIndex { rows }
 }
 
 mod traversal;
@@ -276,7 +428,7 @@ pub(crate) fn bind_named_implementation_const_calls(
     program: &mut SymbolResolvedTrees,
     roots: &[ExpressionHandle],
 ) -> Result<(), String> {
-    let mut spans = FastHashSet::default();
+    let mut spans = FlatKeySet::default();
     collect_call_target_spans(program, roots, &mut spans);
     if spans.is_empty() {
         return Ok(());
@@ -326,11 +478,11 @@ pub(crate) fn bind_named_implementation_const_calls(
 fn collect_call_target_spans(
     program: &SymbolResolvedTrees,
     roots: &[ExpressionHandle],
-    spans: &mut FastHashSet<(usize, usize, usize)>,
+    spans: &mut FlatKeySet<(usize, usize, usize)>,
 ) {
     let table = body_expressions(program);
     let mut pending = roots.to_vec();
-    let mut visited = FastHashSet::default();
+    let mut visited = FlatKeySet::default();
     while let Some(expression) = pending.pop() {
         if !expression.is_valid()
             || !visited.insert((expression.arena_index(), expression.generation()))
@@ -369,19 +521,18 @@ impl<Value> DependencyWork<Value> {
 
 /*
     Work the collector has already classified or visited. The worklist asks
-    these questions once or more for every node it pops, so membership is a
-    binary search over rows kept sorted by handle and owner, not a scan of
-    everything reached so far.
+    these questions once or more for every node it pops, so membership uses
+    an open-addressed hash-cached table keyed by handle and owner.
 */
 struct WorkSet<Node> {
-    rows: FastHashSet<(u32, u32, u32, u32)>,
+    rows: FlatKeySet<(u32, u32, u32, u32)>,
     _marker: std::marker::PhantomData<Node>,
 }
 
 impl<Node> Default for WorkSet<Node> {
     fn default() -> Self {
         Self {
-            rows: FastHashSet::default(),
+            rows: FlatKeySet::default(),
             _marker: std::marker::PhantomData,
         }
     }
@@ -418,7 +569,7 @@ impl<Node> FromIterator<DependencyWork<Handle<Node>>> for WorkSet<Node> {
     fn from_iter<Rows: IntoIterator<Item = DependencyWork<Handle<Node>>>>(rows: Rows) -> Self {
         let iter = rows.into_iter();
         let mut set = Self {
-            rows: FastHashSet::with_capacity_and_hasher(iter.size_hint().0, BuildIndexHasher),
+            rows: FlatKeySet::with_capacity(iter.size_hint().0),
             _marker: std::marker::PhantomData,
         };
         for work in iter {
@@ -450,22 +601,14 @@ struct Collector<'program, 'selection> {
     visited_expressions: WorkSet<ExpressionNode>,
     visited_initializer_expressions: WorkSet<ExpressionNode>,
     visited_machines: OrderedSymbolSet,
-    seen_constants: FastHashSet<((usize, usize, usize), (usize, usize, usize))>,
-    seen_calls: FastHashSet<((usize, usize, usize), (usize, usize, usize))>,
-    seen_call_targets: FastHashSet<((usize, usize, usize), (usize, usize, usize), (u32, u32))>,
-    machine_index: Option<
-        FastHashMap<(u32, u32), Result<&'program crate::source_resolved::machine::Machine, ()>>,
-    >,
-    const_index: Option<
-        FastHashMap<
-            (u32, u32),
-            Result<&'program crate::source_resolved::constant::ConstDeclaration, ()>,
-        >,
-    >,
-    data_index: Option<
-        FastHashMap<(u32, u32), Result<&'program crate::source_resolved::data::DataDefinition, ()>>,
-    >,
-    trait_requirements: Option<FastHashSet<((u32, u32), (u32, u32))>>,
+    seen_constants: FlatKeySet<((usize, usize, usize), (usize, usize, usize))>,
+    seen_calls: FlatKeySet<((usize, usize, usize), (usize, usize, usize))>,
+    seen_call_targets: FlatKeySet<((usize, usize, usize), (usize, usize, usize), (u32, u32))>,
+    machine_index: Option<UniqueSymbolIndex<'program, crate::source_resolved::machine::Machine>>,
+    const_index:
+        Option<UniqueSymbolIndex<'program, crate::source_resolved::constant::ConstDeclaration>>,
+    data_index: Option<UniqueSymbolIndex<'program, crate::source_resolved::data::DataDefinition>>,
+    trait_requirements: Option<Vec<((u32, u32), (u32, u32))>>,
     /*
         Only a retained-body owner can request an incomplete dependency frontier.
         Ordinary initializer collection requires every reached body to exist.
@@ -502,9 +645,9 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             visited_expressions: WorkSet::default(),
             visited_initializer_expressions: WorkSet::default(),
             visited_machines: OrderedSymbolSet::default(),
-            seen_constants: FastHashSet::default(),
-            seen_calls: FastHashSet::default(),
-            seen_call_targets: FastHashSet::default(),
+            seen_constants: FlatKeySet::default(),
+            seen_calls: FlatKeySet::default(),
+            seen_call_targets: FlatKeySet::default(),
             machine_index: None,
             const_index: None,
             data_index: None,
@@ -526,8 +669,8 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             let index = self
                 .const_index
                 .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |d| d.symbol));
-            return match index.get(&sym_key(symbol)) {
-                Some(Ok(decl)) => Ok(*decl),
+            return match index.get(sym_key(symbol)) {
+                Some(Ok(decl)) => Ok(decl),
                 Some(Err(())) => {
                     Err("constant dependency has ambiguous declaration custody".to_owned())
                 }
@@ -553,8 +696,8 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             let index = self
                 .data_index
                 .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |d| d.symbol));
-            return match index.get(&sym_key(symbol)) {
-                Some(Ok(def)) => Ok(*def),
+            return match index.get(sym_key(symbol)) {
+                Some(Ok(def)) => Ok(def),
                 Some(Err(())) => {
                     Err("constant dependency has ambiguous data declaration custody".to_owned())
                 }
@@ -582,8 +725,8 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             let index = self
                 .machine_index
                 .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |m| m.symbol));
-            return match index.get(&sym_key(symbol)) {
-                Some(Ok(machine)) => Ok(*machine),
+            return match index.get(sym_key(symbol)) {
+                Some(Ok(machine)) => Ok(machine),
                 Some(Err(())) => Err(ambiguous_err.to_owned()),
                 None => Err(missing_err.to_owned()),
             };
@@ -601,16 +744,20 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         if arena.len() > 16 {
             let program = self.program;
             let set = self.trait_requirements.get_or_insert_with(|| {
-                let mut set = FastHashSet::default();
+                let mut rows = Vec::new();
                 for def in arena.iter() {
                     let parent_key = sym_key(def.symbol);
                     for req in program.trait_machine_signatures(def.machines) {
-                        set.insert((parent_key, sym_key(req.symbol)));
+                        rows.push((parent_key, sym_key(req.symbol)));
                     }
                 }
-                set
+                rows.sort_unstable();
+                rows.dedup();
+                rows
             });
-            return set.contains(&(sym_key(parent), sym_key(target)));
+            return set
+                .binary_search(&(sym_key(parent), sym_key(target)))
+                .is_ok();
         }
         arena.iter().any(|definition| {
             definition.symbol == parent

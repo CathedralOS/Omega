@@ -68,7 +68,7 @@ fn named_openings_belong_to_the_formal_or_local_that_lends_the_value() {
     let trees = resolve(super::source_request(source)).unwrap();
     let tables = &trees.tables.declarations;
     let types = &tables.child_type_references;
-    let mut openings = std::collections::HashMap::new();
+    let mut openings: Vec<(&str, symbols::SymbolHandle)> = Vec::new();
     let locals = || {
         tables
             .state_statements
@@ -88,7 +88,11 @@ fn named_openings_belong_to_the_formal_or_local_that_lends_the_value() {
             assert_eq!(opening.position, 1);
             assert!(opening.symbol.is_valid(), "{}", opening.name.as_str());
             assert_eq!(trees.symbols.get(opening.symbol).parent, owner);
-            openings.insert(opening.name.as_str(), opening.symbol);
+            let name = opening.name.as_str();
+            match openings.binary_search_by(|(existing, _)| existing.cmp(&name)) {
+                Ok(index) => openings[index].1 = opening.symbol,
+                Err(index) => openings.insert(index, (name, opening.symbol)),
+            }
         }
     }
     assert_eq!(openings.len(), 3);
@@ -100,7 +104,11 @@ fn named_openings_belong_to_the_formal_or_local_that_lends_the_value() {
         let TypeReference::Named { symbol, .. } = types.get(reference.referee) else {
             panic!("expected witness type");
         };
-        assert_eq!(*symbol, openings[opening_name], "{local_name}");
+        let expected = openings[openings
+            .binary_search_by(|(existing, _)| existing.cmp(&opening_name))
+            .unwrap()]
+        .1;
+        assert_eq!(*symbol, expected, "{local_name}");
     }
 }
 

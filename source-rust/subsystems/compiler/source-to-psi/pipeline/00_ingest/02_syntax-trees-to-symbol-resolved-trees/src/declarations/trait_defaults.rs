@@ -39,7 +39,6 @@ use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
-use std::collections::{HashMap, HashSet};
 use symbols::SymbolHandle;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
@@ -52,6 +51,24 @@ use syntax_trees::item::{
 };
 use syntax_trees::statement::StatementNode;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
+
+type TraitSubstitution = Vec<(String, TypeReferenceHandle)>;
+
+fn build_substitution(
+    parameters: &[String],
+    arguments: impl IntoIterator<Item = TypeReferenceHandle>,
+) -> TraitSubstitution {
+    let mut rows = Vec::with_capacity(parameters.len());
+    for (name, handle) in parameters.iter().zip(arguments) {
+        match rows.binary_search_by(|(existing, _): &(String, TypeReferenceHandle)| {
+            existing.as_str().cmp(name.as_str())
+        }) {
+            Ok(index) => rows[index].1 = handle,
+            Err(index) => rows.insert(index, (name.clone(), handle)),
+        }
+    }
+    rows
+}
 
 #[derive(Clone)]
 struct TraitDefaultsInput {
@@ -95,7 +112,7 @@ struct RequirementInstance {
     declaring_trait: SymbolHandle,
     requirement_ordinal: usize,
     signature: StateSignature,
-    substitution: HashMap<String, TypeReferenceHandle>,
+    substitution: TraitSubstitution,
 }
 
 pub(crate) fn synthesize_trait_defaults_with_selection(
@@ -228,12 +245,8 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
             );
             continue;
         }
-        let substitution = conformed_trait
-            .parameter_names
-            .iter()
-            .cloned()
-            .zip(arguments.iter().copied())
-            .collect::<HashMap<_, _>>();
+        let substitution =
+            build_substitution(&conformed_trait.parameter_names, arguments.iter().copied());
 
         let mut closed_members = syntax_items(syntax)
             .conformance_members(conformance.declaration.members)
@@ -245,10 +258,10 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
             &substitution,
             &traits,
             &mut Vec::new(),
-            &mut HashSet::new(),
+            &mut Vec::new(),
             &mut requirements,
         );
-        let mut existing_defaults = HashSet::new();
+        let mut existing_defaults: Vec<(String, usize)> = Vec::new();
         for member in &closed_members {
             if let ConformanceMember::TraitDefault {
                 declaring_trait,
@@ -256,10 +269,13 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 ..
             } = member
             {
-                existing_defaults.insert((
+                let key = (
                     declaring_trait.as_str(syntax).to_string(),
                     *requirement_ordinal,
-                ));
+                );
+                if let Err(index) = existing_defaults.binary_search(&key) {
+                    existing_defaults.insert(index, key);
+                }
             }
         }
 
@@ -270,7 +286,9 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 .map(|definition| definition.path.clone())
                 .unwrap_or_else(|| selection.declaration_path(requirement.declaring_trait));
             let key = (declaring_path.clone(), requirement.requirement_ordinal);
-            if existing_defaults.contains(&key) || requirement.signature.default_body.is_none() {
+            if existing_defaults.binary_search(&key).is_ok()
+                || requirement.signature.default_body.is_none()
+            {
                 continue;
             }
             let signature = instantiate_default_signature(
@@ -299,7 +317,9 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 requirement_ordinal: requirement.requirement_ordinal,
                 machine,
             });
-            existing_defaults.insert(key);
+            if let Err(index) = existing_defaults.binary_search(&key) {
+                existing_defaults.insert(index, key);
+            }
             added = true;
         }
         let sealed = selection.header_symbols().sealed_intrinsic(trait_symbol);
@@ -438,12 +458,7 @@ fn inherit_refinement_telescopes<'catalog>(
                 ),
             ]);
         }
-        let substitution = base
-            .parameter_names
-            .iter()
-            .cloned()
-            .zip(arguments)
-            .collect::<HashMap<_, _>>();
+        let substitution = build_substitution(&base.parameter_names, arguments);
         let lifetimes = base
             .lifetime_parameters
             .iter()
@@ -509,10 +524,10 @@ fn inherit_refinement_telescopes<'catalog>(
 fn collect_requirement_instances(
     syntax: &mut SyntaxTrees,
     owner: SymbolHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &TraitSubstitution,
     traits: &crate::tables::HandleMap<symbols::Symbol, TraitDefaultsInput>,
     visiting: &mut Vec<SymbolHandle>,
-    seen: &mut HashSet<(SymbolHandle, usize)>,
+    seen: &mut Vec<((u32, u32), usize)>,
     output: &mut Vec<RequirementInstance>,
 ) {
     if visiting.contains(&owner) {
@@ -525,8 +540,12 @@ fn collect_requirement_instances(
     };
 
     for declaration in &trait_definition.signatures {
-        let key = (owner, declaration.ordinal);
-        if seen.insert(key) {
+        let key = (
+            (owner.arena_index(), owner.generation()),
+            declaration.ordinal,
+        );
+        if let Err(index) = seen.binary_search(&key) {
+            seen.insert(index, key);
             output.push(RequirementInstance {
                 declaring_trait: owner,
                 requirement_ordinal: declaration.ordinal,
@@ -552,12 +571,8 @@ fn collect_requirement_instances(
                 supplied_arguments(syntax, &snapshot, substitution, ItemHandle::invalid());
             syntax.copy_type_arguments_with_bindings(&snapshot, &requirement.arguments, arguments)
         };
-        let required_substitution = required_trait
-            .parameter_names
-            .iter()
-            .cloned()
-            .zip(required_arguments)
-            .collect::<HashMap<_, _>>();
+        let required_substitution =
+            build_substitution(&required_trait.parameter_names, required_arguments);
         collect_requirement_instances(
             syntax,
             requirement.symbol,
@@ -766,7 +781,7 @@ fn implementation_member_name(declaration: &ConformanceItem, member: &str) -> Id
 fn instantiate_default_signature(
     syntax: &mut SyntaxTrees,
     signature: &StateSignature,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &TraitSubstitution,
     supplying_declaration: ItemHandle,
     lifetimes: &[(String, Identifier)],
 ) -> StateSignature {
@@ -782,13 +797,11 @@ fn instantiate_default_signature(
 fn supplied_arguments(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &TraitSubstitution,
     supplying_declaration: ItemHandle,
 ) -> Vec<syntax_trees::SuppliedSyntaxArgument> {
-    let mut substitutions = substitution.iter().collect::<Vec<_>>();
-    substitutions.sort_unstable_by_key(|(name, _)| *name);
-    let mut arguments = Vec::with_capacity(substitutions.len());
-    for (binder, actual) in substitutions {
+    let mut arguments = Vec::with_capacity(substitution.len());
+    for (binder, actual) in substitution {
         let ty = syntax.copy_type_reference_handle(snapshot, *actual);
         if supplying_declaration.is_valid() {
             let applications = syntax

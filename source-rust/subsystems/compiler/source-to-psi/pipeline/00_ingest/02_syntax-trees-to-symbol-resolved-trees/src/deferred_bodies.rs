@@ -33,18 +33,25 @@ use syntax_trees::item::ItemHandle;
 use syntax_trees::types::TypeReferenceHandle;
 
 // Build from current machine ordinals after any conformance remapping.
-// `or_insert` preserves the first pending body for each full symbol.
-struct PendingPositions(arena::HandleKeyMap<SymbolHandle, usize>);
+// Preserves the first pending body for each full symbol.
+struct PendingPositions(Vec<((u32, u32), usize)>);
 
 impl PendingPositions {
+    #[inline]
+    fn key(symbol: SymbolHandle) -> (u32, u32) {
+        (symbol.arena_index(), symbol.generation())
+    }
+
     fn new(trees: &SymbolResolvedTrees, pending: &[PendingMachineBody]) -> Self {
-        let mut by_symbol =
-            arena::HandleKeyMap::with_capacity_and_hasher(pending.len(), Default::default());
+        let mut by_symbol = Vec::with_capacity(pending.len());
         for (position, body) in pending.iter().enumerate() {
-            by_symbol
-                .entry(trees.machines[body.machine_ordinal].symbol)
-                .or_insert(position);
+            by_symbol.push((
+                Self::key(trees.machines[body.machine_ordinal].symbol),
+                position,
+            ));
         }
+        by_symbol.sort_unstable();
+        by_symbol.dedup_by_key(|(key, _)| *key);
         Self(by_symbol)
     }
 
@@ -58,7 +65,11 @@ impl PendingPositions {
     }
 
     fn position(&self, symbol: SymbolHandle) -> Option<usize> {
-        self.0.get(&symbol).copied()
+        let key = Self::key(symbol);
+        self.0
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| self.0[index].1)
     }
 }
 
@@ -946,16 +957,10 @@ impl DeferredResolvedFrontier {
         selected: &[SymbolHandle],
     ) -> Result<Self, Vec<Diagnostic>> {
         let positions = PendingPositions::new(&self.trees, &self.pending);
-        let mut taken = std::collections::HashSet::with_capacity_and_hasher(
-            selected.len(),
-            arena::BuildIndexHasher,
-        );
+        let mut taken: Vec<(u32, u32)> = Vec::with_capacity(selected.len());
         let mut taken_slot_order = vec![None; self.pending.len()];
         let mut ordered_count = 0usize;
         for &symbol in selected {
-            if !taken.insert(symbol) {
-                continue;
-            }
             let position = positions.position(symbol).ok_or_else(|| {
                 vec![
                     Diagnostic::error(
@@ -964,9 +969,14 @@ impl DeferredResolvedFrontier {
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
                 ]
             })?;
+            if taken_slot_order[position].is_some() {
+                continue;
+            }
+            taken.push(PendingPositions::key(symbol));
             taken_slot_order[position] = Some(ordered_count);
             ordered_count += 1;
         }
+        taken.sort_unstable();
         let Self {
             mut syntax,
             trees,
@@ -989,7 +999,12 @@ impl DeferredResolvedFrontier {
         for (index, body) in original_pending.into_iter().enumerate() {
             if let Some(order) = taken_slot_order[index] {
                 pending_slots[order] = Some(body);
-            } else if !taken.contains(&trees.machines[body.machine_ordinal].symbol) {
+            } else if taken
+                .binary_search(&PendingPositions::key(
+                    trees.machines[body.machine_ordinal].symbol,
+                ))
+                .is_err()
+            {
                 remaining_pending.push(body);
             }
         }
@@ -1047,11 +1062,13 @@ impl DeferredResolvedFrontier {
             &lowerer.pending_type_inputs,
         )?);
         let trees = Arc::new(lowerer.into_trees());
-        remaining_pending.extend(
-            new_pending
-                .into_iter()
-                .filter(|body| !taken.contains(&trees.machines[body.machine_ordinal].symbol)),
-        );
+        remaining_pending.extend(new_pending.into_iter().filter(|body| {
+            taken
+                .binary_search(&PendingPositions::key(
+                    trees.machines[body.machine_ordinal].symbol,
+                ))
+                .is_err()
+        }));
         Ok(Self {
             syntax,
             trees,
@@ -1154,7 +1171,7 @@ pub(super) fn complete_entry_files(
     files: &[source_text::SourceId],
 ) -> Result<(), Vec<Diagnostic>> {
     let trees = &lowerer.symbol_resolved_trees;
-    let mut seen = arena::HandleKeyMap::default();
+    let mut seen: Vec<(u32, u32)> = Vec::new();
     let mut selected = Vec::new();
     let mut bodies = Vec::new();
     let mut remaining = Vec::new();
@@ -1165,7 +1182,9 @@ pub(super) fn complete_entry_files(
             .symbol_provenance_source_span(symbol)
             .is_some_and(|span| files.contains(&span.source_id))
         {
-            if seen.insert(symbol, ()).is_none() {
+            let key = PendingPositions::key(symbol);
+            if let Err(index) = seen.binary_search(&key) {
+                seen.insert(index, key);
                 selected.push(symbol);
                 bodies.push(body);
             }

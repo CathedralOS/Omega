@@ -19,8 +19,109 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_selections::AuthoredDeclarationSelectionOccurrenceId;
 use crate::tables::body_expressions;
-use arena::HandleKeyMap as HashMap;
 use diagnostics::Diagnostic;
+use std::hash::{Hash, Hasher};
+
+struct FnvHasher(u64);
+
+impl FnvHasher {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+
+    #[inline]
+    fn hash_of<K: Hash>(key: &K) -> u64 {
+        let mut hasher = Self(Self::OFFSET);
+        key.hash(&mut hasher);
+        hasher.0
+    }
+}
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(Self::PRIME);
+        }
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+struct GroupIndex<K> {
+    entries: Vec<(u64, K, usize)>,
+    slots: Vec<u32>,
+}
+
+impl<K: Eq + Hash> GroupIndex<K> {
+    const EMPTY: u32 = u32::MAX;
+
+    fn with_capacity(capacity: usize) -> Self {
+        let slot_count = (capacity * 2).next_power_of_two().max(8);
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: vec![Self::EMPTY; slot_count],
+        }
+    }
+
+    fn grow(&mut self) {
+        let new_len = (self.slots.len() * 2).max(8);
+        let mask = new_len - 1;
+        let mut new_slots = vec![Self::EMPTY; new_len];
+        for (index, &(hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot = (hash as usize) & mask;
+            while new_slots[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            new_slots[slot] = index as u32;
+        }
+        self.slots = new_slots;
+    }
+
+    fn get(&self, key: &K) -> Option<usize> {
+        let hash = FnvHasher::hash_of(key);
+        let mask = self.slots.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.slots[slot];
+            if entry == Self::EMPTY {
+                return None;
+            }
+            let (stored_hash, stored_key, value) = &self.entries[entry as usize];
+            if *stored_hash == hash && stored_key == key {
+                return Some(*value);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, key: K, value: usize) {
+        if (self.entries.len() + 1) * 2 > self.slots.len() {
+            self.grow();
+        }
+        let hash = FnvHasher::hash_of(&key);
+        let mask = self.slots.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.slots[slot];
+            if entry == Self::EMPTY {
+                let index = self.entries.len() as u32;
+                self.entries.push((hash, key, value));
+                self.slots[slot] = index;
+                return;
+            }
+            let (stored_hash, stored_key, stored_value) = &mut self.entries[entry as usize];
+            if *stored_hash == hash && *stored_key == key {
+                *stored_value = value;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
 
 /*
     Mint the initializer's own constructor/field occurrences before substitution.
@@ -170,8 +271,7 @@ pub(super) fn finalize_expression_groups(
     let type_predicates = SortedExpressionHandles::from_handles(type_predicate_nodes);
     let type_operands = SortedExpressionHandles::from_handles(operand_nodes);
     let mut groups: Vec<CandidateGroup> = Vec::with_capacity(authored_expressions.len());
-    let mut group_index: HashMap<_, usize> =
-        HashMap::with_capacity_and_hasher(authored_expressions.len(), Default::default());
+    let mut group_index = GroupIndex::with_capacity(authored_expressions.len());
     let mut candidate_scratch = Vec::new();
     for (expression, exposure) in authored_expressions {
         let compiler_partition = body_expressions(program).compiler_selection_partition(expression);
@@ -219,7 +319,7 @@ pub(super) fn finalize_expression_groups(
                     })
                     .flatten(),
             );
-            if let Some(group) = group_index.get(&key).map(|&index| &mut groups[index]) {
+            if let Some(group) = group_index.get(&key).map(|index| &mut groups[index]) {
                 if group.top_level_static_argument_position != top_level_static_argument_position {
                     return Err(Diagnostic::error("internal compiler error: duplicated static operands disagree on their call position")
                         .with_source_span(candidate.source_span)
