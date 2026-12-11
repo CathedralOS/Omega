@@ -1,0 +1,200 @@
+// Tests for Stage 06 (`06_lowered-program-to-checked-program`) formation
+// passes: clause application prefix checkpointing and content projections.
+use clause_applications.omg as clauses;
+use content_projections.omg as proj;
+
+public data Trap {}
+
+public trait Stage06FormationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
+    satisfies Stage06FormationTests::run
+    crashes? Trap
+{
+    // Pool holds:
+    // call 0: [1]
+    // call 1: [1, 2]
+    // call 2: [1, 2, 3]
+    let pool: [u64; 6] = [1u64, 1u64, 2u64, 1u64, 2u64, 3u64];
+    let c0: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
+        at_completion: false,
+        premise_start: 0u64,
+        premise_len: 1u64,
+        requirement_id: 1u64
+    };
+    let c1: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
+        at_completion: false,
+        premise_start: 1u64,
+        premise_len: 2u64,
+        requirement_id: 2u64
+    };
+    let c2: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
+        at_completion: false,
+        premise_start: 3u64,
+        premise_len: 3u64,
+        requirement_id: 3u64
+    };
+    let calls: [|clauses|::ClauseCallRow; 3] = [c0, c1, c2];
+    let z: |clauses|::CheckpointRow = |clauses|::empty_checkpoint();
+    mutable cps: [|clauses|::CheckpointRow; 4] = [z, z, z, z];
+    let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@calls[..], 3u64, @pool[..], @mutable cps[..]);
+    expect_true(out.ok);
+    // Only 1 new premise per call (3 total instead of 1 + 2 + 3 = 6), and only
+    // 2 checkpoints pushed (final call skips pushing a useless checkpoint!).
+    expect_true(out.premises_evaluated == 3u64);
+    expect_true(out.checkpoints_pushed == 2u64);
+
+    // Single-call fast path pushes 0 checkpoints.
+    let single_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@calls[..], 1u64, @pool[..], @mutable cps[..]);
+    expect_true(single_out.ok);
+    expect_true(single_out.premises_evaluated == 1u64);
+    expect_true(single_out.checkpoints_pushed == 0u64);
+
+    // Negative twin: sibling call drops premise 2 and must NOT reuse it.
+    let sib_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let s0: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
+        at_completion: false,
+        premise_start: 0u64,
+        premise_len: 2u64,
+        requirement_id: 2u64
+    };
+    let s1: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
+        at_completion: false,
+        premise_start: 2u64,
+        premise_len: 1u64,
+        requirement_id: 2u64
+    };
+    let sib_calls: [|clauses|::ClauseCallRow; 2] = [s0, s1];
+    let sib_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@sib_calls[..], 2u64, @sib_pool[..], @mutable cps[..]);
+    expect_true(!sib_out.ok);
+    expect_true(sib_out.failed_call_index == 1u64);
+}
+
+public machine test_clause_checkpoint_respects_completion_phase()
+    satisfies Stage06FormationTests::run
+    crashes? Trap
+{
+    // Premise 35 is completion-only (>= 32). Call 0 is at_completion=true,
+    // call 1 is at_completion=false with the same premise and must fail.
+    let pool: [u64; 2] = [35u64, 35u64];
+    let c0: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
+        at_completion: true,
+        premise_start: 0u64,
+        premise_len: 1u64,
+        requirement_id: 35u64
+    };
+    let c1: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
+        at_completion: false,
+        premise_start: 1u64,
+        premise_len: 1u64,
+        requirement_id: 35u64
+    };
+    let calls: [|clauses|::ClauseCallRow; 2] = [c0, c1];
+    let z: |clauses|::CheckpointRow = |clauses|::empty_checkpoint();
+    mutable cps: [|clauses|::CheckpointRow; 2] = [z, z];
+    let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@calls[..], 2u64, @pool[..], @mutable cps[..]);
+    expect_true(!out.ok);
+    expect_true(out.failed_call_index == 1u64);
+}
+
+public machine test_content_projection_header_and_decimal_parsing()
+    satisfies Stage06FormationTests::run
+    crashes? Trap
+{
+    let good_hdr: |proj|::ProjectionHeaderRow = |proj|::ProjectionHeaderRow {
+        decl_domain_id: 7u64,
+        proj_domain_id: 7u64,
+        parameter_len: 4u64,
+        expr_kind: |proj|::EXPR_INTERVAL_SET,
+        algebra_kind: |proj|::ALGEBRA_INTERVAL_SET,
+        stored_fingerprint: 12345u64,
+        expected_fingerprint: 12345u64
+    };
+    expect_true(|proj|::validate_projection_header(good_hdr) == |proj|::PROJ_OK);
+
+    let bad_kind: |proj|::ProjectionHeaderRow = |proj|::ProjectionHeaderRow {
+        decl_domain_id: 7u64,
+        proj_domain_id: 7u64,
+        parameter_len: 4u64,
+        expr_kind: |proj|::EXPR_COUNTED_QUANTITY,
+        algebra_kind: |proj|::ALGEBRA_INTERVAL_SET,
+        stored_fingerprint: 12345u64,
+        expected_fingerprint: 12345u64
+    };
+    expect_true(|proj|::validate_projection_header(bad_kind) == |proj|::PROJ_FOREIGN_IDENTITY);
+
+    // "0" -> valid, 0
+    let zero_buf: [u8; 1] = [48u8];
+    let z_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@zero_buf[..], 0u64, 1u64);
+    expect_true(z_out.valid);
+    expect_true(!z_out.overflowed_u64);
+    expect_true(z_out.value_u64 == 0u64);
+
+    // "01" -> invalid leading zero
+    let lead_zero: [u8; 2] = [48u8, 49u8];
+    let lz_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@lead_zero[..], 0u64, 2u64);
+    expect_true(!lz_out.valid);
+
+    // "4207" -> valid, 4207
+    let num_buf: [u8; 4] = [52u8, 50u8, 48u8, 55u8];
+    let n_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@num_buf[..], 0u64, 4u64);
+    expect_true(n_out.valid);
+    expect_true(!n_out.overflowed_u64);
+    expect_true(n_out.value_u64 == 4207u64);
+
+    // "12a4" -> invalid non-digit
+    let bad_buf: [u8; 4] = [49u8, 50u8, 97u8, 52u8];
+    let b_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@bad_buf[..], 0u64, 4u64);
+    expect_true(!b_out.valid);
+}
+
+public machine test_content_projection_embeddings_depth_and_intervals()
+    satisfies Stage06FormationTests::run
+    crashes? Trap
+{
+    expect_true(|proj|::validate_embedded_scalar(true, false, 64u64) == |proj|::PROJ_OK);
+    expect_true(|proj|::validate_embedded_scalar(false, true, 8u64) == |proj|::PROJ_OK);
+    expect_true(|proj|::validate_embedded_scalar(false, true, 64u64) == |proj|::PROJ_OK);
+    // Signed integer or unsupported width (e.g. u128) rejected.
+    expect_true(|proj|::validate_embedded_scalar(false, false, 64u64) == |proj|::PROJ_BAD_EMBEDDING);
+    expect_true(|proj|::validate_embedded_scalar(false, true, 128u64) == |proj|::PROJ_BAD_EMBEDDING);
+
+    expect_true(|proj|::check_expression_depth(256u64) == |proj|::PROJ_OK);
+    expect_true(|proj|::check_expression_depth(257u64) == |proj|::PROJ_DEPTH_EXCEEDED);
+
+    let good_intervals: [|proj|::IntervalPair; 3] = [
+        |proj|::IntervalPair { start: 0u64, end: 4u64 },
+        |proj|::IntervalPair { start: 4u64, end: 10u64 },
+        |proj|::IntervalPair { start: 12u64, end: 12u64 }
+    ];
+    expect_true(|proj|::validate_interval_set(@good_intervals[..], 3u64) == |proj|::PROJ_OK);
+
+    // Overlapping intervals (prev.end 10 > next.start 9) rejected.
+    let overlap_intervals: [|proj|::IntervalPair; 2] = [
+        |proj|::IntervalPair { start: 0u64, end: 10u64 },
+        |proj|::IntervalPair { start: 9u64, end: 15u64 }
+    ];
+    expect_true(|proj|::validate_interval_set(@overlap_intervals[..], 2u64) == |proj|::PROJ_UNORDERED_INTERVAL);
+
+    // Inverted interval (start 8 > end 5) rejected.
+    let inverted_intervals: [|proj|::IntervalPair; 1] = [|proj|::IntervalPair { start: 8u64, end: 5u64 }];
+    expect_true(|proj|::validate_interval_set(@inverted_intervals[..], 1u64) == |proj|::PROJ_UNORDERED_INTERVAL);
+}

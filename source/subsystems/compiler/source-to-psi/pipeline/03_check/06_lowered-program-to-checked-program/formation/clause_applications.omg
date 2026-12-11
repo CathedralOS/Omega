@@ -1,0 +1,355 @@
+// Stage 06 clause application formation with shared-prefix checkpointing
+// (ported from source-rust/.../06_lowered-program-to-checked-program/
+// src/obligations/formation/clause_applications.rs).
+//
+// Adopts MARK III fast paths:
+// - O(1) empty-calls fast path skipping all setup and checkpoint state.
+// - Skips checkpoint pushes on single-call declarations and on the final
+//   call of multi-call declarations (no subsequent call can reuse it).
+// - Phase-isolated (`at_completion`) shared-prefix checkpoint stack so
+//   growing premises are formed incrementally without leaking sibling or
+//   wrong-phase premises.
+
+public const COMPLETION_ONLY_PREMISE_MIN: u64 = 32u64;
+public const MAX_FACT_ID: u64 = 63u64;
+
+public data ClauseCallRow [copy] {
+    at_completion: bool;
+    premise_start: u64;
+    premise_len: u64;
+    requirement_id: u64;
+}
+
+public data CheckpointRow [copy] {
+    at_completion: bool;
+    premise_start: u64;
+    premise_len: u64;
+    fact_mask: u64;
+}
+
+public data ClauseCheckOut [copy] {
+    ok: bool;
+    failed_call_index: u64;
+    premises_evaluated: u64;
+    checkpoints_pushed: u64;
+}
+
+data EvalPremisesOut [copy] {
+    ok: bool;
+    fact_mask: u64;
+    evaluated: u64;
+}
+
+public machine empty_checkpoint(
+) -> CheckpointRow {
+    CheckpointRow {
+        at_completion: false,
+        premise_start: 0u64,
+        premise_len: 0u64,
+        fact_mask: 0u64
+    }
+}
+
+machine sat_add(
+    a: u64,
+    b: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match a > max_u64 - b {
+        true -> max_u64,
+        false -> a + b
+    }
+}
+
+machine fact_bit(
+    id: u64
+) -> u64 {
+    match id <= MAX_FACT_ID {
+        true -> 1u64 << id,
+        false -> 0u64
+    }
+}
+
+machine premise_allowed_in_phase(
+    at_completion: bool,
+    premise_id: u64
+) -> bool {
+    match premise_id > MAX_FACT_ID {
+        true -> false,
+        false ->
+            match at_completion {
+                true -> true,
+                false -> premise_id < COMPLETION_ONLY_PREMISE_MIN
+            }
+    }
+}
+
+machine slices_equal_loop(
+    pool: @[u64],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires a_start <= pool.length
+    requires len <= pool.length - a_start
+    requires b_start <= pool.length
+    requires len <= pool.length - b_start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset >= len {
+        true -> true,
+        false -> {
+            let av: u64 = pool[a_start + offset];
+            let bv: u64 = pool[b_start + offset];
+            match av == bv {
+                false -> false,
+                true -> slices_equal_loop(pool, a_start, b_start, len, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine call_matches_checkpoint(
+    pool: @[u64],
+    call: ClauseCallRow,
+    cp: CheckpointRow
+) -> bool {
+    match cp.at_completion == call.at_completion {
+        false -> false,
+        true ->
+            match cp.premise_len <= call.premise_len {
+                false -> false,
+                true ->
+                    match cp.premise_start <= pool.length {
+                        false -> false,
+                        true ->
+                            match cp.premise_len <= pool.length - cp.premise_start {
+                                false -> false,
+                                true ->
+                                    match call.premise_start <= pool.length {
+                                        false -> false,
+                                        true ->
+                                            match cp.premise_len <= pool.length - call.premise_start {
+                                                false -> false,
+                                                true -> slices_equal_loop(pool, cp.premise_start, call.premise_start, cp.premise_len, 0u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine unwind_checkpoints_loop(
+    pool: @[u64],
+    call: ClauseCallRow,
+    checkpoints: @[CheckpointRow],
+    cp_len: u64
+) -> u64
+    requires cp_len <= checkpoints.length
+    ensures result <= cp_len
+    terminates by cp_len
+{
+    match cp_len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let top: CheckpointRow = checkpoints[cp_len - 1u64];
+            match call_matches_checkpoint(pool, call, top) {
+                true -> cp_len,
+                false -> unwind_checkpoints_loop(pool, call, checkpoints, cp_len - 1u64)
+            }
+        }
+    }
+}
+
+machine eval_remainder_loop(
+    pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    at_completion: bool,
+    fact_mask: u64,
+    evaluated: u64
+) -> EvalPremisesOut
+    requires start <= pool.length
+    requires len <= pool.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset >= len {
+        true -> EvalPremisesOut { ok: true, fact_mask: fact_mask, evaluated: evaluated },
+        false -> {
+            let pid: u64 = pool[start + offset];
+            match premise_allowed_in_phase(at_completion, pid) {
+                false -> EvalPremisesOut {
+                        ok: false,
+                        fact_mask: fact_mask,
+                        evaluated: sat_add(evaluated, 1u64)
+                    },
+                true -> {
+                    let next_mask: u64 = fact_mask | fact_bit(pid);
+                    eval_remainder_loop(pool, start, len, offset + 1u64, at_completion, next_mask, sat_add(evaluated, 1u64))
+                }
+            }
+        }
+    }
+}
+
+machine eval_call_remainder(
+    pool: @[u64],
+    call: ClauseCallRow,
+    prefix_len: u64,
+    base_mask: u64
+) -> EvalPremisesOut {
+    match prefix_len > call.premise_len {
+        true -> EvalPremisesOut { ok: false, fact_mask: base_mask, evaluated: 0u64 },
+        false ->
+            match call.premise_start > pool.length {
+                true -> EvalPremisesOut { ok: false, fact_mask: base_mask, evaluated: 0u64 },
+                false ->
+                    match call.premise_len > pool.length - call.premise_start {
+                        true -> EvalPremisesOut { ok: false, fact_mask: base_mask, evaluated: 0u64 },
+                        false -> eval_remainder_loop(pool, call.premise_start, call.premise_len, prefix_len, call.at_completion, base_mask, 0u64)
+                    }
+            }
+    }
+}
+
+machine requirement_proved(
+    at_completion: bool,
+    req_id: u64,
+    fact_mask: u64
+) -> bool {
+    match req_id == 0u64 {
+        true -> true,
+        false ->
+            match premise_allowed_in_phase(at_completion, req_id) {
+                false -> false,
+                true -> (fact_mask & fact_bit(req_id)) != 0u64
+            }
+    }
+}
+
+machine maybe_push_checkpoint(
+    call: ClauseCallRow,
+    call_index: u64,
+    call_count: u64,
+    rem_len: u64,
+    fact_mask: u64,
+    checkpoints: @mutable [CheckpointRow],
+    cp_len: u64
+) -> u64
+    requires cp_len <= checkpoints.length
+    ensures result <= checkpoints.length
+{
+    let has_more_calls: bool = match call_count == 0u64 {
+        true -> false,
+        false -> call_index < call_count - 1u64
+    };
+    let should_push: bool = has_more_calls && (rem_len > 0u64 || cp_len == 0u64);
+    match should_push {
+        false -> cp_len,
+        true ->
+            match cp_len < checkpoints.length {
+                false -> cp_len,
+                true -> {
+                    checkpoints[cp_len] = CheckpointRow {
+                        at_completion: call.at_completion,
+                        premise_start: call.premise_start,
+                        premise_len: call.premise_len,
+                        fact_mask: fact_mask
+                    };
+                    cp_len + 1u64
+                }
+            }
+    }
+}
+
+machine check_calls_loop(
+    calls: @[ClauseCallRow],
+    call_count: u64,
+    pool: @[u64],
+    pos: u64,
+    checkpoints: @mutable [CheckpointRow],
+    cp_len: u64,
+    premises_evaluated: u64,
+    checkpoints_pushed: u64
+) -> ClauseCheckOut
+    requires call_count <= calls.length
+    requires pos <= call_count
+    requires cp_len <= checkpoints.length
+    terminates by call_count - pos
+{
+    match pos >= call_count {
+        true -> ClauseCheckOut {
+                ok: true,
+                failed_call_index: 0u64,
+                premises_evaluated: premises_evaluated,
+                checkpoints_pushed: checkpoints_pushed
+            },
+        false -> {
+            let call: ClauseCallRow = calls[pos];
+            let active_cp: u64 = unwind_checkpoints_loop(pool, call, @checkpoints[..], cp_len);
+            let prefix_len: u64 = match active_cp == 0u64 {
+                true -> 0u64,
+                false -> checkpoints[active_cp - 1u64].premise_len
+            };
+            let base_mask: u64 = match active_cp == 0u64 {
+                true -> 0u64,
+                false -> checkpoints[active_cp - 1u64].fact_mask
+            };
+            let eval_out: EvalPremisesOut = eval_call_remainder(pool, call, prefix_len, base_mask);
+            let next_eval: u64 = sat_add(premises_evaluated, eval_out.evaluated);
+            match eval_out.ok {
+                false -> ClauseCheckOut {
+                        ok: false,
+                        failed_call_index: pos,
+                        premises_evaluated: next_eval,
+                        checkpoints_pushed: checkpoints_pushed
+                    },
+                true -> {
+                    let rem_len: u64 = match call.premise_len >= prefix_len {
+                        true -> call.premise_len - prefix_len,
+                        false -> 0u64
+                    };
+                    let next_cp: u64 = maybe_push_checkpoint(call, pos, call_count, rem_len, eval_out.fact_mask, checkpoints, active_cp);
+                    let pushed_inc: u64 = match next_cp > active_cp {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let next_pushed: u64 = sat_add(checkpoints_pushed, pushed_inc);
+                    match requirement_proved(call.at_completion, call.requirement_id, eval_out.fact_mask) {
+                        false -> ClauseCheckOut {
+                                ok: false,
+                                failed_call_index: pos,
+                                premises_evaluated: next_eval,
+                                checkpoints_pushed: next_pushed
+                            },
+                        true -> check_calls_loop(calls, call_count, pool, pos + 1u64, checkpoints, next_cp, next_eval, next_pushed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_clause_applications(
+    calls: @[ClauseCallRow],
+    call_count: u64,
+    pool: @[u64],
+    checkpoints: @mutable [CheckpointRow]
+) -> ClauseCheckOut
+    requires call_count <= calls.length
+{
+    match call_count == 0u64 {
+        true -> ClauseCheckOut {
+                ok: true,
+                failed_call_index: 0u64,
+                premises_evaluated: 0u64,
+                checkpoints_pushed: 0u64
+            },
+        false -> check_calls_loop(calls, call_count, pool, 0u64, checkpoints, 0u64, 0u64, 0u64)
+    }
+}
