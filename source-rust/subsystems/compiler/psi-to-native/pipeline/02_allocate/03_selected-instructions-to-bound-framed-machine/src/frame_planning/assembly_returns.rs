@@ -22,6 +22,7 @@ fn find_by_machine<T>(
 
 pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'static str> {
     let program = &frame.instructions;
+    let mut plain_write: Option<MachineEncodedEffects> = None;
     for obligation in program.contracts.function_abis().iter() {
         if obligation.assembly_return.is_some() && obligation.assembly_hardware_entry.is_some() {
             return Err(
@@ -100,11 +101,18 @@ pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'stat
             .map(|edges| &edges[0])
             .peekable();
         let mut holds_result = false;
-        let plain_write = MachineEncodedEffects::fallthrough_v1(Vec::new(), vec![0]);
+        let expected_write =
+            if writes.is_empty() {
+                None
+            } else {
+                Some(plain_write.get_or_insert_with(|| {
+                    MachineEncodedEffects::fallthrough_v1(Vec::new(), vec![0])
+                }))
+            };
         for instruction in writes {
             // The chosen alternative must preserve flags. A materialization of zero
             // implemented by XOR is a different footprint from an immediate move.
-            if instruction.alternative.encoded != plain_write
+            if Some(&instruction.alternative.encoded) != expected_write.as_deref()
                 || instruction.unit_defs != permit.write_units
                 || !instruction.unit_clobbers.is_empty()
                 || !instruction.unit_uses.is_empty()

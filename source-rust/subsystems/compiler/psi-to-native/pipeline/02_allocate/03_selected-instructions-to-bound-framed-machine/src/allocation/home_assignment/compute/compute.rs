@@ -328,107 +328,128 @@ pub(crate) fn compute_terminal_register_homes(
         }
     }
 
-    let ipra_ctx = (count >= 2 && selected_plan.functions.len() == count).then(|| {
-        ipra::IpraContext::for_environment(environment, legality.receipt().allocator_availability())
-    }).flatten();
-    let order = if ipra_ctx.is_some() {
-        ipra::CallGraphOrder::compute(selected_plan)
-    } else {
-        ipra::CallGraphOrder {
-            entries: (0..count)
-                .map(|index| ipra::CallGraphOrderEntry {
-                    index,
-                    ipra_eligible: false,
-                    preserve_arg_regs: false,
-                })
-                .collect(),
-        }
-    };
-    let mut local_ipra = ipra::IpraClobberTable::default();
-    let mut allocated: Vec<Option<FunctionRegisterHomes>> = vec![None; count];
+    let ipra_ctx = (count >= 2 && selected_plan.functions.len() == count)
+        .then(|| {
+            ipra::IpraContext::for_environment(
+                environment,
+                legality.receipt().allocator_availability(),
+            )
+        })
+        .flatten();
+    let functions = if let Some(ctx) = ipra_ctx {
+        let order = ipra::CallGraphOrder::compute(selected_plan);
+        let mut local_ipra = ipra::IpraClobberTable::default();
+        let mut allocated: Vec<Option<FunctionRegisterHomes>> = vec![None; count];
 
-    for entry in order.entries {
-        let index = entry.index;
-        let ipra_eligible = entry.ipra_eligible;
-        let (avoid_mask, avoid_views) = if entry.preserve_arg_regs
-            && let Some(ctx) = &ipra_ctx
-        {
-            (ctx.arg_views_mask(), ctx.arg_views())
-        } else {
-            (0, &[][..])
-        };
-        let fn_legality = &legality.plan().functions[index];
-        let fn_ranges = &ranges.plan().functions[index];
-        let selected = selected_plan.functions.get(index);
-        let homes = match reuse.as_deref_mut() {
-            Some(reuse) => {
-                let refined = ipra_ctx.as_ref().zip(selected).map(|(ctx, sel)| {
-                    ipra::refine_caller_legality(
-                        sel,
+        for entry in order.entries {
+            let index = entry.index;
+            let ipra_eligible = entry.ipra_eligible;
+            let (avoid_mask, avoid_views) = if entry.preserve_arg_regs {
+                (ctx.arg_views_mask(), ctx.arg_views())
+            } else {
+                (0, &[][..])
+            };
+            let fn_legality = &legality.plan().functions[index];
+            let fn_ranges = &ranges.plan().functions[index];
+            let selected = selected_plan.functions.get(index);
+            let homes = match reuse.as_deref_mut() {
+                Some(reuse) => {
+                    let refined = selected.map(|sel| {
+                        ipra::refine_caller_legality(
+                            sel,
+                            fn_legality,
+                            fn_ranges,
+                            environment.physical(),
+                            &ctx,
+                            reuse.ipra(),
+                        )
+                    });
+                    let homes = reuse.compute_with_refined(
+                        register_environment,
+                        index,
                         fn_legality,
+                        refined.as_deref(),
                         fn_ranges,
+                        selected,
                         environment.physical(),
-                        ctx,
-                        reuse.ipra(),
-                    )
-                });
-                let homes = reuse.compute_with_refined(
+                        avoid_mask,
+                        avoid_views,
+                    )?;
+                    if ipra_eligible && let Some(sel) = selected {
+                        reuse
+                            .ipra_mut()
+                            .record_function(sel, &homes, environment.physical(), &ctx);
+                    }
+                    homes
+                }
+                None => {
+                    let refined = selected.map(|sel| {
+                        ipra::refine_caller_legality(
+                            sel,
+                            fn_legality,
+                            fn_ranges,
+                            environment.physical(),
+                            &ctx,
+                            &local_ipra,
+                        )
+                    });
+                    let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
+                    let homes = compute_function_with_avoided_views(
+                        index,
+                        effective,
+                        fn_ranges,
+                        selected,
+                        environment.physical(),
+                        avoid_mask,
+                        avoid_views,
+                        None,
+                    )?;
+                    if ipra_eligible && let Some(sel) = selected {
+                        local_ipra.record_function(sel, &homes, environment.physical(), &ctx);
+                    }
+                    homes
+                }
+            };
+            allocated[index] = Some(homes);
+        }
+
+        allocated
+            .into_iter()
+            .map(|homes| homes.expect("every function in CallGraphOrder allocated"))
+            .collect()
+    } else {
+        let mut functions = Vec::with_capacity(count);
+        for index in 0..count {
+            let fn_legality = &legality.plan().functions[index];
+            let fn_ranges = &ranges.plan().functions[index];
+            let selected = selected_plan.functions.get(index);
+            let homes = match reuse.as_deref_mut() {
+                Some(reuse) => reuse.compute_with_refined(
                     register_environment,
                     index,
                     fn_legality,
-                    refined.as_deref(),
-                    fn_ranges,
-                    selected,
-                    environment.physical(),
-                    avoid_mask,
-                    avoid_views,
-                )?;
-                if ipra_eligible
-                    && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
-                {
-                    reuse
-                        .ipra_mut()
-                        .record_function(sel, &homes, environment.physical(), ctx);
-                }
-                homes
-            }
-            None => {
-                let refined = ipra_ctx.as_ref().zip(selected).map(|(ctx, sel)| {
-                    ipra::refine_caller_legality(
-                        sel,
-                        fn_legality,
-                        fn_ranges,
-                        environment.physical(),
-                        ctx,
-                        &local_ipra,
-                    )
-                });
-                let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
-                let homes = compute_function_with_avoided_views(
-                    index,
-                    effective,
-                    fn_ranges,
-                    selected,
-                    environment.physical(),
-                    avoid_mask,
-                    avoid_views,
                     None,
-                )?;
-                if ipra_eligible
-                    && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
-                {
-                    local_ipra.record_function(sel, &homes, environment.physical(), ctx);
-                }
-                homes
-            }
-        };
-        allocated[index] = Some(homes);
-    }
-
-    let functions = allocated
-        .into_iter()
-        .map(|homes| homes.expect("every function in CallGraphOrder allocated"))
-        .collect();
+                    fn_ranges,
+                    selected,
+                    environment.physical(),
+                    0,
+                    &[],
+                )?,
+                None => compute_function_with_avoided_views(
+                    index,
+                    fn_legality.as_ref(),
+                    fn_ranges,
+                    selected,
+                    environment.physical(),
+                    0,
+                    &[],
+                    None,
+                )?,
+            };
+            functions.push(homes);
+        }
+        functions
+    };
     Ok(RegisterHomePlan {
         selected: ranges.plan().selected.clone(),
         register_environment,

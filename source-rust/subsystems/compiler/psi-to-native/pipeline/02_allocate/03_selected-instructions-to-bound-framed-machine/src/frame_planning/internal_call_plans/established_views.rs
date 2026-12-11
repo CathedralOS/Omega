@@ -230,10 +230,14 @@ fn local_location(
     if accesses.next().is_some() || access.byte_offset != 0 || access.byte_count != byte_size {
         return Err(invalid());
     }
-    let mut instructions = selected
-        .instructions()
-        .filter(|instruction| instruction.id == access.instruction);
-    let instruction = instructions.next().ok_or_else(invalid)?;
+    let mut instructions = selected.blocks.iter().flat_map(|block| {
+        block
+            .instructions
+            .iter()
+            .filter(|instruction| instruction.id == access.instruction)
+            .map(move |instruction| (block, instruction))
+    });
+    let (owner_block, instruction) = instructions.next().ok_or_else(invalid)?;
     if instructions.next().is_some()
         || instruction.kind
             != (SelectedInstructionKind::FrameAddress {
@@ -246,13 +250,15 @@ fn local_location(
             }
             selected_instructions::SelectedMemoryAccessOrigin::Block(owner) => {
                 instruction.provenance != Default::default()
-                    || !selected.blocks.iter().any(|block| {
-                        matches!(block.origin,
-                            selected_instructions::SelectedBlockOrigin::Source(source)
-                            | selected_instructions::SelectedBlockOrigin::Operation { source, .. }
-                            if source == owner)
-                            && block.instruction(instruction.id).is_some()
-                    })
+                    || !matches!(
+                        owner_block.origin,
+                        selected_instructions::SelectedBlockOrigin::Source(source)
+                            | selected_instructions::SelectedBlockOrigin::Operation {
+                                source,
+                                ..
+                            }
+                            if source == owner
+                    )
             }
             selected_instructions::SelectedMemoryAccessOrigin::Edge(_) => true,
         }
