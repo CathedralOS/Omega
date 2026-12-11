@@ -123,9 +123,7 @@ impl<'t> Program<'t> {
         // Reading that metadata must preserve the executable closure's scope;
         // a standalone generic check form owns its binders in generic_trait.
         let outer = std::mem::replace(&mut self.scope, scope.values);
-        let source_scope = if binders.is_empty() {
-            scope.source
-        } else {
+        let source_scope = if binders.iter().any(|binder| binder.symbol.is_valid()) {
             let mut source = (*scope.source).clone();
             source.rigid_parameters.extend(
                 binders
@@ -134,6 +132,8 @@ impl<'t> Program<'t> {
                     .map(|binder| binder.symbol),
             );
             std::sync::Arc::new(source)
+        } else {
+            scope.source
         };
         let outer_source = std::mem::replace(&mut self.source_scope, source_scope);
         let declared = if abstract_schema {
@@ -287,7 +287,7 @@ impl<'t> Program<'t> {
             .admitted_signature_views
             .iter()
             .zip(&self.admitted_signature_view_owners)
-            .any(|(retained, reader)| retained == signature && *reader == owner)
+            .any(|(retained, reader)| *reader == owner && retained == signature)
         {
             self.admitted_signature_views.push(signature.clone());
             self.admitted_signature_view_owners.push(owner);
@@ -450,13 +450,18 @@ impl<'t> Program<'t> {
             0
         };
         let mut rigid = rigid;
-        if let Some(view_owner) = self.signature_view_owner {
+        if let Some(view_owner) = self.signature_view_owner
+            && !self.const_scope.is_empty()
+        {
             let enclosing_conformance = self
                 .typed
                 .enclosing_source_conformance(view_owner)
                 .map(|conformance| conformance.symbol);
             for binding in &self.const_scope {
                 let parent = self.typed.symbols.get(binding.symbol).parent;
+                if parent != view_owner && enclosing_conformance != Some(parent) {
+                    continue;
+                }
                 // A member's copy of the requirement's own binder (the
                 // default `forward<const Count>` copied into an
                 // implementation) is that binder, not another input: the
@@ -468,8 +473,7 @@ impl<'t> Program<'t> {
                         self.record_parameter(receiver).is_none()
                             || self.binder_application_names(view_owner, receiver, binding.symbol)
                     });
-                if (parent == view_owner || enclosing_conformance == Some(parent))
-                    && named_by_binder
+                if named_by_binder
                     && !rigid.iter().any(|b| b.symbol == binding.symbol)
                     && !(parent == view_owner
                         && rigid.iter().any(|b| {
@@ -492,10 +496,14 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        let enclosing_inputs = rigid[first_enclosing..]
-            .iter()
-            .map(|binder| binder.symbol)
-            .collect();
+        let enclosing_inputs = if first_enclosing == rigid.len() {
+            Box::default()
+        } else {
+            rigid[first_enclosing..]
+                .iter()
+                .map(|binder| binder.symbol)
+                .collect()
+        };
         // An enclosing `const` binder read as this form's input (a callback
         // binder `CountedCallback<Count>` in `apply<const Count: u64, ..>`)
         // sizes the form's formals (`value: @[u8; Count]`), so it needs the

@@ -113,47 +113,67 @@ impl<'t> Program<'t> {
         {
             // Record rigid const and type-family parameters in `source_scope`
             // before assuming type equations; `const_inputs` allocates value IDs later.
-            let mut source = (*self.source_scope).clone();
-            source
-                .rigid_parameters
-                .extend(self.scope.iter().filter_map(|(symbol, value)| {
-                    matches!(value, ValueType::Rigid(_)).then_some(*symbol)
-                }));
-            source.rigid_parameters.extend(
-                self.typed
-                    .machine_type_parameters(machine)
+            let include_type_and_machine =
+                matches!(reading, Reading::GenericEntry | Reading::Provider)
+                    || (self.rigid && matches!(reading, Reading::Implementation));
+            let machine_params = self.typed.machine_type_parameters(machine);
+            let has_rigid = self
+                .scope
+                .iter()
+                .any(|(_, value)| matches!(value, ValueType::Rigid(_)))
+                || machine_params.iter().any(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    ) || (include_type_and_machine
+                        && matches!(
+                            parameter.kind,
+                            crate::source_state::data::TypeParameterKind::Type
+                                | crate::source_state::data::TypeParameterKind::Machine { .. }
+                        ))
+                })
+                || matches!(reading, Reading::Alternative(arguments) if arguments
                     .iter()
-                    .filter_map(|parameter| {
+                    .any(|argument| matches!(argument, AlternativeValue::CarrierFamily(_))));
+            if has_rigid {
+                let mut source = (*self.source_scope).clone();
+                source
+                    .rigid_parameters
+                    .extend(self.scope.iter().filter_map(|(symbol, value)| {
+                        matches!(value, ValueType::Rigid(_)).then_some(*symbol)
+                    }));
+                source
+                    .rigid_parameters
+                    .extend(machine_params.iter().filter_map(|parameter| {
                         (matches!(
                             parameter.kind,
                             crate::source_state::data::TypeParameterKind::Const { .. }
                                 | crate::source_state::data::TypeParameterKind::Value { .. }
-                        ) || ((matches!(reading, Reading::GenericEntry | Reading::Provider)
-                            || (self.rigid && matches!(reading, Reading::Implementation)))
+                        ) || (include_type_and_machine
                             && matches!(
                                 parameter.kind,
                                 crate::source_state::data::TypeParameterKind::Type
                                     | crate::source_state::data::TypeParameterKind::Machine { .. }
                             )))
                         .then_some(parameter.symbol)
-                    }),
-            );
-            if let Reading::Alternative(arguments) = reading {
-                source.rigid_parameters.extend(
-                    self.typed
-                        .machine_type_parameters(machine)
-                        .iter()
-                        .filter(|parameter| {
-                            parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                        })
-                        .zip(arguments.iter())
-                        .filter_map(|(parameter, argument)| {
-                            matches!(argument, AlternativeValue::CarrierFamily(_))
-                                .then_some(parameter.symbol)
-                        }),
-                );
+                    }));
+                if let Reading::Alternative(arguments) = reading {
+                    source.rigid_parameters.extend(
+                        machine_params
+                            .iter()
+                            .filter(|parameter| {
+                                parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                            })
+                            .zip(arguments.iter())
+                            .filter_map(|(parameter, argument)| {
+                                matches!(argument, AlternativeValue::CarrierFamily(_))
+                                    .then_some(parameter.symbol)
+                            }),
+                    );
+                }
+                self.source_scope = std::sync::Arc::new(source);
             }
-            self.source_scope = std::sync::Arc::new(source);
             self.assume_type_equations(id, machine)?;
         }
         // In a generic check form, `requires` clauses act as assumptions on
@@ -161,22 +181,25 @@ impl<'t> Program<'t> {
         self.premise_reading = matches!(reading, Reading::GenericEntry);
         if self.premise_reading {
             let mut requirements = Vec::new();
-            for contract in span(
-                |span| self.typed.signature_contracts.span(span),
-                machine.contracts,
-                id,
-                "contract span",
-            )? {
-                if contract.kind == SignatureContractKind::Requires {
-                    for fact in span(
-                        |span| self.typed.proof_facts.span(span),
-                        contract.facts,
-                        id,
-                        "fact span",
-                    )? {
-                        if let crate::source_state::domain::ProofFact::Expression(expression) = fact
-                        {
-                            requirements.push(*expression);
+            if !machine.contracts.is_empty() {
+                for contract in span(
+                    |span| self.typed.signature_contracts.span(span),
+                    machine.contracts,
+                    id,
+                    "contract span",
+                )? {
+                    if contract.kind == SignatureContractKind::Requires {
+                        for fact in span(
+                            |span| self.typed.proof_facts.span(span),
+                            contract.facts,
+                            id,
+                            "fact span",
+                        )? {
+                            if let crate::source_state::domain::ProofFact::Expression(expression) =
+                                fact
+                            {
+                                requirements.push(*expression);
+                            }
                         }
                     }
                 }
@@ -219,15 +242,17 @@ impl<'t> Program<'t> {
         // Form it after the static input slots have their real identities.
         // These arguments were written in the declaration. A substitution's
         // parent supplies its arguments, including this machine's consts.
-        self.source_scope = self.extended_source_scope(
-            source_alternatives
-                .iter()
-                .map(|(position, reference)| (self.scope[*position].0, *reference))
-                .collect(),
-        );
-        for (position, reference) in source_alternatives {
-            let value = self.value_type(id, reference)?;
-            self.scope[position].1 = value;
+        if !source_alternatives.is_empty() {
+            self.source_scope = self.extended_source_scope(
+                source_alternatives
+                    .iter()
+                    .map(|(position, reference)| (self.scope[*position].0, *reference))
+                    .collect(),
+            );
+            for (position, reference) in source_alternatives {
+                let value = self.value_type(id, reference)?;
+                self.scope[position].1 = value;
+            }
         }
         let mut binders = if prepared.is_some() {
             self.value_binders(id, machine)?
