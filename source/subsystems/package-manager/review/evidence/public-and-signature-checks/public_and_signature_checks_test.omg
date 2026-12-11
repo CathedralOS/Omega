@@ -1,0 +1,135 @@
+use public_and_signature_checks.omg;
+
+public trait PublicAndSignatureChecksTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_normalized_lifetime_partition_matching()
+    satisfies PublicAndSignatureChecksTests::run
+    crashes? Trap
+{
+    // Arguments [7, 3, 7, 9, 3] map cleanly to normalized classes [0, 1, 0, 2, 1].
+    let arguments: [u32; 5] = [7u32, 3u32, 7u32, 9u32, 3u32];
+    let valid_partition: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
+    let wrong_class_partition: [u32; 5] = [0u32, 1u32, 1u32, 2u32, 1u32];
+    let fresh_duplicate_partition: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 1u32];
+    let skipped_class_partition: [u32; 5] = [0u32, 2u32, 0u32, 1u32, 2u32];
+
+    assert_true(|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @valid_partition[..], 5u64));
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @wrong_class_partition[..], 5u64));
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @fresh_duplicate_partition[..], 5u64));
+    assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @skipped_class_partition[..], 5u64));
+}
+
+machine test_earliest_duplicate_coordinate()
+    satisfies PublicAndSignatureChecksTests::run
+    crashes? Trap
+{
+    // Strictly ascending names and identities hit fast path cleanly.
+    let clean_entries: [|public_and_signature_checks|::MemberCoordinateEntry; 3] = [
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 10u64, has_identity: true, identity: 1u64 },
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 20u64, has_identity: false, identity: 0u64 },
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 30u64, has_identity: true, identity: 2u64 }
+    ];
+    assert_true(|public_and_signature_checks|::find_earliest_duplicate_coordinate(@clean_entries[..], 3u64) == |public_and_signature_checks|::NO_DUPLICATE_FOUND);
+
+    // Out-of-order duplicate identity is caught at exact index 2.
+    let duplicate_identity: [|public_and_signature_checks|::MemberCoordinateEntry; 3] = [
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 30u64, has_identity: true, identity: 7u64 },
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 20u64, has_identity: true, identity: 9u64 },
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 10u64, has_identity: true, identity: 7u64 }
+    ];
+    assert_true(|public_and_signature_checks|::find_earliest_duplicate_coordinate(@duplicate_identity[..], 3u64) == 2u64);
+
+    // Duplicate name is caught at exact index 1.
+    let duplicate_name: [|public_and_signature_checks|::MemberCoordinateEntry; 3] = [
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 42u64, has_identity: false, identity: 0u64 },
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 42u64, has_identity: false, identity: 0u64 },
+        |public_and_signature_checks|::MemberCoordinateEntry { name_hash: 99u64, has_identity: false, identity: 0u64 }
+    ];
+    assert_true(|public_and_signature_checks|::find_earliest_duplicate_coordinate(@duplicate_name[..], 3u64) == 1u64);
+}
+
+machine test_public_trait_requirement_and_domain_alias_rules()
+    satisfies PublicAndSignatureChecksTests::run
+    crashes? Trap
+{
+    let positions: [u32; 2] = [0u32, 2u32];
+    let valid_requirement: |public_and_signature_checks|::PublicTraitRequirementCheckInput = |public_and_signature_checks|::PublicTraitRequirementCheckInput {
+        is_boundary_trait: true,
+        has_default_realization: false,
+        admitted_same_stack_bytes: 512u64,
+        service_reach_is_installation_bound: true,
+        has_service_reach: true,
+        source_parameter_count: 3u64,
+        has_return_type: true,
+        has_root_borrow: true,
+        has_projected_borrow: true,
+        has_empty_projected_result: false
+    };
+    assert_true(|public_and_signature_checks|::validate_public_trait_requirement_rules(valid_requirement, @positions[..], 2u64) == |public_and_signature_checks|::TRAIT_REQ_OK);
+
+    let default_with_stack: |public_and_signature_checks|::PublicTraitRequirementCheckInput = |public_and_signature_checks|::PublicTraitRequirementCheckInput {
+        is_boundary_trait: true,
+        has_default_realization: true,
+        admitted_same_stack_bytes: 64u64,
+        service_reach_is_installation_bound: false,
+        has_service_reach: false,
+        source_parameter_count: 3u64,
+        has_return_type: true,
+        has_root_borrow: false,
+        has_projected_borrow: false,
+        has_empty_projected_result: false
+    };
+    assert_true(|public_and_signature_checks|::validate_public_trait_requirement_rules(default_with_stack, @positions[..], 2u64) == |public_and_signature_checks|::TRAIT_REQ_ERR_STACK_NON_BOUNDARY);
+
+    let root_collision: |public_and_signature_checks|::PublicTraitRequirementCheckInput = |public_and_signature_checks|::PublicTraitRequirementCheckInput {
+        is_boundary_trait: false,
+        has_default_realization: false,
+        admitted_same_stack_bytes: 0u64,
+        service_reach_is_installation_bound: false,
+        has_service_reach: false,
+        source_parameter_count: 3u64,
+        has_return_type: true,
+        has_root_borrow: true,
+        has_projected_borrow: true,
+        has_empty_projected_result: true
+    };
+    assert_true(|public_and_signature_checks|::validate_public_trait_requirement_rules(root_collision, @positions[..], 2u64) == |public_and_signature_checks|::TRAIT_REQ_ERR_ROOT_AND_EMPTY_PROJECTED_COLLISION);
+
+    let valid_alias: |public_and_signature_checks|::PublicDomainAliasInput = |public_and_signature_checks|::PublicDomainAliasInput {
+        constituent_count: 2u64,
+        has_issuance: false,
+        has_access_plan: false,
+        has_classification: false,
+        semantic_role_count: 0u64,
+        has_predicate_presence: false,
+        predicate_fact_count: 0u64
+    };
+    let forbidden_alias: |public_and_signature_checks|::PublicDomainAliasInput = |public_and_signature_checks|::PublicDomainAliasInput {
+        constituent_count: 2u64,
+        has_issuance: true,
+        has_access_plan: false,
+        has_classification: false,
+        semantic_role_count: 0u64,
+        has_predicate_presence: false,
+        predicate_fact_count: 0u64
+    };
+    assert_true(|public_and_signature_checks|::validate_public_domain_alias_constraints(valid_alias) == |public_and_signature_checks|::DOMAIN_ALIAS_OK);
+    assert_true(|public_and_signature_checks|::validate_public_domain_alias_constraints(forbidden_alias) == |public_and_signature_checks|::DOMAIN_ALIAS_ERR_FORBIDDEN_CLAUSES);
+}

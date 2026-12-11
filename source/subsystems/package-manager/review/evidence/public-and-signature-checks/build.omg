@@ -1,0 +1,8 @@
+use public_and_signature_checks_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "review_evidence_public_and_signature_checks" };
+    _ = builder.tests.group::<|public_and_signature_checks_test|::PublicAndSignatureChecksTests::run>();
+}

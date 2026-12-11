@@ -1,0 +1,491 @@
+// Canonical normalized lifetime partition equivalence checks, public data
+// coordinate duplicate detection with monotonic fast path, public trait
+// stack/borrow constraints, and transparent domain alias constraints.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{public_policy/validation/{declarations,data,signatures}.rs,package/callable_policy/validation/signature.rs}`.
+
+public const NO_DUPLICATE_FOUND: u64 = 18446744073709551615u64;
+
+public const TRAIT_REQ_OK: u8 = 0u8;
+public const TRAIT_REQ_ERR_STACK_NON_BOUNDARY: u8 = 1u8;
+public const TRAIT_REQ_ERR_INSTALLATION_BOUND_NO_REACH: u8 = 2u8;
+public const TRAIT_REQ_ERR_STRUCTURAL_POSITION_OOB: u8 = 3u8;
+public const TRAIT_REQ_ERR_BORROW_REQUIRES_RETURN: u8 = 4u8;
+public const TRAIT_REQ_ERR_ROOT_AND_EMPTY_PROJECTED_COLLISION: u8 = 5u8;
+
+public const DOMAIN_ALIAS_OK: u8 = 0u8;
+public const DOMAIN_ALIAS_ERR_EMPTY_CONSTITUENTS: u8 = 1u8;
+public const DOMAIN_ALIAS_ERR_FORBIDDEN_CLAUSES: u8 = 2u8;
+
+public data MemberCoordinateEntry [copy] {
+    name_hash: u64;
+    has_identity: bool;
+    identity: u64;
+}
+
+public data PublicTraitRequirementCheckInput [copy] {
+    is_boundary_trait: bool;
+    has_default_realization: bool;
+    admitted_same_stack_bytes: u64;
+    service_reach_is_installation_bound: bool;
+    has_service_reach: bool;
+    source_parameter_count: u64;
+    has_return_type: bool;
+    has_root_borrow: bool;
+    has_projected_borrow: bool;
+    has_empty_projected_result: bool;
+}
+
+public data PublicDomainAliasInput [copy] {
+    constituent_count: u64;
+    has_issuance: bool;
+    has_access_plan: bool;
+    has_classification: bool;
+    semantic_role_count: u64;
+    has_predicate_presence: bool;
+    predicate_fact_count: u64;
+}
+
+// Verifies that `partition` encodes the exact normalized first-occurrence
+// equivalence classes of `lifetime_arguments` without heap allocation.
+// Mirrors `callable_policy/validation/signature.rs::matches_normalized_lifetime_partition`.
+public machine matches_normalized_lifetime_partition(
+    lifetime_arguments: @[u32],
+    partition: @[u32],
+    entry_count: u64
+) -> bool
+    requires entry_count <= lifetime_arguments.length
+    requires entry_count <= partition.length
+{
+    mutable first_seen: [u32; 32] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    verify_entries(lifetime_arguments, partition, entry_count, @mutable first_seen[..], 0u64, 0u64)
+
+    machine verify_entries(
+        lifetime_arguments: @[u32],
+        partition: @[u32],
+        entry_count: u64,
+        first_seen: @mutable [u32],
+        entry_index: u64,
+        next_fresh: u64
+    ) -> bool
+        requires entry_count <= lifetime_arguments.length
+        requires entry_count <= partition.length
+        requires entry_index <= entry_count
+        requires next_fresh <= entry_index
+        terminates by entry_count - entry_index
+    {
+        transition entry_index < entry_count {
+            false -> {
+                true
+            },
+            true -> {
+                let argument_ordinal: u32 = lifetime_arguments[entry_index];
+                let class_index: u64 = partition[entry_index] as u64;
+                transition class_index == next_fresh {
+                    true -> {
+                        let duplicate_found: bool = match next_fresh <= first_seen.length {
+                            true -> slice_contains_u32(@first_seen[..], next_fresh, argument_ordinal, 0u64),
+                            false -> slice_contains_u32(lifetime_arguments, entry_index, argument_ordinal, 0u64)
+                        };
+                        transition duplicate_found {
+                            true -> {
+                                false
+                            },
+                            false -> {
+                                transition next_fresh < first_seen.length {
+                                    true -> {
+                                        first_seen[next_fresh] = argument_ordinal;
+                                        verify_entries(lifetime_arguments, partition, entry_count, first_seen, entry_index + 1u64, next_fresh + 1u64)
+                                    },
+                                    false -> {
+                                        verify_entries(lifetime_arguments, partition, entry_count, first_seen, entry_index + 1u64, next_fresh + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        transition class_index < next_fresh {
+                            false -> {
+                                false
+                            },
+                            true -> {
+                                transition class_index < first_seen.length {
+                                    true -> {
+                                        transition first_seen[class_index] == argument_ordinal {
+                                            false -> {
+                                                false
+                                            },
+                                            true -> {
+                                                verify_entries(lifetime_arguments, partition, entry_count, first_seen, entry_index + 1u64, next_fresh)
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        let first_position: u64 = find_first_class(partition, entry_index, partition[entry_index], 0u64);
+                                        transition first_position < entry_index {
+                                            false -> {
+                                                false
+                                            },
+                                            true -> {
+                                                transition lifetime_arguments[first_position] == argument_ordinal {
+                                                    false -> {
+                                                        false
+                                                    },
+                                                    true -> {
+                                                        verify_entries(lifetime_arguments, partition, entry_count, first_seen, entry_index + 1u64, next_fresh)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine slice_contains_u32(
+        values: @[u32],
+        limit: u64,
+        target: u32,
+        probe_index: u64
+    ) -> bool
+        requires limit <= values.length
+        requires probe_index <= limit
+        terminates by limit - probe_index
+    {
+        transition probe_index < limit {
+            false -> {
+                false
+            },
+            true -> {
+                transition values[probe_index] == target {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        slice_contains_u32(values, limit, target, probe_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_first_class(
+        partition: @[u32],
+        limit: u64,
+        target_class: u32,
+        probe_index: u64
+    ) -> u64
+        requires limit <= partition.length
+        requires probe_index <= limit
+        ensures result <= limit
+        terminates by limit - probe_index
+    {
+        transition probe_index < limit {
+            false -> {
+                limit
+            },
+            true -> {
+                transition partition[probe_index] == target_class {
+                    true -> {
+                        probe_index
+                    },
+                    false -> {
+                        find_first_class(partition, limit, target_class, probe_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Finds the earliest duplicate live member name or identity with an O(1)-per-step
+// monotonic-ascending fast path, returning `NO_DUPLICATE_FOUND` when all entries are distinct.
+// Mirrors `public_policy/validation/data.rs::earliest_duplicate_coordinate`.
+public machine find_earliest_duplicate_coordinate(
+    entries: @[MemberCoordinateEntry],
+    entry_count: u64
+) -> u64
+    requires entry_count <= entries.length
+{
+    transition entry_count <= 1u64 {
+        true -> {
+            NO_DUPLICATE_FOUND
+        },
+        false -> {
+            let initial_has_identity: bool = entries[0u64].has_identity;
+            let initial_identity: u64 = entries[0u64].identity;
+            scan_entries(entries, entry_count, 1u64, true, true, initial_has_identity, initial_identity)
+        }
+    }
+
+    machine scan_entries(
+        entries: @[MemberCoordinateEntry],
+        entry_count: u64,
+        entry_index: u64,
+        names_ascending: bool,
+        identities_ascending: bool,
+        has_previous_identity: bool,
+        previous_identity: u64
+    ) -> u64
+        requires entry_count <= entries.length
+        requires entry_index >= 1u64
+        requires entry_index <= entry_count
+        terminates by entry_count - entry_index
+    {
+        transition entry_index < entry_count {
+            false -> {
+                NO_DUPLICATE_FOUND
+            },
+            true -> {
+                let current: MemberCoordinateEntry = entries[entry_index];
+                let previous_name: u64 = entries[entry_index - 1u64].name_hash;
+                let next_names_ascending: bool = names_ascending && previous_name < current.name_hash;
+                let name_duplicated: bool = match next_names_ascending {
+                    true -> false,
+                    false ->
+                        match previous_name == current.name_hash {
+                            true -> true,
+                            false -> prefix_has_name(entries, entry_index, current.name_hash, 0u64)
+                        }
+                };
+                transition name_duplicated {
+                    true -> {
+                        entry_index
+                    },
+                    false -> {
+                        let next_identities_ascending: bool = match current.has_identity {
+                            false -> identities_ascending,
+                            true -> identities_ascending && (!has_previous_identity || previous_identity < current.identity)
+                        };
+                        let identity_duplicated: bool = match current.has_identity {
+                            false -> false,
+                            true ->
+                                match next_identities_ascending {
+                                    true -> false,
+                                    false ->
+                                        match has_previous_identity && previous_identity == current.identity {
+                                            true -> true,
+                                            false -> prefix_has_identity(entries, entry_index, current.identity, 0u64)
+                                        }
+                                }
+                        };
+                        transition identity_duplicated {
+                            true -> {
+                                entry_index
+                            },
+                            false -> {
+                                let next_has_identity: bool = has_previous_identity || current.has_identity;
+                                let next_previous_identity: u64 = match current.has_identity {
+                                    true -> current.identity,
+                                    false -> previous_identity
+                                };
+                                scan_entries(
+                                    entries,
+                                    entry_count,
+                                    entry_index + 1u64,
+                                    next_names_ascending,
+                                    next_identities_ascending,
+                                    next_has_identity,
+                                    next_previous_identity
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_has_name(
+        entries: @[MemberCoordinateEntry],
+        prefix_count: u64,
+        target_name_hash: u64,
+        probe_index: u64
+    ) -> bool
+        requires prefix_count <= entries.length
+        requires probe_index <= prefix_count
+        terminates by prefix_count - probe_index
+    {
+        transition probe_index < prefix_count {
+            false -> {
+                false
+            },
+            true -> {
+                transition entries[probe_index].name_hash == target_name_hash {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        prefix_has_name(entries, prefix_count, target_name_hash, probe_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_has_identity(
+        entries: @[MemberCoordinateEntry],
+        prefix_count: u64,
+        target_identity: u64,
+        probe_index: u64
+    ) -> bool
+        requires prefix_count <= entries.length
+        requires probe_index <= prefix_count
+        terminates by prefix_count - probe_index
+    {
+        transition probe_index < prefix_count {
+            false -> {
+                false
+            },
+            true -> {
+                let candidate: MemberCoordinateEntry = entries[probe_index];
+                transition candidate.has_identity && candidate.identity == target_identity {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        prefix_has_identity(entries, prefix_count, target_identity, probe_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates public trait requirement foreign-stack demand, installation reach,
+// structural parameter positions, and returned borrow consistency.
+// Mirrors `public_policy/validation/declarations.rs::trait_shape`.
+public machine validate_public_trait_requirement_rules(
+    input: PublicTraitRequirementCheckInput,
+    structural_positions: @[u32],
+    position_count: u64
+) -> u8
+    requires position_count <= structural_positions.length
+{
+    transition input.admitted_same_stack_bytes != 0u64 && (!input.is_boundary_trait || input.has_default_realization) {
+        true -> {
+            TRAIT_REQ_ERR_STACK_NON_BOUNDARY
+        },
+        false -> {
+            transition input.service_reach_is_installation_bound && !input.has_service_reach {
+                true -> {
+                    TRAIT_REQ_ERR_INSTALLATION_BOUND_NO_REACH
+                },
+                false -> {
+                    transition positions_strictly_ascending_in_bounds(structural_positions, position_count, input.source_parameter_count, 0u64) {
+                        false -> {
+                            TRAIT_REQ_ERR_STRUCTURAL_POSITION_OOB
+                        },
+                        true -> {
+                            transition input.has_projected_borrow && !input.has_return_type {
+                                true -> {
+                                    TRAIT_REQ_ERR_BORROW_REQUIRES_RETURN
+                                },
+                                false -> {
+                                    transition input.has_root_borrow && input.has_empty_projected_result {
+                                        true -> {
+                                            TRAIT_REQ_ERR_ROOT_AND_EMPTY_PROJECTED_COLLISION
+                                        },
+                                        false -> {
+                                            TRAIT_REQ_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine positions_strictly_ascending_in_bounds(
+        positions: @[u32],
+        position_count: u64,
+        parameter_count: u64,
+        entry_index: u64
+    ) -> bool
+        requires position_count <= positions.length
+        requires entry_index <= position_count
+        terminates by position_count - entry_index
+    {
+        transition entry_index < position_count {
+            false -> {
+                true
+            },
+            true -> {
+                let current_position: u32 = positions[entry_index];
+                let in_bounds: bool = (current_position as u64) < parameter_count;
+                let ascending: bool = match entry_index > 0u64 {
+                    false -> true,
+                    true -> positions[entry_index - 1u64] < current_position
+                };
+                transition in_bounds && ascending {
+                    false -> {
+                        false
+                    },
+                    true -> {
+                        positions_strictly_ascending_in_bounds(positions, position_count, parameter_count, entry_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates transparent domain alias constraints mirroring `declarations.rs::domain`.
+public machine validate_public_domain_alias_constraints(
+    input: PublicDomainAliasInput
+) -> u8 {
+    transition input.constituent_count == 0u64 {
+        true -> {
+            DOMAIN_ALIAS_ERR_EMPTY_CONSTITUENTS
+        },
+        false -> {
+            let has_forbidden: bool = input.has_issuance || input.has_access_plan || input.has_classification || input.semantic_role_count > 0u64
+                || input.has_predicate_presence || input.predicate_fact_count > 0u64;
+            match has_forbidden {
+                true -> DOMAIN_ALIAS_ERR_FORBIDDEN_CLAUSES,
+                false -> DOMAIN_ALIAS_OK
+            }
+        }
+    }
+}

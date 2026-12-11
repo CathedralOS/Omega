@@ -87,14 +87,25 @@ fn callable_scope(callable: &PackagePolicyCallable) -> Scope<'_> {
 pub(super) fn validate(callable: &PackagePolicyCallable) -> Result {
     let scope = callable_scope(callable);
     u32::try_from(scope.lifetimes).map_err(|_| "callable lifetime count exceeds portable width")?;
-    for (index, parameter) in callable.parameters.iter().enumerate() {
+    let mut names_strictly_ascending = true;
+    for (parameter_index, parameter) in callable.parameters.iter().enumerate() {
         text(&parameter.name)?;
         value_type(&parameter.type_identity)?;
-        if callable.parameters[..index]
-            .iter()
-            .any(|prior| prior.name == parameter.name)
-        {
-            return Err("callable signature repeats a formal name");
+        if parameter_index > 0 {
+            let previous_name = &callable.parameters[parameter_index - 1].name;
+            if names_strictly_ascending && previous_name < &parameter.name {
+                // Strictly ascending formal names guarantee uniqueness in O(1).
+            } else if previous_name == &parameter.name {
+                return Err("callable signature repeats a formal name");
+            } else {
+                names_strictly_ascending = false;
+                if callable.parameters[..parameter_index]
+                    .iter()
+                    .any(|prior| prior.name == parameter.name)
+                {
+                    return Err("callable signature repeats a formal name");
+                }
+            }
         }
     }
     if !callable.native_callback_parameters.is_empty()
