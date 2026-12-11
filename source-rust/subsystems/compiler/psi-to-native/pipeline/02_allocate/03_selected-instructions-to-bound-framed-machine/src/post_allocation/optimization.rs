@@ -199,10 +199,41 @@ stage_error_display!(
     "post-allocation machine optimization failed"
 );
 
+/// Flat CSR successor block indices for one function (2 allocations instead of `block_count + 1`).
+struct FunctionSuccessors {
+    offsets: Vec<usize>,
+    targets: Vec<usize>,
+}
+
+impl FunctionSuccessors {
+    fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    fn get(&self, block: usize) -> Option<&[usize]> {
+        let start = *self.offsets.get(block)?;
+        let end = *self.offsets.get(block + 1)?;
+        self.targets.get(start..end)
+    }
+
+    #[cfg(test)]
+    fn from_lists(lists: &[Vec<usize>]) -> Self {
+        let mut offsets = Vec::with_capacity(lists.len() + 1);
+        let total: usize = lists.iter().map(Vec::len).sum();
+        let mut targets = Vec::with_capacity(total);
+        for succs in lists {
+            offsets.push(targets.len());
+            targets.extend_from_slice(succs);
+        }
+        offsets.push(targets.len());
+        Self { offsets, targets }
+    }
+}
+
 struct RuleContext<'a> {
     plan: &'a mut PostAllocationMachinePlan,
     effects: &'a PreAllocationMachineEffectPlan,
-    successors: &'a [Vec<Vec<usize>>], // Successor block indexes per function and block index.
+    successors: &'a [FunctionSuccessors], // Flat CSR successor block indexes per function.
     usage: &'a mut OptimizationWorkUsage,
 }
 
@@ -244,30 +275,28 @@ fn materializes_exact_zero(kind: SelectedInstructionKind) -> bool {
 
 fn successor_table(
     selected: &SelectedInstructionPlan,
-) -> Result<Vec<Vec<Vec<usize>>>, PostAllocationMachineOptimizationError> {
+) -> Result<Vec<FunctionSuccessors>, PostAllocationMachineOptimizationError> {
     selected
         .functions
         .iter()
         .enumerate()
         .map(|(function_index, function)| {
-            function
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(block_index, block)| {
-                    terminator_successors(&block.terminator)
-                        .into_iter()
-                        .map(|successor| {
-                            function.block_index(successor.block).ok_or(
-                                PostAllocationMachineOptimizationError::RosterMismatch {
-                                    function: function_index,
-                                    block: block_index,
-                                },
-                            )
-                        })
-                        .collect()
-                })
-                .collect()
+            let mut offsets = Vec::with_capacity(function.blocks.len() + 1);
+            let mut targets = Vec::with_capacity(function.blocks.len() * 2);
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                offsets.push(targets.len());
+                for successor in terminator_successors(&block.terminator) {
+                    let target = function.block_index(successor.block).ok_or(
+                        PostAllocationMachineOptimizationError::RosterMismatch {
+                            function: function_index,
+                            block: block_index,
+                        },
+                    )?;
+                    targets.push(target);
+                }
+            }
+            offsets.push(targets.len());
+            Ok(FunctionSuccessors { offsets, targets })
         })
         .collect()
 }
@@ -291,7 +320,7 @@ fn rewrite_declared_forms(
     optimization: Optimization,
     functions: &mut [PostAllocationMachineFunction],
     effect_functions: &[FunctionMachineEffects],
-    successor_table: &[Vec<Vec<usize>>],
+    successor_table: &[FunctionSuccessors],
     usage: &mut OptimizationWorkUsage,
     admits: fn(SelectedInstructionKind) -> bool,
 ) -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError> {
@@ -451,7 +480,8 @@ fn sorted(units: impl Iterator<Item = RegisterUnitId>) -> register_model::Regist
 
 struct UnitLivenessTable {
     live_in: Vec<bool>,
-    suffix_effects: Vec<Vec<BlockEffect>>, // Per block and instruction index `i`, the effect of `instructions[i + 1..]`.
+    suffix_offsets: Vec<usize>,
+    suffix_effects: Vec<BlockEffect>, // Flat CSR: per block and instruction index `i`, the effect of `instructions[i + 1..]`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -464,45 +494,83 @@ enum BlockEffect {
 impl UnitLivenessTable {
     fn compute(
         function: &PostAllocationMachineFunction,
-        successors: &[Vec<usize>],
+        successors: &FunctionSuccessors,
         units: &[RegisterUnitId],
     ) -> Self {
         let block_count = function.blocks.len();
         if units.is_empty() {
             return Self {
                 live_in: vec![false; block_count],
+                suffix_offsets: Vec::new(),
                 suffix_effects: Vec::new(),
             };
         }
+        let total_instructions: usize = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum();
         let mut effects = Vec::with_capacity(block_count);
-        let mut suffix_effects = Vec::with_capacity(block_count);
+        let mut suffix_offsets = Vec::with_capacity(block_count + 1);
+        let mut suffix_effects = vec![BlockEffect::Transparent; total_instructions];
         let mut live_in = vec![false; block_count];
         let mut worklist = Vec::new();
+        let mut cursor = 0_usize;
         for (block_idx, block) in function.blocks.iter().enumerate() {
-            let (block_eff, suffixes) =
-                compute_block_and_suffix_effects(&block.instructions, units);
+            suffix_offsets.push(cursor);
+            let len = block.instructions.len();
+            let block_eff = fill_block_and_suffix_effects(
+                &block.instructions,
+                units,
+                &mut suffix_effects[cursor..cursor + len],
+            );
+            cursor += len;
             if block_eff == BlockEffect::Reads {
                 live_in[block_idx] = true;
                 worklist.push(block_idx);
             }
             effects.push(block_eff);
-            suffix_effects.push(suffixes);
         }
+        suffix_offsets.push(cursor);
         if !worklist.is_empty() {
-            let mut transparent_preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+            // Flat CSR of transparent predecessors: two O(V + E) passes, two heap allocations total.
+            let mut pred_counts = vec![0_usize; block_count];
             for (block_idx, &effect) in effects.iter().enumerate() {
                 if effect == BlockEffect::Transparent
                     && let Some(succs) = successors.get(block_idx)
                 {
                     for &succ in succs {
-                        if let Some(preds) = transparent_preds.get_mut(succ) {
-                            preds.push(block_idx);
+                        if let Some(count) = pred_counts.get_mut(succ) {
+                            *count += 1;
+                        }
+                    }
+                }
+            }
+            let mut pred_offsets = Vec::with_capacity(block_count + 1);
+            let mut total_preds = 0_usize;
+            for &count in &pred_counts {
+                pred_offsets.push(total_preds);
+                total_preds += count;
+            }
+            pred_offsets.push(total_preds);
+            let mut pred_blocks = vec![0_usize; total_preds];
+            let mut write_pos = pred_offsets[..block_count].to_vec();
+            for (block_idx, &effect) in effects.iter().enumerate() {
+                if effect == BlockEffect::Transparent
+                    && let Some(succs) = successors.get(block_idx)
+                {
+                    for &succ in succs {
+                        if let Some(slot) = write_pos.get_mut(succ) {
+                            pred_blocks[*slot] = block_idx;
+                            *slot += 1;
                         }
                     }
                 }
             }
             while let Some(node) = worklist.pop() {
-                for &pred in &transparent_preds[node] {
+                let start = pred_offsets[node];
+                let end = pred_offsets[node + 1];
+                for &pred in &pred_blocks[start..end] {
                     if !live_in[pred] {
                         live_in[pred] = true;
                         worklist.push(pred);
@@ -512,6 +580,7 @@ impl UnitLivenessTable {
         }
         Self {
             live_in,
+            suffix_offsets,
             suffix_effects,
         }
     }
@@ -519,7 +588,7 @@ impl UnitLivenessTable {
     fn live_after(
         &self,
         function: &PostAllocationMachineFunction,
-        successors: &[Vec<usize>],
+        successors: &FunctionSuccessors,
         block: usize,
         index: usize,
         units: &[RegisterUnitId],
@@ -530,10 +599,12 @@ impl UnitLivenessTable {
             return (false, scanned);
         }
         let effect = self
-            .suffix_effects
+            .suffix_offsets
             .get(block)
-            .and_then(|s| s.get(index))
-            .copied()
+            .and_then(|&start| {
+                let end = *self.suffix_offsets.get(block + 1)?;
+                self.suffix_effects.get(start..end)?.get(index).copied()
+            })
             .unwrap_or_else(|| block_effect(instructions, units));
         match effect {
             BlockEffect::Reads => (true, scanned),
@@ -550,11 +621,11 @@ impl UnitLivenessTable {
     }
 }
 
-fn compute_block_and_suffix_effects(
+fn fill_block_and_suffix_effects(
     instructions: &[PostAllocationMachineInstruction],
     units: &[RegisterUnitId],
-) -> (BlockEffect, Vec<BlockEffect>) {
-    let mut suffixes = vec![BlockEffect::Transparent; instructions.len()];
+    suffixes: &mut [BlockEffect],
+) -> BlockEffect {
     let mut running = BlockEffect::Transparent;
     for index in (0..instructions.len()).rev() {
         suffixes[index] = running;
@@ -565,7 +636,7 @@ fn compute_block_and_suffix_effects(
             running = BlockEffect::Kills;
         }
     }
-    (running, suffixes)
+    running
 }
 
 fn block_effect(
@@ -814,6 +885,7 @@ mod tests {
     ) {
         let mut functions = vec![function];
         let mut usage = OptimizationWorkUsage::default();
+        let successors = super::FunctionSuccessors::from_lists(&successors);
         let result = rewrite_declared_forms(
             RULE,
             &mut functions,
@@ -1000,7 +1072,7 @@ mod tests {
             ),
             (vec![instruction(3, &[FLAGS], &[])], vec![]),
         ]);
-        let successors = vec![vec![1], vec![]];
+        let successors = super::FunctionSuccessors::from_lists(&[vec![1], vec![]]);
         let table = UnitLivenessTable::compute(&function, &successors, &[FLAGS]);
         assert!(!table.live_after(&function, &successors, 0, 0, &[FLAGS]).0);
         assert!(table.live_after(&function, &successors, 0, 1, &[FLAGS]).0);
