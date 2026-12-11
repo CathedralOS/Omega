@@ -26,6 +26,12 @@ def select_source(source, support):
     lowering = (DELTA / "literal-words/lowering.gamma").read_bytes()
     source = replace_member(source, member, selected + lowering)
 
+    # The selected lowering alone creates quoted-word atom 9. Counting and
+    # publication share the ordinary atom emitter and its cached extent.
+    atoms = (DELTA / "implementation/emission/atoms.gamma").read_bytes()
+    dispatch = b"(if (eq kind 9) (emit_literal_word payload publish written) (fail))"
+    source = replace_member(source, atoms, replace_member(atoms, b"(fail)", dispatch))
+
     # Only construction's final published support member gains the word decoder.
     tail = (DELTA / "support/construction.gamma").read_bytes()
     if not support.endswith(tail):
@@ -50,6 +56,31 @@ def reframe(packet, stock_support, selected_support):
         raise ValueError("expected profile 2, its admitted source extent and the complete canonical support")
     source = packet[16:16 + length]
     return delta_request(source, selected_support, profile=2), digest(source)
+
+
+def word_spelling_controls(directory, gamma, compiler, support):
+    # Each seven-byte group selects its own Gamma spelling. A partial final
+    # word must preserve byte order and length, and escaping is language-local.
+    groups = (b"Ab c)(;", b"ab\nCd!?", b"a'bCdef", b"a\\bCdef", b"a\tbCdef", b"end")
+    decoded = b"".join(groups)
+    escaped = decoded.replace(b"\\", br"\\").replace(b"\n", br"\n").replace(b"\t", br"\t")
+    source = b'(def main ((in Bytes)) Bytes (bytes_concat "' + escaped + b'" in))'
+    status, lowered = execute(compiler, delta_request(source, support, profile=2))
+    if status:
+        raise ValueError("construction compiler refused the mixed literal")
+    for index, group in enumerate(groups):
+        if index in (0, 1, 5):
+            scalar = b"'" + group[::-1].replace(b"\n", br"\n") + b"'"
+        else:
+            scalar = str(int.from_bytes(group, "big")).encode()
+        call = b"($dw " + scalar + b" " + str(len(group)).encode() + b")"
+        if call not in lowered:
+            raise ValueError(f"unexpected spelling of decoded word {group!r}")
+    application = build(directory, gamma, lowered, "mixed-word-spellings")
+    sealed = bytes(range(256))
+    if execute(application, sealed) != (0, decoded + sealed):
+        raise ValueError("Gamma changed the byte word or sealed stdin")
+    return {"decoded_bytes": len(decoded), "gamma_bytes": len(lowered), "gamma_sha256": digest(lowered)}
 
 
 def controls(directory, gamma, original, packed, stock_support, selected_support):
@@ -126,7 +157,8 @@ def controls(directory, gamma, original, packed, stock_support, selected_support
                            16 + len(source) + before_tail, 0, 0)
     if (status, observation) != (1, expected):
         raise ValueError("packed compiler did not refuse altered support before checking source")
-    return {"native_literals": cases, "lookup_alpha_sha256": digest(tape)}
+    return {"native_literals": cases, "lookup_alpha_sha256": digest(tape),
+            "word_spellings": word_spelling_controls(directory, gamma, packed, selected_support)}
 
 
 def main():
