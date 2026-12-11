@@ -331,10 +331,13 @@ machine emit_make_case(
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> {
                 let first: u64 = prog.decls[did].first_member;
-                transition (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 && tag < prog.decls[did].member_count && first > 0 && first < |arena|::MAX_VARIANTS
-                        && tag < |arena|::MAX_VARIANTS - first {
+                let slot: u64 = match first < |arena|::MAX_VARIANTS && tag < 64 {
+                    true -> first + tag,
+                    _ -> |arena|::MAX_VARIANTS
+                };
+                transition first > 0 && slot < |arena|::MAX_VARIANTS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 && tag < prog.decls[did].member_count {
                     true -> {
-                        let row: |ptab|::Variant = prog.variants[first + tag];
+                        let row: |ptab|::Variant = prog.variants[slot];
                         match (row.tag as u64) == tag && row.field_count == count {
                             true -> row.first_field,
                             _ -> 0
