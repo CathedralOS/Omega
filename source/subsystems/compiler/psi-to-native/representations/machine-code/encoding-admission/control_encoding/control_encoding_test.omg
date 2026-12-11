@@ -1,0 +1,135 @@
+use control_encoding.omg as ce;
+
+public trait ControlEncodingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_x86_baseline_and_shortened_control_forms()
+    satisfies ControlEncodingTests::run
+    crashes? Trap
+{
+    assert_true(|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_JUMP, false, false));
+    assert_true(|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_COND_U64_LT, false, true));
+    assert_true(!|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_COND_U64_LT, true, true));
+
+    let fp: |ce|::AlternativeFootprint = |ce|::AlternativeFootprint {
+        register_reads_hash: 11u64,
+        register_writes_hash: 0u64,
+        implicit_defs_hash: 22u64,
+        implicit_clobbers_hash: 0u64,
+        encoded_effects_hash: 33u64
+    };
+    let short_row: |ce|::EncodedAlternativeRow = |ce|::EncodedAlternativeRow {
+        alternative_family: 6u64,
+        alternative_variant: 1u64,
+        bytes_hash: 0x7204u64,
+        byte_len: 2u64,
+        field: |ce|::FIELD_RELATIVE8,
+        field_offset: 1u64,
+        reference_offset: 2u64,
+        footprint: fp
+    };
+    let short_decoded: |ce|::DecodedAlternativeSummary = |ce|::DecodedAlternativeSummary {
+        decode_ok: true,
+        bytes_hash: 0x7204u64,
+        byte_len: 2u64,
+        footprint: fp
+    };
+    assert_true(|ce|::validate_alternative_row(
+        |ce|::ARCH_X86_64,
+        |ce|::KIND_COND_U64_LT,
+        |ce|::FORM_SHORTENED,
+        6u64,
+        0u64,
+        0u64,
+        33u64,
+        short_row,
+        short_decoded
+    ) == |ce|::STATUS_OK);
+
+    // NonZero short form keeps base variant (0), does not rewrite to 1
+    assert_true(|ce|::expected_form_key_variant(0u64, |ce|::KIND_COND_NONZERO, |ce|::FORM_SHORTENED) == 0u64);
+    // Reject mismatched machine encoded effects
+    assert_true(|ce|::validate_alternative_row(
+        |ce|::ARCH_X86_64,
+        |ce|::KIND_COND_U64_LT,
+        |ce|::FORM_SHORTENED,
+        6u64,
+        0u64,
+        0u64,
+        999u64,
+        short_row,
+        short_decoded
+    ) == |ce|::ERR_ARTIFACT_MISMATCH);
+}
+
+public machine test_aarch64_canonical_and_widened_control_forms()
+    satisfies ControlEncodingTests::run
+    crashes? Trap
+{
+    assert_true(|ce|::check_alternative_presence(|ce|::ARCH_AARCH64, |ce|::KIND_JUMP, false, false));
+    assert_true(|ce|::check_alternative_presence(|ce|::ARCH_AARCH64, |ce|::KIND_BRANCH_IF_ZERO_I64, true, false));
+
+    let fp: |ce|::AlternativeFootprint = |ce|::AlternativeFootprint {
+        register_reads_hash: 44u64,
+        register_writes_hash: 0u64,
+        implicit_defs_hash: 55u64,
+        implicit_clobbers_hash: 0u64,
+        encoded_effects_hash: 66u64
+    };
+    let widened_row: |ce|::EncodedAlternativeRow = |ce|::EncodedAlternativeRow {
+        alternative_family: 5u64,
+        alternative_variant: 0u64,
+        bytes_hash: 0x1400u64,
+        byte_len: 8u64,
+        field: |ce|::FIELD_AARCH64_BRANCH26,
+        field_offset: 4u64,
+        reference_offset: 4u64,
+        footprint: fp
+    };
+    let widened_decoded: |ce|::DecodedAlternativeSummary = |ce|::DecodedAlternativeSummary {
+        decode_ok: true,
+        bytes_hash: 0x1400u64,
+        byte_len: 8u64,
+        footprint: fp
+    };
+    assert_true(|ce|::validate_alternative_row(
+        |ce|::ARCH_AARCH64,
+        |ce|::KIND_BRANCH_IF_ZERO_I64,
+        |ce|::FORM_WIDENED,
+        5u64,
+        0u64,
+        1u64,
+        66u64,
+        widened_row,
+        widened_decoded
+    ) == |ce|::STATUS_OK);
+
+    // BranchIfZeroI64 requires exactly 1 machine operand
+    assert_true(|ce|::validate_alternative_row(
+        |ce|::ARCH_AARCH64,
+        |ce|::KIND_BRANCH_IF_ZERO_I64,
+        |ce|::FORM_WIDENED,
+        5u64,
+        0u64,
+        0u64,
+        66u64,
+        widened_row,
+        widened_decoded
+    ) == |ce|::ERR_ARTIFACT_MISMATCH);
+}

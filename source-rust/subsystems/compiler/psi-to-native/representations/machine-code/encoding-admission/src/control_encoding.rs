@@ -1,33 +1,27 @@
 //! Independently decode the carried legal branch alternatives.
 
 use crate::OptimizedSelectedFormEncodingError as Error;
-use machine_code::{
-    BranchDisplacementField as Field, EncodedBranchAlternative, EncodedControlAlternatives,
-    SelectedFormDecodedFootprint,
-};
+use machine_code::{BranchDisplacementField as Field, EncodedControlAlternatives};
 use post_allocation_machine::PostAllocationMachineInstruction;
 use register_model::ValidatedPhysicalRegisterModel;
 use selected_instructions::{MachineAlternativeFamily as Family, SelectedInstructionKind as Kind};
 use target::{Architecture, NativeTarget};
 
-macro_rules! alternative {
-    ($encoded:expr, $key:expr, $field:expr, $offset:expr, $reference:expr) => {{
+macro_rules! matches_alternative {
+    ($row:expr, $encoded:expr, $key:expr, $field:expr, $offset:expr, $reference:expr) => {{
+        let row = $row;
         let encoded = $encoded;
         let footprint = encoded.footprint();
-        EncodedBranchAlternative {
-            alternative: $key,
-            bytes: encoded.bytes().to_vec(),
-            field: $field,
-            field_offset: $offset,
-            reference_offset: $reference,
-            footprint: SelectedFormDecodedFootprint {
-                register_reads: footprint.register_reads.clone(),
-                register_writes: footprint.register_writes.clone(),
-                implicit_defs: footprint.encoded.implicit_unit_defs.clone(),
-                implicit_clobbers: footprint.encoded.implicit_unit_clobbers.clone(),
-                encoded: footprint.encoded.clone(),
-            },
-        }
+        row.alternative == $key
+            && row.bytes.as_slice() == encoded.bytes()
+            && row.field == $field
+            && row.field_offset == $offset
+            && row.reference_offset == $reference
+            && row.footprint.register_reads == footprint.register_reads
+            && row.footprint.register_writes == footprint.register_writes
+            && row.footprint.implicit_defs == footprint.encoded.implicit_unit_defs
+            && row.footprint.implicit_clobbers == footprint.encoded.implicit_unit_clobbers
+            && row.footprint.encoded == footprint.encoded
     }};
 }
 
@@ -58,7 +52,7 @@ pub(crate) fn validate(
         {
             key.variant = 1;
         }
-        let expected = match target.architecture {
+        let matched = match target.architecture {
             Architecture::X86_64 => {
                 let decoded = match kind {
                     Kind::Jump => {
@@ -118,9 +112,10 @@ pub(crate) fn validate(
                 }
                 .map_err(Error::X86_64)?;
                 if form == 2 {
-                    alternative!(decoded, key, Field::Relative8, 1, 2)
+                    matches_alternative!(row, decoded, key, Field::Relative8, 1, 2)
                 } else {
-                    alternative!(
+                    matches_alternative!(
+                        row,
                         decoded,
                         key,
                         Field::Relative32,
@@ -131,7 +126,8 @@ pub(crate) fn validate(
             }
             Architecture::Aarch64 => {
                 if jump {
-                    alternative!(
+                    matches_alternative!(
+                        row,
                         isa_aarch64::validate_aarch64_selected_jump_form(
                             physical, key, 0, &row.bytes
                         )
@@ -207,15 +203,15 @@ pub(crate) fn validate(
                         }
                     };
                     if form == 1 {
-                        alternative!(decoded, key, Field::Aarch64Branch26, 4, 4)
+                        matches_alternative!(row, decoded, key, Field::Aarch64Branch26, 4, 4)
                     } else {
-                        alternative!(decoded, key, Field::Aarch64Conditional19, 0, 0)
+                        matches_alternative!(row, decoded, key, Field::Aarch64Conditional19, 0, 0)
                     }
                 }
             }
             Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
-        if *row != expected || row.footprint.encoded != machine.alternative.encoded {
+        if !matched || row.footprint.encoded != machine.alternative.encoded {
             return Err(Error::ArtifactMismatch);
         }
     }
