@@ -1,0 +1,248 @@
+use rows.omg as rw;
+use witnesses.omg as wt;
+
+public trait Stage05MachineRowsAndWitnessesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_row_reserve_complete_and_abandon()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable table: |rw|::RowTable = |rw|::empty_row_table();
+    require_ok(|rw|::next_identity(@table) == 1u64);
+    require_ok(|rw|::complete_row(@mutable table, 1u64, 10u64, 0u64, true, false) == |rw|::STATUS_FOREIGN);
+
+    let r1: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 5u64);
+    require_ok(r1.status == |rw|::STATUS_OK && r1.machine_id == 1u64);
+    require_ok(!|rw|::row_is_read(@table, 1u64));
+    require_ok(|rw|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rw|::STATUS_OK);
+    require_ok(|rw|::row_is_read(@table, 1u64));
+    require_ok(|rw|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rw|::STATUS_FOREIGN);
+
+    let r2: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 6u64);
+    require_ok(r2.status == |rw|::STATUS_OK && r2.machine_id == 2u64);
+    // Abandoning non-last row is a no-op; abandoning last row pops cleanly.
+    |rw|::abandon_row(@mutable table, 1u64);
+    require_ok(table.len == 2u64);
+    |rw|::abandon_row(@mutable table, 2u64);
+    require_ok(table.len == 1u64);
+}
+
+public machine test_machine_lookup_and_reading_modes()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable table: |rw|::RowTable = |rw|::empty_row_table();
+    let r1: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 7u64);
+    require_ok(r1.status == |rw|::STATUS_OK);
+    require_ok(|rw|::complete_row(@mutable table, 1u64, 100u64, 0u64, true, false) == |rw|::STATUS_OK);
+
+    // Closed fast-path hit reuses MachineId 1 immediately.
+    let closed_hit: |rw|::MachineLookupInput = |rw|::MachineLookupInput {
+        symbol: 7u64,
+        rigid: false,
+        mathematical: false,
+        implementation_body: 0u64,
+        is_refused_signature: false,
+        unapplied_type_map: false,
+        is_generic_math_origin: false,
+        returns_float_meaning: false,
+        is_generic_template: false,
+        has_boundary_conformer: false,
+        is_open_type_template: false,
+        is_math_template: false,
+        is_family_theorem: false,
+        type_purpose: |rw|::PURPOSE_ORDINARY,
+        has_alternative: false,
+        alternative_arg_count: 0u64,
+        declared_param_count: 0u64
+    };
+    let hit_res: |rw|::MachineLookupResult = |rw|::resolve_machine_reading(@table, closed_hit);
+    require_ok(hit_res.status == |rw|::STATUS_OK && hit_res.reading_kind == |rw|::READING_REUSE_EXISTING && hit_res.machine_id == 1u64);
+
+    // New mathematical family theorem selects GenericEntry at next_id = 2.
+    let math_family: |rw|::MachineLookupInput = |rw|::MachineLookupInput {
+        symbol: 8u64,
+        rigid: false,
+        mathematical: true,
+        implementation_body: 0u64,
+        is_refused_signature: false,
+        unapplied_type_map: false,
+        is_generic_math_origin: false,
+        returns_float_meaning: false,
+        is_generic_template: false,
+        has_boundary_conformer: false,
+        is_open_type_template: false,
+        is_math_template: false,
+        is_family_theorem: true,
+        type_purpose: |rw|::PURPOSE_ORDINARY,
+        has_alternative: false,
+        alternative_arg_count: 0u64,
+        declared_param_count: 0u64
+    };
+    let mf_res: |rw|::MachineLookupResult = |rw|::resolve_machine_reading(@table, math_family);
+    require_ok(mf_res.status == |rw|::STATUS_OK && mf_res.reading_kind == |rw|::READING_GENERIC_ENTRY && mf_res.machine_id == 2u64);
+
+    // StorageDescription rejects new machine admission as Foreign.
+    let storage_closed: |rw|::MachineLookupInput = |rw|::MachineLookupInput {
+        symbol: 9u64,
+        rigid: false,
+        mathematical: false,
+        implementation_body: 0u64,
+        is_refused_signature: false,
+        unapplied_type_map: false,
+        is_generic_math_origin: false,
+        returns_float_meaning: false,
+        is_generic_template: false,
+        has_boundary_conformer: false,
+        is_open_type_template: false,
+        is_math_template: false,
+        is_family_theorem: false,
+        type_purpose: |rw|::PURPOSE_STORAGE_DESCRIPTION,
+        has_alternative: false,
+        alternative_arg_count: 0u64,
+        declared_param_count: 0u64
+    };
+    require_ok(|rw|::resolve_machine_reading(@table, storage_closed).status == |rw|::STATUS_FOREIGN);
+}
+
+public machine test_witness_selection_and_signature_fast_path()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+    terminates?
+{
+    let by_ref_generic: |wt|::WitnessSelectionInput = |wt|::WitnessSelectionInput {
+        rigid: false,
+        declaring_trait: 10u64,
+        requirement_symbol: 20u64,
+        has_refined: false,
+        refined_template: 0u64,
+        refined_header: 0u64,
+        declared_header: 20u64,
+        declared_has_type_params: true,
+        owner_has_type_or_lt_params: false,
+        has_conformer: false,
+        conformer_owner: 0u64,
+        conformer_applied_header: 0u64,
+        conformer_applies_req: false,
+        has_expected: true,
+        expected_header: 21u64,
+        expected_template: 20u64
+    };
+    let sel_res: |wt|::WitnessSelectionResult = |wt|::select_witness_header(by_ref_generic);
+    require_ok(sel_res.status == |rw|::STATUS_OK && sel_res.selected_header == 21u64 && sel_res.source_kind == |wt|::WITNESS_SELECTED);
+
+    let rebind_bad: |wt|::WitnessSelectionInput = |wt|::WitnessSelectionInput {
+        rigid: false,
+        declaring_trait: 10u64,
+        requirement_symbol: 20u64,
+        has_refined: false,
+        refined_template: 0u64,
+        refined_header: 0u64,
+        declared_header: 20u64,
+        declared_has_type_params: false,
+        owner_has_type_or_lt_params: false,
+        has_conformer: true,
+        conformer_owner: 11u64,
+        conformer_applied_header: 22u64,
+        conformer_applies_req: true,
+        has_expected: false,
+        expected_header: 0u64,
+        expected_template: 0u64
+    };
+    require_ok(|wt|::select_witness_header(rebind_bad).status == |rw|::STATUS_VIOLATION);
+
+    // Equal signatures skip lifetime-renaming allocation path.
+    let cmp_eq: |wt|::SignatureCompareResult = |wt|::compare_witness_signatures(true, false, false, false);
+    require_ok(cmp_eq.status == |rw|::STATUS_OK && !cmp_eq.checked_lifetime_renaming);
+
+    let cmp_renamed: |wt|::SignatureCompareResult = |wt|::compare_witness_signatures(false, true, true, true);
+    require_ok(cmp_renamed.status == |rw|::STATUS_OK && cmp_renamed.checked_lifetime_renaming);
+
+    let cmp_mismatch: |wt|::SignatureCompareResult = |wt|::compare_witness_signatures(false, true, false, false);
+    require_ok(cmp_mismatch.status == |rw|::STATUS_VIOLATION && cmp_mismatch.checked_lifetime_renaming);
+}
+
+public machine test_applied_service_and_requirement_header_cache()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_call: |wt|::AppliedServiceInput = |wt|::AppliedServiceInput {
+        is_trait_method: true,
+        owner_is_boundary: true,
+        declared_matches_target: true,
+        has_lifetime_params: false,
+        all_params_are_type: true,
+        method_param_count: 1u64,
+        arg_type_count: 1u64,
+        completion_is_normal_return: true,
+        has_declaring_scope: true,
+        has_receiver_key: true,
+        has_applied_header: true,
+        header_binder_count: 1u64
+    };
+    require_ok(|wt|::validate_applied_service_call(ok_call) == |rw|::STATUS_OK);
+
+    let lt_call: |wt|::AppliedServiceInput = |wt|::AppliedServiceInput {
+        is_trait_method: true,
+        owner_is_boundary: true,
+        declared_matches_target: true,
+        has_lifetime_params: true,
+        all_params_are_type: true,
+        method_param_count: 0u64,
+        arg_type_count: 0u64,
+        completion_is_normal_return: true,
+        has_declaring_scope: true,
+        has_receiver_key: true,
+        has_applied_header: true,
+        header_binder_count: 0u64
+    };
+    require_ok(|wt|::validate_applied_service_call(lt_call) == |rw|::STATUS_UNSERVED);
+
+    let headers: [|wt|::RequirementHeaderRow; 2] = [
+        |wt|::RequirementHeaderRow {
+            origin_kind: |wt|::ORIGIN_DECLARED,
+            origin_symbol: 30u64,
+            receiver_key: 0u64,
+            machine_id: 4u64,
+            row_symbol: 30u64,
+            value_args_hash: 111u64,
+            value_parameters: 0u64,
+            scope_hash: 222u64,
+            source_scope_hash: 333u64
+        },
+        |wt|::RequirementHeaderRow {
+            origin_kind: |wt|::ORIGIN_APPLIED_SERVICE,
+            origin_symbol: 31u64,
+            receiver_key: 99u64,
+            machine_id: 5u64,
+            row_symbol: 31u64,
+            value_args_hash: 0u64,
+            value_parameters: 2u64,
+            scope_hash: 444u64,
+            source_scope_hash: 555u64
+        }
+    ];
+    require_ok(|wt|::find_cached_requirement_header(@headers[..], |wt|::ORIGIN_APPLIED_SERVICE, 31u64, 99u64, 0u64, 2u64, 444u64, 555u64) == 5u64);
+    require_ok(|wt|::find_cached_requirement_header(@headers[..], |wt|::ORIGIN_APPLIED_SERVICE, 31u64, 88u64, 0u64, 2u64, 444u64, 555u64) == 0u64);
+}
