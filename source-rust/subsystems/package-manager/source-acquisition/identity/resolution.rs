@@ -9,7 +9,7 @@ temporary and fixed-capacity domain-separated content-evidence buffer.
 Git object ID (one format tag plus at most 64 lowercase hexadecimal bytes).
 */
 
-use super::{IdentityError, SourceContentDigest, SourceLineage, decode_hex, encode_hex};
+use super::{IdentityError, SourceContentDigest, SourceLineage, encode_hex, hex_value};
 
 const GIT_TREE_CONTENT_EVIDENCE_DOMAIN: &[u8] = b"omega-git-tree-content-v1";
 
@@ -114,15 +114,21 @@ impl ImmutableSourceResolution {
 }
 
 fn derive_git_tree_content(tree: &GitTreeId) -> SourceContentDigest {
-    let tree_hex = tree.to_hex();
-    let mut evidence = Vec::with_capacity(GIT_TREE_CONTENT_EVIDENCE_DOMAIN.len() + 1 + 64);
-    evidence.extend_from_slice(GIT_TREE_CONTENT_EVIDENCE_DOMAIN);
-    evidence.push(match tree.algorithm() {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    const DOMAIN_LEN: usize = GIT_TREE_CONTENT_EVIDENCE_DOMAIN.len();
+    let mut evidence = [0u8; DOMAIN_LEN + 1 + 64];
+    evidence[..DOMAIN_LEN].copy_from_slice(GIT_TREE_CONTENT_EVIDENCE_DOMAIN);
+    evidence[DOMAIN_LEN] = match tree.algorithm() {
         GitObjectIdAlgorithm::Sha1 => 1,
         GitObjectIdAlgorithm::Sha256 => 2,
-    });
-    evidence.extend_from_slice(tree_hex.as_bytes());
-    SourceContentDigest::derive(&evidence)
+    };
+    let mut cursor = DOMAIN_LEN + 1;
+    for &byte in tree.0.bytes() {
+        evidence[cursor] = HEX[(byte >> 4) as usize];
+        evidence[cursor + 1] = HEX[(byte & 0x0f) as usize];
+        cursor += 2;
+    }
+    SourceContentDigest::derive(&evidence[..cursor])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -174,12 +180,10 @@ enum GitObjectId {
 impl GitObjectId {
     fn parse_hex(value: &str) -> Result<Self, IdentityError> {
         match value.len() {
-            40 => decode_hex(value)
-                .and_then(|bytes| bytes.try_into().ok())
+            40 => decode_hex_array::<20>(value)
                 .map(Self::Sha1)
                 .ok_or(IdentityError::InvalidGitObjectId),
-            64 => decode_hex(value)
-                .and_then(|bytes| bytes.try_into().ok())
+            64 => decode_hex_array::<32>(value)
                 .map(Self::Sha256)
                 .ok_or(IdentityError::InvalidGitObjectId),
             _ => Err(IdentityError::InvalidGitObjectId),
@@ -206,4 +210,19 @@ impl GitObjectId {
             Self::Sha256(bytes) => encode_hex(bytes),
         }
     }
+}
+
+fn decode_hex_array<const N: usize>(value: &str) -> Option<[u8; N]> {
+    let bytes = value.as_bytes();
+    if bytes.len() != N * 2 {
+        return None;
+    }
+    let mut decoded = [0u8; N];
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for (slot, &[hi, lo]) in decoded.iter_mut().zip(pairs) {
+        let high = hex_value(hi)?;
+        let low = hex_value(lo)?;
+        *slot = (high << 4) | low;
+    }
+    Some(decoded)
 }
