@@ -1,0 +1,240 @@
+// Canonical round-trip & refusal parity tests for `invocations.omg` (mirrors `invocations.rs` tests).
+
+use error.omg as err;
+use wire.omg as w;
+use tags.omg;
+use places.omg as pl;
+use invocations.omg as inv;
+
+public data InvocationsTestBufs {
+    wire_buf: [u8; 512];
+    reencode_buf: [u8; 512];
+    summary_in: |inv|::ReachableSummaryWire;
+    summary_out: |inv|::ReachableSummaryWire;
+}
+
+public trait InvocationsTests {
+    machine run(
+        bufs: @mutable InvocationsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data InvocationsTestFn = machine(bufs: @mutable InvocationsTestBufs) crashes? Trap terminates?;
+
+public machine with_invocations_bufs<const Test: InvocationsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: InvocationsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_unknown_contents_and_invalid_tag_8_refused(
+    bufs: @mutable InvocationsTestBufs
+)
+    satisfies InvocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let zs: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let unknown: |inv|::ResolvedPathSegWire = |inv|::ResolvedPathSegWire {
+        tag: |inv|::RSEG_UNKNOWN_CONTENTS,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zs
+    };
+    mutable writer: |w|::WireWriter = |w|::writer_new();
+    assert_check(|inv|::encode_resolved_path_segment(@mutable writer, @mutable bufs.wire_buf[..], unknown) == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    assert_check(writer.offset == 0u64);
+
+    // Positive: tag 7 decodes to AnyElement.
+    bufs.wire_buf[0u64] = 7u8;
+    mutable r1: |w|::WireReader = |w|::reader_new();
+    let ok_any: |inv|::ReadResolvedSegResult = |inv|::decode_resolved_path_segment(@mutable r1, @bufs.wire_buf[0u64..1u64]);
+    assert_check(ok_any.status == |err|::CODEC_OK && ok_any.value.tag == |inv|::RSEG_ANY_ELEMENT);
+
+    // Negative: tag 8 refused with CODEC_ERR_INVALID_TAG.
+    bufs.wire_buf[0u64] = 8u8;
+    mutable r2: |w|::WireReader = |w|::reader_new();
+    let bad_8: |inv|::ReadResolvedSegResult = |inv|::decode_resolved_path_segment(@mutable r2, @bufs.wire_buf[0u64..1u64]);
+    assert_check(bad_8.status == |err|::CODEC_ERR_INVALID_TAG);
+
+    // Negative: InvocationSite with zero identity refused as malformed.
+    let zero_site: |inv|::InvocationSiteWire = |inv|::InvocationSiteWire {
+        tag: |inv|::ISITE_CLEANUP,
+        identity: 0u64,
+        action_ordinal: 1u32
+    };
+    assert_check(|inv|::encode_invocation_site(@mutable writer, @mutable bufs.wire_buf[..], zero_site) == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+machine verify_all_prefixes_fail(
+    buf: @[u8],
+    reencode_buf: @mutable [u8],
+    out: @mutable |inv|::ReachableSummaryWire,
+    prefix: u64,
+    total_len: u64
+)
+    requires prefix <= total_len && total_len <= buf.length
+    crashes? Trap
+    terminates?
+{
+    transition prefix < total_len {
+        true -> {
+            let st: u8 = |inv|::decode_callable_invocations_canonical(@buf[0u64..prefix], reencode_buf, out);
+            assert_check(st != |err|::CODEC_OK);
+            verify_all_prefixes_fail(buf, reencode_buf, out, prefix + 1u64, total_len)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine test_callable_invocations_canonical_round_trip_and_truncations(
+    bufs: @mutable InvocationsTestBufs
+)
+    satisfies InvocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let zs: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let bool_sc: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
+        tag: |pl|::SCALAR_BOOLEAN,
+        sub_tag: 0u8,
+        width_bits: 0u16,
+        contract_id: 0u64
+    };
+
+    // Mirrors `nonempty_callable_result_keeps_occurrences_paths_inputs_and_unresolved_code` in invocations.rs.
+    bufs.summary_in.roots[0u64] = 1u64;
+    bufs.summary_in.roots_len = 1u64;
+    bufs.summary_in.reached_machines[0u64] = 1u64;
+    bufs.summary_in.reached_machines_len = 1u64;
+
+    mutable fi: |inv|::FormalInputWire;
+    fi.machine_id = 1u64;
+    fi.parameter.tag = |inv|::PARAM_STRUCTURAL;
+    fi.parameter.position = 3u32;
+    fi.parameter.path.items[0u64] = |inv|::ResolvedPathSegWire {
+        tag: |inv|::RSEG_REFERENT,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zs
+    };
+    fi.parameter.path.items[1u64] = |inv|::ResolvedPathSegWire {
+        tag: |inv|::RSEG_RUNTIME_INDEX,
+        u64_a: 4u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zs
+    };
+    fi.parameter.path.len = 2u64;
+    fi.contract = 2u64;
+
+    mutable poss: |inv|::PossibilitiesWire;
+    poss.descriptors[0u64] = 5u64;
+    poss.descriptors_len = 1u64;
+    poss.inputs[0u64] = fi;
+    poss.inputs_len = 1u64;
+    poss.unresolved_ceilings[0u64] = 2u64;
+    poss.unresolved_ceilings_len = 1u64;
+
+    bufs.summary_in.invocations[0u64].caller = 1u64;
+    bufs.summary_in.invocations[0u64].invocation.site = |inv|::CallableSiteWire {
+        tag: |inv|::CSITE_INVOCATION,
+        invocation: |inv|::InvocationSiteWire {
+            tag: |inv|::ISITE_OPERATION,
+            identity: 6u64,
+            action_ordinal: 0u32
+        },
+        edge: 0u64,
+        action_ordinal: 0u32
+    };
+    bufs.summary_in.invocations[0u64].invocation.has_operation = true;
+    bufs.summary_in.invocations[0u64].invocation.operation = 6u64;
+    bufs.summary_in.invocations[0u64].invocation.has_boundary = false;
+    bufs.summary_in.invocations[0u64].invocation.boundary = 0u64;
+    bufs.summary_in.invocations[0u64].invocation.position_block = 7u64;
+    bufs.summary_in.invocations[0u64].invocation.position_index = 8u32;
+    bufs.summary_in.invocations[0u64].invocation.has_successor = true;
+    bufs.summary_in.invocations[0u64].invocation.successor = 9u32;
+    bufs.summary_in.invocations[0u64].invocation.target = |inv|::InvocationTargetWire { tag: |inv|::TARGET_VALUE, id_a: 10u64, id_b: 2u64 };
+    bufs.summary_in.invocations[0u64].invocation.scalar_arguments[0u64] = 11u64;
+    bufs.summary_in.invocations[0u64].invocation.scalar_arguments_len = 1u64;
+    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].root = 12u64;
+    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].path.items[0u64] = |inv|::ResolvedPathSegWire {
+        tag: |inv|::RSEG_FIXED_RANGE,
+        u64_a: 1u64,
+        u64_b: 6u64,
+        has_scalar: false,
+        stored_scalar: zs
+    };
+    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].path.items[1u64] = |inv|::ResolvedPathSegWire {
+        tag: |inv|::RSEG_REPRESENTATION_VIEW,
+        u64_a: 13u64,
+        u64_b: 0u64,
+        has_scalar: true,
+        stored_scalar: bool_sc
+    };
+    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].path.len = 2u64;
+    bufs.summary_in.invocations[0u64].invocation.structural_arguments_len = 1u64;
+    bufs.summary_in.invocations[0u64].invocation.structural_actual_types[0u64] = |inv|::ActualTypePair {
+        structural_type: 13u64,
+        access: |tags|::ACCESS_SHARED_BORROW
+    };
+    bufs.summary_in.invocations[0u64].invocation.structural_actual_types_len = 1u64;
+    bufs.summary_in.invocations[0u64].target.tag = |inv|::REACHED_CALLABLE;
+    bufs.summary_in.invocations[0u64].target.declaration_id = 0u64;
+    bufs.summary_in.invocations[0u64].target.callable = poss;
+    bufs.summary_in.invocations[0u64].selected_machines[0u64] = 1u64;
+    bufs.summary_in.invocations[0u64].selected_machines_len = 1u64;
+    bufs.summary_in.invocations_len = 1u64;
+
+    bufs.summary_in.inputs[0u64].input = fi;
+    bufs.summary_in.inputs[0u64].possibilities = poss;
+    bufs.summary_in.inputs_len = 1u64;
+
+    mutable writer: |w|::WireWriter = |w|::writer_new();
+    assert_check(|inv|::encode_callable_invocations(@mutable writer, @mutable bufs.wire_buf[..], @bufs.summary_in) == |err|::CODEC_OK);
+    let total_len: u64 = writer.offset;
+    assert_check(total_len > 0u64 && total_len < 512u64);
+
+    // Positive: canonical decode succeeds and preserves every field.
+    assert_check(|inv|::decode_callable_invocations_canonical(@bufs.wire_buf[0u64..total_len], @mutable bufs.reencode_buf[..], @mutable bufs.summary_out) == |err|::CODEC_OK);
+    assert_check(bufs.summary_out.roots_len == 1u64 && bufs.summary_out.roots[0u64] == 1u64);
+    assert_check(bufs.summary_out.invocations_len == 1u64);
+    assert_check(bufs.summary_out.invocations[0u64].invocation.position_block == 7u64 && bufs.summary_out.invocations[0u64].invocation.position_index == 8u32);
+    assert_check(bufs.summary_out.invocations[0u64].invocation.structural_arguments[0u64].path.items[1u64].has_scalar);
+    assert_check(bufs.summary_out.invocations[0u64].invocation.structural_actual_types[0u64].access == |tags|::ACCESS_SHARED_BORROW);
+    assert_check(bufs.summary_out.inputs_len == 1u64 && bufs.summary_out.inputs[0u64].input.parameter.position == 3u32);
+
+    // Negative: every strict prefix fails.
+    verify_all_prefixes_fail(@bufs.wire_buf[..], @mutable bufs.reencode_buf[..], @mutable bufs.summary_out, 0u64, total_len);
+
+    // Negative: trailing byte fails with CODEC_ERR_TRAILING_BYTES.
+    bufs.wire_buf[total_len] = 0u8;
+    assert_check(|inv|::decode_callable_invocations_canonical(
+        @bufs.wire_buf[0u64..(total_len + 1u64)],
+        @mutable bufs.reencode_buf[..],
+        @mutable bufs.summary_out
+    ) == |err|::CODEC_ERR_TRAILING_BYTES);
+}
