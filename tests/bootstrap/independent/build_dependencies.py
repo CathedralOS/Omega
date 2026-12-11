@@ -44,6 +44,21 @@ def deployments():
         build_start = wire[-arena_size:].index(prelude)
         return wire, roots, rows[0][1], build_start
 
+    choice = b'Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);'
+    supplier_choice = choice.replace(b'ControlFlowCleanup', b'StateSpecialization')
+    invalid_entry = b'public machine entry_start()->u8 {true}'
+    for name, packet, refused in [
+        ('supplier-only', case(left + right, left_body=supplier_choice), None),
+        ('root-and-supplier', case(choice + left + right, left_body=supplier_choice), (2, choice)),
+        ('unmatched-edge', case(choice + left), (2, prelude)),
+        ('unknown-supplier-choice', case(left + right, left_body=choice.replace(b'ControlFlowCleanup', b'Unknown')), (2, prelude)),
+        ('invalid-product', case(choice + left + right, entry=invalid_entry), (1, b'true')),
+    ]:
+        wire, roots, _, _ = packet
+        arena = wire[-int.from_bytes(wire[32:36], 'little'):]
+        expected = 42 if refused is None else b'\0' + struct.pack('<II', refused[0], arena.index(refused[1]))
+        yield 'build-root-profile-' + name, wire, roots, expected
+
     # A Build-only dependency trait can be absent from the entry's Product
     # demand. Its checked selection still carries a conformance obligation.
     checked_trait = b'public trait Checks { machine exercise(); }'
