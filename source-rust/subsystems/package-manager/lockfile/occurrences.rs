@@ -41,6 +41,94 @@ const PRODUCT_ONLY: &[DependencyPurpose] = &[DependencyPurpose::Product];
 const BUILD_ONLY: &[DependencyPurpose] = &[DependencyPurpose::Build];
 const PRODUCT_AND_BUILD: &[DependencyPurpose] =
     &[DependencyPurpose::Product, DependencyPurpose::Build];
+const IN_PENDING_MASK: u8 = 0x80;
+const UNRESOLVED_TARGET: usize = usize::MAX;
+
+pub(crate) const fn purposes_for_mask(mask: u8) -> &'static [DependencyPurpose] {
+    match mask {
+        1 => PRODUCT_ONLY,
+        2 => BUILD_ONLY,
+        3 => PRODUCT_AND_BUILD,
+        _ => &[],
+    }
+}
+
+pub(crate) fn derive_purpose_masks(
+    source: &CanonicalSourceClosureSubject,
+) -> Result<Vec<u8>, PackageOccurrenceRosterError> {
+    let packages = source.packages();
+    let requests = source.dependency_requests();
+    let mut purposes = Vec::new();
+    crate::reserve!(purposes, packages.len(), PackageOccurrenceRosterError);
+    purposes.resize(packages.len(), 0u8);
+    let position = |key: &PackageKey| {
+        packages
+            .binary_search_by(|package| package.key().cmp(key))
+            .map_err(|_| PackageOccurrenceRosterError::UnknownPackage)
+    };
+    let root = position(source.root().selected().key())?;
+    purposes[root] = purpose_mask_bit(DependencyPurpose::Product);
+    if !requests.is_empty() {
+        // Both `packages` and `requests` are sorted by requester `PackageKey`;
+        // build per-package edge ranges in one O(V + E) lockstep pass.
+        let mut edge_ranges = Vec::new();
+        crate::reserve!(edge_ranges, packages.len(), PackageOccurrenceRosterError);
+        let mut request_cursor = 0usize;
+        for package in packages {
+            let package_key = package.key();
+            while request_cursor < requests.len()
+                && requests[request_cursor].requester() < package_key
+            {
+                request_cursor += 1;
+            }
+            let start = request_cursor;
+            while request_cursor < requests.len()
+                && requests[request_cursor].requester() == package_key
+            {
+                request_cursor += 1;
+            }
+            edge_ranges.push((start, request_cursor));
+        }
+
+        let mut edge_targets = Vec::new();
+        crate::reserve!(edge_targets, requests.len(), PackageOccurrenceRosterError);
+        edge_targets.resize(requests.len(), UNRESOLVED_TARGET);
+
+        let mut pending = Vec::new();
+        crate::reserve!(pending, packages.len(), PackageOccurrenceRosterError);
+        purposes[root] |= IN_PENDING_MASK;
+        pending.push(root);
+        while let Some(requester) = pending.pop() {
+            purposes[requester] &= !IN_PENDING_MASK;
+            let requester_mask = purposes[requester];
+            let (start, end) = edge_ranges[requester];
+            for (edge_index, request) in requests[start..end].iter().enumerate() {
+                let global_edge_index = start + edge_index;
+                let contribution = if request.purpose().is_product() {
+                    requester_mask
+                } else {
+                    purpose_mask_bit(DependencyPurpose::Build)
+                };
+                let mut selected = edge_targets[global_edge_index];
+                if selected == UNRESOLVED_TARGET {
+                    selected = position(request.selected().key())?;
+                    edge_targets[global_edge_index] = selected;
+                }
+                if purposes[selected] & contribution != contribution {
+                    purposes[selected] |= contribution;
+                    if purposes[selected] & IN_PENDING_MASK == 0 {
+                        purposes[selected] |= IN_PENDING_MASK;
+                        pending.push(selected);
+                    }
+                }
+            }
+        }
+    }
+    if purposes.contains(&0u8) {
+        return Err(PackageOccurrenceRosterError::UnreachablePackage);
+    }
+    Ok(purposes)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackagePurposeCoverage {
@@ -54,12 +142,7 @@ impl PackagePurposeCoverage {
     }
 
     pub const fn purposes(&self) -> &'static [DependencyPurpose] {
-        match self.mask {
-            1 => PRODUCT_ONLY,
-            2 => BUILD_ONLY,
-            3 => PRODUCT_AND_BUILD,
-            _ => &[],
-        }
+        purposes_for_mask(self.mask)
     }
 }
 
@@ -72,48 +155,11 @@ impl PackageOccurrenceRoster {
     pub fn derive(
         source: &CanonicalSourceClosureSubject,
     ) -> Result<Self, PackageOccurrenceRosterError> {
+        let purposes = derive_purpose_masks(source)?;
         let packages = source.packages();
-        let requests = source.dependency_requests();
-        let mut purposes = Vec::new();
-        crate::reserve!(purposes, packages.len(), PackageOccurrenceRosterError);
-        purposes.resize(packages.len(), 0u8);
-        let position = |key: &PackageKey| {
-            packages
-                .binary_search_by(|package| package.key().cmp(key))
-                .map_err(|_| PackageOccurrenceRosterError::UnknownPackage)
-        };
-        let root = position(source.root().selected().key())?;
-        purposes[root] = purpose_mask_bit(DependencyPurpose::Product);
-        if !requests.is_empty() {
-            let mut pending = Vec::new();
-            crate::reserve!(pending, packages.len(), PackageOccurrenceRosterError);
-            pending.push(root);
-            while let Some(requester) = pending.pop() {
-                let requester_key = packages[requester].key();
-                let start = requests.partition_point(|request| request.requester() < requester_key);
-                let end = start
-                    + requests[start..]
-                        .partition_point(|request| request.requester() == requester_key);
-                for request in &requests[start..end] {
-                    let contribution = if request.purpose().is_product() {
-                        purposes[requester]
-                    } else {
-                        purpose_mask_bit(DependencyPurpose::Build)
-                    };
-                    let selected = position(request.selected().key())?;
-                    if purposes[selected] & contribution != contribution {
-                        purposes[selected] |= contribution;
-                        pending.push(selected);
-                    }
-                }
-            }
-        }
         let mut coverages = Vec::new();
         crate::reserve!(coverages, packages.len(), PackageOccurrenceRosterError);
-        for (package, &mask) in packages.iter().zip(purposes.iter()) {
-            if mask == 0 {
-                return Err(PackageOccurrenceRosterError::UnreachablePackage);
-            }
+        for (package, mask) in packages.iter().zip(purposes) {
             coverages.push(PackagePurposeCoverage {
                 package: package.key().clone(),
                 mask,
