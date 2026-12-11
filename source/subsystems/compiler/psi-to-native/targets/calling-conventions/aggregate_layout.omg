@@ -71,9 +71,7 @@ public machine has_ordinal_case_tags(
     case_count: u64,
     has_case_tag_values: bool,
     case_tag_values: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !has_case_tag_values {
         true -> true,
         _ -> {
@@ -86,15 +84,15 @@ public machine has_ordinal_case_tags(
 
     machine walk(
         tags: @[u64],
-        i: u64
+        tag_index: u64
     ) -> bool
-        requires i <= tags.length
-        terminates?
+        requires tag_index <= tags.length
+        terminates by tags.length - tag_index
     {
-        transition i < tags.length {
+        transition tag_index < tags.length {
             true -> {
-                transition tags[i] == i {
-                    true -> walk(tags, i + 1u64),
+                transition tags[tag_index] == tag_index {
+                    true -> walk(tags, tag_index + 1u64),
                     _ -> false
                 }
             },
@@ -128,16 +126,16 @@ public machine case_selector(
 machine shapes_to_storage_geometries(
     shapes: @[|voc|::ValueShape],
     out: @mutable [|geom|::StorageGeometry],
-    i: u64
+    shape_index: u64
 )
-    requires shapes.length <= out.length && i <= shapes.length
-    terminates?
+    requires shapes.length <= out.length && shape_index <= shapes.length
+    terminates by shapes.length - shape_index
 {
-    transition i < shapes.length {
+    transition shape_index < shapes.length {
         true -> {
-            let s: |voc|::ValueShape = shapes[i];
-            out[i] = |geom|::storage_geometry(s.byte_size as u64, s.alignment as u64);
-            shapes_to_storage_geometries(shapes, out, i + 1u64)
+            let s: |voc|::ValueShape = shapes[shape_index];
+            out[shape_index] = |geom|::storage_geometry(s.byte_size as u64, s.alignment as u64);
+            shapes_to_storage_geometries(shapes, out, shape_index + 1u64)
         },
         _ -> done()
     }
@@ -150,19 +148,19 @@ machine pack_native_fields(
     shapes: @[|voc|::ValueShape],
     offsets: @[u64],
     out: @mutable [PackedFieldLayout],
-    i: u64
+    field_index: u64
 ) -> u8
-    requires shapes.length == offsets.length && shapes.length <= out.length && i <= shapes.length
-    terminates?
+    requires shapes.length == offsets.length && shapes.length <= out.length && field_index <= shapes.length
+    terminates by shapes.length - field_index
 {
-    transition i < shapes.length {
+    transition field_index < shapes.length {
         true -> {
-            let off: u64 = offsets[i];
+            let off: u64 = offsets[field_index];
             transition off > 4294967295u64 {
                 true -> AGG_LAYOUT_ERR_SIZE_OVERFLOW,
                 _ -> {
-                    out[i] = PackedFieldLayout { shape: shapes[i], byte_offset: off as u32 };
-                    pack_native_fields(shapes, offsets, out, i + 1u64)
+                    out[field_index] = PackedFieldLayout { shape: shapes[field_index], byte_offset: off as u32 };
+                    pack_native_fields(shapes, offsets, out, field_index + 1u64)
                 }
             }
         },
@@ -182,9 +180,7 @@ public machine evaluate_conventional_sum_layout(
     scratch_case_offs: @mutable [u64],
     out_common_fields: @mutable [PackedFieldLayout],
     out_case_fields: @mutable [PackedFieldLayout]
-) -> ConventionalSumLayoutHeader
-    terminates?
-{
+) -> ConventionalSumLayoutHeader {
     transition common_shapes.length > scratch_common_geom.length || all_case_shapes.length > scratch_case_geom.length || common_shapes.length > scratch_common_offs.length
             || common_shapes.length > out_common_fields.length || all_case_shapes.length > scratch_case_offs.length || all_case_shapes.length > out_case_fields.length {
         true -> fail_sum(AGG_LAYOUT_ERR_BUFFER_TOO_SMALL),

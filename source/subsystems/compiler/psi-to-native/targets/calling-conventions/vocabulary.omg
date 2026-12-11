@@ -216,7 +216,6 @@ public machine canonicalize_register_set(
 ) -> u64
     requires len <= regs.length
     ensures result <= len
-    terminates?
 {
     transition len <= 1u64 {
         true -> len,
@@ -232,16 +231,16 @@ public machine canonicalize_register_set(
     machine sort_outer(
         regs: @mutable [|na|::MachineRegister],
         len: u64,
-        i: u64
+        register_index: u64
     )
-        requires len <= regs.length && i <= len
-        terminates?
+        requires len <= regs.length && register_index <= len
+        terminates by len - register_index
     {
-        transition i < len {
+        transition register_index < len {
             true -> {
-                let key: |na|::MachineRegister = regs[i];
-                sort_insert(regs, key, register_code(key), i);
-                sort_outer(regs, len, i + 1u64)
+                let key: |na|::MachineRegister = regs[register_index];
+                sort_insert(regs, key, register_code(key), register_index);
+                sort_outer(regs, len, register_index + 1u64)
             },
             _ -> done()
         }
@@ -251,21 +250,21 @@ public machine canonicalize_register_set(
         regs: @mutable [|na|::MachineRegister],
         key: |na|::MachineRegister,
         key_code: u16,
-        j: u64
+        shift_index: u64
     )
-        requires j < regs.length
-        terminates?
+        requires shift_index < regs.length
+        terminates by shift_index
     {
-        transition j > 0u64 {
+        transition shift_index > 0u64 {
             true -> {
-                let prev: |na|::MachineRegister = regs[j - 1u64];
+                let prev: |na|::MachineRegister = regs[shift_index - 1u64];
                 transition register_code(prev) > key_code {
                     true -> {
-                        regs[j] = prev;
-                        sort_insert(regs, key, key_code, j - 1u64)
+                        regs[shift_index] = prev;
+                        sort_insert(regs, key, key_code, shift_index - 1u64)
                     },
                     _ -> {
-                        regs[j] = key;
+                        regs[shift_index] = key;
                     }
                 }
             },
@@ -278,26 +277,26 @@ public machine canonicalize_register_set(
     machine dedup_walk(
         regs: @mutable [|na|::MachineRegister],
         len: u64,
-        read_i: u64,
-        write_i: u64
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires len <= regs.length && write_i >= 1u64 && write_i <= read_i && read_i <= len
+        requires len <= regs.length && write_index >= 1u64 && write_index <= read_index && read_index <= len
         ensures result <= len
-        terminates?
+        terminates by len - read_index
     {
-        transition read_i < len {
+        transition read_index < len {
             true -> {
-                let cur: |na|::MachineRegister = regs[read_i];
-                let prev: |na|::MachineRegister = regs[write_i - 1u64];
+                let cur: |na|::MachineRegister = regs[read_index];
+                let prev: |na|::MachineRegister = regs[write_index - 1u64];
                 transition !reg_eq(cur, prev) {
                     true -> {
-                        regs[write_i] = cur;
-                        dedup_walk(regs, len, read_i + 1u64, write_i + 1u64)
+                        regs[write_index] = cur;
+                        dedup_walk(regs, len, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_walk(regs, len, read_i + 1u64, write_i)
+                    _ -> dedup_walk(regs, len, read_index + 1u64, write_index)
                 }
             },
-            _ -> write_i
+            _ -> write_index
         }
     }
 }
@@ -305,30 +304,39 @@ public machine canonicalize_register_set(
 public machine register_set_contains(
     regs: @[|na|::MachineRegister],
     target: |na|::MachineRegister
-) -> bool
-    terminates?
-{
+) -> bool {
     bsearch(regs, register_code(target), 0u64, regs.length)
 
     machine bsearch(
         regs: @[|na|::MachineRegister],
         needle: u16,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        high_index: u64
     ) -> bool
-        requires lo <= hi && hi <= regs.length
-        terminates?
+        requires low_index <= high_index && high_index <= regs.length
+        terminates by high_index - low_index
     {
-        transition lo < hi {
+        transition low_index < high_index {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let mc: u16 = register_code(regs[mid]);
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let mc: u16 = register_code(regs[mid_index]);
                 transition mc == needle {
                     true -> true,
                     _ -> {
                         transition mc < needle {
-                            true -> bsearch(regs, needle, mid + 1u64, hi),
-                            _ -> bsearch(regs, needle, lo, mid)
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> bsearch(regs, needle, next_low, high_index),
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
+                                    true -> bsearch(regs, needle, low_index, mid_index),
+                                    _ -> false
+                                }
+                            }
                         }
                     }
                 }
@@ -689,9 +697,7 @@ public machine placement_has_same_parameter_transport(
     self_locs: @[ValueLocation],
     boundary_shape: ValueShape,
     boundary_locs: @[ValueLocation]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition shape_eq(self_shape, boundary_shape) && locs_slice_eq(self_locs, boundary_locs, 0u64) {
         true -> true,
         _ -> {
@@ -721,18 +727,18 @@ public machine placement_has_same_parameter_transport(
     machine locs_slice_eq(
         a: @[ValueLocation],
         b: @[ValueLocation],
-        i: u64
+        location_index: u64
     ) -> bool
-        requires i <= a.length
-        terminates?
+        requires location_index <= a.length
+        terminates by a.length - location_index
     {
         transition a.length != b.length {
             true -> false,
             _ -> {
-                transition i < a.length {
+                transition location_index < a.length {
                     true -> {
-                        transition loc_eq(a[i], b[i]) {
-                            true -> locs_slice_eq(a, b, i + 1u64),
+                        transition loc_eq(a[location_index], b[location_index]) {
+                            true -> locs_slice_eq(a, b, location_index + 1u64),
                             _ -> false
                         }
                     },
@@ -874,7 +880,6 @@ public machine policy_ordinary_clobbers(
 ) -> u64
     requires out.length >= 42u64
     ensures result <= 42u64
-    terminates?
 {
     transition policy {
         0u8 -> {
@@ -923,28 +928,27 @@ public machine policy_ordinary_clobbers(
     machine fill_x86_xmm(
         out: @mutable [|na|::MachineRegister],
         pos: u64,
-        start_idx: u64,
+        start_register: u64,
         count: u64
     )
-        requires pos <= out.length && count <= out.length - pos && start_idx <= 16u64 && count <= 16u64 - start_idx
-        terminates?
+        requires pos <= out.length && count <= out.length - pos && start_register <= 16u64 && count <= 16u64 - start_register
     {
-        walk(out, pos, start_idx, count, 0u64)
+        walk(out, pos, start_register, count, 0u64)
 
         machine walk(
             out: @mutable [|na|::MachineRegister],
             pos: u64,
-            start_idx: u64,
+            start_register: u64,
             count: u64,
-            i: u64
+            register_index: u64
         )
-            requires pos <= out.length && count <= out.length - pos && i <= count && start_idx <= 16u64 && count <= 16u64 - start_idx
-            terminates?
+            requires pos <= out.length && count <= out.length - pos && register_index <= count && start_register <= 16u64 && count <= 16u64 - start_register
+            terminates by count - register_index
         {
-            transition i < count {
+            transition register_index < count {
                 true -> {
-                    out[pos + i] = |na|::reg_x86_xmm((start_idx + i) as u8);
-                    walk(out, pos, start_idx, count, i + 1u64)
+                    out[pos + register_index] = |na|::reg_x86_xmm((start_register + register_index) as u8);
+                    walk(out, pos, start_register, count, register_index + 1u64)
                 },
                 _ -> done()
             }
@@ -954,28 +958,27 @@ public machine policy_ordinary_clobbers(
     machine fill_aarch64_x(
         out: @mutable [|na|::MachineRegister],
         pos: u64,
-        start_idx: u64,
+        start_register: u64,
         count: u64
     )
-        requires pos <= out.length && count <= out.length - pos && start_idx <= 31u64 && count <= 31u64 - start_idx
-        terminates?
+        requires pos <= out.length && count <= out.length - pos && start_register <= 31u64 && count <= 31u64 - start_register
     {
-        walk(out, pos, start_idx, count, 0u64)
+        walk(out, pos, start_register, count, 0u64)
 
         machine walk(
             out: @mutable [|na|::MachineRegister],
             pos: u64,
-            start_idx: u64,
+            start_register: u64,
             count: u64,
-            i: u64
+            register_index: u64
         )
-            requires pos <= out.length && count <= out.length - pos && i <= count && start_idx <= 31u64 && count <= 31u64 - start_idx
-            terminates?
+            requires pos <= out.length && count <= out.length - pos && register_index <= count && start_register <= 31u64 && count <= 31u64 - start_register
+            terminates by count - register_index
         {
-            transition i < count {
+            transition register_index < count {
                 true -> {
-                    out[pos + i] = |na|::reg_aarch64_x((start_idx + i) as u8);
-                    walk(out, pos, start_idx, count, i + 1u64)
+                    out[pos + register_index] = |na|::reg_aarch64_x((start_register + register_index) as u8);
+                    walk(out, pos, start_register, count, register_index + 1u64)
                 },
                 _ -> done()
             }
@@ -985,28 +988,27 @@ public machine policy_ordinary_clobbers(
     machine fill_aarch64_v(
         out: @mutable [|na|::MachineRegister],
         pos: u64,
-        start_idx: u64,
+        start_register: u64,
         count: u64
     )
-        requires pos <= out.length && count <= out.length - pos && start_idx <= 32u64 && count <= 32u64 - start_idx
-        terminates?
+        requires pos <= out.length && count <= out.length - pos && start_register <= 32u64 && count <= 32u64 - start_register
     {
-        walk(out, pos, start_idx, count, 0u64)
+        walk(out, pos, start_register, count, 0u64)
 
         machine walk(
             out: @mutable [|na|::MachineRegister],
             pos: u64,
-            start_idx: u64,
+            start_register: u64,
             count: u64,
-            i: u64
+            register_index: u64
         )
-            requires pos <= out.length && count <= out.length - pos && i <= count && start_idx <= 32u64 && count <= 32u64 - start_idx
-            terminates?
+            requires pos <= out.length && count <= out.length - pos && register_index <= count && start_register <= 32u64 && count <= 32u64 - start_register
+            terminates by count - register_index
         {
-            transition i < count {
+            transition register_index < count {
                 true -> {
-                    out[pos + i] = |na|::reg_aarch64_v((start_idx + i) as u8);
-                    walk(out, pos, start_idx, count, i + 1u64)
+                    out[pos + register_index] = |na|::reg_aarch64_v((start_register + register_index) as u8);
+                    walk(out, pos, start_register, count, register_index + 1u64)
                 },
                 _ -> done()
             }
@@ -1018,7 +1020,6 @@ public machine policy_ordinary_clobbers(
     ) -> u64
         requires out.length >= 42u64
         ensures result <= 42u64
-        terminates?
     {
         fill_aarch64_x(out, 0u64, 0u64, 18u64);
         fill_aarch64_v(out, 18u64, 0u64, 8u64);
@@ -1098,9 +1099,7 @@ public machine encode_state_plan_identity(
     out: @mutable [u8],
     pos: u64,
     state: StatePlan
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let w0: |cb|::WriteResult = write_regime(out, pos, state.initial_regime);
     transition !w0.ok {
         true -> w0,
@@ -1160,9 +1159,7 @@ public machine encode_state_plan_identity(
         out: @mutable [u8],
         pos: u64,
         s: EntryStack
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition s.kind {
             0u8 -> |cb|::write_byte(out, pos, 1u8),
             1u8 -> {
@@ -1180,9 +1177,7 @@ public machine encode_state_plan_identity(
         out: @mutable [u8],
         pos: u64,
         p: Preemption
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition p.kind {
             0u8 -> |cb|::write_byte(out, pos, 1u8),
             1u8 -> |cb|::write_byte(out, pos, 2u8),

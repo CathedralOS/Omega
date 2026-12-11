@@ -46,9 +46,7 @@ public machine ph_init(
 public machine ph_init_strong(
     h: @mutable PlanHasher,
     domain: @[u8]
-)
-    terminates?
-{
+) {
     h.compact = |fnv|::fnv1a_new();
     h.has_strong = true;
     let empty: [u8; 0] = [];
@@ -64,27 +62,21 @@ public machine ph_finish_compact(
 
 public machine ph_finish_strong(
     h: @PlanHasher
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_finish(@h.strong)
 }
 
 machine ph_bytes(
     h: @mutable PlanHasher,
     bytes: @[u8]
-)
-    terminates?
-{
+) {
     |fnv|::fnv1a_bytes(@mutable h.compact, bytes);
     feed_strong(h, bytes);
 
     machine feed_strong(
         h: @mutable PlanHasher,
         bytes: @[u8]
-    )
-        terminates?
-    {
+    ) {
         transition h.has_strong {
             true -> |dde|::dde_raw(@mutable h.strong, bytes),
             _ -> done()
@@ -98,9 +90,7 @@ machine ph_bytes(
 public machine ph_u8(
     h: @mutable PlanHasher,
     v: u8
-)
-    terminates?
-{
+) {
     let b: [u8; 1] = [v];
     ph_bytes(h, @b[..]);
 }
@@ -108,9 +98,7 @@ public machine ph_u8(
 public machine ph_u16(
     h: @mutable PlanHasher,
     v: u16
-)
-    terminates?
-{
+) {
     let b: [u8; 2] = |cb|::u16_to_le_bytes(v);
     ph_bytes(h, @b[..]);
 }
@@ -118,9 +106,7 @@ public machine ph_u16(
 public machine ph_u32(
     h: @mutable PlanHasher,
     v: u32
-)
-    terminates?
-{
+) {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     ph_bytes(h, @b[..]);
 }
@@ -128,9 +114,7 @@ public machine ph_u32(
 public machine ph_u64(
     h: @mutable PlanHasher,
     v: u64
-)
-    terminates?
-{
+) {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
     ph_bytes(h, @b[..]);
 }
@@ -138,9 +122,7 @@ public machine ph_u64(
 public machine ph_register(
     h: @mutable PlanHasher,
     reg: |na|::MachineRegister
-)
-    terminates?
-{
+) {
     let code: u16 = |voc|::register_code(reg);
     let b: [u8; 2] = [((code >> 8u16) & 255u16) as u8, (code & 255u16) as u8];
     ph_bytes(h, @b[..]);
@@ -149,9 +131,7 @@ public machine ph_register(
 public machine ph_register_set(
     h: @mutable PlanHasher,
     regs: @[|na|::MachineRegister]
-)
-    terminates?
-{
+) {
     ph_u32(h, (regs.length & 4294967295u64) as u32);
     walk(h, regs, 0u64);
 
@@ -161,15 +141,15 @@ public machine ph_register_set(
     machine walk(
         h: @mutable PlanHasher,
         regs: @[|na|::MachineRegister],
-        i: u64
+        register_index: u64
     )
-        requires i <= regs.length
-        terminates?
+        requires register_index <= regs.length
+        terminates by regs.length - register_index
     {
-        transition i < regs.length {
+        transition register_index < regs.length {
             true -> {
-                ph_register(h, regs[i]);
-                walk(h, regs, i + 1u64)
+                ph_register(h, regs[register_index]);
+                walk(h, regs, register_index + 1u64)
             },
             _ -> done()
         }
@@ -179,9 +159,7 @@ public machine ph_register_set(
 public machine ph_value_shape(
     h: @mutable PlanHasher,
     shape: |voc|::ValueShape
-)
-    terminates?
-{
+) {
     encode_class(h, shape);
     ph_u32(h, shape.byte_size);
     ph_u16(h, shape.alignment);
@@ -189,9 +167,7 @@ public machine ph_value_shape(
     machine encode_class(
         h: @mutable PlanHasher,
         shape: |voc|::ValueShape
-    )
-        terminates?
-    {
+    ) {
         transition shape.class_kind {
             0u8 -> ph_u8(h, 0u8),
             6u8 -> ph_u8(h, 6u8),
@@ -215,9 +191,7 @@ public machine ph_value_shape(
 public machine ph_value_location(
     h: @mutable PlanHasher,
     loc: |voc|::ValueLocation
-)
-    terminates?
-{
+) {
     transition loc.kind {
         0u8 -> {
             ph_u8(h, 0u8);
@@ -244,9 +218,7 @@ public machine ph_value_location(
     machine encode_ptr(
         h: @mutable PlanHasher,
         loc: |voc|::ValueLocation
-    )
-        terminates?
-    {
+    ) {
         transition loc.pointer_kind == |voc|::INDIR_PTR_REGISTER {
             true -> {
                 ph_u8(h, 0u8);
@@ -263,9 +235,7 @@ public machine ph_value_location(
     machine encode_copy_off(
         h: @mutable PlanHasher,
         loc: |voc|::ValueLocation
-    )
-        terminates?
-    {
+    ) {
         transition loc.has_copy_stack_offset {
             true -> {
                 ph_u8(h, 1u8);
@@ -280,9 +250,7 @@ public machine ph_value_placement(
     h: @mutable PlanHasher,
     shape: |voc|::ValueShape,
     locations: @[|voc|::ValueLocation]
-)
-    terminates?
-{
+) {
     ph_value_shape(h, shape);
     ph_u32(h, (locations.length & 4294967295u64) as u32);
     walk(h, locations, 0u64);
@@ -293,15 +261,15 @@ public machine ph_value_placement(
     machine walk(
         h: @mutable PlanHasher,
         locations: @[|voc|::ValueLocation],
-        i: u64
+        location_index: u64
     )
-        requires i <= locations.length
-        terminates?
+        requires location_index <= locations.length
+        terminates by locations.length - location_index
     {
-        transition i < locations.length {
+        transition location_index < locations.length {
             true -> {
-                ph_value_location(h, locations[i]);
-                walk(h, locations, i + 1u64)
+                ph_value_location(h, locations[location_index]);
+                walk(h, locations, location_index + 1u64)
             },
             _ -> done()
         }
@@ -311,9 +279,7 @@ public machine ph_value_placement(
 public machine ph_entry_control(
     h: @mutable PlanHasher,
     ctrl: |voc|::EntryControl
-)
-    terminates?
-{
+) {
     transition ctrl.kind {
         0u8 -> ph_u8(h, 0u8),
         1u8 -> {
@@ -328,9 +294,7 @@ public machine ph_entry_control(
 public machine ph_state_plan(
     h: @mutable PlanHasher,
     plan: |voc|::StatePlan
-)
-    terminates?
-{
+) {
     encode_regime(h, plan.initial_regime);
     ph_u16(h, plan.interrupted_state.bits);
     ph_u16(h, plan.saved_state.bits);
@@ -342,9 +306,7 @@ public machine ph_state_plan(
     machine encode_regime(
         h: @mutable PlanHasher,
         r: |voc|::MachineRegime
-    )
-        terminates?
-    {
+    ) {
         transition r.kind {
             0u8 -> ph_u8(h, 0u8),
             1u8 -> {
@@ -359,9 +321,7 @@ public machine ph_state_plan(
     machine encode_stack(
         h: @mutable PlanHasher,
         s: |voc|::EntryStack
-    )
-        terminates?
-    {
+    ) {
         transition s.kind {
             0u8 -> ph_u8(h, 0u8),
             1u8 -> {
@@ -375,9 +335,7 @@ public machine ph_state_plan(
     machine encode_preempt(
         h: @mutable PlanHasher,
         p: |voc|::Preemption
-    )
-        terminates?
-    {
+    ) {
         transition p.kind {
             0u8 -> ph_u8(h, 0u8),
             1u8 -> ph_u8(h, 1u8),
@@ -402,9 +360,7 @@ public machine ph_call_plan(
     ordinary_clobbers: @[|na|::MachineRegister],
     callbacks: @[CallbackMatRef],
     slot_pool: @[u64]
-)
-    terminates?
-{
+) {
     ph_u16(h, stack_alignment);
     ph_u16(h, shadow_bytes);
     ph_entry_control(h, entry_control);
@@ -421,11 +377,11 @@ public machine ph_call_plan(
         h: @mutable PlanHasher,
         p: PlacementRef,
         loc_pool: @[|voc|::ValueLocation]
-    )
-        terminates?
-    {
-        transition p.locations.start <= p.locations.end && p.locations.end <= loc_pool.length {
-            true -> ph_value_placement(h, p.shape, loc_pool[p.locations.start..p.locations.end]),
+    ) {
+        let start_index: u64 = p.locations.start;
+        let end_index: u64 = p.locations.end;
+        transition start_index <= end_index && end_index <= loc_pool.length {
+            true -> ph_value_placement(h, p.shape, loc_pool[start_index..end_index]),
             _ -> {
                 let empty: [|voc|::ValueLocation; 0] = [];
                 ph_value_placement(h, p.shape, @empty[..]);
@@ -437,15 +393,15 @@ public machine ph_call_plan(
         h: @mutable PlanHasher,
         params: @[PlacementRef],
         loc_pool: @[|voc|::ValueLocation],
-        i: u64
+        param_index: u64
     )
-        requires i <= params.length
-        terminates?
+        requires param_index <= params.length
+        terminates by params.length - param_index
     {
-        transition i < params.length {
+        transition param_index < params.length {
             true -> {
-                encode_one_placement(h, params[i], loc_pool);
-                encode_params(h, params, loc_pool, i + 1u64)
+                encode_one_placement(h, params[param_index], loc_pool);
+                encode_params(h, params, loc_pool, param_index + 1u64)
             },
             _ -> done()
         }
@@ -456,9 +412,7 @@ public machine ph_call_plan(
         has_result: bool,
         result: PlacementRef,
         loc_pool: @[|voc|::ValueLocation]
-    )
-        terminates?
-    {
+    ) {
         transition has_result {
             true -> {
                 ph_u8(h, 1u8);
@@ -471,15 +425,15 @@ public machine ph_call_plan(
     machine encode_u64_slice(
         h: @mutable PlanHasher,
         vals: @[u64],
-        i: u64
+        value_index: u64
     )
-        requires i <= vals.length
-        terminates?
+        requires value_index <= vals.length
+        terminates by vals.length - value_index
     {
-        transition i < vals.length {
+        transition value_index < vals.length {
             true -> {
-                ph_u64(h, vals[i]);
-                encode_u64_slice(h, vals, i + 1u64)
+                ph_u64(h, vals[value_index]);
+                encode_u64_slice(h, vals, value_index + 1u64)
             },
             _ -> done()
         }
@@ -489,9 +443,7 @@ public machine ph_call_plan(
         h: @mutable PlanHasher,
         row: CallbackMatRef,
         slot_pool: @[u64]
-    )
-        terminates?
-    {
+    ) {
         ph_u64(h, row.binder);
         encode_place(h, row, slot_pool);
 
@@ -499,9 +451,7 @@ public machine ph_call_plan(
             h: @mutable PlanHasher,
             row: CallbackMatRef,
             slot_pool: @[u64]
-        )
-            terminates?
-        {
+        ) {
             transition row.place_kind == NATIVE_PLACE_PARAM {
                 true -> {
                     ph_u8(h, 0u8);
@@ -520,12 +470,12 @@ public machine ph_call_plan(
             h: @mutable PlanHasher,
             r: SliceRange,
             slot_pool: @[u64]
-        )
-            terminates?
-        {
-            transition r.start <= r.end && r.end <= slot_pool.length {
+        ) {
+            let start_index: u64 = r.start;
+            let end_index: u64 = r.end;
+            transition start_index <= end_index && end_index <= slot_pool.length {
                 true -> {
-                    let fp: @[u64] = slot_pool[r.start..r.end];
+                    let fp: @[u64] = slot_pool[start_index..end_index];
                     ph_u32(h, (fp.length & 4294967295u64) as u32);
                     encode_u64_slice(h, fp, 0u64);
                 },
@@ -538,15 +488,15 @@ public machine ph_call_plan(
         h: @mutable PlanHasher,
         callbacks: @[CallbackMatRef],
         slot_pool: @[u64],
-        i: u64
+        callback_index: u64
     )
-        requires i <= callbacks.length
-        terminates?
+        requires callback_index <= callbacks.length
+        terminates by callbacks.length - callback_index
     {
-        transition i < callbacks.length {
+        transition callback_index < callbacks.length {
             true -> {
-                encode_one_callback(h, callbacks[i], slot_pool);
-                encode_cb_rows(h, callbacks, slot_pool, i + 1u64)
+                encode_one_callback(h, callbacks[callback_index], slot_pool);
+                encode_cb_rows(h, callbacks, slot_pool, callback_index + 1u64)
             },
             _ -> done()
         }
@@ -556,9 +506,7 @@ public machine ph_call_plan(
         h: @mutable PlanHasher,
         callbacks: @[CallbackMatRef],
         slot_pool: @[u64]
-    )
-        terminates?
-    {
+    ) {
         transition callbacks.length > 0u64 {
             true -> {
                 let tag: [u8; 34] = "omega.callback-materializations.v1";

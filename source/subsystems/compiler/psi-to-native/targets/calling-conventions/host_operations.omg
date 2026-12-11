@@ -175,23 +175,21 @@ public machine host_capability_name(
 
 public machine host_capability_from_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk(name, 1u8)
 
     machine walk(
         name: @[u8],
-        cap: u8
+        capability_tag: u8
     ) -> u8
-        requires cap <= 12u8
-        terminates?
+        requires capability_tag <= 12u8
+        terminates by 12u8 - capability_tag
     {
-        transition cap <= 11u8 {
+        transition capability_tag <= 11u8 {
             true -> {
-                transition |tp|::bytes_eq(name, host_capability_name(cap)) {
-                    true -> cap,
-                    _ -> walk(name, cap + 1u8)
+                transition |tp|::bytes_eq(name, host_capability_name(capability_tag)) {
+                    true -> capability_tag,
+                    _ -> walk(name, capability_tag + 1u8)
                 }
             },
             _ -> CAP_CUSTOM
@@ -305,23 +303,21 @@ public machine host_operation_name(
 
 public machine host_operation_from_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk(name, 1u8)
 
     machine walk(
         name: @[u8],
-        op: u8
+        operation_tag: u8
     ) -> u8
-        requires op <= 96u8
-        terminates?
+        requires operation_tag <= 96u8
+        terminates by 96u8 - operation_tag
     {
-        transition op <= 95u8 {
+        transition operation_tag <= 95u8 {
             true -> {
-                transition |tp|::bytes_eq(name, host_operation_name(op)) {
-                    true -> op,
-                    _ -> walk(name, op + 1u8)
+                transition |tp|::bytes_eq(name, host_operation_name(operation_tag)) {
+                    true -> operation_tag,
+                    _ -> walk(name, operation_tag + 1u8)
                 }
             },
             _ -> OP_CUSTOM
@@ -342,9 +338,7 @@ data BitLoopState [copy] {
 public machine interrupt_gate_address(
     placements: @[BitPlacementInput],
     table_bytes: u32
-) -> InterruptGateAddressResult
-    terminates?
-{
+) -> InterruptGateAddressResult {
     walk_placements(placements, table_bytes as u64, 0u64, 0u64, false, 0u64, false, 0u64)
 
     machine fail_gate(
@@ -358,7 +352,7 @@ public machine interrupt_gate_address(
         destination_lsb: u64,
         source_lsb: u64,
         width: u64,
-        bit: u64,
+        bit_index: u64,
         covered: u64,
         has_gate: bool,
         gate: u64
@@ -368,12 +362,12 @@ public machine interrupt_gate_address(
             && destination_lsb <= 64u64
             && source_lsb + width <= 64u64
             && destination_lsb + width <= 64u64
-            && bit <= width
-        terminates?
+            && bit_index <= width
+        terminates by width - bit_index
     {
-        transition bit < width {
+        transition bit_index < width {
             true -> {
-                let source: u64 = source_lsb + bit;
+                let source: u64 = source_lsb + bit_index;
                 let one_w: u64 in |numeric_policy|::Wrapping = 1u64 as + |numeric_policy|::Wrapping;
                 let shift_w: u64 in |numeric_policy|::Wrapping = source as + |numeric_policy|::Wrapping;
                 let flag_w: u64 in |numeric_policy|::Wrapping = one_w << shift_w;
@@ -400,7 +394,7 @@ public machine interrupt_gate_address(
                                 },
                             _ -> {
                                 let base_bits: u64 = container * 8u64;
-                                let dest_bit: u64 = destination_lsb + bit;
+                                let dest_bit: u64 = destination_lsb + bit_index;
                                 transition dest_bit > 18446744073709551615u64 - base_bits {
                                     true -> BitLoopState {
                                             error: GATE_ERR_COORDINATE_OVERFLOW,
@@ -427,7 +421,7 @@ public machine interrupt_gate_address(
                                                             has_gate: has_gate,
                                                             gate: gate
                                                         },
-                                                    _ -> walk_bits(container, destination_lsb, source_lsb, width, bit + 1u64, next_cov, true, base)
+                                                    _ -> walk_bits(container, destination_lsb, source_lsb, width, bit_index + 1u64, next_cov, true, base)
                                                 }
                                             }
                                         }
@@ -450,19 +444,19 @@ public machine interrupt_gate_address(
     machine walk_placements(
         placements: @[BitPlacementInput],
         table_bytes: u64,
-        i: u64,
+        placement_index: u64,
         covered: u64,
         has_gate: bool,
         gate: u64,
         has_env: bool,
         env_min: u64
     ) -> InterruptGateAddressResult
-        requires i <= placements.length
-        terminates?
+        requires placement_index <= placements.length
+        terminates by placements.length - placement_index
     {
-        transition i < placements.length {
+        transition placement_index < placements.length {
             true -> {
-                let p: BitPlacementInput = placements[i];
+                let p: BitPlacementInput = placements[placement_index];
                 transition !p.is_bits {
                     true -> fail_gate(GATE_ERR_NOT_BITS_PLACEMENT),
                     _ -> {
@@ -494,7 +488,16 @@ public machine interrupt_gate_address(
                                                             true -> p.container,
                                                             _ -> env_min
                                                         };
-                                                        walk_placements(placements, table_bytes, i + 1u64, bs.covered, bs.has_gate, bs.gate, true, next_min)
+                                                        walk_placements(
+                                                            placements,
+                                                            table_bytes,
+                                                            placement_index + 1u64,
+                                                            bs.covered,
+                                                            bs.has_gate,
+                                                            bs.gate,
+                                                            true,
+                                                            next_min
+                                                        )
                                                     }
                                                 }
                                             }

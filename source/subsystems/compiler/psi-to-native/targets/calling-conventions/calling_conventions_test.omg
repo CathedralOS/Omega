@@ -286,6 +286,13 @@ machine test_aggregate_sum_layouts_and_unwind(
     assert_true(p1.ok && p1.next_len == 2u64);
     assert_true(!|fu|::unwind_is_frameless(@steps[0u64..2u64]));
     assert_true(|fu|::unwind_sequence_byte_count(@steps[0u64..2u64]) == 8u32);
+    let push_eff: |fu|::FrameProtocolEffect = |fu|::effect_push_pop_register(|na|::reg_x86_gpr(3u8));
+    assert_true(push_eff.kind == |fu|::FRAME_EFF_PUSH_POP_REGISTER && |voc|::reg_eq(push_eff.first, |na|::reg_x86_gpr(3u8)));
+    mutable push_steps: [|fu|::FrameProtocolStep; 2];
+    let pp0: |fu|::PushStepResult = |fu|::push_frame_protocol_step(@mutable push_steps[..], 0u64, 1u64, push_eff);
+    assert_true(pp0.ok && pp0.next_len == 1u64);
+    assert_true(!|fu|::unwind_is_frameless(@push_steps[0u64..1u64]));
+    assert_true(|fu|::unwind_sequence_byte_count(@push_steps[0u64..1u64]) == 1u32);
 }
 
 machine test_host_operations_idt_gate_and_process_entry(
