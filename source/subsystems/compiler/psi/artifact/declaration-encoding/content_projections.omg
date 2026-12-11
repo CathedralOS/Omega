@@ -1,0 +1,770 @@
+// Wire codec for content projection expressions and postorder capacity scalar
+// term tables (`ContentProjectionExpression`, `ContentProjectionScalar`).
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/content_projections.rs` 1:1.
+
+use error.omg as err;
+use wire.omg as w;
+
+public const CP_EXPR_INTERVAL_SET: u8 = 1u8;
+public const CP_EXPR_COUNTED_QUANTITY: u8 = 2u8;
+
+public const CP_SCALAR_SUBJECT_FIELD: u8 = 1u8;
+public const CP_SCALAR_RUNTIME_EMBEDDING: u8 = 2u8;
+public const CP_SCALAR_NATURAL: u8 = 3u8;
+public const CP_SCALAR_SUCCESSOR: u8 = 4u8;
+public const CP_SCALAR_ADD: u8 = 5u8;
+public const CP_SCALAR_SUBTRACT: u8 = 6u8;
+public const CP_SCALAR_MULTIPLY: u8 = 7u8;
+
+public const CP_MAX_ROWS: u64 = 32u64;
+public const CP_MAX_STRINGS: u64 = 32u64;
+public const CP_MAX_TEXT_BYTES: u64 = 512u64;
+public const CP_MAX_INTERVALS: u64 = 8u64;
+
+public data CpTextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+// One postorder row in a `ContentProjectionScalar` table.
+// For tags 1/2: `str_start..str_start+str_len` names segments in `strings`.
+// For tag 3: `str_start` names one string in `strings` (`str_len == 1`).
+// For tag 4: `left` is the child row handle.
+// For tags 5/6/7: `left`, `right` are the two child row handles.
+public data CapacityRowWire [copy] {
+    tag: u8;
+    str_start: u64;
+    str_len: u64;
+    left: u32;
+    right: u32;
+}
+
+public data CapacityTableWire {
+    row_len: u64;
+    rows: [CapacityRowWire; 32];
+    str_pool_len: u64;
+    strings: [CpTextSpan; 32];
+    text_len: u64;
+    text: [u8; 512];
+}
+
+public data IntervalBoundsWire [copy] {
+    start_row_offset: u64;
+    start_row_len: u64;
+    end_row_offset: u64;
+    end_row_len: u64;
+}
+
+public data ContentProjectionExprWire {
+    tag: u8;
+    interval_len: u64;
+    intervals: [IntervalBoundsWire; 8];
+    counted_row_offset: u64;
+    counted_row_len: u64;
+    table: CapacityTableWire;
+}
+
+public machine cp_table_reset(
+    tbl: @mutable CapacityTableWire
+) {
+    tbl.row_len = 0u64;
+    tbl.str_pool_len = 0u64;
+    tbl.text_len = 0u64;
+}
+
+public machine cp_table_push_string(
+    tbl: @mutable CapacityTableWire,
+    src: @[u8]
+) -> u64
+    terminates?
+{
+    let t_start: u64 = tbl.text_len;
+    let s_idx: u64 = tbl.str_pool_len;
+    match s_idx < CP_MAX_STRINGS && t_start <= CP_MAX_TEXT_BYTES && src.length <= CP_MAX_TEXT_BYTES - t_start {
+        true -> {
+            copy_bytes(@mutable tbl.text[..], t_start, src, 0u64);
+            tbl.text_len = t_start + src.length;
+            tbl.strings[s_idx] = CpTextSpan { start: t_start, len: src.length };
+            tbl.str_pool_len = s_idx + 1u64;
+            s_idx
+        },
+        _ -> CP_MAX_STRINGS
+    }
+
+    machine copy_bytes(
+        dst: @mutable [u8],
+        base: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires base <= dst.length && src.length <= dst.length - base && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[base + i] = src[i];
+                copy_bytes(dst, base, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine write_cp_string(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    tbl: @CapacityTableWire,
+    str_idx: u64
+) -> u8
+    terminates?
+{
+    match str_idx < tbl.str_pool_len && tbl.str_pool_len <= CP_MAX_STRINGS && tbl.text_len <= CP_MAX_TEXT_BYTES {
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true -> {
+            let sp: CpTextSpan = tbl.strings[str_idx];
+            match sp.start <= tbl.text_len && sp.len <= tbl.text_len - sp.start {
+                false -> |err|::CODEC_ERR_UNEXPECTED_END,
+                true -> |w|::write_string(writer, buf, @tbl.text[sp.start..sp.start + sp.len])
+            }
+        }
+    }
+}
+
+machine write_cp_strings(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    tbl: @CapacityTableWire,
+    base: u64,
+    len: u64
+) -> u8
+    terminates?
+{
+    match tbl.str_pool_len <= CP_MAX_STRINGS && base <= tbl.str_pool_len && len <= tbl.str_pool_len - base {
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true -> {
+            let s0: u8 = |w|::write_len(writer, buf, len);
+            match s0 != |err|::CODEC_OK {
+                true -> s0,
+                _ -> step(writer, buf, tbl, base, len, 0u64)
+            }
+        }
+    }
+
+    machine step(
+        writer: @mutable |w|::WireWriter,
+        buf: @mutable [u8],
+        tbl: @CapacityTableWire,
+        base: u64,
+        len: u64,
+        i: u64
+    ) -> u8
+        requires tbl.str_pool_len <= CP_MAX_STRINGS && base <= tbl.str_pool_len && len <= tbl.str_pool_len - base && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let st: u8 = write_cp_string(writer, buf, tbl, base + i);
+                match st != |err|::CODEC_OK {
+                    true -> st,
+                    _ -> step(writer, buf, tbl, base, len, i + 1u64)
+                }
+            },
+            _ -> |err|::CODEC_OK
+        }
+    }
+}
+
+// Encodes one postorder `ContentProjectionScalar` table slice `[row_offset..row_offset+row_len]`.
+public machine encode_capacity_scalar_slice(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    tbl: @CapacityTableWire,
+    row_offset: u64,
+    row_len: u64
+) -> u8
+    terminates?
+{
+    match row_len == 0u64 || tbl.row_len > CP_MAX_ROWS || row_offset > tbl.row_len || row_len > tbl.row_len - row_offset {
+        true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+        _ -> {
+            let s0: u8 = |w|::write_len(writer, buf, row_len);
+            match s0 != |err|::CODEC_OK {
+                true -> s0,
+                _ -> write_rows(writer, buf, tbl, row_offset, row_len, 0u64)
+            }
+        }
+    }
+
+    machine write_rows(
+        writer: @mutable |w|::WireWriter,
+        buf: @mutable [u8],
+        tbl: @CapacityTableWire,
+        base: u64,
+        len: u64,
+        i: u64
+    ) -> u8
+        requires tbl.row_len <= CP_MAX_ROWS && base <= tbl.row_len && len <= tbl.row_len - base && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let row: CapacityRowWire = tbl.rows[base + i];
+                let st: u8 = match row.tag {
+                    1u8 -> {
+                        let s1: u8 = |w|::write_u8(writer, buf, 1u8);
+                        match s1 != |err|::CODEC_OK {
+                            true -> s1,
+                            _ -> write_cp_strings(writer, buf, tbl, row.str_start, row.str_len)
+                        }
+                    },
+                    2u8 -> {
+                        let s1: u8 = |w|::write_u8(writer, buf, 2u8);
+                        match s1 != |err|::CODEC_OK {
+                            true -> s1,
+                            _ -> write_cp_strings(writer, buf, tbl, row.str_start, row.str_len)
+                        }
+                    },
+                    3u8 -> {
+                        let s1: u8 = |w|::write_u8(writer, buf, 3u8);
+                        match s1 != |err|::CODEC_OK {
+                            true -> s1,
+                            _ -> write_cp_string(writer, buf, tbl, row.str_start)
+                        }
+                    },
+                    4u8 -> {
+                        let s1: u8 = |w|::write_u8(writer, buf, 4u8);
+                        match s1 != |err|::CODEC_OK {
+                            true -> s1,
+                            _ -> |w|::write_u32(writer, buf, row.left)
+                        }
+                    },
+                    5u8 -> write_binary_row(writer, buf, 5u8, row.left, row.right),
+                    6u8 -> write_binary_row(writer, buf, 6u8, row.left, row.right),
+                    7u8 -> write_binary_row(writer, buf, 7u8, row.left, row.right),
+                    _ -> |err|::CODEC_ERR_INVALID_TAG
+                };
+                match st != |err|::CODEC_OK {
+                    true -> st,
+                    _ -> write_rows(writer, buf, tbl, base, len, i + 1u64)
+                }
+            },
+            _ -> |err|::CODEC_OK
+        }
+    }
+
+    machine write_binary_row(
+        writer: @mutable |w|::WireWriter,
+        buf: @mutable [u8],
+        tag: u8,
+        left: u32,
+        right: u32
+    ) -> u8
+        terminates?
+    {
+        let s1: u8 = |w|::write_u8(writer, buf, tag);
+        match s1 != |err|::CODEC_OK {
+            true -> s1,
+            _ -> {
+                let s2: u8 = |w|::write_u32(writer, buf, left);
+                match s2 != |err|::CODEC_OK {
+                    true -> s2,
+                    _ -> |w|::write_u32(writer, buf, right)
+                }
+            }
+        }
+    }
+}
+
+data DecodeStackState [copy] {
+    len: u64;
+}
+
+machine read_cp_string_into(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    tbl: @mutable CapacityTableWire
+) -> |w|::ReadU64Result
+    terminates?
+{
+    let sp: |w|::ReadSpanResult = |w|::read_string_span(reader, bytes);
+    match sp.status != |err|::CODEC_OK {
+        true -> |w|::ReadU64Result { status: sp.status, value: 0u64 },
+        _ ->
+            match sp.start <= bytes.length && sp.len <= bytes.length - sp.start {
+                false -> |w|::ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
+                true -> {
+                    let idx: u64 = cp_table_push_string(tbl, @bytes[sp.start..sp.start + sp.len]);
+                    match idx >= CP_MAX_STRINGS {
+                        true -> |w|::ReadU64Result { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0u64 },
+                        _ -> |w|::ReadU64Result { status: |err|::CODEC_OK, value: idx }
+                    }
+                }
+            }
+    }
+}
+
+machine read_cp_strings_into(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    tbl: @mutable CapacityTableWire
+) -> |w|::ReadSpanResult
+    terminates?
+{
+    let cnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4u64);
+    match cnt.status != |err|::CODEC_OK {
+        true -> |w|::ReadSpanResult { status: cnt.status, start: 0u64, len: 0u64 },
+        _ -> {
+            let n: u64 = cnt.value;
+            let base: u64 = tbl.str_pool_len;
+            match base <= CP_MAX_STRINGS && n <= CP_MAX_STRINGS - base {
+                false -> |w|::ReadSpanResult {
+                        status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                        start: 0u64,
+                        len: 0u64
+                    },
+                true -> {
+                    let st: u8 = step(reader, bytes, tbl, n, 0u64);
+                    match st != |err|::CODEC_OK {
+                        true -> |w|::ReadSpanResult { status: st, start: 0u64, len: 0u64 },
+                        _ -> |w|::ReadSpanResult { status: |err|::CODEC_OK, start: base, len: n }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        tbl: @mutable CapacityTableWire,
+        n: u64,
+        i: u64
+    ) -> u8
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let res: |w|::ReadU64Result = read_cp_string_into(reader, bytes, tbl);
+                match res.status != |err|::CODEC_OK {
+                    true -> res.status,
+                    _ -> step(reader, bytes, tbl, n, i + 1u64)
+                }
+            },
+            _ -> |err|::CODEC_OK
+        }
+    }
+}
+
+// Decodes one postorder `ContentProjectionScalar` table into `tbl`, enforcing
+// strict canonical postorder stack discipline (forward references return
+// `CODEC_ERR_TERM_TABLE_FORWARD_REF`; non-canonical child handles, empty table,
+// or leftover unconsumed roots return `CODEC_ERR_NON_CANONICAL_TERM_TABLE`).
+public machine decode_capacity_scalar_into(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    tbl: @mutable CapacityTableWire
+) -> |w|::ReadSpanResult
+    terminates?
+{
+    let cnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
+    match cnt.status != |err|::CODEC_OK {
+        true -> |w|::ReadSpanResult { status: cnt.status, start: 0u64, len: 0u64 },
+        _ -> {
+            let n: u64 = cnt.value;
+            match n == 0u64 {
+                true -> |w|::ReadSpanResult {
+                        status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                        start: 0u64,
+                        len: 0u64
+                    },
+                _ -> {
+                    let base: u64 = tbl.row_len;
+                    match base <= CP_MAX_ROWS && n <= CP_MAX_ROWS - base {
+                        false -> |w|::ReadSpanResult {
+                                status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                start: 0u64,
+                                len: 0u64
+                            },
+                        true -> {
+                            mutable stack: [u32; 32];
+                            mutable state: DecodeStackState = DecodeStackState { len: 0u64 };
+                            let st: u8 = read_rows(reader, bytes, tbl, base, n, 0u64, @mutable stack[..], @mutable state);
+                            match st != |err|::CODEC_OK {
+                                true -> |w|::ReadSpanResult { status: st, start: 0u64, len: 0u64 },
+                                _ ->
+                                    match state.len != 1u64 {
+                                        true -> |w|::ReadSpanResult {
+                                                status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                                start: 0u64,
+                                                len: 0u64
+                                            },
+                                        _ -> {
+                                            tbl.row_len = base + n;
+                                            |w|::ReadSpanResult { status: |err|::CODEC_OK, start: base, len: n }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_rows(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        tbl: @mutable CapacityTableWire,
+        base: u64,
+        n: u64,
+        row_i: u64,
+        stack: @mutable [u32],
+        state: @mutable DecodeStackState
+    ) -> u8
+        requires base <= CP_MAX_ROWS && n <= CP_MAX_ROWS - base && row_i <= n && stack.length == CP_MAX_ROWS
+        terminates?
+    {
+        transition row_i < n {
+            true -> {
+                let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+                match tag_res.status != |err|::CODEC_OK {
+                    true -> tag_res.status,
+                    _ -> {
+                        let row_u32: u32 = row_i as u32;
+                        let st: u8 = match tag_res.value {
+                            1u8 -> decode_strings_row(reader, bytes, tbl, base + row_i, 1u8),
+                            2u8 -> decode_strings_row(reader, bytes, tbl, base + row_i, 2u8),
+                            3u8 -> decode_natural_row(reader, bytes, tbl, base + row_i),
+                            4u8 -> decode_unary_row(reader, bytes, tbl, base + row_i, row_u32, stack, state),
+                            5u8 -> decode_binary_row(reader, bytes, tbl, base + row_i, 5u8, row_u32, stack, state),
+                            6u8 -> decode_binary_row(reader, bytes, tbl, base + row_i, 6u8, row_u32, stack, state),
+                            7u8 -> decode_binary_row(reader, bytes, tbl, base + row_i, 7u8, row_u32, stack, state),
+                            _ -> |err|::CODEC_ERR_INVALID_TAG
+                        };
+                        match st != |err|::CODEC_OK {
+                            true -> st,
+                            _ -> {
+                                let sl: u64 = state.len;
+                                match sl >= CP_MAX_ROWS {
+                                    true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                    _ -> {
+                                        stack[sl] = row_u32;
+                                        state.len = sl + 1u64;
+                                        read_rows(reader, bytes, tbl, base, n, row_i + 1u64, stack, state)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |err|::CODEC_OK
+        }
+    }
+
+    machine decode_strings_row(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        tbl: @mutable CapacityTableWire,
+        slot: u64,
+        tag: u8
+    ) -> u8
+        requires slot < CP_MAX_ROWS
+        terminates?
+    {
+        let res: |w|::ReadSpanResult = read_cp_strings_into(reader, bytes, tbl);
+        match res.status != |err|::CODEC_OK {
+            true -> res.status,
+            _ -> {
+                tbl.rows[slot] = CapacityRowWire {
+                    tag: tag,
+                    str_start: res.start,
+                    str_len: res.len,
+                    left: 0u32,
+                    right: 0u32
+                };
+                |err|::CODEC_OK
+            }
+        }
+    }
+
+    machine decode_natural_row(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        tbl: @mutable CapacityTableWire,
+        slot: u64
+    ) -> u8
+        requires slot < CP_MAX_ROWS
+        terminates?
+    {
+        let res: |w|::ReadU64Result = read_cp_string_into(reader, bytes, tbl);
+        match res.status != |err|::CODEC_OK {
+            true -> res.status,
+            _ -> {
+                tbl.rows[slot] = CapacityRowWire {
+                    tag: 3u8,
+                    str_start: res.value,
+                    str_len: 1u64,
+                    left: 0u32,
+                    right: 0u32
+                };
+                |err|::CODEC_OK
+            }
+        }
+    }
+
+    machine decode_unary_row(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        tbl: @mutable CapacityTableWire,
+        slot: u64,
+        row_u32: u32,
+        stack: @[u32],
+        state: @mutable DecodeStackState
+    ) -> u8
+        requires slot < CP_MAX_ROWS && stack.length == CP_MAX_ROWS
+        terminates?
+    {
+        let h_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+        match h_res.status != |err|::CODEC_OK {
+            true -> h_res.status,
+            _ ->
+                match h_res.value >= row_u32 {
+                    true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                    _ -> {
+                        let sl: u64 = state.len;
+                        match sl < 1u64 || sl > CP_MAX_ROWS {
+                            true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                            _ ->
+                                match stack[sl - 1u64] != h_res.value {
+                                    true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                    _ -> {
+                                        state.len = sl - 1u64;
+                                        tbl.rows[slot] = CapacityRowWire {
+                                            tag: 4u8,
+                                            str_start: 0u64,
+                                            str_len: 0u64,
+                                            left: h_res.value,
+                                            right: 0u32
+                                        };
+                                        |err|::CODEC_OK
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine decode_binary_row(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        tbl: @mutable CapacityTableWire,
+        slot: u64,
+        tag: u8,
+        row_u32: u32,
+        stack: @[u32],
+        state: @mutable DecodeStackState
+    ) -> u8
+        requires slot < CP_MAX_ROWS && stack.length == CP_MAX_ROWS
+        terminates?
+    {
+        let l_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+        match l_res.status != |err|::CODEC_OK {
+            true -> l_res.status,
+            _ ->
+                match l_res.value >= row_u32 {
+                    true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                    _ -> {
+                        let r_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                        match r_res.status != |err|::CODEC_OK {
+                            true -> r_res.status,
+                            _ ->
+                                match r_res.value >= row_u32 {
+                                    true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                                    _ -> {
+                                        let sl: u64 = state.len;
+                                        match sl < 2u64 || sl > CP_MAX_ROWS {
+                                            true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                            _ ->
+                                                match stack[sl - 2u64] != l_res.value || stack[sl - 1u64] != r_res.value {
+                                                    true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                                    _ -> {
+                                                        state.len = sl - 2u64;
+                                                        tbl.rows[slot] = CapacityRowWire {
+                                                            tag: tag,
+                                                            str_start: 0u64,
+                                                            str_len: 0u64,
+                                                            left: l_res.value,
+                                                            right: r_res.value
+                                                        };
+                                                        |err|::CODEC_OK
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_content_projection_expression(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    expr: @ContentProjectionExprWire
+) -> u8
+    terminates?
+{
+    match expr.tag {
+        1u8 ->
+            match expr.interval_len > CP_MAX_INTERVALS {
+                true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                _ -> {
+                    let s0: u8 = |w|::write_u8(writer, buf, 1u8);
+                    match s0 != |err|::CODEC_OK {
+                        true -> s0,
+                        _ -> {
+                            let s1: u8 = |w|::write_len(writer, buf, expr.interval_len);
+                            match s1 != |err|::CODEC_OK {
+                                true -> s1,
+                                _ -> write_intervals(writer, buf, expr, 0u64)
+                            }
+                        }
+                    }
+                }
+            },
+        2u8 -> {
+            let s0: u8 = |w|::write_u8(writer, buf, 2u8);
+            match s0 != |err|::CODEC_OK {
+                true -> s0,
+                _ -> encode_capacity_scalar_slice(writer, buf, @expr.table, expr.counted_row_offset, expr.counted_row_len)
+            }
+        },
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    }
+
+    machine write_intervals(
+        writer: @mutable |w|::WireWriter,
+        buf: @mutable [u8],
+        expr: @ContentProjectionExprWire,
+        i: u64
+    ) -> u8
+        requires expr.interval_len <= CP_MAX_INTERVALS && i <= expr.interval_len
+        terminates?
+    {
+        transition i < expr.interval_len {
+            true -> {
+                let iv: IntervalBoundsWire = expr.intervals[i];
+                let s1: u8 = encode_capacity_scalar_slice(writer, buf, @expr.table, iv.start_row_offset, iv.start_row_len);
+                match s1 != |err|::CODEC_OK {
+                    true -> s1,
+                    _ -> {
+                        let s2: u8 = encode_capacity_scalar_slice(writer, buf, @expr.table, iv.end_row_offset, iv.end_row_len);
+                        match s2 != |err|::CODEC_OK {
+                            true -> s2,
+                            _ -> write_intervals(writer, buf, expr, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> |err|::CODEC_OK
+        }
+    }
+}
+
+public machine decode_content_projection_expression(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    out: @mutable ContentProjectionExprWire
+) -> u8
+    terminates?
+{
+    cp_table_reset(@mutable out.table);
+    out.interval_len = 0u64;
+    out.counted_row_offset = 0u64;
+    out.counted_row_len = 0u64;
+    let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    match tag_res.status != |err|::CODEC_OK {
+        true -> tag_res.status,
+        _ ->
+            match tag_res.value {
+                1u8 -> {
+                    out.tag = 1u8;
+                    let cnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 2u64);
+                    match cnt.status != |err|::CODEC_OK {
+                        true -> cnt.status,
+                        _ -> {
+                            let n: u64 = cnt.value;
+                            match n > CP_MAX_INTERVALS {
+                                true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                _ -> {
+                                    let st: u8 = read_intervals(reader, bytes, out, n, 0u64);
+                                    match st != |err|::CODEC_OK {
+                                        true -> st,
+                                        _ -> {
+                                            out.interval_len = n;
+                                            |err|::CODEC_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                2u8 -> {
+                    out.tag = 2u8;
+                    let res: |w|::ReadSpanResult = decode_capacity_scalar_into(reader, bytes, @mutable out.table);
+                    match res.status != |err|::CODEC_OK {
+                        true -> res.status,
+                        _ -> {
+                            out.counted_row_offset = res.start;
+                            out.counted_row_len = res.len;
+                            |err|::CODEC_OK
+                        }
+                    }
+                },
+                _ -> |err|::CODEC_ERR_INVALID_TAG
+            }
+    }
+
+    machine read_intervals(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        out: @mutable ContentProjectionExprWire,
+        n: u64,
+        i: u64
+    ) -> u8
+        requires n <= CP_MAX_INTERVALS && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let r1: |w|::ReadSpanResult = decode_capacity_scalar_into(reader, bytes, @mutable out.table);
+                match r1.status != |err|::CODEC_OK {
+                    true -> r1.status,
+                    _ -> {
+                        let r2: |w|::ReadSpanResult = decode_capacity_scalar_into(reader, bytes, @mutable out.table);
+                        match r2.status != |err|::CODEC_OK {
+                            true -> r2.status,
+                            _ -> {
+                                out.intervals[i] = IntervalBoundsWire {
+                                    start_row_offset: r1.start,
+                                    start_row_len: r1.len,
+                                    end_row_offset: r2.start,
+                                    end_row_len: r2.len
+                                };
+                                read_intervals(reader, bytes, out, n, i + 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |err|::CODEC_OK
+        }
+    }
+}
