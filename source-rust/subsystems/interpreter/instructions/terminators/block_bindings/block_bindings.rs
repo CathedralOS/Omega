@@ -2,6 +2,7 @@
 mod tests;
 
 use super::cleanup_delta::{CleanupFrontier, CleanupHomes, ProjectedTransfers};
+use crate::SortedIdSet;
 use crate::boundary::structural_inputs::case_membership::{
     case_projection_with_checked_membership_is_active, stored_case_at_projection,
 };
@@ -13,7 +14,6 @@ use crate::engine::custody::{
 };
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::scalar_storage::ScalarCell;
-use std::collections::BTreeSet;
 
 use semantic_vocabulary::{
     BlockId, ClaimId, EdgeId, PlaceId, StructuralPlaceKind, StructuralTypeId,
@@ -37,7 +37,7 @@ fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
     }
 }
 
-fn frontier_has_place(frontier: &BTreeSet<StructuralAffineDiscard>, place: PlaceId) -> bool {
+fn frontier_has_place(frontier: &SortedIdSet<StructuralAffineDiscard>, place: PlaceId) -> bool {
     frontier
         .range(frontier_place_start(place)..)
         .next()
@@ -45,7 +45,7 @@ fn frontier_has_place(frontier: &BTreeSet<StructuralAffineDiscard>, place: Place
 }
 
 fn frontier_has_projected_place(
-    frontier: &BTreeSet<StructuralAffineDiscard>,
+    frontier: &SortedIdSet<StructuralAffineDiscard>,
     place: PlaceId,
 ) -> bool {
     frontier
@@ -70,7 +70,7 @@ pub(crate) struct BlockBindings {
     owned_sources: crate::SortedIdSet<PlaceId>,
     claims: crate::SortedIdMap<ClaimId, LiveClaim>,
     pub(crate) projected_sources: crate::SortedIdSet<PlaceId>,
-    affine_destinations: BTreeSet<StructuralAffineDiscard>,
+    affine_destinations: SortedIdSet<StructuralAffineDiscard>,
     aggregate_payload: crate::storage::record::storage::ConstructorStorage,
     identity_cursor: Option<u64>,
 }
@@ -87,7 +87,7 @@ impl Default for BlockBindings {
             owned_sources: crate::SortedIdSet::new(),
             claims: crate::SortedIdMap::new(),
             projected_sources: crate::SortedIdSet::new(),
-            affine_destinations: BTreeSet::new(),
+            affine_destinations: SortedIdSet::new(),
             aggregate_payload: crate::storage::record::storage::ConstructorStorage::new(None),
             identity_cursor: None,
         }
@@ -110,7 +110,7 @@ impl BlockBindings {
             owned_sources: crate::SortedIdSet::new(),
             claims: crate::SortedIdMap::new(),
             projected_sources: crate::SortedIdSet::new(),
-            affine_destinations: BTreeSet::new(),
+            affine_destinations: SortedIdSet::new(),
             aggregate_payload: crate::storage::record::storage::ConstructorStorage::new(account),
             identity_cursor,
         }

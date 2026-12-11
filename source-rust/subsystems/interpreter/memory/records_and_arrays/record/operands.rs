@@ -1,3 +1,4 @@
+use crate::SortedIdSet;
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active;
 use crate::boundary::values::StructuralRuntimePlace;
@@ -7,7 +8,6 @@ use crate::engine::custody::{
 use crate::engine::execution::{LiveClaim, TerminalExecution};
 use crate::storage::scalar_array::initialization::ArrayRetirement;
 use semantic_vocabulary::{PlaceId, StructuralCaseId, StructuralTypeId};
-use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
     StructuralPathSegment,
@@ -29,7 +29,7 @@ pub(crate) enum ResultClaimOrigin {
 
 pub(crate) struct PreparedConstructorOperands {
     homes: Vec<(Option<semantic_vocabulary::PlaceId>, ArrayRetirement)>,
-    frontier: BTreeSet<StructuralAffineDiscard>,
+    frontier: SortedIdSet<StructuralAffineDiscard>,
     claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
 }
 
@@ -140,7 +140,7 @@ impl TerminalExecution<'_> {
         &self,
         source: &StructuralArgument,
         result: &StructuralOperationResult,
-        result_frontier: &BTreeSet<StructuralAffineDiscard>,
+        result_frontier: &SortedIdSet<StructuralAffineDiscard>,
         result_case: &impl Fn(&StructuralAffineDiscard) -> Option<StructuralCaseId>,
     ) -> Result<(), TerminalInterpretError> {
         let types = self.structural_types();
@@ -151,7 +151,7 @@ impl TerminalExecution<'_> {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
         }
-        let mut actual: BTreeSet<StructuralAffineDiscard> = self
+        let mut actual: SortedIdSet<StructuralAffineDiscard> = self
             .live_affine_frontier
             .range(frontier_place_start(source.place)..)
             .take_while(|entry| entry.place == source.place)
@@ -205,7 +205,7 @@ impl TerminalExecution<'_> {
             .range(frontier_place_start(result.place)..)
             .take_while(|entry| entry.place == result.place)
             .cloned()
-            .collect::<BTreeSet<_>>();
+            .collect::<SortedIdSet<_>>();
         for entry in actual
             .iter()
             .filter(|entry| entry.path.starts_with(&source.path))
@@ -238,7 +238,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn stage_constructor_operand(
         &self,
         argument: &StructuralArgument,
-        frontier: &mut BTreeSet<StructuralAffineDiscard>,
+        frontier: &mut SortedIdSet<StructuralAffineDiscard>,
         consumed: &mut Vec<StructuralArgument>,
     ) -> Result<bool, TerminalInterpretError> {
         self.require_owned_value_claims(argument)?;
@@ -296,7 +296,7 @@ impl TerminalExecution<'_> {
         origin: ResultClaimOrigin,
         result: &StructuralOperationResult,
         operands: &[(&StructuralArgument, Vec<StructuralPathSegment>)],
-        frontier: &mut BTreeSet<StructuralAffineDiscard>,
+        frontier: &mut SortedIdSet<StructuralAffineDiscard>,
         case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<StructuralCaseId>,
     ) -> Result<crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>, TerminalInterpretError>
     {
@@ -399,7 +399,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn stage_result_affine_frontier(
         &self,
         result: &StructuralOperationResult,
-        frontier: &mut BTreeSet<StructuralAffineDiscard>,
+        frontier: &mut SortedIdSet<StructuralAffineDiscard>,
         case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<StructuralCaseId>,
     ) -> Result<(), TerminalInterpretError> {
         if result.multiplicity == StructuralMultiplicity::Affine {
@@ -427,7 +427,7 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn commit_constructor_operands(
         &mut self,
-        frontier: BTreeSet<StructuralAffineDiscard>,
+        frontier: SortedIdSet<StructuralAffineDiscard>,
         consumed: &[StructuralArgument],
         claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
     ) -> Result<(), TerminalInterpretError> {
@@ -438,7 +438,7 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn prepare_constructor_operands(
         &self,
-        frontier: BTreeSet<StructuralAffineDiscard>,
+        frontier: SortedIdSet<StructuralAffineDiscard>,
         consumed: &[StructuralArgument],
         claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
     ) -> Result<PreparedConstructorOperands, TerminalInterpretError> {

@@ -36,7 +36,6 @@ use crate::engine::execution::{
     operation_kind,
 };
 use crate::storage::runtime_rows::RuntimeRows;
-use std::collections::BTreeSet;
 use terminal_psi::{
     ClaimTransfer, OperationKind, StructuralAccess, StructuralMultiplicity, TerminalMachineResult,
 };
@@ -1092,7 +1091,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         caller.next_operation += 1;
         self.values = values;
         self.structural_values = RuntimeRows::new(self.account.as_ref());
-        self.live_affine_frontier = BTreeSet::new();
+        self.live_affine_frontier = crate::SortedIdSet::new();
         self.live_claims = crate::SortedIdMap::new();
         self.current_machine = callee_id;
         self.current = callee.entry;

@@ -50,7 +50,6 @@ use semantic_vocabulary::{
     BlockId, BoundaryMachineId, ClaimId, EdgeId, IntegerType, IntegerValue, MachineId, PlaceId,
     StructuralTypeId, ValueId,
 };
-use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
     StructuralPathSegment, StructuralTypeDeclaration, TerminalAccessViewInput, Terminator,

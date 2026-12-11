@@ -107,7 +107,7 @@ impl TerminalExecution<'_> {
         let selected_type = resolve_structural_path_type(&types, root_type, prefix)?;
         let root =
             crate::engine::custody::verified_structural_place(&self.structural_values, place)?;
-        let mut remaining = std::collections::BTreeSet::from([StructuralAffineDiscard {
+        let mut remaining = crate::SortedIdSet::from([StructuralAffineDiscard {
             place,
             path: prefix.to_vec(),
             structural_type: selected_type,

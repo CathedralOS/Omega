@@ -9,7 +9,6 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::{EdgeId, MachineId, PlaceId};
-use std::collections::BTreeSet;
 use terminal_psi::{
     ClaimTransfer, StructuralAccess, StructuralArgument, StructuralMultiplicity,
     StructuralOperationResult, StructuralParameterDeclaration, StructuralTypeShape,
@@ -166,7 +165,7 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn consume_affine_call_argument(
         &self,
-        frontier: &mut BTreeSet<terminal_psi::StructuralAffineDiscard>,
+        frontier: &mut crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>,
         argument: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
         if !self.stage_constructor_operand(argument, frontier, &mut Vec::new())? {

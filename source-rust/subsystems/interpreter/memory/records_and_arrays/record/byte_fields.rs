@@ -1,8 +1,8 @@
 use super::storage::ConstructorValue;
+use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
-use std::collections::BTreeSet;
 use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralAffineDiscard, StructuralArgument,
     StructuralFieldDeclaration, StructuralTypeShape,
@@ -15,7 +15,7 @@ impl TerminalExecution<'_> {
         declaration: &StructuralFieldDeclaration,
         argument: &StructuralArgument,
         child: &ConstructorValue<'_>,
-        frontier: &mut BTreeSet<StructuralAffineDiscard>,
+        frontier: &mut SortedIdSet<StructuralAffineDiscard>,
         consumed: &mut Vec<StructuralArgument>,
     ) -> Result<Option<ByteSequenceBinding>, TerminalInterpretError> {
         let Some(carrier) = declaration.field_type.byte_sequence_carrier() else {

@@ -277,7 +277,7 @@ fn check_omitted_member_cleanup(authored_layout: bool) {
                 ))
             },
         });
-        let mut frontier = std::collections::BTreeSet::from([root.clone()]);
+        let mut frontier = crate::SortedIdSet::from([root.clone()]);
         super::exclude_uninitialized_fields(
             &types,
             &mut frontier,
@@ -304,7 +304,7 @@ fn check_omitted_member_cleanup(authored_layout: bool) {
         } else {
             (payload, direct)
         };
-        let discard = |frontier: &mut std::collections::BTreeSet<StructuralAffineDiscard>, path| {
+        let discard = |frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>, path| {
             super::consume_affine_discard(
                 &types,
                 &values,
@@ -368,11 +368,11 @@ fn decomposition_partitions_custody_without_moving_its_home() {
         path: Vec::new(),
         structural_type: structural_type(1),
     };
-    let mut frontier = std::collections::BTreeSet::from([wrapper.clone()]);
+    let mut frontier = crate::SortedIdSet::from([wrapper.clone()]);
     let empty_refs = BTreeMap::new();
     let empty_cases = BTreeMap::new();
     let decompose = |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
-                     frontier: &mut std::collections::BTreeSet<StructuralAffineDiscard>,
+                     frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
                      claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>| {
         super::decompose_owned_subject(
             types,
@@ -387,7 +387,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
     };
     let validate_frontier =
         |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
-         frontier: &std::collections::BTreeSet<StructuralAffineDiscard>,
+         frontier: &crate::SortedIdSet<StructuralAffineDiscard>,
          claims: &crate::SortedIdMap<ClaimId, LiveClaim>| {
             super::validate_complete_affine_frontier(
                 types,
@@ -408,12 +408,12 @@ fn decomposition_partitions_custody_without_moving_its_home() {
         )
         .is_err()
     );
-    assert_eq!(frontier, std::collections::BTreeSet::from([wrapper]));
+    assert_eq!(frontier, crate::SortedIdSet::from([wrapper]));
     decompose(&types, &mut frontier, &mut crate::SortedIdMap::new()).unwrap();
     assert_eq!(values.get(&place(1)), Some(&home));
     assert_eq!(
         frontier,
-        std::collections::BTreeSet::from([StructuralAffineDiscard {
+        crate::SortedIdSet::from([StructuralAffineDiscard {
             place: place(1),
             path: vec![field("left")],
             structural_type: structural_type(2),

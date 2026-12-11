@@ -1,4 +1,5 @@
 use super::{ProviderStorageBinding, ResidentStorageSlot};
+use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::custody::{bind_result_claim, project_structural_value, whole_value_frontier};
@@ -6,7 +7,6 @@ use crate::engine::execution::{LiveClaim, TerminalExecution};
 use crate::storage::record::owned_value::{OwnedAffineRegion, StagedOwnedValue};
 use crate::storage::record::storage::ConstructorStorage;
 use semantic_vocabulary::{ClaimId, PlaceId, StructuralTypeId};
-use std::collections::BTreeSet;
 use terminal_psi::{
     CompletionReceipt, Operation, OperationKind, OperationResult, StructuralAccess,
     StructuralAffineDiscard, StructuralMultiplicity, StructuralPathQualification,
@@ -173,7 +173,7 @@ impl TerminalExecution<'_> {
                 self.bind_expected_access_claims(result, &mut expected, &active, |binding| {
                     bind_result_claim(&mut claims, binding, result)
                 })?;
-                let mut result_frontier = BTreeSet::new();
+                let mut result_frontier = SortedIdSet::new();
                 self.stage_result_affine_frontier(result, &mut result_frontier, &active)?;
                 if multiplicity == StructuralMultiplicity::Affine {
                     for region in &result_frontier {

@@ -1,5 +1,6 @@
 use super::initialization::{InitializationRejection, PreparedProviderImage};
 use super::{ProviderStorageSlot, ResidentStorageSlot};
+use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
@@ -9,7 +10,6 @@ use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
 use semantic_vocabulary::IntegerValue;
-use std::collections::BTreeSet;
 use terminal_psi::{
     BoundaryMachineDeclaration, Operation, OperationKind, StructuralAccess,
     StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
@@ -388,7 +388,7 @@ impl TerminalExecution<'_> {
                 path.extend_from_slice(&region.path);
                 storage.case_at_projection(self, &value, &path)
             };
-            let mut expected_frontier = BTreeSet::new();
+            let mut expected_frontier = SortedIdSet::new();
             self.stage_result_affine_frontier(&expected, &mut expected_frontier, &selected)?;
             self.validate_transferred_affine_complement(
                 source,
