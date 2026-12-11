@@ -56,15 +56,15 @@ machine copy_u8(
     dst: @mutable [u8],
     pos: u64,
     src: @[u8],
-    i: u64
+    byte_index: u64
 )
-    requires pos <= dst.length && src.length <= dst.length - pos && i <= src.length
-    terminates?
+    requires pos <= dst.length && src.length <= dst.length - pos && byte_index <= src.length
+    terminates by src.length - byte_index
 {
-    transition i < src.length {
+    transition byte_index < src.length {
         true -> {
-            dst[pos + i] = src[i];
-            copy_u8(dst, pos, src, i + 1u64)
+            dst[pos + byte_index] = src[byte_index];
+            copy_u8(dst, pos, src, byte_index + 1u64)
         },
         _ -> {
         }
@@ -75,15 +75,15 @@ machine copy_u16(
     dst: @mutable [u16],
     pos: u64,
     src: @[u16],
-    i: u64
+    unit_index: u64
 )
-    requires pos <= dst.length && src.length <= dst.length - pos && i <= src.length
-    terminates?
+    requires pos <= dst.length && src.length <= dst.length - pos && unit_index <= src.length
+    terminates by src.length - unit_index
 {
-    transition i < src.length {
+    transition unit_index < src.length {
         true -> {
-            dst[pos + i] = src[i];
-            copy_u16(dst, pos, src, i + 1u64)
+            dst[pos + unit_index] = src[unit_index];
+            copy_u16(dst, pos, src, unit_index + 1u64)
         },
         _ -> {
         }
@@ -97,7 +97,6 @@ machine append_u16_slice(
 ) -> AppendU16Out
     requires pos <= dst.length
     ensures result.next_pos <= dst.length
-    terminates?
 {
     transition src.length > dst.length - pos {
         true -> AppendU16Out { ok: false, next_pos: pos },
@@ -128,7 +127,6 @@ machine push_group(
         && result.units <= unit_pool_out.length
         && result.groups <= 65535u64
         && result.total_bytes <= 1000000u64
-    terminates?
 {
     transition !cur.ok || cur.groups >= groups_out.length || cur.groups >= 65535u64 || (view_id as u64) >= model_views.length {
         true -> GroupBuildCursor {
@@ -212,7 +210,6 @@ machine build_a64_groups(
     model_unit_pool: @[u16]
 ) -> GroupBuildCursor
     ensures result.groups <= groups_out.length && result.names <= name_pool_out.length && result.units <= unit_pool_out.length
-    terminates?
 {
     let c0: GroupBuildCursor = GroupBuildCursor {
         ok: true,
@@ -257,9 +254,7 @@ public machine aarch64_preservation_storage_catalog(
     groups_out: @mutable [|ps|::PreservationStorageGroup],
     group_name_pool_out: @mutable [u8],
     group_unit_pool_out: @mutable [u16]
-) -> A64PreservationCatalogResult
-    terminates?
-{
+) -> A64PreservationCatalogResult {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> fail_cat(A64_PRES_ERR_PHYSICAL_MODEL_MISMATCH, |ps|::PRES_STOR_OK),
         _ -> {

@@ -395,9 +395,7 @@ public machine decode_aarch64_generated_entry(
     reg_pool_out: @mutable [|na|::MachineRegister],
     reads_out: @mutable [|na|::MachineRegister],
     writes_out: @mutable [|na|::MachineRegister]
-) -> A64GeneratedEntryDecode
-    terminates?
-{
+) -> A64GeneratedEntryDecode {
     transition (bytes.length % 4u64) != 0u64 {
         true -> fail_dec(A64_GEN_ERR_PARTIAL_WORD, |pl|::GEN_OK),
         _ -> {
@@ -462,16 +460,16 @@ public machine decode_aarch64_generated_entry(
         count: u64,
         dst: @mutable [|na|::MachineRegister],
         pos: u64,
-        k: u64
+        reg_index: u64
     ) -> u64
-        requires count <= src.length && k <= count && pos <= dst.length
+        requires count <= src.length && reg_index <= count && pos <= dst.length
         ensures result <= dst.length
-        terminates?
+        terminates by count - reg_index
     {
-        transition k < count && pos < dst.length {
+        transition reg_index < count && pos < dst.length {
             true -> {
-                dst[pos] = src[k];
-                append_regs(src, count, dst, pos + 1u64, k + 1u64)
+                dst[pos] = src[reg_index];
+                append_regs(src, count, dst, pos + 1u64, reg_index + 1u64)
             },
             _ -> pos
         }
@@ -488,7 +486,7 @@ public machine decode_aarch64_generated_entry(
         reg_len: u64
     ) -> LoopOut
         requires bytes.length <= 4294967295u64 && offset <= bytes.length && inst_len <= insts_out.length && reg_len <= reg_pool_out.length
-        terminates?
+        terminates by bytes.length - offset
     {
         transition offset < bytes.length {
             true -> {

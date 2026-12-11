@@ -54,15 +54,13 @@ public trait TargetAarch64Tests {
     machine run(
         bufs: @mutable TargetAarch64Bufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TargetAarch64TestFn = machine(bufs: @mutable TargetAarch64Bufs) crashes? Trap terminates?;
+public data TargetAarch64TestFn = machine(bufs: @mutable TargetAarch64Bufs) crashes? Trap;
 
 public machine with_a64_bufs<const Test: TargetAarch64TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TargetAarch64Bufs;
     Test(@mutable bufs);
@@ -93,7 +91,6 @@ machine test_abi_thunks_frames_floats_and_saturating(
 )
     satisfies TargetAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Import thunk decode + patch (2 pages ahead, offset 0x38 => adrp=0xd0000010, ldr=0xf9401e10).
     mutable thunk: [u8; 12];
@@ -169,7 +166,6 @@ machine test_write_line_generated_entry_and_inspection(
 )
     satisfies TargetAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Linux AArch64 write_line layout & short-count decode ("hi\n", 3 bytes => start=48, end=51, total=52).
     let wlay: |wl|::WriteLineLayout = |wl|::layout(2u64);
@@ -254,7 +250,6 @@ machine test_physical_model_and_preservation_storage(
 )
     satisfies TargetAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     let lay: |pm|::A64PhysicalModelLayout = |pm|::build_aarch64_physical_register_model(
         @mutable bufs.units[..],
@@ -396,7 +391,6 @@ machine test_form_effects(
 )
     satisfies TargetAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Address word counts & pinned max constants (`form_effects/mod.rs`).
     assert_true(|fe|::address_word_count(0u64) == 1u64);
@@ -570,7 +564,6 @@ machine test_calling_and_keys(
 )
     satisfies TargetAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // ABI & platform register reservation (`constraint_keys.rs`).
     assert_true(|ck|::aarch64_selected_abi(|tp|::target_linux_arm64()) == |ck|::ABI_AAPCS64);
@@ -769,7 +762,6 @@ machine test_catalog_and_machine_effects(
 )
     satisfies TargetAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_arm64();

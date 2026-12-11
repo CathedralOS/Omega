@@ -56,9 +56,7 @@ public machine decode_address_bytes(
     bytes: @[u8],
     destination: u8,
     base: u8
-) -> OptU64
-    terminates?
-{
+) -> OptU64 {
     transition bytes.length == 0u64 || (bytes.length % 4u64) != 0u64 {
         true -> OptU64 { some: false, value: 0u64 },
         _ -> walk(bytes, destination, base, 0u64, 0u64, false, 0u64, false)
@@ -75,7 +73,7 @@ public machine decode_address_bytes(
         rem_seen: bool
     ) -> OptU64
         requires pos <= bytes.length
-        terminates?
+        terminates by bytes.length - pos
     {
         transition bytes.length - pos >= 4u64 {
             true -> {
@@ -128,7 +126,7 @@ machine all_shifted_page_steps(
     pos: u64
 ) -> bool
     requires pos <= bytes.length
-    terminates?
+    terminates by bytes.length - pos
 {
     transition bytes.length - pos >= 4u64 {
         true -> {
@@ -146,9 +144,7 @@ machine floating_stack_slot(
     bytes: @[u8],
     opcode: u32,
     addr_reg: u8
-) -> OptU32
-    terminates?
-{
+) -> OptU32 {
     transition bytes.length < 4u64 || (bytes.length % 4u64) != 0u64 {
         true -> OptU32 { some: false, value: 0u32 },
         _ -> {
@@ -198,9 +194,7 @@ machine floating_stack_slot(
 public machine floating_control_slots(
     save: @[u8],
     restore: @[u8]
-) -> FloatingControlSlots
-    terminates?
-{
+) -> FloatingControlSlots {
     transition save.length < 4u64 || restore.length < 16u64 {
         true -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 },
         _ -> {
@@ -268,9 +262,7 @@ public machine decode_aarch64_selected_hosted_exit_process_i32(
 public machine decode_hosted_write_byte_register(
     target: |tp|::NativeTarget,
     bytes: @[u8]
-) -> WriteByteRegDecode
-    terminates?
-{
+) -> WriteByteRegDecode {
     let is_linux: bool = |tp|::native_target_eq(target, |tp|::target_linux_arm64());
     let is_macos: bool = |tp|::native_target_eq(target, |tp|::target_macos_arm64());
     transition (!is_linux && !is_macos) || (bytes.length % 4u64) != 0u64 {
@@ -324,7 +316,6 @@ public machine decode_hosted_write_byte_register(
         prefix_len: u64
     ) -> WriteByteRegDecode
         requires prefix_len >= 16u64 && prefix_len <= bytes.length
-        terminates?
     {
         transition prefix_len == 16u64 {
             true -> {
@@ -368,9 +359,7 @@ public machine decode_hosted_write_byte_register(
 public machine decode_aarch64_selected_hosted_write_byte_i32(
     target: |tp|::NativeTarget,
     bytes: @[u8]
-) -> WriteByteMachineDecode
-    terminates?
-{
+) -> WriteByteMachineDecode {
     let r: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
     transition r.some {
         true -> WriteByteMachineDecode {
