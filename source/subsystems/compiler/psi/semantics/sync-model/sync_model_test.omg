@@ -2,8 +2,7 @@ use sync_model.omg as sm;
 
 public trait SyncModelTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

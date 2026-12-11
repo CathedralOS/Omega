@@ -2,15 +2,13 @@ use private_cells_storage_location.omg as loc;
 
 public trait PrivateCellsStorageLocationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_sharing_stability_and_local_id_collection()
     satisfies PrivateCellsStorageLocationTests::run
     crashes? Trap
-    terminates?
 {
     let a_priv1: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_PRIVATE, id: 1u64 };
     let a_priv2: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_EXCLUSIVE_INPUT, id: 2u64 };
@@ -98,7 +95,6 @@ public machine test_sharing_stability_and_local_id_collection()
 public machine test_write_overlap_and_selection_suffix()
     satisfies PrivateCellsStorageLocationTests::run
     crashes? Trap
-    terminates?
 {
     let a1: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_PRIVATE, id: 1u64 };
     let a2: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_PRIVATE, id: 2u64 };

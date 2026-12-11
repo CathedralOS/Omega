@@ -2,15 +2,13 @@ use spin_trace_and_cycles.omg as stc;
 
 public trait SpinTraceAndCyclesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_control_cycles_reachability_and_atomic_classification()
     satisfies SpinTraceAndCyclesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Acyclic DAG with reverse-numbered block IDs (3 -> 1 -> 2): NOT a cycle.
     let dag_blocks: [|stc|::BlockSpec; 3] = [
@@ -190,7 +187,6 @@ public machine test_control_cycles_reachability_and_atomic_classification()
 public machine test_single_cell_and_forwarded_wait_synthesis()
     satisfies SpinTraceAndCyclesTests::run
     crashes? Trap
-    terminates?
 {
     let eq_ret: |stc|::TraceOutcome = |stc|::TraceOutcome {
         valid: true,

@@ -6,15 +6,13 @@ use proof_bearing_scalar.omg as pbs;
 
 public trait PsiSemanticsProofBearingScalarTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -28,7 +26,6 @@ machine assert_true(
 machine test_canonical_goal_arith_and_cast_shapes()
     satisfies PsiSemanticsProofBearingScalarTests::run
     crashes? Trap
-    terminates?
 {
     let u64_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
         sign: |cg|::SIGN_UNSIGNED,
@@ -98,7 +95,6 @@ machine test_canonical_goal_arith_and_cast_shapes()
 machine test_canonical_goal_shift_and_division_shapes()
     satisfies PsiSemanticsProofBearingScalarTests::run
     crashes? Trap
-    terminates?
 {
     let u64_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
         sign: |cg|::SIGN_UNSIGNED,
@@ -140,7 +136,6 @@ machine test_canonical_goal_shift_and_division_shapes()
 machine test_proof_bearing_cohort_and_trapping_dispatch()
     satisfies PsiSemanticsProofBearingScalarTests::run
     crashes? Trap
-    terminates?
 {
     // All 12 declared proof-bearing scalar cohort tags validate cleanly.
     assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_INTEGER_EXACT_CAST));

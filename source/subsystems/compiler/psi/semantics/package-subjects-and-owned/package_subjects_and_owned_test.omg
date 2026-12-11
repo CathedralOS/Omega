@@ -2,15 +2,13 @@ use package_subjects_and_owned.omg as pso;
 
 public trait PackageSubjectsAndOwnedTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -47,7 +45,6 @@ machine empty_link(
 public machine test_same_storage_and_ancestry_relation()
     satisfies PackageSubjectsAndOwnedTests::run
     crashes? Trap
-    terminates?
 {
     // Direct same place + same path succeeds even without history
     assert_true(|pso|::same_storage_at(5u64, true, false, 5u64, false, false, 0u64, false, 1u64));
@@ -127,7 +124,6 @@ public machine test_same_storage_and_ancestry_relation()
 public machine test_owned_write_classification()
     satisfies PackageSubjectsAndOwnedTests::run
     crashes? Trap
-    terminates?
 {
     // Owner opening producer wins immediately
     let w_open: |pso|::WriteSource = |pso|::classify_owned_write(|pso|::OwnedWriteSpec {
@@ -212,7 +208,6 @@ public machine test_owned_write_classification()
 public machine test_owned_origin_chain_and_cycle_rejection()
     satisfies PackageSubjectsAndOwnedTests::run
     crashes? Trap
-    terminates?
 {
     let l0: |pso|::ReachLink = empty_link();
     // Slot = place * 4 + cut:

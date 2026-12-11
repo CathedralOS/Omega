@@ -4,8 +4,7 @@ use payload_reachability.omg as pr;
 
 public trait PayloadReachabilityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

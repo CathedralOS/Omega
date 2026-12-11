@@ -3,8 +3,7 @@ use sorted_branch_facts.omg as sbf;
 
 public trait SyncFactsAndAsyncWorkersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_sorted_page_and_branch_joins()
     satisfies SyncFactsAndAsyncWorkersTests::run
     crashes? Trap
-    terminates?
 {
     // Page partitioning: 32 rows per page.
     assert_true(|sbf|::page_of_key(0u64) == 0u64);
@@ -79,7 +77,6 @@ public machine test_sorted_page_and_branch_joins()
 public machine test_async_worker_path_and_matching()
     satisfies SyncFactsAndAsyncWorkersTests::run
     crashes? Trap
-    terminates?
 {
     // normalize_path strips Referent and preserves Field + FixedIndex.
     mutable raw: [|awm|::PathSeg; 3];
@@ -126,7 +123,6 @@ public machine test_async_worker_path_and_matching()
 public machine test_block_reach_states_and_callee_transitions()
     satisfies SyncFactsAndAsyncWorkersTests::run
     crashes? Trap
-    terminates?
 {
     // CFG:
     // b0 (EntryMust) -> unconditional jump to b1

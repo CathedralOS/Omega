@@ -2,8 +2,7 @@ use program_launcher.omg as pl;
 
 public trait ProgramLauncherTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -2,8 +2,7 @@ use suspension_frontier.omg as sf;
 
 public trait SuspensionFrontierTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

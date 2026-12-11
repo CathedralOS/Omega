@@ -2,8 +2,7 @@ use representation_geometry.omg as rg;
 
 public trait RepresentationGeometryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -3,8 +3,7 @@ use read_slot_and_backing.omg as rsb;
 
 public trait PsiSemanticsReplayStorageResolutionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_expansion_history_cycle_guard()
     satisfies PsiSemanticsReplayStorageResolutionTests::run
     crashes? Trap
-    terminates?
 {
     let h0: |re|::ExpansionHistory = |re|::expansion_history_empty();
     let e1: |re|::ExpandResult = |re|::expand_storage(h0, 10u64, 3u64);
@@ -49,7 +47,6 @@ public machine test_expansion_history_cycle_guard()
 public machine test_alternatives_collapse_and_flow_location()
     satisfies PsiSemanticsReplayStorageResolutionTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|re|::collapse_storage_alternatives(0u64, false) == 0u64);
     assert_true(|re|::collapse_storage_alternatives(1u64, false) == 1u64);
@@ -73,7 +70,6 @@ public machine test_alternatives_collapse_and_flow_location()
 public machine test_read_slot_paths_and_backing_partition()
     satisfies PsiSemanticsReplayStorageResolutionTests::run
     crashes? Trap
-    terminates?
 {
     // Direct slot hit
     let hit: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {

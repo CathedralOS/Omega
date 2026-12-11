@@ -3,15 +3,13 @@ use spin_cases_and_subjects.omg as scs;
 
 public trait SpinOrbitsAndSubjectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -81,7 +79,6 @@ machine verify_all_seeds(
 public machine test_cell_updates_and_symbolic_facts()
     satisfies SpinOrbitsAndSubjectsTests::run
     crashes? Trap
-    terminates?
 {
     let lit5: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: true, val: 5u64 };
     let lit7: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: true, val: 7u64 };
@@ -109,7 +106,6 @@ public machine test_cell_updates_and_symbolic_facts()
 public machine test_three_bit_additive_and_xor_orbits_against_oracle()
     satisfies SpinOrbitsAndSubjectsTests::run
     crashes? Trap
-    terminates?
 {
     // Unsigned 3-bit: retry while (x & 7) != 3 with FetchAdd(2) -> even seeds stuck, odd seeds reach 3 and exit with post=5!
     let c_ne3: |suo|::OrbitCondition = |suo|::OrbitCondition {
@@ -152,7 +148,6 @@ public machine test_three_bit_additive_and_xor_orbits_against_oracle()
 public machine test_atomic_case_payloads_and_subject_forwarding()
     satisfies SpinOrbitsAndSubjectsTests::run
     crashes? Trap
-    terminates?
 {
     // atomic_attempt_payload_word rules
     assert_true(|scs|::atomic_attempt_payload_word(|scs|::OUTCOME_EXCHANGED, |scs|::PAYLOAD_PROPOSED) == |scs|::WORD_PROPOSED);

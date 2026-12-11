@@ -3,8 +3,7 @@ use private_wait_classification.omg as pwc;
 
 public trait PrivateCellWaitsAndContinuationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_wait_classification_and_progress_scope()
     satisfies PrivateCellWaitsAndContinuationsTests::run
     crashes? Trap
-    terminates?
 {
     // require_progress across OpenInterface vs Executable.
     assert_true(|pwc|::require_progress(|pwc|::OBS_KNOWN_FALSE, |pwc|::SCOPE_EXECUTABLE) == |pwc|::FAIL_NONE);
@@ -71,7 +69,6 @@ public machine test_wait_classification_and_progress_scope()
 public machine test_continuation_visit_merge_and_shared_propagation()
     satisfies PrivateCellWaitsAndContinuationsTests::run
     crashes? Trap
-    terminates?
 {
     // First visit never skips.
     let v0: |cr|::VisitedState = |cr|::VisitedState { seen: false, first_pos: 0u64, shared_mask: 0u64 };
@@ -117,7 +114,6 @@ public machine test_continuation_visit_merge_and_shared_propagation()
 public machine test_cycle_obligations_and_readiness_validation()
     satisfies PrivateCellWaitsAndContinuationsTests::run
     crashes? Trap
-    terminates?
 {
     // AtomicCycleStatus checks.
     assert_true(|cr|::check_callee_cycle_obligation(|cr|::CYCLE_NONE, 3u64, 0u64) == |cr|::CONT_OK);

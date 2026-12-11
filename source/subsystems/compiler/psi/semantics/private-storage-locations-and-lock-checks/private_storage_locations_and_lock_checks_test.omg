@@ -3,8 +3,7 @@ use storage_locations.omg as sl;
 
 public trait PrivateStorageLocationsAndLockChecksTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_storage_location_predicates_and_suffixes()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
     crashes? Trap
-    terminates?
 {
     let priv1: |sl|::HomeSpec = |sl|::HomeSpec {
         alloc_kind: |sl|::ALLOC_PRIVATE,
@@ -166,7 +164,6 @@ public machine test_storage_location_predicates_and_suffixes()
 public machine test_witness_resolution_and_subsumption()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
     crashes? Trap
-    terminates?
 {
     // Guard bits: g0 = bit 0 (1), g1 = bit 1 (2).
     // Include (g0 & g1) and (g0 & !g1) => resolves to single witness (g0)!
@@ -191,7 +188,6 @@ public machine test_witness_resolution_and_subsumption()
 public machine test_active_conditions_common_select_and_join()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
     crashes? Trap
-    terminates?
 {
     // s_left = { g0 & g1, g0 & !g2 } -> common = { g0 }.
     let c_a: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 3u64, neg_mask: 0u64 };

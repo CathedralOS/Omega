@@ -3,8 +3,7 @@ use destination_overlap_index.omg as doi;
 
 public trait PsiSemanticsReplayCaseFlowCoreTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_case_set_union_and_unique()
     satisfies PsiSemanticsReplayCaseFlowCoreTests::run
     crashes? Trap
-    terminates?
 {
     let s1: |cs|::CaseSet8 = |cs|::case_set_singleton(5u64);
     let s2: |cs|::CaseSet8 = |cs|::case_set_singleton(2u64);
@@ -48,7 +46,6 @@ public machine test_case_set_union_and_unique()
 public machine test_survival_feasibility_and_join_unowned()
     satisfies PsiSemanticsReplayCaseFlowCoreTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cs|::classify_survival(false, 0u64, true) == 1u64);
     assert_true(|cs|::classify_survival(true, 0u64, false) == 0u64);
@@ -75,7 +72,6 @@ public machine test_survival_feasibility_and_join_unowned()
 public machine test_destination_overlap_index_rules()
     satisfies PsiSemanticsReplayCaseFlowCoreTests::run
     crashes? Trap
-    terminates?
 {
     let e: |doi|::DerivationPair = |doi|::empty_derivation();
 

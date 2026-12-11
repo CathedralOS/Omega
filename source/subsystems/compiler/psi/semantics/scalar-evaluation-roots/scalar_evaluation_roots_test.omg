@@ -2,15 +2,13 @@ use scalar_evaluation_roots.omg as ser;
 
 public trait ScalarEvaluationRootsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_fixed_point_closure_and_sorting()
     satisfies ScalarEvaluationRootsTests::run
     crashes? Trap
-    terminates?
 {
     // App 0: LayoutObservation(type 0) -> type 0 reaches type 1 -> array extent app 1
     // App 1: Evaluate(boundary 20 -> machine 2) -> machine 2 reads app 2
@@ -92,7 +89,6 @@ public machine test_fixed_point_closure_and_sorting()
 public machine test_unretained_app_and_lazy_proof_walk()
     satisfies ScalarEvaluationRootsTests::run
     crashes? Trap
-    terminates?
 {
     let decls: [|ser|::ScalarAppDecl; 2] = [
         |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 },

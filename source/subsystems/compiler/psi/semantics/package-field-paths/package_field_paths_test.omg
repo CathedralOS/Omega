@@ -2,8 +2,7 @@ use package_field_paths.omg as pfp;
 
 public trait PackageFieldPathsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -2,8 +2,7 @@ use prepared_worker.omg;
 
 public trait PsiSemanticsReplayPreparedWorkerTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

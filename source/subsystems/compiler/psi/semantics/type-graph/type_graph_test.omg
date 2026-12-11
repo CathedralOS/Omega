@@ -2,8 +2,7 @@ use type_graph.omg as tg;
 
 public trait TypeGraphTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -3,15 +3,13 @@ use retry_observation_region.omg as ror;
 
 public trait SpinObservationsAndHelpersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -87,7 +85,6 @@ machine empty_obs_block(
 public machine test_scalar_expression_dag_evaluation_and_traps()
     satisfies SpinObservationsAndHelpersTests::run
     crashes? Trap
-    terminates?
 {
     let s0: |seh|::ExprStep = empty_step();
     let r0: |seh|::CellReading = empty_reading();
@@ -244,7 +241,6 @@ public machine test_scalar_expression_dag_evaluation_and_traps()
 public machine test_scalar_helper_inlining_and_cycle_rollback()
     satisfies SpinObservationsAndHelpersTests::run
     crashes? Trap
-    terminates?
 {
     let m0: |seh|::HelperMachineSpec = empty_helper_machine();
     let b0: |seh|::HelperBlockSpec = empty_helper_block();
@@ -410,7 +406,6 @@ public machine test_scalar_helper_inlining_and_cycle_rollback()
 public machine test_retry_observation_dag_and_word_merge()
     satisfies SpinObservationsAndHelpersTests::run
     crashes? Trap
-    terminates?
 {
     let b0: |ror|::ObsBlockRow = empty_obs_block();
 

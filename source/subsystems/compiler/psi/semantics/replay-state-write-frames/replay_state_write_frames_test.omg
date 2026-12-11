@@ -4,8 +4,7 @@ use write_frame_policy.omg as wf;
 
 public trait PsiSemanticsReplayStateWriteFramesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_alias_index_and_unknown_ancestor()
     satisfies PsiSemanticsReplayStateWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     // Dependent root (0) always redirects
     assert_true(|al|::may_redirect_for_root(0u64, 0u64, false, false));
@@ -54,7 +52,6 @@ public machine test_alias_index_and_unknown_ancestor()
 public machine test_slot_merge_lattice()
     satisfies PsiSemanticsReplayStateWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     // Unknown is absorbing
     let u1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
@@ -103,7 +100,6 @@ public machine test_slot_merge_lattice()
 public machine test_write_frame_policy_and_scc_publication()
     satisfies PsiSemanticsReplayStateWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     // Access-view provider vs resident extent view vs plain RAM (mirrors slice12 test)
     assert_true(|wf|::is_extent_access_view_origin(0u64, true, false));
@@ -142,7 +138,6 @@ public machine test_write_frame_policy_and_scc_publication()
 public machine test_rank_table_and_root_destinations()
     satisfies PsiSemanticsReplayStateWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     // RankTable sorted insertion, overwrite, hit and miss
     mutable ranks: |rd|::RankTable;

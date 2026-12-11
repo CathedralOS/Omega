@@ -2,8 +2,7 @@ use zeroed_structural.omg as zs;
 
 public trait ZeroedStructuralTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

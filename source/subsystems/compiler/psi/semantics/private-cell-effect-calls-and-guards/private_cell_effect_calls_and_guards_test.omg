@@ -2,15 +2,13 @@ use private_cell_effect_calls_and_guards.omg as pcg;
 
 public trait PrivateCellEffectCallsAndGuardsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -47,7 +45,6 @@ machine empty_branch(
 public machine test_leaf_and_postorder_effect_scheduling()
     satisfies PrivateCellEffectCallsAndGuardsTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|pcg|::MachineCallNode; 4] = [empty_node(), empty_node(), empty_node(), empty_node()];
     // Node 0: leaf with only a nominal-cleanup guard call -> leaf fast path!
@@ -117,7 +114,6 @@ public machine test_leaf_and_postorder_effect_scheduling()
 public machine test_receive_unconditional_fast_paths_and_branch_join_lattice()
     satisfies PrivateCellEffectCallsAndGuardsTests::run
     crashes? Trap
-    terminates?
 {
     mutable branches: [|pcg|::BranchOutcome; 4] = [empty_branch(), empty_branch(), empty_branch(), empty_branch()];
 
@@ -184,7 +180,6 @@ public machine test_receive_unconditional_fast_paths_and_branch_join_lattice()
 public machine test_guard_locks_prevalidation_and_held_value_derivation()
     satisfies PrivateCellEffectCallsAndGuardsTests::run
     crashes? Trap
-    terminates?
 {
     let borrows: [u64; 4] = [
         |pcg|::ACCESS_SHARED_BORROW,

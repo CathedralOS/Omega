@@ -2,8 +2,7 @@ use spin_conditions.omg as sc;
 
 public trait SpinConditionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

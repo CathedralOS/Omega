@@ -2,8 +2,7 @@ use payload_premises.omg as pp;
 
 public trait PayloadPremisesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

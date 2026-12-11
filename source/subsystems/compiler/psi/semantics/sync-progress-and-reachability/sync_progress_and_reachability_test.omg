@@ -3,8 +3,7 @@ use spin_reachability_and_boundaries.omg as srb;
 
 public trait SyncProgressAndReachabilityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -65,7 +64,6 @@ machine bounded_u64(
 public machine test_comparison_and_conditions()
     satisfies SyncProgressAndReachabilityTests::run
     crashes? Trap
-    terminates?
 {
     let a0: |pcc|::ScalarFact = entry_u64(1u64);
     let b0: |pcc|::ScalarFact = entry_u64(2u64);
@@ -167,7 +165,6 @@ public machine test_comparison_and_conditions()
 public machine test_spin_condition_failure_and_equalities()
     satisfies SyncProgressAndReachabilityTests::run
     crashes? Trap
-    terminates?
 {
     let a0: |pcc|::ScalarFact = entry_u64(1u64);
     let l0: |pcc|::ScalarFact = lit_u64(0u64);
@@ -227,7 +224,6 @@ public machine test_spin_condition_failure_and_equalities()
 public machine test_boundary_classification()
     satisfies SyncProgressAndReachabilityTests::run
     crashes? Trap
-    terminates?
 {
     // Types: 1=scalar, 2=atomic, 3=record(child=1), 4=record(child=2), 5=cyclic ref(5)
     mutable types: [|srb|::TypeNode; 5];
@@ -340,7 +336,6 @@ public machine test_boundary_classification()
 public machine test_spin_reachability()
     satisfies SyncProgressAndReachabilityTests::run
     crashes? Trap
-    terminates?
 {
     // Whole-module spin reachability:
     // Case A: DAG m0 -> m1 (direct_atomic), neither has backedge => no spin!

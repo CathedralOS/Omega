@@ -2,8 +2,7 @@ use private_cells_storage_and_dispatch.omg as pcsd;
 
 public trait PrivateCellsStorageAndDispatchTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_window_indexing_and_unsigned_extent()
     satisfies PrivateCellsStorageAndDispatchTests::run
     crashes? Trap
-    terminates?
 {
     // Empty window rejects
     assert_eq_u64(|pcsd|::resolve_window_index(4u64, 4u64, |pcsd|::OPERAND_ZERO, 0u64).kind, |pcsd|::INDEX_NONE);
@@ -68,7 +64,6 @@ public machine test_window_indexing_and_unsigned_extent()
 public machine test_blocking_homes_and_selected_write_guard()
     satisfies PrivateCellsStorageAndDispatchTests::run
     crashes? Trap
-    terminates?
 {
     let pad: |pcsd|::CandidateHome = |pcsd|::CandidateHome {
         home_kind: |pcsd|::HOME_PRIVATE,
@@ -125,7 +120,6 @@ public machine test_blocking_homes_and_selected_write_guard()
 public machine test_successor_and_computed_call_dispatch()
     satisfies PrivateCellsStorageAndDispatchTests::run
     crashes? Trap
-    terminates?
 {
     // Unknown conditional without selected_arm forks 2 arms
     let c_fork: |pcsd|::SuccessorOutcome = |pcsd|::select_successor_transition(false, |pcsd|::TERM_CONDITIONAL, false, false, false, 0u64);

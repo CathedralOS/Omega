@@ -4,8 +4,7 @@ use zeroed_subtree.omg as zs;
 
 public trait PsiSemanticsReplayCaseFlowTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_copies_partition_and_meet()
     satisfies PsiSemanticsReplayCaseFlowTests::run
     crashes? Trap
-    terminates?
 {
     // Left groups: {1, 2, 3, 4}, {5, 6}
     let left: |cr|::Copies = |cr|::Copies {
@@ -65,7 +63,6 @@ public machine test_copies_partition_and_meet()
 public machine test_path_overwrites_tag_and_result_cases()
     satisfies PsiSemanticsReplayCaseFlowTests::run
     crashes? Trap
-    terminates?
 {
     let z: |cr|::PathSeg = |cr|::seg_field(0u64);
     let elem3_f2: |cr|::CompactPath = |cr|::CompactPath {
@@ -117,7 +114,6 @@ public machine test_path_overwrites_tag_and_result_cases()
 public machine test_zeroed_subtree_exclusions_and_intersect()
     satisfies PsiSemanticsReplayCaseFlowTests::run
     crashes? Trap
-    terminates?
 {
     let z: |cr|::PathSeg = |cr|::seg_field(0u64);
     let elem3_f1: |cr|::CompactPath = |cr|::CompactPath {
@@ -172,7 +168,6 @@ public machine test_zeroed_subtree_exclusions_and_intersect()
 public machine test_flat_result_cases_and_graph_keys()
     satisfies PsiSemanticsReplayCaseFlowTests::run
     crashes? Trap
-    terminates?
 {
     let z: |cr|::PathSeg = |cr|::seg_field(0u64);
     let p_f1: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(1u64), z, z, z] };

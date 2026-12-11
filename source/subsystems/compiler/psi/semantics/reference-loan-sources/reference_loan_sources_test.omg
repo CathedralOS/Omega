@@ -2,15 +2,13 @@ use reference_loan_sources.omg as rls;
 
 public trait ReferenceLoanSourcesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_candidate_lifetimes_and_provider_access()
     satisfies ReferenceLoanSourcesTests::run
     crashes? Trap
-    terminates?
 {
     // Retention-only provider lifetime (all_authorized_empty=true) is ignored even if surviving_at=true.
     let single_rows: [|rls|::CandidateLifetimeRow; 2] = [
@@ -178,7 +175,6 @@ public machine test_candidate_lifetimes_and_provider_access()
 public machine test_incoming_views_and_contents_targets()
     satisfies ReferenceLoanSourcesTests::run
     crashes? Trap
-    terminates?
 {
     // Agreeing incoming view origins across Argument and IncomingContents.
     let agreeing: [|rls|::IncomingViewOriginRow; 2] = [

@@ -2,15 +2,13 @@ use private_cell_operands_sequence.omg as pcos;
 
 public trait PrivateCellOperandsSequenceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_operand_resolution_and_branch_folding()
     satisfies PrivateCellOperandsSequenceTests::run
     crashes? Trap
-    terminates?
 {
     let empty_choices: [|pcos|::ChoiceBinding; 0] = [];
     let alt_ready: |pcos|::StoredBindingSpec = |pcos|::StoredBindingSpec {
@@ -86,7 +83,6 @@ public machine test_operand_resolution_and_branch_folding()
 public machine test_sequence_budget_guards_and_returns()
     satisfies PrivateCellOperandsSequenceTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|pcos|::sequence_exploration_limit(4u64, 3u64) == 10u64);
     assert_true(|pcos|::sequence_exploration_limit(2u64, 7u64) == 14u64);

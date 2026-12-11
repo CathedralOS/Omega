@@ -2,15 +2,13 @@ use theorem_data_subjects.omg as tds;
 
 public trait TheoremDataSubjectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_record_and_sum_subject_flattening()
     satisfies TheoremDataSubjectsTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors Rust tests in `data_subjects.rs`:
     // `(n: u8 [id=1], p: Pair [place=1, fields 1 & 2], c: Choice [place=2])`:
@@ -121,7 +118,6 @@ public machine test_record_and_sum_subject_flattening()
 public machine test_nested_invariant_and_sum_shape()
     satisfies TheoremDataSubjectsTests::run
     crashes? Trap
-    terminates?
 {
     // Nested record at place 4 with leaf path [10, 20] -> scalar 1.
     let sources: [|tds|::SourceSubjectSpec; 1] = [|tds|::SourceSubjectSpec { kind: |tds|::SUBJ_RECORD, id_or_place: 4u64, scalar_type: 0u32, leaf_start: 0u64, leaf_len: 1u64, structural_type: 7u32 }];
