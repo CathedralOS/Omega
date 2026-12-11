@@ -1,0 +1,8 @@
+use component_suppliers_test.omg as cstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_driver_component_suppliers" };
+    _ = builder.tests.group::<|cstest|::ComponentSuppliersTests::run>();
+}
