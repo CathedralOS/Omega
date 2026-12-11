@@ -17,7 +17,8 @@ fn uleb128_len(value: u64) -> usize {
 }
 
 pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
-    let mut nodes = vec![Node::default()];
+    let mut nodes = Vec::with_capacity(exports.len().saturating_add(1));
+    nodes.push(Node::default());
     for &(name, address) in exports {
         if name.is_empty() || name.contains(&0) {
             return Err(invalid(
@@ -46,7 +47,9 @@ pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
         if node.children.len() > usize::from(u8::MAX) {
             return Err(invalid("node child count overflows"));
         }
-        node.children.sort_unstable_by_key(|(byte, _)| *byte);
+        if !node.children.is_sorted_by_key(|(byte, _)| *byte) {
+            node.children.sort_unstable_by_key(|(byte, _)| *byte);
+        }
     }
 
     let mut offsets = vec![0usize; nodes.len()];
@@ -122,17 +125,29 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
     if bytes.is_empty() {
         return Err(invalid("missing root node"));
     }
-    let mut visited = vec![false; bytes.len()];
+    let mut visited_inline = [0u64; 4];
+    let mut visited_words = if bytes.len() > 256 {
+        vec![0u64; bytes.len().div_ceil(u64::BITS as usize)]
+    } else {
+        Vec::new()
+    };
     let mut pending = vec![(0usize, Vec::<u8>::new())];
     let mut extents = Vec::new();
     let mut actual = Vec::with_capacity(expected.len());
     while let Some((offset, prefix)) = pending.pop() {
-        let seen = visited
-            .get_mut(offset)
-            .ok_or_else(|| invalid("child lies outside trie"))?;
-        if std::mem::replace(seen, true) {
+        if offset >= bytes.len() {
+            return Err(invalid("child lies outside trie"));
+        }
+        let word = if visited_words.is_empty() {
+            &mut visited_inline[offset >> 6]
+        } else {
+            &mut visited_words[offset >> 6]
+        };
+        let bit = 1u64 << (offset & 63);
+        if *word & bit != 0 {
             return Err(invalid("cycle or multiply-owned node"));
         }
+        *word |= bit;
         let mut cursor = offset;
         let terminal_size = usize::try_from(unsigned(bytes, &mut cursor)?)
             .map_err(|_| invalid("terminal extent overflows"))?;
@@ -156,7 +171,7 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
             .get(cursor)
             .ok_or_else(|| invalid("missing child count"))?;
         cursor += 1;
-        let mut first_bytes = [false; 256];
+        let mut first_bytes = [0u64; 4];
         for _ in 0..count {
             let start = cursor;
             while *bytes
@@ -166,10 +181,15 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
             {
                 cursor += 1;
             }
-            if start == cursor || first_bytes[usize::from(bytes[start])] {
+            if start == cursor {
                 return Err(invalid("absent or ambiguous edge"));
             }
-            first_bytes[usize::from(bytes[start])] = true;
+            let first = usize::from(bytes[start]);
+            let first_bit = 1u64 << (first & 63);
+            if first_bytes[first >> 6] & first_bit != 0 {
+                return Err(invalid("absent or ambiguous edge"));
+            }
+            first_bytes[first >> 6] |= first_bit;
             let mut name = Vec::with_capacity(prefix.len() + (cursor - start));
             name.extend_from_slice(&prefix);
             name.extend_from_slice(&bytes[start..cursor]);
@@ -183,7 +203,9 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
         }
         extents.push((offset, cursor));
     }
-    extents.sort_unstable();
+    if !extents.is_sorted() {
+        extents.sort_unstable();
+    }
     let mut end = 0;
     for (start, next) in extents {
         if start != end {
@@ -194,9 +216,13 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
     if end != bytes.len() {
         return Err(invalid("unreachable trailing bytes"));
     }
-    actual.sort_unstable();
+    if !actual.is_sorted() {
+        actual.sort_unstable();
+    }
     let mut expected_sorted: Vec<(&[u8], u64)> = expected.to_vec();
-    expected_sorted.sort_unstable();
+    if !expected_sorted.is_sorted() {
+        expected_sorted.sort_unstable();
+    }
     let matches = actual.len() == expected_sorted.len()
         && actual.iter().zip(&expected_sorted).all(
             |((act_name, act_addr), &(exp_name, exp_addr))| {
