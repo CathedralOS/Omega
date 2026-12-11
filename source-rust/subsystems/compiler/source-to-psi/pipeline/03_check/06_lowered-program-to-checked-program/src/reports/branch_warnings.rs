@@ -3,7 +3,7 @@
 //! These results are advisory and never discharge a program obligation.
 
 use proof_admission::{
-    AcceptedFactRoute, ProofEvidenceEnvelope, EvidenceRoute, Obligation, ObligationClass,
+    AcceptedFactRoute, EvidenceRoute, Obligation, ObligationClass, ProofEvidenceEnvelope,
     ProofSystemMarker, verify_obligation,
 };
 use semantic_vocabulary::{
@@ -435,19 +435,41 @@ fn refutation_from_hypotheses(
     };
     // Keep authored row order regardless of the proof evidence's citation order.
     // Each retained citation must identify the exact supplied proposition.
-    let mut used = vec![false; known.assumptions.len()];
+    let assumption_count = known.assumptions.len();
+    if assumption_count <= 64 {
+        let mut used_mask = 0u64;
+        for premise in acceptance.assumptions {
+            if known.assumptions.get(premise.index) != Some(&premise.proposition) {
+                return None;
+            }
+            used_mask |= 1u64 << premise.index;
+        }
+        return Some(
+            known
+                .assumption_rows
+                .into_iter()
+                .take(assumption_count)
+                .enumerate()
+                .filter_map(|(index, row)| ((used_mask & (1u64 << index)) != 0).then_some(row))
+                .collect(),
+        );
+    }
+    let mut used = vec![0u64; assumption_count.div_ceil(64)];
     for premise in acceptance.assumptions {
         if known.assumptions.get(premise.index) != Some(&premise.proposition) {
             return None;
         }
-        *used.get_mut(premise.index)? = true;
+        used[premise.index >> 6] |= 1u64 << (premise.index & 63);
     }
     Some(
         known
             .assumption_rows
             .into_iter()
-            .zip(used)
-            .filter_map(|(row, used)| used.then_some(row))
+            .take(assumption_count)
+            .enumerate()
+            .filter_map(|(index, row)| {
+                ((used[index >> 6] & (1u64 << (index & 63))) != 0).then_some(row)
+            })
             .collect(),
     )
 }

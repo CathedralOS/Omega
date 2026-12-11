@@ -224,6 +224,35 @@ impl ClosureMonitor {
     }
 }
 
+fn select_top_slowest(completed: &[CompletedMachine], limit: usize) -> Vec<CompletedMachine> {
+    if limit == 0 || completed.is_empty() {
+        return Vec::new();
+    }
+    let comes_before = |a: &CompletedMachine, b: &CompletedMachine| {
+        b.elapsed_ms
+            .cmp(&a.elapsed_ms)
+            .then_with(|| a.machine.cmp(&b.machine))
+    };
+    let mut top: Vec<CompletedMachine> = Vec::with_capacity(limit.min(completed.len()));
+    for entry in completed {
+        if top.len() < limit {
+            let pos = top
+                .binary_search_by(|existing| comes_before(existing, entry))
+                .unwrap_or_else(|pos| pos);
+            top.insert(pos, entry.clone());
+        } else if let Some(worst) = top.last()
+            && comes_before(entry, worst).is_lt()
+        {
+            let pos = top
+                .binary_search_by(|existing| comes_before(existing, entry))
+                .unwrap_or_else(|pos| pos);
+            top.pop();
+            top.insert(pos, entry.clone());
+        }
+    }
+    top
+}
+
 impl Drop for ClosureMonitor {
     fn drop(&mut self) {
         if let Some(inner) = &self.handle.inner {
@@ -232,13 +261,7 @@ impl Drop for ClosureMonitor {
                 state.finished = true;
                 let total = inner.closure_started.elapsed();
                 if total >= inner.threshold && !state.completed.is_empty() {
-                    let mut top = state.completed.clone();
-                    top.sort_unstable_by(|a, b| {
-                        b.elapsed_ms
-                            .cmp(&a.elapsed_ms)
-                            .then_with(|| a.machine.cmp(&b.machine))
-                    });
-                    top.truncate(5);
+                    let top = select_top_slowest(&state.completed, 5);
                     summary = Some((elapsed_ms(total), top));
                 }
                 inner.wake.notify_all();
@@ -281,7 +304,7 @@ impl SlowCheckMonitor {
                 inner: None,
                 phase,
                 prev_phase: phase,
-                started: Instant::now(),
+                started: None,
             };
         };
         let now = Instant::now();
@@ -298,7 +321,7 @@ impl SlowCheckMonitor {
             inner: Some(inner),
             phase,
             prev_phase,
-            started: now,
+            started: Some(now),
         }
     }
 
@@ -311,15 +334,14 @@ impl SlowCheckMonitor {
         knowledge: usize,
     ) -> MachineGuard {
         let Some(inner) = &self.inner else {
-            let now = Instant::now();
             return MachineGuard {
                 inner: None,
                 token: 0,
                 phase,
                 machine,
-                started: now,
+                started: None,
                 subphase: "",
-                subphase_started: now,
+                subphase_started: None,
                 subphase_ms: Vec::new(),
                 obligations,
                 knowledge,
@@ -348,9 +370,9 @@ impl SlowCheckMonitor {
             token,
             phase,
             machine,
-            started: now,
+            started: Some(now),
             subphase: "",
-            subphase_started: now,
+            subphase_started: Some(now),
             subphase_ms: Vec::new(),
             obligations,
             knowledge,
@@ -362,7 +384,7 @@ pub(crate) struct PhaseGuard<'a> {
     inner: Option<&'a Arc<MonitorInner>>,
     phase: &'static str,
     prev_phase: &'static str,
-    started: Instant,
+    started: Option<Instant>,
 }
 
 impl Drop for PhaseGuard<'_> {
@@ -370,7 +392,10 @@ impl Drop for PhaseGuard<'_> {
         let Some(inner) = self.inner else {
             return;
         };
-        let elapsed = self.started.elapsed();
+        let elapsed = self
+            .started
+            .as_ref()
+            .map_or(Duration::ZERO, Instant::elapsed);
         if let Ok(mut state) = inner.state.lock() {
             state.phase = self.prev_phase;
             state.phase_started = Instant::now();
@@ -394,9 +419,9 @@ pub(crate) struct MachineGuard {
     token: u64,
     phase: &'static str,
     machine: MachineId,
-    started: Instant,
+    started: Option<Instant>,
     subphase: &'static str,
-    subphase_started: Instant,
+    subphase_started: Option<Instant>,
     subphase_ms: Vec<(&'static str, u64)>,
     obligations: usize,
     knowledge: usize,
@@ -410,14 +435,16 @@ impl MachineGuard {
             return;
         };
         let now = Instant::now();
-        if !self.subphase.is_empty() {
-            let ms = elapsed_ms(now.saturating_duration_since(self.subphase_started));
+        if !self.subphase.is_empty()
+            && let Some(subphase_started) = self.subphase_started
+        {
+            let ms = elapsed_ms(now.saturating_duration_since(subphase_started));
             if ms > 0 {
                 self.subphase_ms.push((self.subphase, ms));
             }
         }
         self.subphase = subphase;
-        self.subphase_started = now;
+        self.subphase_started = Some(now);
         if let Ok(mut state) = inner.state.lock()
             && let Some(slot) = state
                 .in_flight
@@ -440,7 +467,10 @@ impl Drop for MachineGuard {
         let Some(inner) = &self.inner else {
             return;
         };
-        let elapsed = self.started.elapsed();
+        let elapsed = self
+            .started
+            .as_ref()
+            .map_or(Duration::ZERO, Instant::elapsed);
         let ms = elapsed_ms(elapsed);
         if let Ok(mut state) = inner.state.lock() {
             state.in_flight.retain(|entry| entry.token != self.token);
@@ -453,8 +483,10 @@ impl Drop for MachineGuard {
             });
         }
         if elapsed >= inner.threshold {
-            if !self.subphase.is_empty() {
-                let last_ms = elapsed_ms(self.subphase_started.elapsed());
+            if !self.subphase.is_empty()
+                && let Some(subphase_started) = self.subphase_started
+            {
+                let last_ms = elapsed_ms(subphase_started.elapsed());
                 if last_ms > 0 {
                     self.subphase_ms.push((self.subphase, last_ms));
                 }
@@ -588,5 +620,34 @@ mod tests {
         drop(machine);
         drop(_phase);
         drop(monitor);
+    }
+
+    #[test]
+    fn select_top_slowest_keeps_five_slowest_with_machine_id_tie_break() {
+        let entry = |id: u64, elapsed_ms: u64| CompletedMachine {
+            phase: "finish_discharge",
+            machine: MachineId::new(id).expect("nonzero machine id"),
+            elapsed_ms,
+            obligations: 1,
+            knowledge: 1,
+        };
+        let completed = vec![
+            entry(10, 200),
+            entry(5, 900),
+            entry(2, 900),
+            entry(8, 1_500),
+            entry(4, 300),
+            entry(9, 700),
+            entry(1, 500),
+        ];
+        let top = select_top_slowest(&completed, 5);
+        let summary: Vec<(u64, u64)> = top
+            .into_iter()
+            .map(|row| (row.machine.get(), row.elapsed_ms))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![(8, 1_500), (2, 900), (5, 900), (9, 700), (1, 500)]
+        );
     }
 }
