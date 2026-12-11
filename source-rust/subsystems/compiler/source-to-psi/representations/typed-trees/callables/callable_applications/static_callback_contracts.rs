@@ -31,6 +31,7 @@ impl TypedTrees {
         }
         let binding_declaration;
         let lexical_owner;
+        let lifetime_rows;
         {
             let bindings = self.static_machine_application_bindings(application);
             if !bindings
@@ -54,7 +55,7 @@ impl TypedTrees {
             {
                 return Err("callback requirements have another binder tuple");
             }
-            let _ = self
+            let lifetimes = self
                 .static_application_lifetimes_for_declaration(application, binding_declaration)?;
             if self.static_machine_application_arguments(application).len() != bindings.len() {
                 return Err("callback requirements have an incomplete argument tuple");
@@ -62,13 +63,11 @@ impl TypedTrees {
             if self.static_callback_requirements(application).is_ok() {
                 return Ok(());
             }
+            lifetime_rows = lifetimes.into_owned();
         }
         let bindings = self
             .static_machine_application_bindings(application)
             .to_vec();
-        let lifetime_rows = self
-            .static_application_lifetimes_for_declaration(application, binding_declaration)?
-            .into_owned();
         let arguments = self
             .static_machine_application_arguments(application)
             .to_vec();
@@ -116,6 +115,14 @@ impl TypedTrees {
         let retained_lifetimes = self
             .callable_lifetime_substitutions
             .insert_many(lifetime_rows);
+        let mut substitution = CallableApplication {
+            region_scope: binding_declaration,
+            types,
+            static_arguments,
+            static_argument_owner: lexical_owner,
+            lifetimes: base_lifetimes,
+            ..Default::default()
+        };
         for binding in &bindings {
             if !matches!(binding.value, StaticMachineBindingValue::Machine(_)) {
                 continue;
@@ -125,14 +132,6 @@ impl TypedTrees {
                 .ok_or("callback requirement lost its complete originating contract")?
                 .signature()
                 .clone();
-            let mut substitution = CallableApplication {
-                region_scope: binding_declaration,
-                types: types.clone(),
-                static_arguments: static_arguments.clone(),
-                static_argument_owner: lexical_owner,
-                lifetimes: base_lifetimes.clone(),
-                ..Default::default()
-            };
             let signature = substitution.signature(self, &source)?;
             self.applied_callable_signatures
                 .insert(AppliedCallableSignature {
@@ -358,6 +357,18 @@ impl TypedTrees {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        if callbacks.is_empty() {
+            return if self
+                .applied_callable_signatures
+                .callback_rows(application)
+                .next()
+                .is_none()
+            {
+                Ok(Vec::new())
+            } else {
+                Err("closed callback selection has an incomplete or extra contract roster")
+            };
+        }
         if callbacks.len() > 1 {
             callbacks.sort_unstable_by_key(|(parameter, _)| {
                 (parameter.arena_index(), parameter.generation())
