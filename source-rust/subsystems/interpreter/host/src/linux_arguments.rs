@@ -59,21 +59,24 @@ impl LinuxStaticElfArguments {
         let total_bytes = header_bytes
             .checked_add(strings_bytes)
             .ok_or_else(|| "Linux static ELF stack image size overflow".to_string())?;
-        let mut stack = vec![0u8; total_bytes];
-        stack[0..8].copy_from_slice(&(args.len() as u64).to_le_bytes());
+        let mut stack = Vec::with_capacity(total_bytes);
+        stack.extend_from_slice(&(args.len() as u64).to_le_bytes());
 
         let mut string_offset = header_bytes;
-        for (index, arg) in args.iter().enumerate() {
+        for arg in args {
             let ptr = initial_rsp
                 .checked_add(string_offset as u64)
                 .ok_or_else(|| "Linux static ELF argument pointer overflow".to_string())?;
-            let slot_offset = 8 + index * 8;
-            stack[slot_offset..slot_offset + 8].copy_from_slice(&ptr.to_le_bytes());
-            stack[string_offset..string_offset + arg.len()].copy_from_slice(arg);
-            stack[string_offset + arg.len()] = 0;
+            stack.extend_from_slice(&ptr.to_le_bytes());
             string_offset += arg.len() + 1;
         }
-        // Trailing NULL slot at 8 + args.len() * 8 is already zeroed.
+        // Trailing NULL slot after argv[argc - 1].
+        stack.extend_from_slice(&0u64.to_le_bytes());
+        for arg in args {
+            stack.extend_from_slice(arg);
+            stack.push(0);
+        }
+        debug_assert_eq!(stack.len(), total_bytes);
         Ok(stack)
     }
 

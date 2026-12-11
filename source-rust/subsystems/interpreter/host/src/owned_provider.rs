@@ -293,23 +293,46 @@ impl OwnedPsiProvider {
             .text(export.provider_declaration)
             .ok_or("missing provider declaration")?;
         let program = TerminalProgram::retain_authorized(&image);
+        let mut left_boundaries_by_identity: Vec<(
+            &str,
+            &terminal_psi::BoundaryMachineDeclaration,
+        )> = left
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter_map(|boundary| {
+                left.identities
+                    .text(boundary.identity)
+                    .filter(|text| !text.is_empty())
+                    .map(|text| (text, boundary))
+            })
+            .collect();
+        left_boundaries_by_identity.sort_unstable_by_key(|&(identity_text, _)| identity_text);
         let mut members = Vec::with_capacity(export.members.len());
         for member in &export.members {
             let boundary = right
                 .boundary_machine(member.boundary)
                 .ok_or("exported member has no boundary")?;
-            let boundary_identity_text = right
+            let Some(boundary_identity_text) = right
                 .identities
                 .text(boundary.identity)
-                .filter(|s| !s.is_empty());
-            let mut receiving = left.interfaces.boundary_machines.iter().filter(|b| {
-                boundary_identity_text.is_some_and(|t| left.identities.text(b.identity) == Some(t))
-                    && b.owner.same_identity_as(
+                .filter(|s| !s.is_empty())
+            else {
+                return Err("internal compiler error: receiver has no unique exported requirement for this export".into());
+            };
+            let bucket_start = left_boundaries_by_identity
+                .partition_point(|&(identity_text, _)| identity_text < boundary_identity_text);
+            let mut receiving = left_boundaries_by_identity[bucket_start..]
+                .iter()
+                .take_while(|&&(identity_text, _)| identity_text == boundary_identity_text)
+                .map(|&(_, candidate)| candidate)
+                .filter(|candidate| {
+                    candidate.owner.same_identity_as(
                         &left.identities,
                         &boundary.owner,
                         &right.identities,
                     )
-            });
+                });
             let (Some(receiving), None) = (receiving.next(), receiving.next()) else {
                 return Err("internal compiler error: receiver has no unique exported requirement for this export".into());
             };

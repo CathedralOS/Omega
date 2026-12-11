@@ -79,7 +79,15 @@ fn install_image(
     ordinal: u64,
     storage: &[u8],
 ) -> io::Result<Vec<u8>> {
-    let mut packet = Packet::new(1);
+    let payload_capacity = 8
+        + 8
+        + image.export().len()
+        + 8
+        + image.contents().len()
+        + 8
+        + image.image_digest().len()
+        + storage.len();
+    let mut packet = Packet::with_capacity(1, payload_capacity);
     packet.number(ordinal);
     packet.text(image.export())?;
     packet.bytes(image.contents())?;
