@@ -50,6 +50,9 @@ impl Prover<'_> {
     pub(crate) fn beyond_rules(&mut self, goal: &Proposition, unreached: &[ValueId]) -> bool {
         let mut pending = Vec::new();
         goal.visit_value_ids(|value| pending.push(value));
+        if pending.is_empty() {
+            return false;
+        }
         let exposed = pending.clone();
         self.any_beyond_rules(pending, &exposed, unreached)
     }
@@ -73,19 +76,28 @@ impl Prover<'_> {
         // A block predicate retains its independently available conjuncts.
         // Read their defining equalities too, without treating an alternative
         // inside a disjunction as an unconditional definition.
-        let mut propositions: Vec<_> = self
-            .facts
-            .iter()
-            .map(|fact| (fact.proposition(), fact.axiom))
-            .collect();
+        let mut conj_stack: Vec<(&Proposition, Option<usize>)> = Vec::new();
         let mut definitions = Vec::new();
-        while let Some((proposition, axiom)) = propositions.pop() {
-            match proposition {
+        let mut record_equality = |left: &ScalarTerm, right: &ScalarTerm, axiom: Option<usize>| {
+            if matches!(left, ScalarTerm::Value { .. }) || matches!(right, ScalarTerm::Value { .. })
+            {
+                definitions.push((left.clone(), right.clone(), axiom));
+            }
+        };
+        for fact in &self.facts {
+            match fact.proposition() {
+                Proposition::Equal(left, right) => record_equality(left, right, fact.axiom),
                 Proposition::Conjunction(parts) => {
-                    propositions.extend(parts.iter().map(|part| (part, axiom)))
-                }
-                Proposition::Equal(left, right) => {
-                    definitions.push((left.clone(), right.clone(), axiom))
+                    conj_stack.extend(parts.iter().map(|part| (part, fact.axiom)));
+                    while let Some((proposition, axiom)) = conj_stack.pop() {
+                        match proposition {
+                            Proposition::Conjunction(nested) => {
+                                conj_stack.extend(nested.iter().map(|part| (part, axiom)));
+                            }
+                            Proposition::Equal(left, right) => record_equality(left, right, axiom),
+                            _ => {}
+                        }
+                    }
                 }
                 _ => {}
             }

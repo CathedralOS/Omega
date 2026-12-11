@@ -43,7 +43,9 @@ impl ImplicationConclusions {
                 index.positions.push((index.key(conclusion), ordinal));
             }
         }
-        index.positions.sort_unstable();
+        if index.positions.len() > 1 {
+            index.positions.sort_unstable();
+        }
         index
     }
 
@@ -78,8 +80,11 @@ impl ImplicationConclusions {
         }
         let key = self.key(goal);
         let start = self.positions.partition_point(|&(stored, _)| stored < key);
-        let end = self.positions.partition_point(|&(stored, _)| stored <= key);
-        start..end
+        let len = self.positions[start..]
+            .iter()
+            .take_while(|&&(stored, _)| stored == key)
+            .count();
+        start..start + len
     }
 }
 
@@ -110,7 +115,9 @@ impl<S: BuildHasher> ExactFacts<S> {
             result.positions.push((key, ordinal));
         }
         // Both keys are primitive integers; never order a recursive proposition.
-        result.positions.sort_unstable();
+        if result.positions.len() > 1 {
+            result.positions.sort_unstable();
+        }
         result
     }
 
@@ -129,17 +136,22 @@ impl<S: BuildHasher> ExactFacts<S> {
         activity: &mut ProofSearchActivity,
     ) -> Option<usize> {
         let key = self.key(goal);
-        let start = self.positions.partition_point(|(stored, _)| *stored < key);
-        let end = self.positions.partition_point(|(stored, _)| *stored <= key);
+        let start = match key {
+            None => 0,
+            Some(_) => self.positions.partition_point(|(stored, _)| *stored < key),
+        };
         #[cfg(test)]
         let mut comparisons = 0usize;
-        let found = self.positions[start..end].iter().find_map(|&(_, ordinal)| {
-            #[cfg(test)]
-            {
-                comparisons = comparisons.saturating_add(1);
-            }
-            (facts[ordinal].proposition() == goal).then_some(ordinal)
-        });
+        let found = self.positions[start..]
+            .iter()
+            .take_while(|(stored, _)| *stored == key)
+            .find_map(|&(_, ordinal)| {
+                #[cfg(test)]
+                {
+                    comparisons = comparisons.saturating_add(1);
+                }
+                (facts[ordinal].proposition() == goal).then_some(ordinal)
+            });
         #[cfg(test)]
         {
             let work = &mut activity.exact_fact_work;
@@ -355,9 +367,20 @@ fn direct_scalar_bound_value(proposition: &Proposition) -> Option<(ValueId, bool
     }
 }
 
-fn arm_direct_bound_directions(arm: &Proposition, target: ValueId) -> (bool, bool) {
+fn arm_direct_bound_directions<'a>(
+    arm: &'a Proposition,
+    target: ValueId,
+    stack: &mut Vec<&'a Proposition>,
+) -> (bool, bool) {
+    if !matches!(arm, Proposition::Conjunction(_)) {
+        return match direct_scalar_bound_value(arm) {
+            Some((id, lower, upper)) if id == target => (lower, upper),
+            _ => (false, false),
+        };
+    }
     let (mut has_lower, mut has_upper) = (false, false);
-    let mut stack = vec![arm];
+    stack.clear();
+    stack.push(arm);
     while let Some(current) = stack.pop() {
         match current {
             Proposition::Conjunction(parts) => stack.extend(parts.iter()),
@@ -379,34 +402,45 @@ fn arm_direct_bound_directions(arm: &Proposition, target: ValueId) -> (bool, boo
 
 fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
     let mut candidates = Vec::new();
-    let mut stack = vec![&arms[0]];
-    while let Some(current) = stack.pop() {
-        match current {
-            Proposition::Conjunction(parts) => stack.extend(parts.iter()),
-            _ => {
-                if let Some((id, _, _)) = direct_scalar_bound_value(current)
-                    && !candidates.contains(&id)
-                {
-                    candidates.push(id);
+    let mut stack = Vec::new();
+    match &arms[0] {
+        Proposition::Conjunction(parts) => {
+            stack.extend(parts.iter());
+            while let Some(current) = stack.pop() {
+                match current {
+                    Proposition::Conjunction(nested) => stack.extend(nested.iter()),
+                    _ => {
+                        if let Some((id, _, _)) = direct_scalar_bound_value(current)
+                            && !candidates.contains(&id)
+                        {
+                            candidates.push(id);
+                        }
+                    }
                 }
             }
         }
-    }
-    candidates
-        .into_iter()
-        .filter(|&id| {
-            let (mut all_lower, mut all_upper) = (true, true);
-            for arm in arms {
-                let (lower, upper) = arm_direct_bound_directions(arm, id);
-                all_lower &= lower;
-                all_upper &= upper;
-                if !all_lower && !all_upper {
-                    return false;
-                }
+        arm => {
+            if let Some((id, _, _)) = direct_scalar_bound_value(arm) {
+                candidates.push(id);
             }
-            true
-        })
-        .collect()
+        }
+    }
+    if candidates.is_empty() {
+        return candidates;
+    }
+    candidates.retain(|&id| {
+        let (mut all_lower, mut all_upper) = (true, true);
+        for arm in arms {
+            let (lower, upper) = arm_direct_bound_directions(arm, id, &mut stack);
+            all_lower &= lower;
+            all_upper &= upper;
+            if !all_lower && !all_upper {
+                return false;
+            }
+        }
+        true
+    });
+    candidates
 }
 
 /// Searches started during one explicit proof invocation. Callers retain the
