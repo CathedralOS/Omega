@@ -113,7 +113,7 @@ pub fn stage_selected_local_source_replacement_in_lane(
     let mut captured =
         capture_selected_local_source(root, limits, SourceTreePolicy::LocalPackage, selected)?;
     let original = captured.normalized.clone();
-    replace_file(
+    let replacement_sha256 = replace_file(
         &mut captured,
         relative_path,
         expected_sha256,
@@ -128,7 +128,7 @@ pub fn stage_selected_local_source_replacement_in_lane(
         limits,
         replacement_path: relative_path.clone(),
         expected_sha256: *expected_sha256,
-        replacement_sha256: crate::source_acquisition::digest_encoder::content_identity(replacement),
+        replacement_sha256,
         selected: selected.clone(),
     })
 }
@@ -139,25 +139,29 @@ fn replace_file(
     expected_sha256: &[u8; 32],
     replacement: &[u8],
     limits: LocalSourceLimits,
-) -> Result<(), SourceResolveError> {
-    let path = captured.normalized.root.join(relative_path.as_str());
-    let entry = captured
+) -> Result<[u8; 32], SourceResolveError> {
+    let target_bytes = relative_path.as_str().as_bytes();
+    let entry_index = captured
         .entries
-        .iter_mut()
-        .find(|entry| entry.relative_bytes == relative_path.as_str().as_bytes());
+        .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(target_bytes))
+        .ok();
+    let entry = entry_index.map(|index| &mut captured.entries[index]);
     let Some(crate::source_acquisition::tree::capture::CapturedLocalEntry {
         kind: CapturedLocalEntryKind::File { bytes, .. },
         ..
     }) = entry
     else {
         return Err(SourceResolveError::LocalSourceReplacementInvalid {
-            path,
+            path: captured.normalized.root.join(relative_path.as_str()),
             message: "replacement requires an existing regular captured source file".to_owned(),
         });
     };
-    let actual: [u8; 32] = crate::source_acquisition::digest_encoder::content_identity(bytes.as_slice());
+    let actual: [u8; 32] =
+        crate::source_acquisition::digest_encoder::content_identity(bytes.as_slice());
     if &actual != expected_sha256 {
-        return Err(local_source_changed(&path));
+        return Err(local_source_changed(
+            &captured.normalized.root.join(relative_path.as_str()),
+        ));
     }
     let proposed_bytes = captured
         .normalized
@@ -166,10 +170,13 @@ fn replace_file(
         .and_then(|remaining| remaining.checked_add(replacement.len() as u64))
         .filter(|total| *total <= limits.max_bytes)
         .ok_or(too_many_bytes(limits.max_bytes))?;
+    if bytes.as_slice() == replacement {
+        return Ok(*expected_sha256);
+    }
     let mut proposed = Vec::new();
     proposed.try_reserve_exact(replacement.len()).map_err(|_| {
         SourceResolveError::LocalSourceReplacementInvalid {
-            path,
+            path: captured.normalized.root.join(relative_path.as_str()),
             message: "replacement bytes could not be allocated".to_owned(),
         }
     })?;
@@ -194,5 +201,7 @@ fn replace_file(
     debug_assert_eq!(byte_count, proposed_bytes);
     captured.normalized.byte_count = byte_count;
     captured.normalized.content_identity = content_identity;
-    Ok(())
+    Ok(crate::source_acquisition::digest_encoder::content_identity(
+        replacement,
+    ))
 }

@@ -1,0 +1,264 @@
+use local_recovery_and_staging.omg as lrs;
+
+public trait LocalRecoveryAndStagingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_direct_recovery_lookup_and_timings()
+    satisfies LocalRecoveryAndStagingTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|lrs|::validate_canonical_origin(true, false, false));
+    assert_true(!|lrs|::validate_canonical_origin(false, false, false));
+    assert_true(!|lrs|::validate_canonical_origin(true, true, false));
+    assert_true(!|lrs|::validate_canonical_origin(true, false, true));
+
+    // Full recovery hit
+    let hit: |lrs|::RecoveryOutcome = |lrs|::plan_direct_recovery_lookup(true, false, false, true, true, true, false, true, true, true, true, true, true, true);
+    assert_eq_u64(hit.status, |lrs|::RECOVERY_HIT);
+    assert_eq_u64(hit.collection_verifications, 3u64);
+    assert_eq_u64(hit.timings.direct_lookups, 1u64);
+    assert_eq_u64(hit.timings.direct_hits, 1u64);
+    assert_eq_u64(hit.timings.direct_misses, 0u64);
+    assert_eq_u64(hit.timings.routing_reads, 1u64);
+    assert_eq_u64(hit.timings.matching_candidates, 1u64);
+
+    // Cold miss when collection directory does not exist
+    let no_col: |lrs|::RecoveryOutcome = |lrs|::plan_direct_recovery_lookup(
+        true,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+    );
+    assert_eq_u64(no_col.status, |lrs|::RECOVERY_MISS_NO_COLLECTION);
+    assert_eq_u64(no_col.collection_verifications, 0u64);
+    assert_eq_u64(no_col.timings.direct_lookups, 0u64);
+
+    // Direct miss when publication entry is absent
+    let miss: |lrs|::RecoveryOutcome = |lrs|::plan_direct_recovery_lookup(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+    );
+    assert_eq_u64(miss.status, |lrs|::RECOVERY_MISS_NO_PUBLICATION);
+    assert_eq_u64(miss.collection_verifications, 1u64);
+    assert_eq_u64(miss.timings.direct_misses, 1u64);
+
+    // Symlink publication rejected
+    let sym: |lrs|::RecoveryOutcome = |lrs|::plan_direct_recovery_lookup(true, false, false, true, true, true, true, true, true, true, true, true, true, true);
+    assert_eq_u64(sym.status, |lrs|::RECOVERY_ERR_NOT_CONCRETE_DIR);
+
+    // Routing pin mismatch rejected
+    let bad_pin: |lrs|::RecoveryOutcome = |lrs|::plan_direct_recovery_lookup(
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+    );
+    assert_eq_u64(bad_pin.status, |lrs|::RECOVERY_ERR_PIN_MISMATCH);
+    assert_eq_u64(bad_pin.timings.routing_reads, 1u64);
+    assert_eq_u64(bad_pin.timings.matching_candidates, 0u64);
+
+    // Collection swap on exit overrides miss/error
+    let swapped: |lrs|::RecoveryOutcome = |lrs|::plan_direct_recovery_lookup(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false
+    );
+    assert_eq_u64(swapped.status, |lrs|::RECOVERY_ERR_COLLECTION_CHANGED);
+}
+
+public machine test_staged_replacement_binary_search_and_rejections()
+    satisfies LocalRecoveryAndStagingTests::run
+    crashes? Trap
+    terminates?
+{
+    let blank: |lrs|::StagedEntry = |lrs|::StagedEntry {
+        path_id: 0u64,
+        kind: 0u64,
+        byte_len: 0u64,
+        content_digest: 0u64
+    };
+    let entries: [|lrs|::StagedEntry; 8] = [
+        |lrs|::StagedEntry {
+            path_id: 10u64,
+            kind: |lrs|::ENTRY_KIND_DIRECTORY,
+            byte_len: 0u64,
+            content_digest: 0u64
+        },
+        |lrs|::StagedEntry {
+            path_id: 20u64,
+            kind: |lrs|::ENTRY_KIND_FILE,
+            byte_len: 100u64,
+            content_digest: 111u64
+        },
+        |lrs|::StagedEntry {
+            path_id: 30u64,
+            kind: |lrs|::ENTRY_KIND_SYMLINK,
+            byte_len: 0u64,
+            content_digest: 0u64
+        },
+        |lrs|::StagedEntry {
+            path_id: 40u64,
+            kind: |lrs|::ENTRY_KIND_FILE,
+            byte_len: 200u64,
+            content_digest: 222u64
+        },
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // Missing path
+    let missing: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement(@entries, 4u64, 25u64, 111u64, 50u64, 333u64, false, 300u64, 1000u64);
+    assert_eq_u64(missing.status, |lrs|::STAGE_ERR_NOT_REGULAR_FILE);
+
+    // Directory target rejected
+    let dir_target: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement(@entries, 4u64, 10u64, 0u64, 50u64, 333u64, false, 300u64, 1000u64);
+    assert_eq_u64(dir_target.status, |lrs|::STAGE_ERR_NOT_REGULAR_FILE);
+
+    // Symlink target rejected
+    let sym_target: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement(@entries, 4u64, 30u64, 0u64, 50u64, 333u64, false, 300u64, 1000u64);
+    assert_eq_u64(sym_target.status, |lrs|::STAGE_ERR_NOT_REGULAR_FILE);
+
+    // Expected digest mismatch -> source changed
+    let changed: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement(@entries, 4u64, 20u64, 999u64, 50u64, 333u64, false, 300u64, 1000u64);
+    assert_eq_u64(changed.status, |lrs|::STAGE_ERR_SOURCE_CHANGED);
+
+    // Exceeding byte cap -> too many bytes
+    let too_big: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement(@entries, 4u64, 40u64, 222u64, 950u64, 333u64, false, 300u64, 1000u64);
+    assert_eq_u64(too_big.status, |lrs|::STAGE_ERR_TOO_MANY_BYTES);
+}
+
+public machine test_staged_replacement_modified_and_noop_fast_path()
+    satisfies LocalRecoveryAndStagingTests::run
+    crashes? Trap
+    terminates?
+{
+    let blank: |lrs|::StagedEntry = |lrs|::StagedEntry {
+        path_id: 0u64,
+        kind: 0u64,
+        byte_len: 0u64,
+        content_digest: 0u64
+    };
+    let entries: [|lrs|::StagedEntry; 8] = [
+        |lrs|::StagedEntry {
+            path_id: 10u64,
+            kind: |lrs|::ENTRY_KIND_DIRECTORY,
+            byte_len: 0u64,
+            content_digest: 0u64
+        },
+        |lrs|::StagedEntry {
+            path_id: 20u64,
+            kind: |lrs|::ENTRY_KIND_FILE,
+            byte_len: 100u64,
+            content_digest: 111u64
+        },
+        |lrs|::StagedEntry {
+            path_id: 40u64,
+            kind: |lrs|::ENTRY_KIND_FILE,
+            byte_len: 200u64,
+            content_digest: 222u64
+        },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // Modified replacement updates proposed bytes and triggers full tree rehash
+    let edited: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement(@entries, 3u64, 40u64, 222u64, 350u64, 444u64, false, 300u64, 1000u64);
+    assert_eq_u64(edited.status, |lrs|::STAGE_OK);
+    assert_eq_u64(edited.matched_index, 2u64);
+    assert_eq_u64(edited.proposed_bytes, 450u64);
+    assert_eq_u64(edited.replacement_digest, 444u64);
+    assert_true(!edited.skip_tree_rehash);
+    assert_eq_u64(edited.rehashed_entries, 3u64);
+
+    // Identical replacement bytes skip full tree rehash and reuse expected digest
+    let noop: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement(@entries, 3u64, 20u64, 111u64, 100u64, 111u64, true, 300u64, 1000u64);
+    assert_eq_u64(noop.status, |lrs|::STAGE_OK);
+    assert_eq_u64(noop.matched_index, 1u64);
+    assert_eq_u64(noop.proposed_bytes, 300u64);
+    assert_eq_u64(noop.replacement_digest, 111u64);
+    assert_true(noop.skip_tree_rehash);
+    assert_eq_u64(noop.rehashed_entries, 0u64);
+}
