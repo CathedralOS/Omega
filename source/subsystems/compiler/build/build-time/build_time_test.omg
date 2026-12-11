@@ -473,3 +473,117 @@ public machine test_multi_scope_retention_and_extension_routing()
     require_true(|scp|::scope_receives_requested_demand(k_x64, k_x64) && !|scp|::scope_receives_requested_demand(k_none, k_x64));
     require_true(!|scp|::needs_canonical_scope_capture(0u64) && |scp|::needs_canonical_scope_capture(2u64));
 }
+
+public machine test_dense_job_slot_ordering_and_dedup()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+{
+    // Dense O(1) deduplication rejects 0 and out-of-range ids, deduplicates repeats.
+    mutable demanded_items: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable seen_slots: [bool; 6] = [false, false, false, false, false, false];
+    let first_insert: |dm|::PushUniqueResult = |dm|::push_unique_dense_application(@mutable demanded_items[..], 0u64, @mutable seen_slots[..], 3u32);
+    require_true(first_insert.ok && first_insert.inserted && first_insert.new_len == 1u64);
+
+    let duplicate_insert: |dm|::PushUniqueResult = |dm|::push_unique_dense_application(
+        @mutable demanded_items[..],
+        first_insert.new_len,
+        @mutable seen_slots[..],
+        3u32
+    );
+    require_true(duplicate_insert.ok && !duplicate_insert.inserted && duplicate_insert.new_len == 1u64);
+
+    let invalid_zero: |dm|::PushUniqueResult = |dm|::push_unique_dense_application(
+        @mutable demanded_items[..],
+        duplicate_insert.new_len,
+        @mutable seen_slots[..],
+        0u32
+    );
+    require_true(!invalid_zero.ok && !invalid_zero.inserted);
+
+    // Single dependency-free job hits the zero-traversal fast path.
+    mutable job_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visit_state: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable stack_jobs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack_edges: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable order_output: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let single_job: [|dm|::JobDependencySlice; 1] = [|dm|::JobDependencySlice { application_id: 5u32, deps_start: 0u64, deps_len: 0u64, is_entry: true }];
+    let empty_dependencies: [u32; 1] = [0u32];
+    let single_result: |dm|::ExecutionOrderResult = |dm|::compute_execution_order_dense(
+        @single_job[..],
+        @empty_dependencies[0u64..0u64],
+        @mutable job_slots[..],
+        @mutable visit_state[..],
+        @mutable stack_jobs[..],
+        @mutable stack_edges[..],
+        @mutable order_output[..]
+    );
+    require_true(single_result.ok && single_result.status == |dm|::ORDER_OK && single_result.count == 1u64 && order_output[0u64] == 0u64);
+
+    // Diamond DAG with dense 1-based ids matches exact post-order DFS [3, 1, 2, 0].
+    let diamond_jobs: [|dm|::JobDependencySlice; 4] = [
+        |dm|::JobDependencySlice {
+            application_id: 1u32,
+            deps_start: 0u64,
+            deps_len: 2u64,
+            is_entry: true
+        },
+        |dm|::JobDependencySlice {
+            application_id: 2u32,
+            deps_start: 2u64,
+            deps_len: 1u64,
+            is_entry: true
+        },
+        |dm|::JobDependencySlice {
+            application_id: 3u32,
+            deps_start: 3u64,
+            deps_len: 1u64,
+            is_entry: false
+        },
+        |dm|::JobDependencySlice {
+            application_id: 4u32,
+            deps_start: 0u64,
+            deps_len: 0u64,
+            is_entry: false
+        }
+    ];
+    let diamond_dependencies: [u32; 4] = [2u32, 3u32, 4u32, 4u32];
+    let diamond_result: |dm|::ExecutionOrderResult = |dm|::compute_execution_order_dense(
+        @diamond_jobs[..],
+        @diamond_dependencies[..],
+        @mutable job_slots[..],
+        @mutable visit_state[..],
+        @mutable stack_jobs[..],
+        @mutable stack_edges[..],
+        @mutable order_output[..]
+    );
+    require_true(diamond_result.ok && diamond_result.status == |dm|::ORDER_OK && diamond_result.count == 4u64 && order_output[0u64] == 3u64 && order_output[1u64] == 1u64
+        && order_output[2u64] == 2u64 && order_output[3u64] == 0u64);
+
+    // Cycle detection reports the exact offending application id.
+    let cycle_jobs: [|dm|::JobDependencySlice; 2] = [
+        |dm|::JobDependencySlice {
+            application_id: 1u32,
+            deps_start: 0u64,
+            deps_len: 1u64,
+            is_entry: true
+        },
+        |dm|::JobDependencySlice {
+            application_id: 2u32,
+            deps_start: 1u64,
+            deps_len: 1u64,
+            is_entry: true
+        }
+    ];
+    let cycle_dependencies: [u32; 2] = [2u32, 1u32];
+    let cycle_result: |dm|::ExecutionOrderResult = |dm|::compute_execution_order_dense(
+        @cycle_jobs[..],
+        @cycle_dependencies[..],
+        @mutable job_slots[..],
+        @mutable visit_state[..],
+        @mutable stack_jobs[..],
+        @mutable stack_edges[..],
+        @mutable order_output[..]
+    );
+    require_true(!cycle_result.ok && cycle_result.status == |dm|::ORDER_DEPENDENCY_CYCLE && cycle_result.cycle_application_id == 1u32);
+}

@@ -25,22 +25,91 @@ pub(super) enum Execution<'artifact> {
     },
 }
 
+pub(super) struct DiscoveredJobs<'artifact> {
+    pub jobs: Vec<Job<'artifact>>,
+    job_slots: Vec<u32>,
+}
+
+impl DiscoveredJobs<'_> {
+    pub(super) fn job_position(&self, application: ScalarApplicationId) -> Option<usize> {
+        let slot = usize::try_from(application.get().checked_sub(1)?).ok()?;
+        let position = *self.job_slots.get(slot)?;
+        (position != u32::MAX).then_some(position as usize)
+    }
+}
+
+struct SeenApplications {
+    dense: Vec<bool>,
+    overflow: Vec<ScalarApplicationId>,
+}
+
+impl SeenApplications {
+    fn new(declaration_count: usize) -> Self {
+        Self {
+            dense: vec![false; declaration_count],
+            overflow: Vec::new(),
+        }
+    }
+
+    fn extend_unique(
+        &mut self,
+        target: &mut Vec<ScalarApplicationId>,
+        additions: impl IntoIterator<Item = ScalarApplicationId>,
+    ) {
+        for addition in additions {
+            let is_new = match usize::try_from(addition.get() - 1)
+                .ok()
+                .and_then(|slot| self.dense.get_mut(slot))
+            {
+                Some(slot_seen) => {
+                    if *slot_seen {
+                        false
+                    } else {
+                        *slot_seen = true;
+                        true
+                    }
+                }
+                None => {
+                    if self.overflow.contains(&addition) {
+                        false
+                    } else {
+                        self.overflow.push(addition);
+                        true
+                    }
+                }
+            };
+            if is_new {
+                target.push(addition);
+            }
+        }
+    }
+}
+
 pub(super) fn discover<'artifact>(
     program: &TerminalProgram<'_>,
     observations: &ScalarApplicationObservations<'artifact>,
     requested: &[ScalarApplicationId],
     conditions: &mut ScalarConditionSelection<'_>,
     import_realizations: Option<&dyn super::TargetImportRealizations>,
-) -> Result<Vec<Job<'artifact>>, String> {
+) -> Result<DiscoveredJobs<'artifact>, String> {
+    let declaration_count = observations
+        .artifact()
+        .module()
+        .scalars
+        .scalar_applications
+        .declarations()
+        .len();
     let mut demanded = Vec::new();
-    extend_unique(&mut demanded, requested.iter().copied());
-    extend_unique(&mut demanded, conditions.applications()?);
+    let mut seen = SeenApplications::new(declaration_count);
+    seen.extend_unique(&mut demanded, requested.iter().copied());
+    seen.extend_unique(&mut demanded, conditions.applications()?);
     let mut jobs = Vec::new();
+    let mut job_slots = vec![u32::MAX; declaration_count];
     let mut discovered = 0;
     while discovered < demanded.len() {
         let batch_end = demanded.len();
         conditions.include_applications(&demanded[discovered..batch_end]);
-        extend_unique(&mut demanded, conditions.applications()?);
+        seen.extend_unique(&mut demanded, conditions.applications()?);
         for position in discovered..batch_end {
             let application = demanded[position];
             let declaration = observations
@@ -61,7 +130,7 @@ pub(super) fn discover<'artifact>(
                 ScalarApplication::Evaluate { entry, .. } => {
                     let machine = observations.entry(application)?;
                     conditions.include_evaluation_entry(machine)?;
-                    extend_unique(&mut demanded, conditions.applications()?);
+                    seen.extend_unique(&mut demanded, conditions.applications()?);
                     let installation = program
                         .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
                             native_code_layouts: None,
@@ -119,7 +188,7 @@ pub(super) fn discover<'artifact>(
                             "scalar evaluation needs an unavailable external completion".into()
                         );
                     }
-                    extend_unique(&mut demanded, requirements.scalar_entry_conditions);
+                    seen.extend_unique(&mut demanded, requirements.scalar_entry_conditions);
                     let prerequisites = psi_scalar_applications::ScalarEntryPrerequisites::prepare(
                         observations,
                         application,
@@ -140,7 +209,14 @@ pub(super) fn discover<'artifact>(
                     )
                 }
             };
-            extend_unique(&mut demanded, dependencies.iter().copied());
+            seen.extend_unique(&mut demanded, dependencies.iter().copied());
+            let job_position = u32::try_from(jobs.len())
+                .map_err(|_| "scalar evaluation job table exceeds its index namespace")?;
+            if let Ok(slot) = usize::try_from(application.get() - 1)
+                && let Some(entry_slot) = job_slots.get_mut(slot)
+            {
+                *entry_slot = job_position;
+            }
             jobs.push(Job {
                 application,
                 execution,
@@ -151,7 +227,7 @@ pub(super) fn discover<'artifact>(
         }
         discovered = batch_end;
     }
-    Ok(jobs)
+    Ok(DiscoveredJobs { jobs, job_slots })
 }
 
 // A diagnostic names an operation by its callable identity, which is what
@@ -181,21 +257,17 @@ fn boundary_names(
     out
 }
 
-pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
+pub(super) fn execution_order(discovered: &DiscoveredJobs) -> Result<Vec<usize>, String> {
+    let jobs = &discovered.jobs;
     if jobs.is_empty() {
         return Ok(Vec::new());
+    }
+    if jobs.len() == 1 && jobs[0].dependencies.is_empty() {
+        return Ok(vec![0]);
     }
     const UNVISITED: u8 = 0;
     const VISITING: u8 = 1;
     const COMPLETED: u8 = 2;
-
-    let mut positions: Vec<(ScalarApplicationId, usize)> = jobs
-        .iter()
-        .enumerate()
-        .map(|(index, job)| (job.application, index))
-        .collect();
-    positions.sort_by_key(|&(application, _)| application);
-    positions.dedup_by_key(|entry| entry.0);
 
     let mut state = vec![UNVISITED; jobs.len()];
     let mut order = Vec::with_capacity(jobs.len());
@@ -216,10 +288,9 @@ pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
             }
             let dependency = jobs[position].dependencies[*next_dependency];
             *next_dependency += 1;
-            let dependency_position = positions
-                .binary_search_by_key(&dependency, |&(application, _)| application)
-                .map(|slot| positions[slot].1)
-                .map_err(|_| "scalar execution dependency was not discovered")?;
+            let dependency_position = discovered
+                .job_position(dependency)
+                .ok_or("scalar execution dependency was not discovered")?;
             if state[dependency_position] == VISITING {
                 let reason = match &jobs[position].execution {
                     Execution::Entry { prerequisites, .. } => {
@@ -250,7 +321,7 @@ pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
 pub(super) fn retain_entry_results(
     observations: &ScalarApplicationObservations<'_>,
     conditions: &ScalarConditionSelection<'_>,
-    jobs: &mut [Job],
+    discovered: &mut DiscoveredJobs,
 ) -> Result<(), String> {
     for observation in conditions.observations()? {
         let ScalarRangeObservation::EntryResult {
@@ -262,10 +333,10 @@ pub(super) fn retain_entry_results(
         else {
             continue;
         };
-        let job = jobs
-            .iter_mut()
-            .find(|job| job.application == *application)
+        let job_position = discovered
+            .job_position(*application)
             .ok_or("scalar condition entry was not discovered")?;
+        let job = &mut discovered.jobs[job_position];
         if !matches!(&job.execution, Execution::Entry { machine: entry, .. } if entry == machine) {
             return Err("scalar condition names another evaluation root".into());
         }

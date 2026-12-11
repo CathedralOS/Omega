@@ -67,32 +67,34 @@ mod canonical_scalar {
             {
                 return Err("scalar evaluation accounting has a different artifact".into());
             }
-            let module = artifact.semantic_module();
             let expected_count = providers.providers().count();
             let mut selections = Vec::with_capacity(expected_count);
-            for candidate in module
-                .interfaces
-                .provider_candidates
-                .iter()
-                .filter(|candidate| providers.contains_candidate(candidate))
-            {
-                selections.push(ProviderInstallationSelection {
-                    boundary: candidate.boundary,
-                    candidate: candidate.candidate,
-                    provider_identity: module
-                        .identities
-                        .text(candidate.provider_identity)
-                        .ok_or("scalar accounting lost provider identity")?
-                        .to_owned(),
-                    provider_declaration: module
-                        .identities
-                        .text(candidate.provider_declaration.identity())
-                        .ok_or("scalar accounting lost selecting declaration")?
-                        .to_owned(),
-                });
-            }
-            if selections.len() != expected_count {
-                return Err("scalar accounting lost exact selected provider rows".into());
+            if expected_count > 0 {
+                let module = artifact.semantic_module();
+                for candidate in module
+                    .interfaces
+                    .provider_candidates
+                    .iter()
+                    .filter(|candidate| providers.contains_candidate(candidate))
+                {
+                    selections.push(ProviderInstallationSelection {
+                        boundary: candidate.boundary,
+                        candidate: candidate.candidate,
+                        provider_identity: module
+                            .identities
+                            .text(candidate.provider_identity)
+                            .ok_or("scalar accounting lost provider identity")?
+                            .to_owned(),
+                        provider_declaration: module
+                            .identities
+                            .text(candidate.provider_declaration.identity())
+                            .ok_or("scalar accounting lost selecting declaration")?
+                            .to_owned(),
+                    });
+                }
+                if selections.len() != expected_count {
+                    return Err("scalar accounting lost exact selected provider rows".into());
+                }
             }
             Ok(Arc::new(Self {
                 artifact: RecordedArtifact(Arc::clone(artifact)),

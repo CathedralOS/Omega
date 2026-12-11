@@ -88,19 +88,19 @@ fn evaluate_scope<'artifact>(
     let program = TerminalProgram::borrow_admitted(observations.artifact())
         .map_err(|error| error.to_string())?;
     let mut conditions = observations.conditions(value_scope, requested)?;
-    let mut jobs = demand::discover(
+    let mut discovered = demand::discover(
         &program,
         observations,
         requested,
         &mut conditions,
         import_realizations,
     )?;
-    let order = demand::execution_order(&jobs)?;
-    demand::retain_entry_results(observations, &conditions, &mut jobs)?;
+    let order = demand::execution_order(&discovered)?;
+    demand::retain_entry_results(observations, &conditions, &mut discovered)?;
     conditions.discharge_ready(observations)?;
 
     for position in order {
-        let job = &jobs[position];
+        let job = &discovered.jobs[position];
         if observations.value(job.application)?.is_some() && !job.additional_results {
             continue;
         }

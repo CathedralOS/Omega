@@ -249,10 +249,6 @@ impl<'input> ArtifactInvocation<'input> {
                 )
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let opaque_inputs = inputs
-            .iter()
-            .zip(self.input.inputs.iter())
-            .collect::<Vec<_>>();
         let result_type = entry
             .result
             .structural()
@@ -269,15 +265,18 @@ impl<'input> ArtifactInvocation<'input> {
             },
             ..Default::default()
         };
-        let target_arguments: Vec<_> = self
-            .input
-            .inputs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, input)| {
-                matches!(input, BuildTimeValue::LayoutTarget(_)).then_some(index)
-            })
-            .collect();
+        let target_arguments: Vec<usize> = if self.input.layout_target.is_some() {
+            self.input
+                .inputs
+                .iter()
+                .enumerate()
+                .filter_map(|(argument_index, input)| {
+                    matches!(input, BuildTimeValue::LayoutTarget(_)).then_some(argument_index)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let issued = if target_arguments.is_empty() {
             None
         } else {
@@ -310,11 +309,17 @@ impl<'input> ArtifactInvocation<'input> {
                 TerminalExecutionResult::Structural(_)
                 | TerminalExecutionResult::ScalarCase(_)
                 | TerminalExecutionResult::ScalarArray(_),
-            ) => crate::projection::result_value(
-                &instance,
-                result_type.ok_or("source invocation lost its structured result type")?,
-                &opaque_inputs,
-            ),
+            ) => {
+                let opaque_inputs = inputs
+                    .iter()
+                    .zip(self.input.inputs.iter())
+                    .collect::<Vec<_>>();
+                crate::projection::result_value(
+                    &instance,
+                    result_type.ok_or("source invocation lost its structured result type")?,
+                    &opaque_inputs,
+                )
+            }
             other => Err(format!(
                 "source invocation did not complete normally: {other:?}"
             )),
