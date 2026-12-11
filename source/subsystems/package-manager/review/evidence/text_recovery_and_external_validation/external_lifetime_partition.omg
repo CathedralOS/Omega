@@ -11,27 +11,25 @@ machine find_seen(
         true -> seen_len,
         false -> seen.length
     };
-    walk(seen, bound, target, bound)
+    walk(seen, bound, target, 0u64)
 
     machine walk(
         seen: @[u32],
         bound: u64,
         target: u32,
-        remaining: u64
+        idx: u64
     ) -> u64
         requires bound <= seen.length
-        requires remaining <= bound
-        terminates by remaining
+        requires idx <= bound
+        terminates by bound - idx
     {
-        transition remaining > 0u64 {
+        transition idx < bound {
             false -> bound,
-            true -> {
-                let idx: u64 = bound - remaining;
+            true ->
                 match seen[idx] == target {
                     true -> idx,
-                    false -> walk(seen, bound, target, remaining - 1u64)
+                    false -> walk(seen, bound, target, idx + 1u64)
                 }
-            }
         }
     }
 }
@@ -47,15 +45,7 @@ public machine validate_external_lifetime_partition(
         false ->
             match trait_lifetime_arguments.length == 0u64 {
                 true -> 0u8,
-                false ->
-                    walk(
-                        lifetime_parameter_count,
-                        trait_lifetime_arguments,
-                        requirement_lifetime_partition,
-                        seen_scratch,
-                        0u64,
-                        trait_lifetime_arguments.length
-                    )
+                false -> walk(lifetime_parameter_count, trait_lifetime_arguments, requirement_lifetime_partition, seen_scratch, 0u64, 0u64)
             }
     }
 
@@ -65,16 +55,15 @@ public machine validate_external_lifetime_partition(
         partition: @[u32],
         seen: @mutable [u32],
         seen_len: u64,
-        remaining: u64
+        idx: u64
     ) -> u8
         requires args.length == partition.length
-        requires remaining <= args.length
-        terminates by remaining
+        requires idx <= args.length
+        terminates by args.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < args.length {
             false -> 0u8,
             true -> {
-                let idx: u64 = args.length - remaining;
                 let ord: u32 = args[idx];
                 match (ord as u64) >= lifetime_parameter_count {
                     true -> 1u8,
@@ -88,7 +77,7 @@ public machine validate_external_lifetime_partition(
                             true ->
                                 match (partition[idx] as u64) != found {
                                     true -> 2u8,
-                                    false -> walk(lifetime_parameter_count, args, partition, seen, bound, remaining - 1u64)
+                                    false -> walk(lifetime_parameter_count, args, partition, seen, bound, idx + 1u64)
                                 },
                             false ->
                                 match bound >= seen.length {
@@ -97,7 +86,7 @@ public machine validate_external_lifetime_partition(
                                         seen[bound] = ord;
                                         match (partition[idx] as u64) != bound {
                                             true -> 2u8,
-                                            false -> walk(lifetime_parameter_count, args, partition, seen, bound + 1u64, remaining - 1u64)
+                                            false -> walk(lifetime_parameter_count, args, partition, seen, bound + 1u64, idx + 1u64)
                                         }
                                     }
                                 }

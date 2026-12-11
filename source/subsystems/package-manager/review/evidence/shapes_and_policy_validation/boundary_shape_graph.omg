@@ -23,6 +23,12 @@ public data ByteRange [copy] {
     end: u32;
 }
 
+public data NextFieldResult [copy] {
+    status: u8;
+    next_pos: u64;
+    child_idx: u64;
+}
+
 public data ShapeFrame [copy] {
     shape_idx: u64;
     child_pos: u64;
@@ -42,7 +48,7 @@ machine sort_and_check_disjoint(
     match len <= 1u64 || len > occupied.length {
         true -> true,
         false -> {
-            sort_pass(occupied, len, len - 1u64);
+            sort_pass(occupied, len, 1u64);
             check_adjacent(occupied, len - 1u64)
         }
     }
@@ -50,20 +56,19 @@ machine sort_and_check_disjoint(
     machine sort_pass(
         occupied: @mutable [ByteRange],
         len: u64,
-        remaining: u64
+        i: u64
     )
         requires len <= occupied.length
-        requires remaining <= len
-        terminates by remaining
+        requires i <= len
+        terminates by len - i
     {
-        transition remaining > 0u64 {
+        transition i < len {
             false -> {
             },
             true -> {
-                let i: u64 = len - remaining;
                 let key: ByteRange = occupied[i];
                 insert_down(occupied, i, key);
-                sort_pass(occupied, len, remaining - 1u64)
+                sort_pass(occupied, len, i + 1u64)
             }
         }
     }
@@ -132,7 +137,7 @@ machine validate_record_fields(
         false ->
             match field_count > occupied.length {
                 true -> 1u8,
-                false -> collect(shapes, fields, parent_size, first_field, occupied, 0u64, 0u32, true, field_count)
+                false -> collect(shapes, fields, parent_size, first_field, first_field + field_count, occupied, 0u64, 0u32, true)
             }
     }
 
@@ -141,17 +146,18 @@ machine validate_record_fields(
         fields: @[BoundaryField],
         parent_size: u32,
         f_idx: u64,
+        end_idx: u64,
         occupied: @mutable [ByteRange],
         occ_len: u64,
         prev_end: u32,
-        in_order: bool,
-        remaining: u64
+        in_order: bool
     ) -> u8
-        requires remaining <= fields.length
+        requires f_idx <= end_idx
+        requires end_idx <= fields.length
         requires occ_len <= occupied.length
-        terminates by remaining
+        terminates by end_idx - f_idx
     {
-        transition remaining > 0u64 {
+        transition f_idx < end_idx {
             false ->
                 match in_order || occ_len <= 1u64 {
                     true -> 0u8,
@@ -161,49 +167,35 @@ machine validate_record_fields(
                             false -> 7u8
                         }
                 },
-            true ->
-                match f_idx < fields.length {
-                    false -> 2u8,
-                    true -> {
-                        let f: BoundaryField = fields[f_idx];
-                        match f.shape_idx >= shapes.length {
-                            true -> 2u8,
+            true -> {
+                let f: BoundaryField = fields[f_idx];
+                match f.shape_idx >= shapes.length {
+                    true -> 2u8,
+                    false -> {
+                        let child_size: u32 = shapes[f.shape_idx].byte_size;
+                        let start: u64 = f.byte_offset as u64;
+                        let end64: u64 = start + (child_size as u64);
+                        match end64 > 4294967295u64 || end64 >(parent_size as u64) {
+                            true -> 6u8,
                             false -> {
-                                let child_size: u32 = shapes[f.shape_idx].byte_size;
-                                let start: u64 = f.byte_offset as u64;
-                                let end64: u64 = start + (child_size as u64);
-                                match end64 > 4294967295u64 || end64 >(parent_size as u64) {
-                                    true -> 6u8,
-                                    false -> {
-                                        let end32: u32 = end64 as u32;
-                                        match f.byte_offset < end32 {
-                                            false -> collect(shapes, fields, parent_size, f_idx + 1u64, occupied, occ_len, prev_end, in_order, remaining - 1u64),
-                                            true ->
-                                                match occ_len < occupied.length {
-                                                    false -> 1u8,
-                                                    true -> {
-                                                        occupied[occ_len] = ByteRange { start: f.byte_offset, end: end32 };
-                                                        let still_ordered: bool = in_order && (occ_len == 0u64 || f.byte_offset >= prev_end);
-                                                        collect(
-                                                            shapes,
-                                                            fields,
-                                                            parent_size,
-                                                            f_idx + 1u64,
-                                                            occupied,
-                                                            occ_len + 1u64,
-                                                            end32,
-                                                            still_ordered,
-                                                            remaining - 1u64
-                                                        )
-                                                    }
-                                                }
+                                let end32: u32 = end64 as u32;
+                                match f.byte_offset < end32 {
+                                    false -> collect(shapes, fields, parent_size, f_idx + 1u64, end_idx, occupied, occ_len, prev_end, in_order),
+                                    true ->
+                                        match occ_len < occupied.length {
+                                            false -> 1u8,
+                                            true -> {
+                                                occupied[occ_len] = ByteRange { start: f.byte_offset, end: end32 };
+                                                let still_ordered: bool = in_order && (occ_len == 0u64 || f.byte_offset >= prev_end);
+                                                collect(shapes, fields, parent_size, f_idx + 1u64, end_idx, occupied, occ_len + 1u64, end32, still_ordered)
+                                            }
                                         }
-                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
         }
     }
 }
@@ -212,25 +204,23 @@ machine check_roots(
     roots: @[u64],
     shape_count: u64
 ) -> bool {
-    walk(roots, shape_count, roots.length)
+    walk(roots, shape_count, 0u64)
 
     machine walk(
         roots: @[u64],
         shape_count: u64,
-        remaining: u64
+        idx: u64
     ) -> bool
-        requires remaining <= roots.length
-        terminates by remaining
+        requires idx <= roots.length
+        terminates by roots.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < roots.length {
             false -> true,
-            true -> {
-                let idx: u64 = roots.length - remaining;
+            true ->
                 match roots[idx] >= shape_count {
                     true -> false,
-                    false -> walk(roots, shape_count, remaining - 1u64)
+                    false -> walk(roots, shape_count, idx + 1u64)
                 }
-            }
         }
     }
 }
@@ -246,8 +236,8 @@ public machine validate_boundary_shape_graph(
     match shapes.length > 256u64 || fields.length > 256u64 || shapes.length > colors.length || shapes.length > frames.length {
         true -> 1u8,
         false -> {
-            clear_colors(colors, shapes.length, shapes.length);
-            let st: u8 = visit_all(shapes, fields, colors, frames, occupied, shapes.length);
+            clear_colors(colors, shapes.length, 0u64);
+            let st: u8 = visit_all(shapes, fields, colors, frames, occupied, 0u64);
             match st != 0u8 {
                 true -> st,
                 false ->
@@ -262,19 +252,18 @@ public machine validate_boundary_shape_graph(
     machine clear_colors(
         colors: @mutable [u8],
         len: u64,
-        remaining: u64
+        i: u64
     )
         requires len <= colors.length
-        requires remaining <= len
-        terminates by remaining
+        requires i <= len
+        terminates by len - i
     {
-        transition remaining > 0u64 {
+        transition i < len {
             false -> {
             },
             true -> {
-                let i: u64 = len - remaining;
                 colors[i] = 0u8;
-                clear_colors(colors, len, remaining - 1u64)
+                clear_colors(colors, len, i + 1u64)
             }
         }
     }
@@ -285,24 +274,65 @@ public machine validate_boundary_shape_graph(
         colors: @mutable [u8],
         frames: @mutable [ShapeFrame],
         occupied: @mutable [ByteRange],
-        remaining: u64
+        start_idx: u64
     ) -> u8
+        requires shapes.length <= 256u64
+        requires fields.length <= 256u64
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
-        requires remaining <= shapes.length
-        terminates by remaining
+        requires start_idx <= shapes.length
+        terminates by shapes.length - start_idx
     {
-        transition remaining > 0u64 {
+        transition start_idx < shapes.length {
             false -> 0u8,
-            true -> {
-                let start_idx: u64 = shapes.length - remaining;
+            true ->
                 match colors[start_idx] == 2u8 {
-                    true -> visit_all(shapes, fields, colors, frames, occupied, remaining - 1u64),
+                    true -> visit_all(shapes, fields, colors, frames, occupied, start_idx + 1u64),
                     false -> {
                         let st: u8 = dfs_from(shapes, fields, colors, frames, occupied, start_idx);
                         match st != 0u8 {
                             true -> st,
-                            false -> visit_all(shapes, fields, colors, frames, occupied, remaining - 1u64)
+                            false -> visit_all(shapes, fields, colors, frames, occupied, start_idx + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine find_next_unvisited_field(
+        shapes: @[BoundaryShape],
+        fields: @[BoundaryField],
+        colors: @[u8],
+        first_field: u64,
+        field_count: u64,
+        child_pos: u64
+    ) -> NextFieldResult
+        requires shapes.length <= colors.length
+        requires first_field <= fields.length
+        requires field_count <= fields.length - first_field
+        requires child_pos <= field_count
+        terminates by field_count - child_pos
+    {
+        transition child_pos < field_count {
+            false -> NextFieldResult { status: 0u8, next_pos: child_pos, child_idx: 0u64 },
+            true -> {
+                let f_idx: u64 = first_field + child_pos;
+                let child_idx: u64 = fields[f_idx].shape_idx;
+                match child_idx >= shapes.length || child_idx >= colors.length {
+                    true -> NextFieldResult { status: 2u8, next_pos: child_pos, child_idx: 0u64 },
+                    false -> {
+                        let col: u8 = colors[child_idx];
+                        match col == 1u8 {
+                            true -> NextFieldResult { status: 3u8, next_pos: child_pos, child_idx: 0u64 },
+                            false ->
+                                match col == 2u8 {
+                                    true -> find_next_unvisited_field(shapes, fields, colors, first_field, field_count, child_pos + 1u64),
+                                    false -> NextFieldResult {
+                                            status: 10u8,
+                                            next_pos: child_pos + 1u64,
+                                            child_idx: child_idx
+                                        }
+                                }
                         }
                     }
                 }
@@ -318,6 +348,8 @@ public machine validate_boundary_shape_graph(
         occupied: @mutable [ByteRange],
         root_idx: u64
     ) -> u8
+        requires shapes.length <= 256u64
+        requires fields.length <= 256u64
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
         requires root_idx < shapes.length
@@ -328,7 +360,7 @@ public machine validate_boundary_shape_graph(
             false -> {
                 colors[root_idx] = 1u8;
                 frames[0u64] = ShapeFrame { shape_idx: root_idx, child_pos: 0u64 };
-                step(shapes, fields, colors, frames, occupied, 1u64, 4096u64)
+                step(shapes, fields, colors, frames, occupied, 1u64, shapes.length - 1u64, shapes.length)
             }
         }
     }
@@ -340,19 +372,20 @@ public machine validate_boundary_shape_graph(
         frames: @mutable [ShapeFrame],
         occupied: @mutable [ByteRange],
         sp: u64,
-        budget: u64
+        unvisited: u64,
+        unfinished: u64
     ) -> u8
+        requires shapes.length <= 256u64
+        requires fields.length <= 256u64
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
         requires sp <= frames.length
-        terminates by budget
+        requires unvisited <= shapes.length
+        requires unfinished <= shapes.length
+        terminates by unvisited + unfinished
     {
-        transition sp > 0u64 && budget > 0u64 {
-            false ->
-                match sp > 0u64 {
-                    true -> 3u8,
-                    false -> 0u8
-                },
+        transition sp > 0u64 {
+            false -> 0u8,
             true -> {
                 let top: u64 = sp - 1u64;
                 let fr: ShapeFrame = frames[top];
@@ -361,129 +394,143 @@ public machine validate_boundary_shape_graph(
                     false -> {
                         let sh: BoundaryShape = shapes[fr.shape_idx];
                         match sh.class_tag == 3u8 {
-                            true ->
-                                match fr.child_pos == 0u64 {
-                                    true -> {
-                                        let elem: u64 = sh.elem_or_first_field;
-                                        match elem >= shapes.length {
-                                            true -> 2u8,
-                                            false -> {
+                            true -> {
+                                let elem: u64 = sh.elem_or_first_field;
+                                match elem >= shapes.length {
+                                    true -> 2u8,
+                                    false ->
+                                        match fr.child_pos == 0u64 && colors[elem] != 2u8 {
+                                            true -> {
                                                 frames[top] = ShapeFrame { shape_idx: fr.shape_idx, child_pos: 1u64 };
                                                 let col: u8 = colors[elem];
                                                 match col == 1u8 {
                                                     true -> 3u8,
                                                     false ->
-                                                        match col == 2u8 {
-                                                            true -> step(shapes, fields, colors, frames, occupied, sp, budget - 1u64),
+                                                        match !is_power_of_two_u32(shapes[elem].alignment) {
+                                                            true -> 4u8,
                                                             false ->
-                                                                match !is_power_of_two_u32(shapes[elem].alignment) {
-                                                                    true -> 4u8,
-                                                                    false ->
-                                                                        match sp < frames.length {
-                                                                            false -> 3u8,
-                                                                            true -> {
-                                                                                colors[elem] = 1u8;
-                                                                                frames[sp] = ShapeFrame { shape_idx: elem, child_pos: 0u64 };
-                                                                                step(shapes, fields, colors, frames, occupied, sp + 1u64, budget - 1u64)
-                                                                            }
-                                                                        }
+                                                                match sp < frames.length && unvisited > 0u64 {
+                                                                    false -> 3u8,
+                                                                    true -> {
+                                                                        colors[elem] = 1u8;
+                                                                        frames[sp] = ShapeFrame { shape_idx: elem, child_pos: 0u64 };
+                                                                        step(shapes, fields, colors, frames, occupied, sp + 1u64, unvisited - 1u64, unfinished)
+                                                                    }
                                                                 }
                                                         }
                                                 }
-                                            }
-                                        }
-                                    },
-                                    false -> {
-                                        let elem: u64 = sh.elem_or_first_field;
-                                        match elem >= shapes.length {
-                                            true -> 2u8,
+                                            },
                                             false -> {
                                                 let child: BoundaryShape = shapes[elem];
                                                 let prod_ok: bool = sh.len_or_field_count <= 4294967295u64 && (child.byte_size as u64) * sh.len_or_field_count == (sh.byte_size as u64)
                                                     && child.alignment == sh.alignment;
                                                 match !prod_ok {
                                                     true -> 5u8,
-                                                    false -> {
-                                                        colors[fr.shape_idx] = 2u8;
-                                                        step(shapes, fields, colors, frames, occupied, top, budget - 1u64)
-                                                    }
+                                                    false ->
+                                                        match unfinished > 0u64 {
+                                                            false -> 3u8,
+                                                            true -> {
+                                                                colors[fr.shape_idx] = 2u8;
+                                                                step(shapes, fields, colors, frames, occupied, top, unvisited, unfinished - 1u64)
+                                                            }
+                                                        }
                                                 }
                                             }
                                         }
-                                    }
-                                },
+                                }
+                            },
                             false ->
                                 match sh.class_tag == 4u8 {
                                     true ->
-                                        match fr.child_pos < sh.len_or_field_count {
-                                            true ->
-                                                match sh.elem_or_first_field > fields.length || fields.length - sh.elem_or_first_field <= fr.child_pos {
-                                                    true -> 2u8,
-                                                    false -> {
-                                                        let f_idx: u64 = sh.elem_or_first_field + fr.child_pos;
-                                                        let child_idx: u64 = fields[f_idx].shape_idx;
-                                                        match child_idx >= shapes.length || child_idx >= colors.length {
+                                        match sh.elem_or_first_field > fields.length || fields.length - sh.elem_or_first_field < sh.len_or_field_count {
+                                            true -> 2u8,
+                                            false -> {
+                                                let scan_pos: u64 = match fr.child_pos <= sh.len_or_field_count {
+                                                    true -> fr.child_pos,
+                                                    false -> sh.len_or_field_count
+                                                };
+                                                let next: NextFieldResult = find_next_unvisited_field(
+                                                    shapes,
+                                                    fields,
+                                                    @colors[..],
+                                                    sh.elem_or_first_field,
+                                                    sh.len_or_field_count,
+                                                    scan_pos
+                                                );
+                                                match next.status == 10u8 {
+                                                    true ->
+                                                        match next.child_idx >= shapes.length {
                                                             true -> 2u8,
                                                             false -> {
-                                                                frames[top] = ShapeFrame { shape_idx: fr.shape_idx, child_pos: fr.child_pos + 1u64 };
-                                                                let col: u8 = colors[child_idx];
-                                                                match col == 1u8 {
-                                                                    true -> 3u8,
+                                                                frames[top] = ShapeFrame { shape_idx: fr.shape_idx, child_pos: next.next_pos };
+                                                                match !is_power_of_two_u32(shapes[next.child_idx].alignment) {
+                                                                    true -> 4u8,
                                                                     false ->
-                                                                        match col == 2u8 {
-                                                                            true -> step(shapes, fields, colors, frames, occupied, sp, budget - 1u64),
-                                                                            false ->
-                                                                                match !is_power_of_two_u32(shapes[child_idx].alignment) {
-                                                                                    true -> 4u8,
-                                                                                    false ->
-                                                                                        match sp < frames.length {
-                                                                                            false -> 3u8,
-                                                                                            true -> {
-                                                                                                colors[child_idx] = 1u8;
-                                                                                                frames[sp] = ShapeFrame {
-                                                                                                    shape_idx: child_idx,
-                                                                                                    child_pos: 0u64
-                                                                                                };
-                                                                                                step(
-                                                                                                    shapes,
-                                                                                                    fields,
-                                                                                                    colors,
-                                                                                                    frames,
-                                                                                                    occupied,
-                                                                                                    sp + 1u64,
-                                                                                                    budget - 1u64
-                                                                                                )
-                                                                                            }
-                                                                                        }
-                                                                                }
+                                                                        match sp < frames.length && unvisited > 0u64 {
+                                                                            false -> 3u8,
+                                                                            true -> {
+                                                                                colors[next.child_idx] = 1u8;
+                                                                                frames[sp] = ShapeFrame { shape_idx: next.child_idx, child_pos: 0u64 };
+                                                                                step(
+                                                                                    shapes,
+                                                                                    fields,
+                                                                                    colors,
+                                                                                    frames,
+                                                                                    occupied,
+                                                                                    sp + 1u64,
+                                                                                    unvisited - 1u64,
+                                                                                    unfinished
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                }
+                                                            }
+                                                        },
+                                                    false ->
+                                                        match next.status != 0u8 {
+                                                            true -> next.status,
+                                                            false -> {
+                                                                let rec_st: u8 = validate_record_fields(
+                                                                    shapes,
+                                                                    fields,
+                                                                    sh.byte_size,
+                                                                    sh.elem_or_first_field,
+                                                                    sh.len_or_field_count,
+                                                                    occupied
+                                                                );
+                                                                match rec_st != 0u8 {
+                                                                    true -> rec_st,
+                                                                    false ->
+                                                                        match unfinished > 0u64 {
+                                                                            false -> 3u8,
+                                                                            true -> {
+                                                                                colors[fr.shape_idx] = 2u8;
+                                                                                step(
+                                                                                    shapes,
+                                                                                    fields,
+                                                                                    colors,
+                                                                                    frames,
+                                                                                    occupied,
+                                                                                    top,
+                                                                                    unvisited,
+                                                                                    unfinished - 1u64
+                                                                                )
+                                                                            }
                                                                         }
                                                                 }
                                                             }
                                                         }
-                                                    }
-                                                },
-                                            false -> {
-                                                let rec_st: u8 = validate_record_fields(
-                                                    shapes,
-                                                    fields,
-                                                    sh.byte_size,
-                                                    sh.elem_or_first_field,
-                                                    sh.len_or_field_count,
-                                                    occupied
-                                                );
-                                                match rec_st != 0u8 {
-                                                    true -> rec_st,
-                                                    false -> {
-                                                        colors[fr.shape_idx] = 2u8;
-                                                        step(shapes, fields, colors, frames, occupied, top, budget - 1u64)
-                                                    }
                                                 }
                                             }
                                         },
-                                    false -> {
-                                        colors[fr.shape_idx] = 2u8;
-                                        step(shapes, fields, colors, frames, occupied, top, budget - 1u64)
-                                    }
+                                    false ->
+                                        match unfinished > 0u64 {
+                                            false -> 3u8,
+                                            true -> {
+                                                colors[fr.shape_idx] = 2u8;
+                                                step(shapes, fields, colors, frames, occupied, top, unvisited, unfinished - 1u64)
+                                            }
+                                        }
                                 }
                         }
                     }

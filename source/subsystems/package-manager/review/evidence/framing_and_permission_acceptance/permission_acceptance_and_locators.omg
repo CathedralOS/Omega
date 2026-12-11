@@ -47,25 +47,23 @@ public machine validate_foreign_locator(
     ) -> bool {
         match bytes.length == 0u64 {
             true -> false,
-            false -> no_nul(bytes, bytes.length)
+            false -> no_nul(bytes, 0u64)
         }
 
         machine no_nul(
             bytes: @[u8],
-            remaining: u64
+            pos: u64
         ) -> bool
-            requires remaining <= bytes.length
-            terminates by remaining
+            requires pos <= bytes.length
+            terminates by bytes.length - pos
         {
-            transition remaining > 0u64 {
+            transition pos < bytes.length {
                 false -> true,
-                true -> {
-                    let pos: u64 = bytes.length - remaining;
+                true ->
                     match bytes[pos] == 0u8 {
                         true -> false,
-                        false -> no_nul(bytes, remaining - 1u64)
+                        false -> no_nul(bytes, pos + 1u64)
                     }
-                }
             }
         }
     }
@@ -90,13 +88,13 @@ public machine compare_permission_rows(
     match checked.length == 0u64 && accepted.length == 0u64 {
         true -> 0u8,
         false ->
-            match has_unaccepted_component(checked, accepted, checked.length) {
+            match has_unaccepted_component(checked, accepted, 0u64) {
                 true -> 1u8,
                 false ->
                     match checked.length != accepted.length {
                         true -> 2u8,
                         false ->
-                            match slices_equal(checked, accepted, checked.length) {
+                            match slices_equal(checked, accepted, 0u64) {
                                 true -> 0u8,
                                 false ->
                                     match checked.length <= 1u64 {
@@ -151,19 +149,18 @@ public machine compare_permission_rows(
     machine has_unaccepted_component(
         checked: @[PermissionRowKey],
         accepted: @[PermissionRowKey],
-        remaining: u64
+        pos: u64
     ) -> bool
-        requires remaining <= checked.length
-        terminates by remaining
+        requires pos <= checked.length
+        terminates by checked.length - pos
     {
-        transition remaining > 0u64 {
+        transition pos < checked.length {
             false -> false,
             true -> {
-                let pos: u64 = checked.length - remaining;
                 let row: PermissionRowKey = checked[pos];
-                match row.is_component && !contains_row(accepted, row, accepted.length) {
+                match row.is_component && !contains_row(accepted, row, 0u64) {
                     true -> true,
-                    false -> has_unaccepted_component(checked, accepted, remaining - 1u64)
+                    false -> has_unaccepted_component(checked, accepted, pos + 1u64)
                 }
             }
         }
@@ -172,41 +169,37 @@ public machine compare_permission_rows(
     machine contains_row(
         rows: @[PermissionRowKey],
         target: PermissionRowKey,
-        remaining: u64
+        pos: u64
     ) -> bool
-        requires remaining <= rows.length
-        terminates by remaining
+        requires pos <= rows.length
+        terminates by rows.length - pos
     {
-        transition remaining > 0u64 {
+        transition pos < rows.length {
             false -> false,
-            true -> {
-                let pos: u64 = rows.length - remaining;
+            true ->
                 match row_eq(rows[pos], target) {
                     true -> true,
-                    false -> contains_row(rows, target, remaining - 1u64)
+                    false -> contains_row(rows, target, pos + 1u64)
                 }
-            }
         }
     }
 
     machine slices_equal(
         a: @[PermissionRowKey],
         b: @[PermissionRowKey],
-        remaining: u64
+        pos: u64
     ) -> bool
         requires a.length == b.length
-        requires remaining <= a.length
-        terminates by remaining
+        requires pos <= a.length
+        terminates by a.length - pos
     {
-        transition remaining > 0u64 {
+        transition pos < a.length {
             false -> true,
-            true -> {
-                let pos: u64 = a.length - remaining;
+            true ->
                 match !row_eq(a[pos], b[pos]) {
                     true -> false,
-                    false -> slices_equal(a, b, remaining - 1u64)
+                    false -> slices_equal(a, b, pos + 1u64)
                 }
-            }
         }
     }
 
@@ -218,28 +211,26 @@ public machine compare_permission_rows(
         requires len <= a.length
         requires len <= b.length
     {
-        step(a, b, len, len)
+        step(a, b, len, 0u64)
 
         machine step(
             a: @[PermissionRowKey],
             b: @[PermissionRowKey],
             len: u64,
-            remaining: u64
+            pos: u64
         ) -> bool
             requires len <= a.length
             requires len <= b.length
-            requires remaining <= len
-            terminates by remaining
+            requires pos <= len
+            terminates by len - pos
         {
-            transition remaining > 0u64 {
+            transition pos < len {
                 false -> true,
-                true -> {
-                    let pos: u64 = len - remaining;
+                true ->
                     match !row_eq(a[pos], b[pos]) {
                         true -> false,
-                        false -> step(a, b, len, remaining - 1u64)
+                        false -> step(a, b, len, pos + 1u64)
                     }
-                }
             }
         }
     }
@@ -252,28 +243,26 @@ public machine compare_permission_rows(
         requires len <= a.length
         requires len <= b.length
     {
-        step(a, b, len, len)
+        step(a, b, len, 0u64)
 
         machine step(
             a: @mutable [PermissionRowKey],
             b: @mutable [PermissionRowKey],
             len: u64,
-            remaining: u64
+            pos: u64
         ) -> bool
             requires len <= a.length
             requires len <= b.length
-            requires remaining <= len
-            terminates by remaining
+            requires pos <= len
+            terminates by len - pos
         {
-            transition remaining > 0u64 {
+            transition pos < len {
                 false -> true,
-                true -> {
-                    let pos: u64 = len - remaining;
+                true ->
                     match !row_eq(a[pos], b[pos]) {
                         true -> false,
-                        false -> step(a, b, len, remaining - 1u64)
+                        false -> step(a, b, len, pos + 1u64)
                     }
-                }
             }
         }
     }
@@ -314,26 +303,25 @@ public machine compare_permission_rows(
         requires len <= src.length
         requires len <= dst.length
     {
-        step(src, dst, len, len)
+        step(src, dst, len, 0u64)
 
         machine step(
             src: @[PermissionRowKey],
             dst: @mutable [PermissionRowKey],
             len: u64,
-            remaining: u64
+            pos: u64
         )
             requires len <= src.length
             requires len <= dst.length
-            requires remaining <= len
-            terminates by remaining
+            requires pos <= len
+            terminates by len - pos
         {
-            transition remaining > 0u64 {
+            transition pos < len {
                 false -> {
                 },
                 true -> {
-                    let pos: u64 = len - remaining;
                     dst[pos] = src[pos];
-                    step(src, dst, len, remaining - 1u64)
+                    step(src, dst, len, pos + 1u64)
                 }
             }
         }
@@ -348,26 +336,25 @@ public machine compare_permission_rows(
         match len <= 1u64 {
             true -> {
             },
-            false -> sort_pass(buf, len, len - 1u64)
+            false -> sort_pass(buf, len, 1u64)
         }
 
         machine sort_pass(
             buf: @mutable [PermissionRowKey],
             len: u64,
-            remaining: u64
+            i: u64
         )
             requires len <= buf.length
-            requires remaining <= len
-            terminates by remaining
+            requires i <= len
+            terminates by len - i
         {
-            transition remaining > 0u64 {
+            transition i < len {
                 false -> {
                 },
                 true -> {
-                    let i: u64 = len - remaining;
                     let key: PermissionRowKey = buf[i];
                     insert_down(buf, i, key);
-                    sort_pass(buf, len, remaining - 1u64)
+                    sort_pass(buf, len, i + 1u64)
                 }
             }
         }
