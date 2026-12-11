@@ -67,27 +67,25 @@ impl crate::AcceptedTerminalSource {
     }
 
     fn compute_numeric_requirements(&self, roots: &[MachineId]) -> NumericRequirements {
-        let mut numeric: Vec<_> = self
-            .module()
-            .interfaces
-            .boundary_machines
-            .iter()
-            .filter(|boundary| {
-                boundary.declaration.as_ref().is_some_and(|declaration| {
-                    declaration.execution
-                        == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
-                })
-            })
-            .map(|boundary| boundary.id)
-            .collect();
+        let mut numeric_boundaries = arena::IdSet::new();
+        let mut numeric = Vec::new();
+        for boundary in &self.module().interfaces.boundary_machines {
+            if boundary.declaration.as_ref().is_some_and(|declaration| {
+                declaration.execution == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+            }) {
+                numeric_boundaries.insert(boundary.id);
+                numeric.push(boundary.id);
+            }
+        }
         if numeric.is_empty() || roots.is_empty() {
             return Ok(Vec::new());
         }
-        numeric.sort_unstable();
         let elaboration = &self.closure().elaboration();
         let Some(machines) = elaboration.call_closure(roots.iter().copied()) else {
+            numeric.sort_unstable();
             return Ok(numeric);
         };
+        let mut demanded_set = arena::IdSet::new();
         let mut demanded = Vec::new();
         for machine in machines {
             let tables = elaboration
@@ -99,14 +97,14 @@ impl crate::AcceptedTerminalSource {
                 if let terminal_check_tables::edges::Callee::Declared(
                     TargetMachineCallable::Boundary(boundary),
                 ) = call.callee
-                    && numeric.binary_search(&boundary).is_ok()
+                    && numeric_boundaries.contains(boundary)
+                    && demanded_set.insert(boundary)
                 {
                     demanded.push(boundary);
                 }
             }
         }
         demanded.sort_unstable();
-        demanded.dedup();
         Ok(demanded)
     }
 }

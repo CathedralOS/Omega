@@ -87,6 +87,7 @@ impl<'source> Declarations<'source> {
     pub(super) fn new(
         source: SelectionSourceView<'source>,
         module: &TerminalModule,
+        generated_accessors: &arena::IdSet<semantic_vocabulary::BoundaryMachineId>,
     ) -> Result<Self, Diagnostic> {
         let mut identities = SymbolRows::new(source.source().symbols.symbols().nodes().len());
         let elaboration = &source.elaboration();
@@ -107,7 +108,7 @@ impl<'source> Declarations<'source> {
             identities.retain_identity(symbol, identity, true)?;
         }
         for (boundary, symbol) in elaboration.boundaries.iter() {
-            if crate::provider_supply::is_generated_accessor_boundary(module, boundary) {
+            if generated_accessors.contains(boundary) {
                 continue;
             }
             let declaration = module
