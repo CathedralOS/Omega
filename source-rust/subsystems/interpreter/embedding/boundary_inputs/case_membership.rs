@@ -141,14 +141,16 @@ impl TerminalExecution<'_> {
                     .map(|(_, _, value)| value),
             )
             .collect::<Vec<_>>();
-        let mut visited = std::collections::BTreeSet::new();
-        let mut traversed = std::collections::BTreeSet::new();
+        let mut visited = Vec::new();
+        let mut traversed = Vec::new();
         let mut selected: Option<&TerminalStructuralValue> = None;
         let mut actual = None;
         while let Some(owner) = pending.pop() {
             let root = StructuralRuntimePlace::from(owner);
-            if !visited.insert((root.clone(), owner.structural_type)) {
-                continue;
+            let visit_key = (root.clone(), owner.structural_type);
+            match visited.binary_search(&visit_key) {
+                Ok(_) => continue,
+                Err(index) => visited.insert(index, visit_key),
             }
             for (carrier, reference) in
                 crate::storage::structural_storage::cells(&self.reference_referents, &root)
@@ -185,8 +187,10 @@ impl TerminalExecution<'_> {
                 else {
                     continue;
                 };
-                if !traversed.insert((carrier.clone(), carrier_type)) {
-                    continue;
+                let edge_key = (carrier.clone(), carrier_type);
+                match traversed.binary_search(&edge_key) {
+                    Ok(_) => continue,
+                    Err(index) => traversed.insert(index, edge_key),
                 }
                 let candidate = &reference.view;
                 if candidate.opaque_identity == target.opaque_identity

@@ -6,7 +6,6 @@ use crate::boundary::values::{
 };
 use crate::engine::execution::TerminalExecution;
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
 use terminal_psi::BoundaryMachineDeclaration;
 use terminal_psi::BoundaryMachineResult;
 use terminal_psi::CrashCause;
@@ -349,10 +348,11 @@ pub(crate) fn requires_materialized_host_custody(
     root: StructuralTypeId,
 ) -> bool {
     let mut pending = vec![root];
-    let mut visited = BTreeSet::new();
+    let mut visited = Vec::new();
     while let Some(current) = pending.pop() {
-        if !visited.insert(current) {
-            continue;
+        match visited.binary_search(&current) {
+            Ok(_) => continue,
+            Err(index) => visited.insert(index, current),
         }
         if terminal_semantics::scalar_array_leaf_shape(types.values(), current).is_some() {
             return true;

@@ -24,7 +24,6 @@ use crate::boundary::effects::storage_inputs::TerminalBoundaryStorageBuffer;
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, ServiceId};
-use std::collections::BTreeMap;
 use terminal_psi::{BoundaryMachineResult, CompletionReceipt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -494,16 +493,35 @@ impl TerminalDescriptorTableState {
     }
 }
 
+fn sorted_get<K: Ord, V: Copy>(rows: &[(K, V)], key: &K) -> Option<V> {
+    rows.binary_search_by(|(existing, _)| existing.cmp(key))
+        .ok()
+        .map(|index| rows[index].1)
+}
+
+fn sorted_get_mut<'a, K: Ord, V>(rows: &'a mut [(K, V)], key: &K) -> Option<&'a mut V> {
+    rows.binary_search_by(|(existing, _)| existing.cmp(key))
+        .ok()
+        .map(|index| &mut rows[index].1)
+}
+
+fn sorted_insert<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
+    match rows.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+        Ok(index) => rows[index].1 = value,
+        Err(index) => rows.insert(index, (key, value)),
+    }
+}
+
 /// Host-supplied target processor-state model for interpreted assembly
 /// (system/control registers, descriptor tables, MSRs, interrupts, I/O ports).
 /// Only explicitly seeded registers are allowed; unmodeled reads reject.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalProcessorStateEnvironment {
     target: terminal_psi::RegisterTargetApplicability,
-    system_registers: BTreeMap<terminal_psi::SystemRegister, u64>,
+    system_registers: Vec<(terminal_psi::SystemRegister, u64)>,
     descriptor_tables: Option<TerminalDescriptorTableState>,
-    model_specific_registers: Option<BTreeMap<u32, u64>>,
-    port_inputs: Option<BTreeMap<u16, u8>>,
+    model_specific_registers: Option<Vec<(u32, u64)>>,
+    port_inputs: Option<Vec<(u16, u8)>>,
     interrupt_control: bool,
 }
 
@@ -511,7 +529,7 @@ impl TerminalProcessorStateEnvironment {
     pub fn x86_64() -> Self {
         Self {
             target: terminal_psi::RegisterTargetApplicability::X86_64,
-            system_registers: BTreeMap::new(),
+            system_registers: Vec::new(),
             descriptor_tables: None,
             model_specific_registers: None,
             port_inputs: None,
@@ -522,7 +540,7 @@ impl TerminalProcessorStateEnvironment {
     pub fn aarch64() -> Self {
         Self {
             target: terminal_psi::RegisterTargetApplicability::Aarch64,
-            system_registers: BTreeMap::new(),
+            system_registers: Vec::new(),
             descriptor_tables: None,
             model_specific_registers: None,
             port_inputs: None,
@@ -545,7 +563,7 @@ impl TerminalProcessorStateEnvironment {
                 "system register does not belong to this processor-state target",
             ));
         }
-        self.system_registers.insert(register, value);
+        sorted_insert(&mut self.system_registers, register, value);
         Ok(self)
     }
 
@@ -572,9 +590,11 @@ impl TerminalProcessorStateEnvironment {
                 "model-specific registers require an x86-64 processor-state environment",
             ));
         }
-        self.model_specific_registers
-            .get_or_insert_with(BTreeMap::new)
-            .insert(index, value);
+        sorted_insert(
+            self.model_specific_registers.get_or_insert_with(Vec::new),
+            index,
+            value,
+        );
         Ok(self)
     }
 
@@ -584,9 +604,7 @@ impl TerminalProcessorStateEnvironment {
                 "port I/O inputs require an x86-64 processor-state environment",
             ));
         }
-        self.port_inputs
-            .get_or_insert_with(BTreeMap::new)
-            .insert(port, value);
+        sorted_insert(self.port_inputs.get_or_insert_with(Vec::new), port, value);
         Ok(self)
     }
 
@@ -601,7 +619,7 @@ impl TerminalProcessorStateEnvironment {
     }
 
     pub fn system_register(&self, register: terminal_psi::SystemRegister) -> Option<u64> {
-        self.system_registers.get(&register).copied()
+        sorted_get(&self.system_registers, &register)
     }
 
     pub fn descriptor_tables(&self) -> Option<TerminalDescriptorTableState> {
@@ -610,8 +628,8 @@ impl TerminalProcessorStateEnvironment {
 
     pub fn model_specific_register(&self, index: u32) -> Option<u64> {
         self.model_specific_registers
-            .as_ref()
-            .and_then(|msrs| msrs.get(&index).copied())
+            .as_deref()
+            .and_then(|msrs| sorted_get(msrs, &index))
     }
 
     pub(crate) fn accepts_target(&self, target: &str) -> bool {
@@ -619,11 +637,12 @@ impl TerminalProcessorStateEnvironment {
     }
 
     pub(crate) fn supports_system_read(&self, register: terminal_psi::SystemRegister) -> bool {
-        self.system_registers.contains_key(&register)
+        sorted_get(&self.system_registers, &register).is_some()
     }
 
     pub(crate) fn supports_system_write(&self, register: terminal_psi::SystemRegister) -> bool {
-        register.write_intrinsic_name().is_some() && self.system_registers.contains_key(&register)
+        register.write_intrinsic_name().is_some()
+            && sorted_get(&self.system_registers, &register).is_some()
     }
 
     pub(crate) fn supports_descriptor_tables(&self) -> bool {
@@ -650,7 +669,7 @@ impl TerminalProcessorStateEnvironment {
         if register.write_intrinsic_name().is_none() {
             return false;
         }
-        let Some(slot) = self.system_registers.get_mut(&register) else {
+        let Some(slot) = sorted_get_mut(&mut self.system_registers, &register) else {
             return false;
         };
         *slot = value;
@@ -662,10 +681,10 @@ impl TerminalProcessorStateEnvironment {
     }
 
     pub(crate) fn write_model_specific_register(&mut self, index: u32, value: u64) -> bool {
-        let Some(msrs) = self.model_specific_registers.as_mut() else {
+        let Some(msrs) = self.model_specific_registers.as_deref_mut() else {
             return false;
         };
-        let Some(slot) = msrs.get_mut(&index) else {
+        let Some(slot) = sorted_get_mut(msrs, &index) else {
             return false;
         };
         *slot = value;
@@ -674,7 +693,7 @@ impl TerminalProcessorStateEnvironment {
 
     pub(crate) fn read_port_input(&self, port: u16) -> Option<u8> {
         self.port_inputs
-            .as_ref()
-            .and_then(|ports| ports.get(&port).copied())
+            .as_deref()
+            .and_then(|ports| sorted_get(ports, &port))
     }
 }

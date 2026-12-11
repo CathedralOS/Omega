@@ -21,7 +21,6 @@ pub(crate) mod entry {
     };
     use crate::boundary::values::StructuralRuntimePlace;
     use crate::storage::runtime_rows::RuntimeRows;
-    use std::collections::BTreeSet;
     use terminal_psi::StructuralPathSegment;
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
     use terminal_semantics::scalar_field_requires_evidence;
@@ -132,10 +131,11 @@ pub(crate) mod entry {
         root: StructuralTypeId,
     ) -> bool {
         let mut pending = vec![root];
-        let mut visited = BTreeSet::new();
+        let mut visited = Vec::new();
         while let Some(current) = pending.pop() {
-            if !visited.insert(current) {
-                continue;
+            match visited.binary_search(&current) {
+                Ok(_) => continue,
+                Err(index) => visited.insert(index, current),
             }
             let Some(declaration) = types.get(&current) else {
                 return true;

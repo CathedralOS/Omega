@@ -411,10 +411,11 @@ impl TerminalExecution<'_> {
             resolved.primitive_loans.insert(argument_index, None);
             resolved.element_views.insert(argument_index, None);
         }
-        let mut requested = std::collections::BTreeSet::new();
+        let mut requested = Vec::with_capacity(storage_arguments.len());
         for &argument_index in storage_arguments {
-            if !requested.insert(argument_index) {
-                return Err(malformed());
+            match requested.binary_search(&argument_index) {
+                Ok(_) => return Err(malformed()),
+                Err(index) => requested.insert(index, argument_index),
             }
             let parameter = parameters.get(argument_index).ok_or(malformed())?;
             let argument = arguments.get(argument_index).ok_or(malformed())?;

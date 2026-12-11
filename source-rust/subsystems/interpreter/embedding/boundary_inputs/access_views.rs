@@ -46,7 +46,7 @@ pub(crate) fn establish_access_view_inputs(
         .filter(|row| row.machine == entry)
         .map(|row| input_parameter(module, row).map(|_| row))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = Vec::with_capacity(establishments.len());
     for establishment in establishments {
         if !entry_rows.contains(&&establishment.input) {
             return Err(
@@ -56,13 +56,16 @@ pub(crate) fn establish_access_view_inputs(
                 },
             );
         }
-        if !seen.insert(&establishment.input) {
-            return Err(
-                TerminalInterpretError::AccessViewInputEstablishmentDuplicate {
-                    machine: establishment.input.machine,
-                    position: establishment.input.position,
-                },
-            );
+        match seen.binary_search(&&establishment.input) {
+            Ok(_) => {
+                return Err(
+                    TerminalInterpretError::AccessViewInputEstablishmentDuplicate {
+                        machine: establishment.input.machine,
+                        position: establishment.input.position,
+                    },
+                );
+            }
+            Err(index) => seen.insert(index, &establishment.input),
         }
         let referent = &establishment.referent;
         terminal_semantics::validate_access_view_referent(
