@@ -14,22 +14,26 @@
 //               `native_artifact` = 3 and `alpha_bootstrap_tape` = 4 -> provision 25)
 
 use {wire}/codec.omg;
-use {omega}/language/core/cryptography/blake3.omg as blake3;
+use {omega}/language/core/cryptography/blake3.omg;
 use emit_psi.omg as emit;
 use build_route.omg as route;
 use expansion_check.omg as expand;
 use request.omg as input;
 use outcome.omg as results;
 
-public const MAX_PKGS: u64      = 16;
-public const MAX_EDGES: u64     = 32;
+public const MAX_PKGS: u64 = 16;
+public const MAX_EDGES: u64 = 32;
 public const MAX_SNAP_ROWS: u64 = 64;
 
-public const SNAP_DIRECTORY: u64    = 1;
+public const SNAP_DIRECTORY: u64 = 1;
 public const SNAP_REGULAR_FILE: u64 = 2;
 
-machine u32_at(request: @|input|::Request, offset: u64) -> u64
-requires offset <= 65532 {
+machine u32_at(
+    request: @|input|::Request,
+    offset: u64
+) -> u64
+    requires offset <= 65532
+{
     let b0: u8 = |input|::request_byte(request, offset);
     let b1: u8 = |input|::request_byte(request, offset + 1);
     let b2: u8 = |input|::request_byte(request, offset + 2);
@@ -37,7 +41,9 @@ requires offset <= 65532 {
     |codec|::u32_from_le_bytes(b0, b1, b2, b3) as u64
 }
 
-machine identity_byte(idx: u64) -> u8 {
+machine identity_byte(
+    idx: u64
+) -> u8 {
     transition idx {
         0 -> 79,
         1 -> 67,
@@ -63,43 +69,59 @@ data EnvelopeVerdict [copy] {
 }
 
 // Phases 0 and 1: staging capacity, outer 16-byte header, high bits, subtractive extents, exact end.
-machine check_envelope(request: @|input|::Request) -> EnvelopeVerdict
-terminates?
-{
+machine check_envelope(
+    request: @|input|::Request
+) -> EnvelopeVerdict {
     let length: u64 = request.length;
     transition request.observed > length {
-        true -> fail_env(|results|::outcome_incomplete(
-            |results|::PROV_REQUEST_STAGING_BYTES,
-            |results|::SPACE_REQUEST,
-            65536,
-            65536,
-            request.observed
-        )),
+        true -> fail_env(|results|::outcome_incomplete(|results|::PROV_REQUEST_STAGING_BYTES, |results|::SPACE_REQUEST, 65536, 65536, request.observed)),
         _ -> framing(request, length)
     }
 
-    machine fail_env(out: |results|::Outcome) -> EnvelopeVerdict {
-        let s: Sections = Sections { subject_start: 0, subject_end: 0, invocation_start: 0, invocation_end: 0 };
+    machine fail_env(
+        out: |results|::Outcome
+    ) -> EnvelopeVerdict {
+        let s: Sections = Sections {
+            subject_start: 0,
+            subject_end: 0,
+            invocation_start: 0,
+            invocation_end: 0
+        };
         EnvelopeVerdict { ok: false, sections: s, outcome: out }
     }
 
-    machine framing(request: @|input|::Request, length: u64) -> EnvelopeVerdict terminates? {
+    machine framing(
+        request: @|input|::Request,
+        length: u64
+    ) -> EnvelopeVerdict {
         transition length >= 8 {
             true -> check_id(request, length, 0),
             _ -> fail_env(|results|::malformed_request(length))
         }
     }
 
-    machine check_id(request: @|input|::Request, length: u64, i: u64) -> EnvelopeVerdict terminates? {
+    machine check_id(
+        request: @|input|::Request,
+        length: u64,
+        i: u64
+    ) -> EnvelopeVerdict
+        requires i <= 8
+        terminates by 2 * (8 - i) + 1
+    {
         transition i < 8 {
             true -> check_id_byte(request, length, i),
             _ -> check_hdr(request, length)
         }
     }
 
-    machine check_id_byte(request: @|input|::Request, length: u64, i: u64) -> EnvelopeVerdict
-    requires i < 8
-    terminates? {
+    machine check_id_byte(
+        request: @|input|::Request,
+        length: u64,
+        i: u64
+    ) -> EnvelopeVerdict
+        requires i < 8
+        terminates by 2 * (8 - i)
+    {
         let b: u8 = |input|::request_byte(request, i);
         transition b == identity_byte(i) {
             true -> check_id(request, length, i + 1),
@@ -107,17 +129,24 @@ terminates?
         }
     }
 
-    machine check_hdr(request: @|input|::Request, length: u64) -> EnvelopeVerdict {
+    machine check_hdr(
+        request: @|input|::Request,
+        length: u64
+    ) -> EnvelopeVerdict {
         transition length >= 16 {
             true -> check_high_bits(request, length),
             _ -> fail_env(|results|::malformed_request(length))
         }
     }
 
-    machine check_high_bits(request: @|input|::Request, length: u64) -> EnvelopeVerdict
-    requires length >= 16 {
+    machine check_high_bits(
+        request: @|input|::Request,
+        length: u64
+    ) -> EnvelopeVerdict
+        requires length >= 16
+    {
         let subj_hi: u8 = |input|::request_byte(request, 11);
-        let inv_hi: u8  = |input|::request_byte(request, 15);
+        let inv_hi: u8 = |input|::request_byte(request, 15);
         transition {
             subj_hi >= 128 -> fail_env(|results|::malformed_request(8)),
             inv_hi >= 128 -> fail_env(|results|::malformed_request(12)),
@@ -125,63 +154,78 @@ terminates?
         }
     }
 
-    machine check_extents(request: @|input|::Request, length: u64) -> EnvelopeVerdict
-    requires length >= 16 {
+    machine check_extents(
+        request: @|input|::Request,
+        length: u64
+    ) -> EnvelopeVerdict
+        requires length >= 16
+    {
         let subj_len: u64 = u32_at(request, 8);
-        let inv_len: u64  = u32_at(request, 12);
+        let inv_len: u64 = u32_at(request, 12);
         transition subj_len <= length - 16 {
             true -> check_inv_ext(length, 16 + subj_len, inv_len),
             _ -> fail_env(|results|::malformed_request(8))
         }
     }
 
-    machine check_inv_ext(length: u64, subj_end: u64, inv_len: u64) -> EnvelopeVerdict
-    requires subj_end >= 16, subj_end <= length {
+    machine check_inv_ext(
+        length: u64,
+        subj_end: u64,
+        inv_len: u64
+    ) -> EnvelopeVerdict
+        requires subj_end >= 16, subj_end <= length
+    {
         transition inv_len <= length - subj_end {
             true -> check_exact_end(length, subj_end, subj_end + inv_len),
             _ -> fail_env(|results|::malformed_request(12))
         }
     }
 
-    machine check_exact_end(length: u64, subj_end: u64, inv_end: u64) -> EnvelopeVerdict
-    requires subj_end >= 16, subj_end <= inv_end {
+    machine check_exact_end(
+        length: u64,
+        subj_end: u64,
+        inv_end: u64
+    ) -> EnvelopeVerdict
+        requires subj_end >= 16, subj_end <= inv_end
+    {
         transition inv_end == length {
             true -> check_provisions(subj_end, inv_end),
             _ -> fail_env(|results|::malformed_request(inv_end))
         }
     }
 
-    machine check_provisions(subj_end: u64, inv_end: u64) -> EnvelopeVerdict
-    requires subj_end >= 16, subj_end <= inv_end {
+    machine check_provisions(
+        subj_end: u64,
+        inv_end: u64
+    ) -> EnvelopeVerdict
+        requires subj_end >= 16, subj_end <= inv_end
+    {
         let subj_bytes: u64 = subj_end - 16;
-        let inv_bytes: u64  = inv_end - subj_end;
+        let inv_bytes: u64 = inv_end - subj_end;
         transition {
-            subj_bytes > 67108864 -> fail_env(|results|::outcome_incomplete(
-                |results|::PROV_REQUEST_SUBJECT_BYTES,
-                |results|::SPACE_REQUEST,
-                8,
-                67108864,
-                subj_bytes
-            )),
-            inv_bytes > 1048576 -> fail_env(|results|::outcome_incomplete(
-                |results|::PROV_REQUEST_INVOCATION_BYTES,
-                |results|::SPACE_REQUEST,
-                12,
-                1048576,
-                inv_bytes
-            )),
+            subj_bytes > 67108864 ->
+                fail_env(|results|::outcome_incomplete(|results|::PROV_REQUEST_SUBJECT_BYTES, |results|::SPACE_REQUEST, 8, 67108864, subj_bytes)),
+            inv_bytes > 1048576 ->
+                fail_env(|results|::outcome_incomplete(|results|::PROV_REQUEST_INVOCATION_BYTES, |results|::SPACE_REQUEST, 12, 1048576, inv_bytes)),
             _ -> ok_env(subj_end, inv_end)
         }
     }
 
-    machine ok_env(subj_end: u64, inv_end: u64) -> EnvelopeVerdict {
+    machine ok_env(
+        subj_end: u64,
+        inv_end: u64
+    ) -> EnvelopeVerdict {
         let s: Sections = Sections {
             subject_start: 16,
             subject_end: subj_end,
             invocation_start: subj_end,
             invocation_end: inv_end
         };
-        EnvelopeVerdict { ok: true, sections: s, outcome: |results|::outcome_complete() }
+        EnvelopeVerdict {
+            ok: true,
+            sections: s,
+            outcome: |results|::outcome_complete()
+        }
     }
 }
 
@@ -194,18 +238,29 @@ data SectionReader {
     failure: u64;
 }
 
-machine sr_open(r: @mutable SectionReader, start: u64, end: u64) {
+machine sr_open(
+    r: @mutable SectionReader,
+    start: u64,
+    end: u64
+) {
     transition start <= end && end <= 65536 {
         true -> ok(r, start, end),
         _ -> bad(r, end)
     }
-    machine ok(r: @mutable SectionReader, start: u64, end: u64) {
+    machine ok(
+        r: @mutable SectionReader,
+        start: u64,
+        end: u64
+    ) {
         r.cursor = start;
         r.end = end;
         r.failed = false;
         r.failure = 0;
     }
-    machine bad(r: @mutable SectionReader, end: u64) {
+    machine bad(
+        r: @mutable SectionReader,
+        end: u64
+    ) {
         r.cursor = end;
         r.end = end;
         r.failed = true;
@@ -213,70 +268,108 @@ machine sr_open(r: @mutable SectionReader, start: u64, end: u64) {
     }
 }
 
-machine sr_rem(r: @SectionReader) -> u64 {
+machine sr_rem(
+    r: @SectionReader
+) -> u64 {
     match r.cursor <= r.end {
         true -> r.end - r.cursor,
         _ -> 0
     }
 }
 
-machine sr_fail(r: @mutable SectionReader, offset: u64) {
+machine sr_fail(
+    r: @mutable SectionReader,
+    offset: u64
+) {
     match !r.failed {
         true -> {
             r.failed = true;
             r.failure = offset;
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 
-machine sr_advance(r: @mutable SectionReader, width: u64) {
+machine sr_advance(
+    r: @mutable SectionReader,
+    width: u64
+) {
     let rem: u64 = sr_rem(r);
     let end: u64 = r.end;
     match !r.failed && width <= rem && r.cursor <= 65536 && width <= 65536 - r.cursor {
-        true -> { r.cursor = r.cursor + width; },
+        true -> {
+            r.cursor = r.cursor + width;
+        },
         _ -> sr_fail(r, end)
     };
 }
 
-machine sr_take_u32(r: @mutable SectionReader, req: @|input|::Request) -> u64 {
+machine sr_take_u32(
+    r: @mutable SectionReader,
+    req: @|input|::Request
+) -> u64 {
     let rem: u64 = sr_rem(r);
     transition r.failed || rem < 4 || r.cursor > 65532 {
         true -> fail_end(r),
         _ -> read_word(r, req)
     }
-    machine fail_end(r: @mutable SectionReader) -> u64 {
+    machine fail_end(
+        r: @mutable SectionReader
+    ) -> u64 {
         let end: u64 = r.end;
         sr_fail(r, end);
         0
     }
-    machine read_word(r: @mutable SectionReader, req: @|input|::Request) -> u64
-    requires r.cursor <= 65532 {
+    machine read_word(
+        r: @mutable SectionReader,
+        req: @|input|::Request
+    ) -> u64
+        requires r.cursor <= 65532
+    {
         let cur: u64 = r.cursor;
         check_hi(r, req, cur)
     }
-    machine check_hi(r: @mutable SectionReader, req: @|input|::Request, cur: u64) -> u64
-    requires cur <= 65532 {
+    machine check_hi(
+        r: @mutable SectionReader,
+        req: @|input|::Request,
+        cur: u64
+    ) -> u64
+        requires cur <= 65532
+    {
         let hi: u8 = |input|::request_byte(req, cur + 3);
         transition hi < 128 {
             true -> accept_word(r, req, cur),
             _ -> fail_at(r, cur)
         }
     }
-    machine fail_at(r: @mutable SectionReader, cur: u64) -> u64 {
+    machine fail_at(
+        r: @mutable SectionReader,
+        cur: u64
+    ) -> u64 {
         sr_fail(r, cur);
         0
     }
-    machine accept_word(r: @mutable SectionReader, req: @|input|::Request, cur: u64) -> u64
-    requires cur <= 65532 {
+    machine accept_word(
+        r: @mutable SectionReader,
+        req: @|input|::Request,
+        cur: u64
+    ) -> u64
+        requires cur <= 65532
+    {
         let v: u64 = u32_at(req, cur);
         sr_advance(r, 4);
         v
     }
 }
 
-machine sr_take_count(r: @mutable SectionReader, req: @|input|::Request, min_row: u64) -> u64
-requires min_row >= 1 {
+machine sr_take_count(
+    r: @mutable SectionReader,
+    req: @|input|::Request,
+    min_row: u64
+) -> u64
+    requires min_row >= 1
+{
     let field_off: u64 = r.cursor;
     let count: u64 = sr_take_u32(r, req);
     let rem: u64 = sr_rem(r);
@@ -284,20 +377,31 @@ requires min_row >= 1 {
         true -> count,
         _ -> fail_cnt(r, field_off)
     }
-    machine fail_cnt(r: @mutable SectionReader, off: u64) -> u64 {
+    machine fail_cnt(
+        r: @mutable SectionReader,
+        off: u64
+    ) -> u64 {
         sr_fail(r, off);
         0
     }
 }
 
-machine sr_take_tag(r: @mutable SectionReader, req: @|input|::Request, low: u64, high: u64) -> u64 {
+machine sr_take_tag(
+    r: @mutable SectionReader,
+    req: @|input|::Request,
+    low: u64,
+    high: u64
+) -> u64 {
     let field_off: u64 = r.cursor;
     let tag: u64 = sr_take_u32(r, req);
     transition r.failed || (tag >= low && tag <= high) {
         true -> tag,
         _ -> fail_tag(r, field_off)
     }
-    machine fail_tag(r: @mutable SectionReader, off: u64) -> u64 {
+    machine fail_tag(
+        r: @mutable SectionReader,
+        off: u64
+    ) -> u64 {
         sr_fail(r, off);
         0
     }
@@ -308,28 +412,42 @@ data Span [copy] {
     len: u64;
 }
 
-machine sr_take_bytes(r: @mutable SectionReader, req: @|input|::Request) -> Span {
+machine sr_take_bytes(
+    r: @mutable SectionReader,
+    req: @|input|::Request
+) -> Span {
     let len: u64 = sr_take_u32(r, req);
     let start: u64 = r.cursor;
     sr_advance(r, len);
     Span { start: start, len: len }
 }
 
-machine sr_finish(r: @mutable SectionReader) {
+machine sr_finish(
+    r: @mutable SectionReader
+) {
     let cur: u64 = r.cursor;
     match !r.failed && cur != r.end {
         true -> sr_fail(r, cur),
-        _ -> {}
+        _ -> {
+        }
     };
 }
 
-machine sr_take_octet(r: @mutable SectionReader, req: @|input|::Request, high: u8) -> u8 {
+machine sr_take_octet(
+    r: @mutable SectionReader,
+    req: @|input|::Request,
+    high: u8
+) -> u8 {
     let end: u64 = r.end;
     transition !r.failed && r.cursor < end && r.cursor < 65536 {
         true -> rd(r, req, high),
         _ -> fail_oct(r, end)
     }
-    machine rd(r: @mutable SectionReader, req: @|input|::Request, high: u8) -> u8 {
+    machine rd(
+        r: @mutable SectionReader,
+        req: @|input|::Request,
+        high: u8
+    ) -> u8 {
         let at: u64 = r.cursor;
         let b: u8 = |input|::request_byte(req, at);
         transition b <= high {
@@ -337,18 +455,27 @@ machine sr_take_octet(r: @mutable SectionReader, req: @|input|::Request, high: u
             _ -> fail_oct(r, at)
         }
     }
-    machine ok(r: @mutable SectionReader, b: u8) -> u8 {
+    machine ok(
+        r: @mutable SectionReader,
+        b: u8
+    ) -> u8 {
         sr_advance(r, 1);
         b
     }
-    machine fail_oct(r: @mutable SectionReader, off: u64) -> u8 {
+    machine fail_oct(
+        r: @mutable SectionReader,
+        off: u64
+    ) -> u8 {
         sr_fail(r, off);
         0
     }
 }
 
 // Validate one length-framed structured lineage payload and return its inner span.
-machine sr_take_lineage(r: @mutable SectionReader, req: @|input|::Request) -> Span {
+machine sr_take_lineage(
+    r: @mutable SectionReader,
+    req: @|input|::Request
+) -> Span {
     let outer_end: u64 = r.end;
     let sp: Span = sr_take_bytes(r, req);
     let inner_end: u64 = r.cursor;
@@ -363,31 +490,46 @@ machine sr_take_lineage(r: @mutable SectionReader, req: @|input|::Request) -> Sp
             r.cursor = inner_end;
             r.end = outer_end;
         },
-        _ -> {}
+        _ -> {
+        }
     };
     sp
 
-    machine lineage_prefix(r: @mutable SectionReader, req: @|input|::Request, family: u8) {
+    machine lineage_prefix(
+        r: @mutable SectionReader,
+        req: @|input|::Request,
+        family: u8
+    ) {
         match family {
-            0 -> { let _o: Span = sr_take_bytes(r, req); },
-            1 -> {},
+            0 -> {
+                let _o: Span = sr_take_bytes(r, req);
+            },
+            1 -> {
+            },
             2 -> lineage_git(r, req),
             _ -> sr_advance(r, 32)
         };
     }
 
-    machine lineage_git(r: @mutable SectionReader, req: @|input|::Request) {
+    machine lineage_git(
+        r: @mutable SectionReader,
+        req: @|input|::Request
+    ) {
         let _transport: u8 = sr_take_octet(r, req, 2);
         let has_user: u8 = sr_take_octet(r, req, 1);
         match has_user == 1 {
-            true -> { let _u: Span = sr_take_bytes(r, req); },
-            _ -> {}
+            true -> {
+                let _u: Span = sr_take_bytes(r, req);
+            },
+            _ -> {
+            }
         };
         let _host: Span = sr_take_bytes(r, req);
         let has_port: u8 = sr_take_octet(r, req, 1);
         match has_port == 1 {
             true -> sr_advance(r, 2),
-            _ -> {}
+            _ -> {
+            }
         };
     }
 }
@@ -439,9 +581,7 @@ machine parse_subject_phase2(
     req: @|input|::Request,
     sections: Sections,
     parsed: @mutable ParsedRequest
-) -> |results|::Outcome
-terminates?
-{
+) -> |results|::Outcome {
     parsed.overflow_cap = false;
     parsed.pkg_count = 0;
     parsed.snap_total = 0;
@@ -451,16 +591,22 @@ terminates?
     let pkgs: u64 = sr_take_count(@mutable reader, req, 37);
     parsed.pkg_count = pkgs;
     match pkgs > MAX_PKGS {
-        true -> { parsed.overflow_cap = true; },
-        _ -> {}
+        true -> {
+            parsed.overflow_cap = true;
+        },
+        _ -> {
+        }
     };
     walk_pkgs(req, @mutable reader, parsed, pkgs, 0);
     parsed.edges_offset = reader.cursor;
     let edges: u64 = sr_take_count(@mutable reader, req, 16);
     parsed.edge_count = edges;
     match edges > MAX_EDGES {
-        true -> { parsed.overflow_cap = true; },
-        _ -> {}
+        true -> {
+            parsed.overflow_cap = true;
+        },
+        _ -> {
+        }
     };
     walk_edges(req, @mutable reader, parsed, edges, 0);
     parsed.root_pkg_offset = reader.cursor;
@@ -473,20 +619,35 @@ terminates?
         _ -> |results|::outcome_complete()
     }
 
-    machine walk_pkgs(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, count: u64, idx: u64)
-    terminates? {
+    machine walk_pkgs(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        p: @mutable ParsedRequest,
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count
+        terminates by count - idx
+    {
         transition idx < count && !r.failed {
-            true -> one_pkg(req, r, p, count, idx),
-            _ -> {}
+            true -> {
+                one_pkg(req, r, p, idx);
+                walk_pkgs(req, r, p, count, idx + 1)
+            },
+            _ -> {
+            }
         }
     }
 
-    machine one_pkg(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, count: u64, idx: u64)
-    requires idx < count
-    terminates? {
+    machine one_pkg(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        p: @mutable ParsedRequest,
+        idx: u64
+    ) {
         let row_off: u64 = r.cursor;
         let name: Span = sr_take_bytes(r, req);
-        let lin: Span  = sr_take_lineage(r, req);
+        let lin: Span = sr_take_lineage(r, req);
         let _rev: Span = sr_take_bytes(r, req);
         let _tree: Span = sr_take_bytes(r, req);
         let _cont: Span = sr_take_bytes(r, req);
@@ -496,10 +657,10 @@ terminates?
         let snap_first: u64 = p.snap_total;
         match idx < 16 {
             true -> record_pkg(p, idx, row_off, name, lin, role, snap_first, rows),
-            _ -> {}
+            _ -> {
+            }
         };
         walk_snap(req, r, p, rows, 0);
-        transition { _ -> walk_pkgs(req, r, p, count, idx + 1) }
     }
 
     machine record_pkg(
@@ -512,7 +673,8 @@ terminates?
         snap_first: u64,
         rows: u64
     )
-    requires idx < 16 {
+        requires idx < 16
+    {
         p.pkg_offset[idx] = row_off;
         p.pkg_name_start[idx] = name.start;
         p.pkg_name_len[idx] = name.len;
@@ -523,17 +685,31 @@ terminates?
         p.pkg_snap_count[idx] = rows;
     }
 
-    machine walk_snap(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, rows: u64, row: u64)
-    terminates? {
+    machine walk_snap(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        p: @mutable ParsedRequest,
+        rows: u64,
+        row: u64
+    )
+        requires row <= rows
+        terminates by rows - row
+    {
         transition row < rows && !r.failed {
-            true -> one_snap(req, r, p, rows, row),
-            _ -> {}
+            true -> {
+                one_snap(req, r, p);
+                walk_snap(req, r, p, rows, row + 1)
+            },
+            _ -> {
+            }
         }
     }
 
-    machine one_snap(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, rows: u64, row: u64)
-    requires row < rows
-    terminates? {
+    machine one_snap(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        p: @mutable ParsedRequest
+    ) {
         let row_off: u64 = r.cursor;
         let kind: u64 = sr_take_tag(r, req, 1, 3);
         let path: Span = sr_take_bytes(r, req);
@@ -541,12 +717,17 @@ terminates?
         let slot: u64 = p.snap_total;
         match slot < 64 {
             true -> record_snap(p, slot, row_off, kind, path, content),
-            _ -> { p.overflow_cap = true; }
+            _ -> {
+                p.overflow_cap = true;
+            }
         };
-        transition { _ -> walk_snap(req, r, p, rows, row + 1) }
     }
 
-    machine read_payload(req: @|input|::Request, r: @mutable SectionReader, kind: u64) -> Span {
+    machine read_payload(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        kind: u64
+    ) -> Span {
         transition kind {
             2 -> read_reg(req, r),
             3 -> sr_take_bytes(r, req),
@@ -554,7 +735,10 @@ terminates?
         }
     }
 
-    machine read_reg(req: @|input|::Request, r: @mutable SectionReader) -> Span {
+    machine read_reg(
+        req: @|input|::Request,
+        r: @mutable SectionReader
+    ) -> Span {
         let _exec: u64 = sr_take_tag(r, req, 0, 1);
         sr_take_bytes(r, req)
     }
@@ -567,7 +751,8 @@ terminates?
         path: Span,
         content: Span
     )
-    requires slot < 64 {
+        requires slot < 64
+    {
         p.snap_offset[slot] = row_off;
         p.snap_kind[slot] = kind;
         p.snap_path_start[slot] = path.start;
@@ -577,17 +762,32 @@ terminates?
         p.snap_total = slot + 1;
     }
 
-    machine walk_edges(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, count: u64, idx: u64)
-    terminates? {
+    machine walk_edges(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        p: @mutable ParsedRequest,
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count
+        terminates by count - idx
+    {
         transition idx < count && !r.failed {
-            true -> one_edge(req, r, p, count, idx),
-            _ -> {}
+            true -> {
+                one_edge(req, r, p, idx);
+                walk_edges(req, r, p, count, idx + 1)
+            },
+            _ -> {
+            }
         }
     }
 
-    machine one_edge(req: @|input|::Request, r: @mutable SectionReader, p: @mutable ParsedRequest, count: u64, idx: u64)
-    requires idx < count
-    terminates? {
+    machine one_edge(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        p: @mutable ParsedRequest,
+        idx: u64
+    ) {
         let row_off: u64 = r.cursor;
         let requester: u64 = sr_take_u32(r, req);
         let scope: u64 = sr_take_tag(r, req, 1, 2);
@@ -595,9 +795,9 @@ terminates?
         let target: u64 = sr_take_u32(r, req);
         match idx < 32 {
             true -> record_edge(p, idx, row_off, requester, scope, alias, target),
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> walk_edges(req, r, p, count, idx + 1) }
     }
 
     machine record_edge(
@@ -609,7 +809,8 @@ terminates?
         alias: Span,
         target: u64
     )
-    requires idx < 32 {
+        requires idx < 32
+    {
         p.edge_offset[idx] = row_off;
         p.edge_req[idx] = requester;
         p.edge_scope[idx] = scope;
@@ -622,19 +823,32 @@ terminates?
 // --- Phase 3: PackageKeyIdentity BLAKE3 recomputation & strict unsigned ordering ---
 
 // Unsigned lexicographic comparison of two 32-byte digests: 0 eq, 1 a<b, 2 a>b.
-machine digest_cmp(a: |blake3|::Digest32, b: |blake3|::Digest32) -> u8
-terminates?
-{
+machine digest_cmp(
+    a: |blake3|::Digest32,
+    b: |blake3|::Digest32
+) -> u8 {
     walk(a, b, 0)
-    machine walk(a: |blake3|::Digest32, b: |blake3|::Digest32, i: u64) -> u8 terminates? {
+    machine walk(
+        a: |blake3|::Digest32,
+        b: |blake3|::Digest32,
+        i: u64
+    ) -> u8
+        requires i <= 32
+        terminates by 2 * (32 - i) + 1
+    {
         transition i < 32 {
             true -> step(a, b, i),
             _ -> 0
         }
     }
-    machine step(a: |blake3|::Digest32, b: |blake3|::Digest32, i: u64) -> u8
-    requires i < 32
-    terminates? {
+    machine step(
+        a: |blake3|::Digest32,
+        b: |blake3|::Digest32,
+        i: u64
+    ) -> u8
+        requires i < 32
+        terminates by 2 * (32 - i)
+    {
         transition {
             a.bytes[i] < b.bytes[i] -> 1,
             a.bytes[i] > b.bytes[i] -> 2,
@@ -643,61 +857,113 @@ terminates?
     }
 }
 
-machine hash_port_u16_decimal(ctx: @mutable |blake3|::Hasher, port: u16)
-terminates?
-{
+machine hash_port_u16_decimal(
+    ctx: @mutable |blake3|::Hasher,
+    port: u16
+) {
     mutable tmp: [u8; 5];
     let len: u64 = fmt_u16(port, @mutable tmp);
     |blake3|::update_u64_be(ctx, len);
     emit(ctx, @tmp, len, 0);
 
-    machine fmt_u16(v: u16, buf: @mutable [u8; 5]) -> u64 terminates? {
+    machine fmt_u16(
+        v: u16,
+        buf: @mutable [u8; 5]
+    ) -> u64 {
         transition v == 0 {
             true -> z(buf),
             _ -> rev(v, buf, 0)
         }
-        machine z(buf: @mutable [u8; 5]) -> u64 {
+        machine z(
+            buf: @mutable [u8; 5]
+        ) -> u64 {
             buf[0] = 48;
             1
         }
-        machine rev(cur: u16, buf: @mutable [u8; 5], n: u64) -> u64 terminates? {
+        machine rev(
+            cur: u16,
+            buf: @mutable [u8; 5],
+            n: u64
+        ) -> u64
+            requires n <= 5
+            terminates by 2 * (5 - n) + 1
+        {
             transition cur > 0 && n < 5 {
                 true -> step_d(cur, buf, n),
                 _ -> flip(buf, 0, n)
             }
         }
-        machine step_d(cur: u16, buf: @mutable [u8; 5], n: u64) -> u64
-        requires n < 5
-        terminates? {
+        machine step_d(
+            cur: u16,
+            buf: @mutable [u8; 5],
+            n: u64
+        ) -> u64
+            requires n < 5
+            terminates by 2 * (5 - n)
+        {
             buf[n] = ((cur % 10) as u8) + 48;
-            transition { _ -> rev(cur / 10, buf, n + 1) }
+            transition {
+                _ -> rev(cur / 10, buf, n + 1)
+            }
         }
-        machine flip(buf: @mutable [u8; 5], lo: u64, n: u64) -> u64 terminates? {
+        machine flip(
+            buf: @mutable [u8; 5],
+            lo: u64,
+            n: u64
+        ) -> u64
+            requires lo <= 5, n <= 5
+            terminates by 2 * (5 - lo) + 1
+        {
             transition n <= 5 && lo < 5 && n > 1 && lo < n - 1 && lo < (n - 1) - lo {
                 true -> swap(buf, lo, (n - 1) - lo, n),
                 _ -> n
             }
         }
-        machine swap(buf: @mutable [u8; 5], lo: u64, hi: u64, n: u64) -> u64
-        requires lo < 5, hi < 5, n <= 5
-        terminates? {
+        machine swap(
+            buf: @mutable [u8; 5],
+            lo: u64,
+            hi: u64,
+            n: u64
+        ) -> u64
+            requires lo < 5, hi < 5, n <= 5
+            terminates by 2 * (5 - lo)
+        {
             let t: u8 = buf[lo];
             buf[lo] = buf[hi];
             buf[hi] = t;
-            transition { _ -> flip(buf, lo + 1, n) }
+            transition {
+                _ -> flip(buf, lo + 1, n)
+            }
         }
     }
-    machine emit(ctx: @mutable |blake3|::Hasher, buf: @[u8; 5], len: u64, i: u64) terminates? {
+    machine emit(
+        ctx: @mutable |blake3|::Hasher,
+        buf: @[u8; 5],
+        len: u64,
+        i: u64
+    )
+        requires i <= 5
+        terminates by 2 * (5 - i) + 1
+    {
         transition i < len && i < 5 {
             true -> step_e(ctx, buf, len, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_e(ctx: @mutable |blake3|::Hasher, buf: @[u8; 5], len: u64, i: u64)
-    requires i < 5
-    terminates? {
+    machine step_e(
+        ctx: @mutable |blake3|::Hasher,
+        buf: @[u8; 5],
+        len: u64,
+        i: u64
+    )
+        requires i < 5
+        terminates by 2 * (5 - i)
+    {
         |blake3|::update_byte(ctx, buf[i]);
-        transition { _ -> emit(ctx, buf, len, i + 1) }
+        transition {
+            _ -> emit(ctx, buf, len, i + 1)
+        }
     }
 }
 
@@ -708,9 +974,7 @@ machine compute_row_pkg_key(
     name_len: u64,
     lin_start: u64,
     lin_len: u64
-) -> |blake3|::Digest32
-terminates?
-{
+) -> |blake3|::Digest32 {
     mutable ctx: |blake3|::Hasher = |blake3|::init();
     let prefix: [u8; 29] = "omega-package-key-identity-v1";
     |blake3|::update_field(@mutable ctx, @prefix[..]);
@@ -730,7 +994,7 @@ terminates?
             let f_gh: [u8; 6] = "github";
             |blake3|::update_field(@mutable ctx, @f_gh[..]);
             let owner: Span = sr_take_bytes(@mutable r, req);
-            let repo: Span  = sr_take_bytes(@mutable r, req);
+            let repo: Span = sr_take_bytes(@mutable r, req);
             |blake3|::update_field_span(@mutable ctx, @req.bytes[..], owner.start, owner.len);
             |blake3|::update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
         },
@@ -743,8 +1007,8 @@ terminates?
         2 -> {
             let f_git: [u8; 3] = "git";
             let t_https: [u8; 5] = "https";
-            let t_ssh: [u8; 7]   = "ssh-url";
-            let t_scp: [u8; 8]   = "scp-like";
+            let t_ssh: [u8; 7] = "ssh-url";
+            let t_scp: [u8; 8] = "scp-like";
             |blake3|::update_field(@mutable ctx, @f_git[..]);
             let tr: u8 = sr_take_octet(@mutable r, req, 2);
             match tr {
@@ -783,9 +1047,9 @@ terminates?
             |blake3|::update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
         },
         _ -> {
-            let f_ws: [u8; 9]  = "workspace";
+            let f_ws: [u8; 9] = "workspace";
             let f_ex: [u8; 14] = "external-local";
-            let f_bu: [u8; 7]  = "bundled";
+            let f_bu: [u8; 7] = "bundled";
             match fam {
                 3 -> |blake3|::update_field(@mutable ctx, @f_ws[..]),
                 4 -> |blake3|::update_field(@mutable ctx, @f_ex[..]),
@@ -801,23 +1065,37 @@ terminates?
     |blake3|::finalize_digest(@ctx)
 }
 
-machine validate_phase3_pkg_keys(req: @|input|::Request, p: @ParsedRequest) -> |results|::Outcome
-terminates?
-{
+machine validate_phase3_pkg_keys(
+    req: @|input|::Request,
+    p: @ParsedRequest
+) -> |results|::Outcome {
     mutable zero_prev: |blake3|::Digest32;
     walk(req, p, 0, zero_prev)
 
-    machine walk(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |blake3|::Digest32) -> |results|::Outcome
-    terminates? {
+    machine walk(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        i: u64,
+        prev: |blake3|::Digest32
+    ) -> |results|::Outcome
+        requires i <= 16
+        terminates by 3 * (16 - i) + 2
+    {
         transition i < p.pkg_count && i < 16 {
             true -> step(req, p, i, prev),
             _ -> |results|::outcome_complete()
         }
     }
 
-    machine step(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |blake3|::Digest32) -> |results|::Outcome
-    requires i < 16
-    terminates? {
+    machine step(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        i: u64,
+        prev: |blake3|::Digest32
+    ) -> |results|::Outcome
+        requires i < 16
+        terminates by 3 * (16 - i) + 1
+    {
         let name_len: u64 = p.pkg_name_len[i];
         transition name_len == 0 {
             true -> |results|::malformed_request(p.pkg_offset[i]),
@@ -825,16 +1103,16 @@ terminates?
         }
     }
 
-    machine hash_and_order(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |blake3|::Digest32) -> |results|::Outcome
-    requires i < 16
-    terminates? {
-        let cur: |blake3|::Digest32 = compute_row_pkg_key(
-            req,
-            p.pkg_name_start[i],
-            p.pkg_name_len[i],
-            p.pkg_lin_start[i],
-            p.pkg_lin_len[i]
-        );
+    machine hash_and_order(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        i: u64,
+        prev: |blake3|::Digest32
+    ) -> |results|::Outcome
+        requires i < 16
+        terminates by 3 * (16 - i)
+    {
+        let cur: |blake3|::Digest32 = compute_row_pkg_key(req, p.pkg_name_start[i], p.pkg_name_len[i], p.pkg_lin_start[i], p.pkg_lin_len[i]);
         let order_ok: bool = match i == 0 {
             true -> true,
             _ -> digest_cmp(prev, cur) == 1
@@ -848,34 +1126,50 @@ terminates?
 
 // --- Phase 4: Dependency graph (root, roles, edge bounds, sorted edge order, acyclicity, reachability) ---
 
-machine validate_phase4_graph(req: @|input|::Request, p: @ParsedRequest) -> |results|::Outcome
-terminates?
-{
+machine validate_phase4_graph(
+    req: @|input|::Request,
+    p: @ParsedRequest
+) -> |results|::Outcome {
     transition p.pkg_count == 0 || p.root_pkg >= p.pkg_count || p.root_pkg >= 16 {
         true -> |results|::malformed_request(p.root_pkg_offset),
         _ -> check_root_role(req, p, p.root_pkg)
     }
 
-    machine check_root_role(req: @|input|::Request, p: @ParsedRequest, root_idx: u64) -> |results|::Outcome
-    requires root_idx < 16
-    terminates? {
+    machine check_root_role(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        root_idx: u64
+    ) -> |results|::Outcome
+        requires root_idx < 16
+    {
         transition p.root_role == p.pkg_role[root_idx] {
             true -> check_edges(req, p, 0),
             _ -> |results|::malformed_request(p.root_role_offset)
         }
     }
 
-    machine check_edges(req: @|input|::Request, p: @ParsedRequest, e: u64) -> |results|::Outcome
-    terminates? {
+    machine check_edges(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        e: u64
+    ) -> |results|::Outcome
+        requires e <= 32
+        terminates by 4 * (32 - e) + 3
+    {
         transition e < p.edge_count && e < 32 {
             true -> step_edge(req, p, e),
             _ -> check_acyclic(p)
         }
     }
 
-    machine step_edge(req: @|input|::Request, p: @ParsedRequest, e: u64) -> |results|::Outcome
-    requires e < 32
-    terminates? {
+    machine step_edge(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        e: u64
+    ) -> |results|::Outcome
+        requires e < 32
+        terminates by 4 * (32 - e) + 2
+    {
         let r_idx: u64 = p.edge_req[e];
         let t_idx: u64 = p.edge_target[e];
         let a_len: u64 = p.edge_alias_len[e];
@@ -887,11 +1181,17 @@ terminates?
     }
 
     // Strict sorted edge order: requester, then alias bytes, then scope.
-    machine check_edge_order(req: @|input|::Request, p: @ParsedRequest, e: u64, prev: u64) -> |results|::Outcome
-    requires e < 32, prev < 32
-    terminates? {
+    machine check_edge_order(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        e: u64,
+        prev: u64
+    ) -> |results|::Outcome
+        requires e < 32, prev < 32
+        terminates by 4 * (32 - e) + 1
+    {
         let r_prev: u64 = p.edge_req[prev];
-        let r_cur: u64  = p.edge_req[e];
+        let r_cur: u64 = p.edge_req[e];
         transition {
             r_prev < r_cur -> check_edges(req, p, e + 1),
             r_prev > r_cur -> |results|::malformed_request(p.edge_offset[e]),
@@ -899,16 +1199,16 @@ terminates?
         }
     }
 
-    machine cmp_alias(req: @|input|::Request, p: @ParsedRequest, e: u64, prev: u64) -> |results|::Outcome
-    requires e < 32, prev < 32
-    terminates? {
-        let c: u8 = |input|::request_span_cmp(
-            req,
-            p.edge_alias_start[prev],
-            p.edge_alias_len[prev],
-            p.edge_alias_start[e],
-            p.edge_alias_len[e]
-        );
+    machine cmp_alias(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        e: u64,
+        prev: u64
+    ) -> |results|::Outcome
+        requires e < 32, prev < 32
+        terminates by 4 * (32 - e)
+    {
+        let c: u8 = |input|::request_span_cmp(req, p.edge_alias_start[prev], p.edge_alias_len[prev], p.edge_alias_start[e], p.edge_alias_len[e]);
         transition {
             c == 1 -> check_edges(req, p, e + 1),
             c == 2 -> |results|::malformed_request(p.edge_offset[e]),
@@ -918,7 +1218,9 @@ terminates?
     }
 
     // Kahn's topological peel over 0..pkg_count.
-    machine check_acyclic(p: @ParsedRequest) -> |results|::Outcome terminates? {
+    machine check_acyclic(
+        p: @ParsedRequest
+    ) -> |results|::Outcome {
         mutable indeg: [u8; 16];
         mutable done: [u8; 16];
         init_indeg(p, @mutable indeg, 0);
@@ -929,158 +1231,278 @@ terminates?
         }
     }
 
-    machine init_indeg(p: @ParsedRequest, indeg: @mutable [u8; 16], e: u64) terminates? {
+    machine init_indeg(
+        p: @ParsedRequest,
+        indeg: @mutable [u8; 16],
+        e: u64
+    )
+        requires e <= 32
+        terminates by 2 * (32 - e) + 1
+    {
         transition e < p.edge_count && e < 32 {
             true -> inc_e(p, indeg, e),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine inc_e(p: @ParsedRequest, indeg: @mutable [u8; 16], e: u64)
-    requires e < 32
-    terminates? {
+    machine inc_e(
+        p: @ParsedRequest,
+        indeg: @mutable [u8; 16],
+        e: u64
+    )
+        requires e < 32
+        terminates by 2 * (32 - e)
+    {
         let t: u64 = p.edge_target[e];
         match t < 16 {
             true -> inc_slot(indeg, t),
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> init_indeg(p, indeg, e + 1) }
+        transition {
+            _ -> init_indeg(p, indeg, e + 1)
+        }
     }
 
-    machine inc_slot(indeg: @mutable [u8; 16], t: u64)
-    requires t < 16 {
-        indeg[t] = match indeg[t] < 250 { true -> indeg[t] + 1, _ -> indeg[t] };
+    machine inc_slot(
+        indeg: @mutable [u8; 16],
+        t: u64
+    )
+        requires t < 16
+    {
+        indeg[t] = match indeg[t] < 250 {
+            true -> indeg[t] + 1,
+            _ -> indeg[t]
+        };
     }
 
-    machine peel(p: @ParsedRequest, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64) -> u64
-    terminates? {
+    machine peel(
+        p: @ParsedRequest,
+        indeg: @mutable [u8; 16],
+        done: @mutable [u8; 16],
+        iter: u64,
+        count: u64
+    ) -> u64
+        requires iter <= 16, count <= 16
+        terminates by 16 - iter
+    {
         transition iter < 16 && count < 16 && count < p.pkg_count {
-            true -> find_zero(p, indeg, done, iter, count, 0),
+            true -> {
+                let n: u64 = find_zero(p, @indeg[..], @done[..], 0);
+                match n < 16 {
+                    true -> {
+                        done[n] = 1;
+                        dec_out(p, indeg, n, 0);
+                        peel(p, indeg, done, iter + 1, count + 1)
+                    },
+                    _ -> count
+                }
+            },
             _ -> count
         }
     }
 
-    machine find_zero(p: @ParsedRequest, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64, n: u64) -> u64
-    requires iter < 16, count < 16
-    terminates? {
+    machine find_zero(
+        p: @ParsedRequest,
+        indeg: @[u8],
+        done: @[u8],
+        n: u64
+    ) -> u64
+        requires indeg.length == 16, done.length == 16, n <= 16
+        terminates by 16 - n
+    {
         transition n < p.pkg_count && n < 16 {
-            true -> check_n(p, indeg, done, iter, count, n),
-            _ -> count
+            true ->
+                match done[n] == 0 && indeg[n] == 0 {
+                    true -> n,
+                    _ -> find_zero(p, indeg, done, n + 1)
+                },
+            _ -> 16
         }
     }
 
-    machine check_n(p: @ParsedRequest, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64, n: u64) -> u64
-    requires iter < 16, count < 16, n < 16
-    terminates? {
-        transition done[n] == 0 && indeg[n] == 0 {
-            true -> remove_n(p, indeg, done, iter, count, n),
-            _ -> find_zero(p, indeg, done, iter, count, n + 1)
-        }
-    }
-
-    machine remove_n(p: @ParsedRequest, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64, n: u64) -> u64
-    requires iter < 16, count < 16, n < 16
-    terminates? {
-        done[n] = 1;
-        dec_out(p, indeg, n, 0);
-        transition { _ -> peel(p, indeg, done, iter + 1, count + 1) }
-    }
-
-    machine dec_out(p: @ParsedRequest, indeg: @mutable [u8; 16], from: u64, e: u64) terminates? {
+    machine dec_out(
+        p: @ParsedRequest,
+        indeg: @mutable [u8; 16],
+        from: u64,
+        e: u64
+    )
+        requires e <= 32
+        terminates by 2 * (32 - e) + 1
+    {
         transition e < p.edge_count && e < 32 {
             true -> step_dec(p, indeg, from, e),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine step_dec(p: @ParsedRequest, indeg: @mutable [u8; 16], from: u64, e: u64)
-    requires e < 32
-    terminates? {
+    machine step_dec(
+        p: @ParsedRequest,
+        indeg: @mutable [u8; 16],
+        from: u64,
+        e: u64
+    )
+        requires e < 32
+        terminates by 2 * (32 - e)
+    {
         let t: u64 = p.edge_target[e];
         match p.edge_req[e] == from && t < 16 {
             true -> dec_slot(indeg, t),
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> dec_out(p, indeg, from, e + 1) }
+        transition {
+            _ -> dec_out(p, indeg, from, e + 1)
+        }
     }
 
-    machine dec_slot(indeg: @mutable [u8; 16], t: u64)
-    requires t < 16 {
-        indeg[t] = match indeg[t] > 0 { true -> indeg[t] - 1, _ -> 0 };
+    machine dec_slot(
+        indeg: @mutable [u8; 16],
+        t: u64
+    )
+        requires t < 16
+    {
+        indeg[t] = match indeg[t] > 0 {
+            true -> indeg[t] - 1,
+            _ -> 0
+        };
     }
 
     // Reachability from root_pkg along requester -> target edges.
-    machine check_reachable(p: @ParsedRequest) -> |results|::Outcome terminates? {
+    machine check_reachable(
+        p: @ParsedRequest
+    ) -> |results|::Outcome {
         mutable vis: [u8; 16];
         mark_root(p, @mutable vis);
         propagate(p, @mutable vis, 0);
         verify_all(p, @vis, 0)
     }
 
-    machine mark_root(p: @ParsedRequest, vis: @mutable [u8; 16]) {
+    machine mark_root(
+        p: @ParsedRequest,
+        vis: @mutable [u8; 16]
+    ) {
         let r: u64 = p.root_pkg;
         match r < 16 {
             true -> set_vis(vis, r),
-            _ -> {}
+            _ -> {
+            }
         };
     }
 
-    machine set_vis(vis: @mutable [u8; 16], idx: u64)
-    requires idx < 16 {
+    machine set_vis(
+        vis: @mutable [u8; 16],
+        idx: u64
+    )
+        requires idx < 16
+    {
         vis[idx] = 1;
     }
 
-    machine propagate(p: @ParsedRequest, vis: @mutable [u8; 16], pass: u64) terminates? {
+    machine propagate(
+        p: @ParsedRequest,
+        vis: @mutable [u8; 16],
+        pass: u64
+    )
+        requires pass <= 16
+        terminates by 2 * (16 - pass) + 1
+    {
         transition pass < 16 {
             true -> step_pass(p, vis, pass),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine step_pass(p: @ParsedRequest, vis: @mutable [u8; 16], pass: u64)
-    requires pass < 16
-    terminates? {
+    machine step_pass(
+        p: @ParsedRequest,
+        vis: @mutable [u8; 16],
+        pass: u64
+    )
+        requires pass < 16
+        terminates by 2 * (16 - pass)
+    {
         propagate_edges(p, vis, 0);
-        transition { _ -> propagate(p, vis, pass + 1) }
+        transition {
+            _ -> propagate(p, vis, pass + 1)
+        }
     }
 
-    machine propagate_edges(p: @ParsedRequest, vis: @mutable [u8; 16], e: u64) terminates? {
+    machine propagate_edges(
+        p: @ParsedRequest,
+        vis: @mutable [u8; 16],
+        e: u64
+    )
+        requires e <= 32
+        terminates by 2 * (32 - e) + 1
+    {
         transition e < p.edge_count && e < 32 {
             true -> step_rel(p, vis, e),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine step_rel(p: @ParsedRequest, vis: @mutable [u8; 16], e: u64)
-    requires e < 32
-    terminates? {
+    machine step_rel(
+        p: @ParsedRequest,
+        vis: @mutable [u8; 16],
+        e: u64
+    )
+        requires e < 32
+        terminates by 2 * (32 - e)
+    {
         let u: u64 = p.edge_req[e];
         let v: u64 = p.edge_target[e];
         match u < 16 && v < 16 {
             true -> prop_vis(vis, u, v),
-            _ -> {}
+            _ -> {
+            }
         };
-        transition { _ -> propagate_edges(p, vis, e + 1) }
+        transition {
+            _ -> propagate_edges(p, vis, e + 1)
+        }
     }
 
-    machine prop_vis(vis: @mutable [u8; 16], u: u64, v: u64)
-    requires u < 16, v < 16 {
+    machine prop_vis(
+        vis: @mutable [u8; 16],
+        u: u64,
+        v: u64
+    )
+        requires u < 16, v < 16
+    {
         match vis[u] == 1 {
-            true -> { vis[v] = 1; },
-            _ -> {}
+            true -> {
+                vis[v] = 1;
+            },
+            _ -> {
+            }
         };
     }
 
-    machine verify_all(p: @ParsedRequest, vis: @[u8; 16], i: u64) -> |results|::Outcome terminates? {
+    machine verify_all(
+        p: @ParsedRequest,
+        vis: @[u8; 16],
+        i: u64
+    ) -> |results|::Outcome
+        requires i <= 16
+        terminates by 2 * (16 - i) + 1
+    {
         transition i < p.pkg_count && i < 16 {
             true -> chk_one(p, vis, i),
             _ -> |results|::outcome_complete()
         }
     }
 
-    machine chk_one(p: @ParsedRequest, vis: @[u8; 16], i: u64) -> |results|::Outcome
-    requires i < 16
-    terminates? {
+    machine chk_one(
+        p: @ParsedRequest,
+        vis: @[u8; 16],
+        i: u64
+    ) -> |results|::Outcome
+        requires i < 16
+        terminates by 2 * (16 - i)
+    {
         transition vis[i] == 1 {
             true -> verify_all(p, vis, i + 1),
             _ -> |results|::malformed_request(p.pkg_offset[i])
@@ -1090,98 +1512,130 @@ terminates?
 
 // --- Phase 5: Snapshots (non-empty paths, strict raw-path order, parent directory closure) ---
 
-machine last_slash_pos(req: @|input|::Request, start: u64, len: u64) -> u64
-terminates?
-{
+machine last_slash_pos(
+    req: @|input|::Request,
+    start: u64,
+    len: u64
+) -> u64 {
     walk(req, start, len, 0, 65536)
-    machine walk(req: @|input|::Request, start: u64, len: u64, i: u64, found: u64) -> u64 terminates? {
+    machine walk(
+        req: @|input|::Request,
+        start: u64,
+        len: u64,
+        i: u64,
+        found: u64
+    ) -> u64
+        requires i <= 65536
+        terminates by 2 * (65536 - i) + 1
+    {
         transition i < len && i < 65536 {
             true -> step(req, start, len, i, found),
             _ -> found
         }
     }
-    machine step(req: @|input|::Request, start: u64, len: u64, i: u64, found: u64) -> u64
-    requires i < 65536
-    terminates? {
+    machine step(
+        req: @|input|::Request,
+        start: u64,
+        len: u64,
+        i: u64,
+        found: u64
+    ) -> u64
+        requires i < 65536
+        terminates by 2 * (65536 - i)
+    {
         let b: u8 = match start < 65536 && i < 65536 - start {
             true -> |input|::request_byte(req, start + i),
             _ -> 0
         };
-        let next_found: u64 = match b == 47 { true -> i, _ -> found };
-        transition { _ -> walk(req, start, len, i + 1, next_found) }
+        let next_found: u64 = match b == 47 {
+            true -> i,
+            _ -> found
+        };
+        transition {
+            _ -> walk(req, start, len, i + 1, next_found)
+        }
     }
 }
 
-machine validate_phase5_snapshots(req: @|input|::Request, p: @ParsedRequest) -> |results|::Outcome
-terminates?
-{
+machine validate_phase5_snapshots(
+    req: @|input|::Request,
+    p: @ParsedRequest
+) -> |results|::Outcome {
     walk_pkg(req, p, 0)
 
-    machine walk_pkg(req: @|input|::Request, p: @ParsedRequest, pkg: u64) -> |results|::Outcome terminates? {
+    machine walk_pkg(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        pkg: u64
+    ) -> |results|::Outcome
+        requires pkg <= 16
+        terminates by 16 - pkg
+    {
         transition pkg < p.pkg_count && pkg < 16 {
-            true -> check_pkg_snaps(req, p, pkg),
+            true -> {
+                let first: u64 = p.pkg_snap_first[pkg];
+                let count: u64 = p.pkg_snap_count[pkg];
+                let res: |results|::Outcome = walk_rows(req, p, first, count, 0);
+                match res.tag == |results|::TAG_COMPLETE {
+                    true -> walk_pkg(req, p, pkg + 1),
+                    _ -> res
+                }
+            },
             _ -> |results|::outcome_complete()
         }
     }
 
-    machine check_pkg_snaps(req: @|input|::Request, p: @ParsedRequest, pkg: u64) -> |results|::Outcome
-    requires pkg < 16
-    terminates? {
-        let first: u64 = p.pkg_snap_first[pkg];
-        let count: u64 = p.pkg_snap_count[pkg];
-        walk_rows(req, p, pkg, first, count, 0)
-    }
-
-    machine walk_rows(req: @|input|::Request, p: @ParsedRequest, pkg: u64, first: u64, count: u64, r: u64) -> |results|::Outcome
-    requires pkg < 16
-    terminates? {
+    machine walk_rows(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        first: u64,
+        count: u64,
+        r: u64
+    ) -> |results|::Outcome
+        requires r <= 64
+        terminates by 5 * (64 - r) + 4
+    {
         transition r < count && r < 64 && first <= 64 && r < 64 - first {
-            true -> check_row(req, p, pkg, first, count, r, first + r),
-            _ -> walk_pkg(req, p, pkg + 1)
+            true -> check_row(req, p, first, count, r, first + r),
+            _ -> |results|::outcome_complete()
         }
     }
 
     machine check_row(
         req: @|input|::Request,
         p: @ParsedRequest,
-        pkg: u64,
         first: u64,
         count: u64,
         r: u64,
         slot: u64
     ) -> |results|::Outcome
-    requires pkg < 16, r < 64, slot < 64
-    terminates? {
+        requires r < 64, slot < 64
+        terminates by 5 * (64 - r) + 3
+    {
         let plen: u64 = p.snap_path_len[slot];
         transition plen == 0 {
             true -> |results|::malformed_request(p.snap_offset[slot]),
-            _ -> check_order(req, p, pkg, first, count, r, slot)
+            _ -> check_order(req, p, first, count, r, slot)
         }
     }
 
     machine check_order(
         req: @|input|::Request,
         p: @ParsedRequest,
-        pkg: u64,
         first: u64,
         count: u64,
         r: u64,
         slot: u64
     ) -> |results|::Outcome
-    requires pkg < 16, r < 64, slot < 64
-    terminates? {
+        requires r < 64, slot < 64
+        terminates by 5 * (64 - r) + 2
+    {
         let ord_ok: bool = match r > 0 && slot > 0 {
-            true -> |input|::request_span_cmp(
-                req,
-                p.snap_path_start[slot - 1],
-                p.snap_path_len[slot - 1],
-                p.snap_path_start[slot],
-                p.snap_path_len[slot]
-            ) == 1,
+            true -> |input|::request_span_cmp(req, p.snap_path_start[slot - 1], p.snap_path_len[slot - 1], p.snap_path_start[slot], p.snap_path_len[slot]) == 1,
             _ -> true
         };
         transition ord_ok {
-            true -> check_parent(req, p, pkg, first, count, r, slot),
+            true -> check_parent(req, p, first, count, r, slot),
             _ -> |results|::malformed_request(p.snap_offset[slot])
         }
     }
@@ -1189,28 +1643,27 @@ terminates?
     machine check_parent(
         req: @|input|::Request,
         p: @ParsedRequest,
-        pkg: u64,
         first: u64,
         count: u64,
         r: u64,
         slot: u64
     ) -> |results|::Outcome
-    requires pkg < 16, r < 64, slot < 64
-    terminates? {
+        requires r < 64, slot < 64
+        terminates by 5 * (64 - r) + 1
+    {
         let pstart: u64 = p.snap_path_start[slot];
-        let plen: u64   = p.snap_path_len[slot];
-        let slash: u64  = last_slash_pos(req, pstart, plen);
+        let plen: u64 = p.snap_path_len[slot];
+        let slash: u64 = last_slash_pos(req, pstart, plen);
         transition {
             slash == 0 -> |results|::malformed_request(p.snap_offset[slot]),
-            slash < plen -> check_has_dir(req, p, pkg, first, count, r, slot, pstart, slash),
-            _ -> walk_rows(req, p, pkg, first, count, r + 1)
+            slash < plen -> check_has_dir(req, p, first, count, r, slot, pstart, slash),
+            _ -> walk_rows(req, p, first, count, r + 1)
         }
     }
 
     machine check_has_dir(
         req: @|input|::Request,
         p: @ParsedRequest,
-        pkg: u64,
         first: u64,
         count: u64,
         r: u64,
@@ -1218,10 +1671,11 @@ terminates?
         dir_start: u64,
         dir_len: u64
     ) -> |results|::Outcome
-    requires pkg < 16, r < 64, slot < 64
-    terminates? {
+        requires r < 64, slot < 64
+        terminates by 5 * (64 - r)
+    {
         transition find_dir(req, p, first, count, dir_start, dir_len, 0) {
-            true -> walk_rows(req, p, pkg, first, count, r + 1),
+            true -> walk_rows(req, p, first, count, r + 1),
             _ -> |results|::malformed_request(p.snap_offset[slot])
         }
     }
@@ -1235,7 +1689,9 @@ terminates?
         dir_len: u64,
         j: u64
     ) -> bool
-    terminates? {
+        requires j <= 64
+        terminates by 2 * (64 - j) + 1
+    {
         transition j < count && j < 64 && first <= 64 && j < 64 - first {
             true -> check_dir_slot(req, p, first, count, dir_start, dir_len, j, first + j),
             _ -> false
@@ -1252,10 +1708,10 @@ terminates?
         j: u64,
         s: u64
     ) -> bool
-    requires j < 64, s < 64
-    terminates? {
-        let is_match: bool = p.snap_kind[s] == SNAP_DIRECTORY
-            && |input|::request_span_cmp(req, p.snap_path_start[s], p.snap_path_len[s], dir_start, dir_len) == 0;
+        requires j < 64, s < 64
+        terminates by 2 * (64 - j)
+    {
+        let is_match: bool = p.snap_kind[s] == SNAP_DIRECTORY && |input|::request_span_cmp(req, p.snap_path_start[s], p.snap_path_len[s], dir_start, dir_len) == 0;
         transition is_match {
             true -> true,
             _ -> find_dir(req, p, first, count, dir_start, dir_len, j + 1)
@@ -1269,9 +1725,7 @@ machine parse_invocation_phase6(
     req: @|input|::Request,
     sections: Sections,
     parsed: @mutable ParsedRequest
-) -> |results|::Outcome
-terminates?
-{
+) -> |results|::Outcome {
     mutable reader: SectionReader;
     sr_open(@mutable reader, sections.invocation_start, sections.invocation_end);
     parsed.inv_product = sr_take_tag(@mutable reader, req, 1, 4);
@@ -1290,20 +1744,25 @@ terminates?
         _ -> |results|::outcome_complete()
     }
 
-    machine walk_adm(req: @|input|::Request, r: @mutable SectionReader, count: u64, i: u64) terminates? {
+    machine walk_adm(
+        req: @|input|::Request,
+        r: @mutable SectionReader,
+        count: u64,
+        i: u64
+    )
+        requires i <= count
+        terminates by count - i
+    {
         transition i < count && !r.failed {
-            true -> one_adm(req, r, count, i),
-            _ -> {}
+            true -> {
+                // V1 defines no admission kinds, so any row rejects at its kind tag.
+                let _k: u64 = sr_take_tag(r, req, 1, 0);
+                let _d: Span = sr_take_bytes(r, req);
+                walk_adm(req, r, count, i + 1)
+            },
+            _ -> {
+            }
         }
-    }
-
-    machine one_adm(req: @|input|::Request, r: @mutable SectionReader, count: u64, i: u64)
-    requires i < count
-    terminates? {
-        // V1 defines no admission kinds, so any row rejects at its kind tag.
-        let _k: u64 = sr_take_tag(r, req, 1, 0);
-        let _d: Span = sr_take_bytes(r, req);
-        transition { _ -> walk_adm(req, r, count, i + 1) }
     }
 }
 
@@ -1313,9 +1772,7 @@ machine validate_phase8_commitment(
     req: @|input|::Request,
     sections: Sections,
     commit_off: u64
-) -> |results|::Outcome
-terminates?
-{
+) -> |results|::Outcome {
     mutable ctx: |blake3|::Hasher = |blake3|::init();
     let dom: [u8; 29] = "omega.ocreq.subject.blake3.v1";
     |blake3|::update_slice(@mutable ctx, @dom[..]);
@@ -1331,16 +1788,30 @@ terminates?
         _ -> |results|::malformed_request(commit_off)
     }
 
-    machine matches_commit(req: @|input|::Request, d: |blake3|::Digest32, off: u64, i: u64) -> bool terminates? {
+    machine matches_commit(
+        req: @|input|::Request,
+        d: |blake3|::Digest32,
+        off: u64,
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates by 2 * (32 - i) + 1
+    {
         transition i < 32 {
             true -> step_c(req, d, off, i),
             _ -> true
         }
     }
 
-    machine step_c(req: @|input|::Request, d: |blake3|::Digest32, off: u64, i: u64) -> bool
-    requires i < 32
-    terminates? {
+    machine step_c(
+        req: @|input|::Request,
+        d: |blake3|::Digest32,
+        off: u64,
+        i: u64
+    ) -> bool
+        requires i < 32
+        terminates by 2 * (32 - i)
+    {
         let got: u8 = match off <= 65504 {
             true -> |input|::request_byte(req, off + i),
             _ -> 0
@@ -1354,60 +1825,89 @@ terminates?
 
 // --- Phases 9..12: Root source lookup and compilation to Terminal Psi (`PSITERM\0`) ---
 
-machine path_ends_with_omg(req: @|input|::Request, start: u64, len: u64) -> bool {
+machine path_ends_with_omg(
+    req: @|input|::Request,
+    start: u64,
+    len: u64
+) -> bool {
     transition len >= 4 && start <= 65536 && len <= 65536 - start {
         true -> chk(req, start + len - 4),
         _ -> false
     }
-    machine chk(req: @|input|::Request, off: u64) -> bool
-    requires off <= 65532 {
-        |input|::request_byte(req, off) == 46
-            && |input|::request_byte(req, off + 1) == 111
-            && |input|::request_byte(req, off + 2) == 109
-            && |input|::request_byte(req, off + 3) == 103
+    machine chk(
+        req: @|input|::Request,
+        off: u64
+    ) -> bool
+        requires off <= 65532
+    {
+        |input|::request_byte(req, off) == 46 && |input|::request_byte(req, off + 1) == 111 && |input|::request_byte(req, off + 2) == 109 && |input|::request_byte(
+            req,
+            off + 3
+        ) == 103
     }
 }
 
-machine path_is_build_omg(req: @|input|::Request, start: u64, len: u64) -> bool {
+machine path_is_build_omg(
+    req: @|input|::Request,
+    start: u64,
+    len: u64
+) -> bool {
     transition len == 9 && start <= 65527 {
         true -> chk(req, start),
         _ -> false
     }
-    machine chk(req: @|input|::Request, off: u64) -> bool
-    requires off <= 65527 {
-        |input|::request_byte(req, off) == 98
-            && |input|::request_byte(req, off + 1) == 117
-            && |input|::request_byte(req, off + 2) == 105
-            && |input|::request_byte(req, off + 3) == 108
-            && |input|::request_byte(req, off + 4) == 100
-            && |input|::request_byte(req, off + 5) == 46
-            && |input|::request_byte(req, off + 6) == 111
-            && |input|::request_byte(req, off + 7) == 109
-            && |input|::request_byte(req, off + 8) == 103
+    machine chk(
+        req: @|input|::Request,
+        off: u64
+    ) -> bool
+        requires off <= 65527
+    {
+        |input|::request_byte(req, off) == 98 && |input|::request_byte(req, off + 1) == 117 && |input|::request_byte(req, off + 2) == 105 && |input|::request_byte(
+            req,
+            off + 3
+        ) == 108 && |input|::request_byte(req, off + 4) == 100 && |input|::request_byte(req, off + 5) == 46 && |input|::request_byte(req, off + 6) == 111
+            && |input|::request_byte(req, off + 7) == 109 && |input|::request_byte(req, off + 8) == 103
     }
 }
 
-machine find_root_build_slot(req: @|input|::Request, p: @ParsedRequest) -> u64
-terminates?
-{
+machine find_root_build_slot(
+    req: @|input|::Request,
+    p: @ParsedRequest
+) -> u64 {
     let r: u64 = p.root_pkg;
     transition r < 16 {
         true -> search(req, p, p.pkg_snap_first[r], p.pkg_snap_count[r], 0),
         _ -> 64
     }
 
-    machine search(req: @|input|::Request, p: @ParsedRequest, first: u64, count: u64, j: u64) -> u64 terminates? {
+    machine search(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        first: u64,
+        count: u64,
+        j: u64
+    ) -> u64
+        requires j <= 64
+        terminates by 2 * (64 - j) + 1
+    {
         transition j < count && j < 64 && first <= 64 && j < 64 - first {
             true -> check_slot(req, p, first, count, j, first + j),
             _ -> 64
         }
     }
 
-    machine check_slot(req: @|input|::Request, p: @ParsedRequest, first: u64, count: u64, j: u64, s: u64) -> u64
-    requires j < 64, s < 64
-    terminates? {
-        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE
-            && path_is_build_omg(req, p.snap_path_start[s], p.snap_path_len[s]);
+    machine check_slot(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        first: u64,
+        count: u64,
+        j: u64,
+        s: u64
+    ) -> u64
+        requires j < 64, s < 64
+        terminates by 2 * (64 - j)
+    {
+        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE && path_is_build_omg(req, p.snap_path_start[s], p.snap_path_len[s]);
         transition ok {
             true -> s,
             _ -> search(req, p, first, count, j + 1)
@@ -1415,9 +1915,12 @@ terminates?
     }
 }
 
-machine find_root_named_slot(req: @|input|::Request, p: @ParsedRequest, path_start: u64, path_len: u64) -> u64
-terminates?
-{
+machine find_root_named_slot(
+    req: @|input|::Request,
+    p: @ParsedRequest,
+    path_start: u64,
+    path_len: u64
+) -> u64 {
     let r: u64 = p.root_pkg;
     transition r < 16 {
         true -> search(req, p, p.pkg_snap_first[r], p.pkg_snap_count[r], path_start, path_len, 0),
@@ -1432,7 +1935,10 @@ terminates?
         ps: u64,
         pl: u64,
         j: u64
-    ) -> u64 terminates? {
+    ) -> u64
+        requires j <= 64
+        terminates by 2 * (64 - j) + 1
+    {
         transition j < count && j < 64 && first <= 64 && j < 64 - first {
             true -> check_slot(req, p, first, count, ps, pl, j, first + j),
             _ -> 64
@@ -1449,10 +1955,10 @@ terminates?
         j: u64,
         s: u64
     ) -> u64
-    requires j < 64, s < 64
-    terminates? {
-        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE
-            && |input|::request_span_cmp(req, p.snap_path_start[s], p.snap_path_len[s], ps, pl) == 0;
+        requires j < 64, s < 64
+        terminates by 2 * (64 - j)
+    {
+        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE && |input|::request_span_cmp(req, p.snap_path_start[s], p.snap_path_len[s], ps, pl) == 0;
         transition ok {
             true -> s,
             _ -> search(req, p, first, count, ps, pl, j + 1)
@@ -1460,27 +1966,44 @@ terminates?
     }
 }
 
-machine find_root_source_slot(req: @|input|::Request, p: @ParsedRequest) -> u64
-terminates?
-{
+machine find_root_source_slot(
+    req: @|input|::Request,
+    p: @ParsedRequest
+) -> u64 {
     let r: u64 = p.root_pkg;
     transition r < 16 {
         true -> search(req, p, p.pkg_snap_first[r], p.pkg_snap_count[r], 0),
         _ -> 64
     }
 
-    machine search(req: @|input|::Request, p: @ParsedRequest, first: u64, count: u64, j: u64) -> u64 terminates? {
+    machine search(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        first: u64,
+        count: u64,
+        j: u64
+    ) -> u64
+        requires j <= 64
+        terminates by 2 * (64 - j) + 1
+    {
         transition j < count && j < 64 && first <= 64 && j < 64 - first {
             true -> check_slot(req, p, first, count, j, first + j),
             _ -> 64
         }
     }
 
-    machine check_slot(req: @|input|::Request, p: @ParsedRequest, first: u64, count: u64, j: u64, s: u64) -> u64
-    requires j < 64, s < 64
-    terminates? {
-        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE
-            && path_ends_with_omg(req, p.snap_path_start[s], p.snap_path_len[s]);
+    machine check_slot(
+        req: @|input|::Request,
+        p: @ParsedRequest,
+        first: u64,
+        count: u64,
+        j: u64,
+        s: u64
+    ) -> u64
+        requires j < 64, s < 64
+        terminates by 2 * (64 - j)
+    {
+        let ok: bool = p.snap_kind[s] == SNAP_REGULAR_FILE && path_ends_with_omg(req, p.snap_path_start[s], p.snap_path_len[s]);
         transition ok {
             true -> s,
             _ -> search(req, p, first, count, j + 1)
@@ -1496,7 +2019,7 @@ public machine compile_request(
     request: @|input|::Request,
     out_buf: @mutable |emit|::ArtifactBuffer
 ) -> |results|::Outcome
-terminates?
+    terminates?
 {
     out_buf.len = 0;
     let env: EnvelopeVerdict = check_envelope(request);
@@ -1510,7 +2033,8 @@ terminates?
         sections: Sections,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         mutable parsed: ParsedRequest;
         let p2: |results|::Outcome = parse_subject_phase2(request, sections, @mutable parsed);
         transition p2.tag != |results|::TAG_COMPLETE {
@@ -1525,7 +2049,8 @@ terminates?
         parsed: @mutable ParsedRequest,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         transition parsed.overflow_cap {
             true -> |results|::coverage_request_semantics(),
             _ -> run_p3(request, sections, parsed, out_buf)
@@ -1538,7 +2063,8 @@ terminates?
         parsed: @mutable ParsedRequest,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         let p3: |results|::Outcome = validate_phase3_pkg_keys(request, parsed);
         transition p3.tag != |results|::TAG_COMPLETE {
             true -> p3,
@@ -1552,7 +2078,8 @@ terminates?
         parsed: @mutable ParsedRequest,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         let p4: |results|::Outcome = validate_phase4_graph(request, parsed);
         transition p4.tag != |results|::TAG_COMPLETE {
             true -> p4,
@@ -1566,7 +2093,8 @@ terminates?
         parsed: @mutable ParsedRequest,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         let p5: |results|::Outcome = validate_phase5_snapshots(request, parsed);
         transition p5.tag != |results|::TAG_COMPLETE {
             true -> p5,
@@ -1580,7 +2108,8 @@ terminates?
         parsed: @mutable ParsedRequest,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         let p6: |results|::Outcome = parse_invocation_phase6(request, sections, parsed);
         transition p6.tag != |results|::TAG_COMPLETE {
             true -> p6,
@@ -1594,7 +2123,8 @@ terminates?
         parsed: @ParsedRequest,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         let p8: |results|::Outcome = validate_phase8_commitment(request, sections, parsed.inv_commit_offset);
         transition p8.tag != |results|::TAG_COMPLETE {
             true -> p8,
@@ -1607,7 +2137,8 @@ terminates?
         parsed: @ParsedRequest,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         transition parsed.inv_product {
             1 -> run_compile(request, parsed, false, out_buf),
             2 -> run_compile(request, parsed, true, out_buf),
@@ -1621,7 +2152,8 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         let build_slot: u64 = find_root_build_slot(request, parsed);
         transition build_slot < 64 {
             true -> run_with_build(request, parsed, build_slot, emit_artifact, out_buf),
@@ -1636,28 +2168,24 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires build_slot < 64
-    terminates? {
+        requires build_slot < 64
+        terminates?
+    {
         let b_start: u64 = parsed.snap_content_start[build_slot];
-        let b_len: u64   = parsed.snap_content_len[build_slot];
+        let b_len: u64 = parsed.snap_content_len[build_slot];
         let t_start: u64 = parsed.inv_profile_start;
-        let t_len: u64   = parsed.inv_profile_len;
-        let r: u64       = parsed.root_pkg;
-        let first: u64   = match r < 16 { true -> parsed.pkg_snap_first[r], _ -> 0 };
-        let build_unit: u64 = match build_slot >= first { true -> (build_slot - first), _ -> 0 };
-        transition b_start <= 65536 && b_len <= 65536 - b_start
-            && t_start <= 65536 && t_len <= 65536 - t_start {
-            true -> parse_and_route(
-                request,
-                parsed,
-                b_start,
-                b_start + b_len,
-                t_start,
-                t_start + t_len,
-                build_unit,
-                emit_artifact,
-                out_buf
-            ),
+        let t_len: u64 = parsed.inv_profile_len;
+        let r: u64 = parsed.root_pkg;
+        let first: u64 = match r < 16 {
+            true -> parsed.pkg_snap_first[r],
+            _ -> 0
+        };
+        let build_unit: u64 = match build_slot >= first {
+            true -> (build_slot - first),
+            _ -> 0
+        };
+        transition b_start <= 65536 && b_len <= 65536 - b_start && t_start <= 65536 && t_len <= 65536 - t_start {
+            true -> parse_and_route(request, parsed, b_start, b_start + b_len, t_start, t_start + t_len, build_unit, emit_artifact, out_buf),
             _ -> |results|::internal_failure(2)
         }
     }
@@ -1673,8 +2201,9 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires b_start <= b_end, b_end <= 65536, t_start <= t_end, t_end <= 65536
-    terminates? {
+        requires b_start <= b_end, b_end <= 65536, t_start <= t_end, t_end <= 65536
+        terminates?
+    {
         let info: |route|::BuildPlanInfo = |route|::parse_root_build(
             @request.bytes[b_start..b_end],
             @request.bytes[t_start..t_end],
@@ -1696,22 +2225,24 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires b_start <= b_end, b_end <= 65536
-    terminates? {
+        requires b_start <= b_end, b_end <= 65536
+        terminates?
+    {
         let b_len: u64 = b_end - b_start;
-        transition info.entry_file_start <= b_len && info.entry_file_len <= b_len - info.entry_file_start
-            && info.entry_machine_start <= b_len && info.entry_machine_len <= b_len - info.entry_machine_start {
-            true -> check_entry_bounds(
-                request,
-                parsed,
-                b_start + info.entry_file_start,
-                info.entry_file_len,
-                b_start + info.entry_machine_start,
-                info.entry_machine_len,
-                info.index_expansion_terms,
-                emit_artifact,
-                out_buf
-            ),
+        transition info.entry_file_start <= b_len && info.entry_file_len <= b_len - info.entry_file_start && info.entry_machine_start <= b_len
+                && info.entry_machine_len <= b_len - info.entry_machine_start {
+            true ->
+                check_entry_bounds(
+                    request,
+                    parsed,
+                    b_start + info.entry_file_start,
+                    info.entry_file_len,
+                    b_start + info.entry_machine_start,
+                    info.entry_machine_len,
+                    info.index_expansion_terms,
+                    emit_artifact,
+                    out_buf
+                ),
             _ -> |results|::reject_missing_entry()
         }
     }
@@ -1727,19 +2258,10 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         transition entry_start <= 65536 && entry_len <= 65536 - entry_start {
-            true -> lookup_entry_slot(
-                request,
-                parsed,
-                path_start,
-                path_len,
-                entry_start,
-                entry_start + entry_len,
-                policy_limit,
-                emit_artifact,
-                out_buf
-            ),
+            true -> lookup_entry_slot(request, parsed, path_start, path_len, entry_start, entry_start + entry_len, policy_limit, emit_artifact, out_buf),
             _ -> |results|::reject_missing_entry()
         }
     }
@@ -1755,20 +2277,12 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires entry_start <= entry_end, entry_end <= 65536
-    terminates? {
+        requires entry_start <= entry_end, entry_end <= 65536
+        terminates?
+    {
         let slot: u64 = find_root_named_slot(request, parsed, path_start, path_len);
         transition slot < 64 {
-            true -> check_routed_slot(
-                request,
-                parsed,
-                slot,
-                entry_start,
-                entry_end,
-                policy_limit,
-                emit_artifact,
-                out_buf
-            ),
+            true -> check_routed_slot(request, parsed, slot, entry_start, entry_end, policy_limit, emit_artifact, out_buf),
             _ -> |results|::reject_missing_entry()
         }
     }
@@ -1783,26 +2297,34 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires slot < 64, entry_start <= entry_end, entry_end <= 65536
-    terminates? {
+        requires slot < 64, entry_start <= entry_end, entry_end <= 65536
+        terminates?
+    {
         let s_start: u64 = parsed.snap_content_start[slot];
-        let s_len: u64   = parsed.snap_content_len[slot];
-        let r: u64       = parsed.root_pkg;
-        let first: u64   = match r < 16 { true -> parsed.pkg_snap_first[r], _ -> 0 };
-        let unit_ord: u64 = match slot >= first { true -> (slot - first), _ -> 0 };
+        let s_len: u64 = parsed.snap_content_len[slot];
+        let r: u64 = parsed.root_pkg;
+        let first: u64 = match r < 16 {
+            true -> parsed.pkg_snap_first[r],
+            _ -> 0
+        };
+        let unit_ord: u64 = match slot >= first {
+            true -> (slot - first),
+            _ -> 0
+        };
         transition s_start <= 65536 && s_len <= 65536 - s_start {
-            true -> invoke_expansion_checker(
-                request,
-                s_start,
-                s_start + s_len,
-                entry_start,
-                entry_end,
-                policy_limit,
-                parsed.root_pkg,
-                unit_ord,
-                emit_artifact,
-                out_buf
-            ),
+            true ->
+                invoke_expansion_checker(
+                    request,
+                    s_start,
+                    s_start + s_len,
+                    entry_start,
+                    entry_end,
+                    policy_limit,
+                    parsed.root_pkg,
+                    unit_ord,
+                    emit_artifact,
+                    out_buf
+                ),
             _ -> |results|::internal_failure(2)
         }
     }
@@ -1819,8 +2341,9 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires s_start <= s_end, s_end <= 65536, entry_start <= entry_end, entry_end <= 65536
-    terminates? {
+        requires s_start <= s_end, s_end <= 65536, entry_start <= entry_end, entry_end <= 65536
+        terminates?
+    {
         |expand|::check_and_emit_source(
             @request.bytes[s_start..s_end],
             @request.bytes[entry_start..entry_end],
@@ -1838,7 +2361,8 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    terminates? {
+        terminates?
+    {
         let slot: u64 = find_root_source_slot(request, parsed);
         transition slot < 64 {
             true -> slice_and_compile(request, parsed, slot, emit_artifact, out_buf),
@@ -1853,10 +2377,11 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires slot < 64
-    terminates? {
+        requires slot < 64
+        terminates?
+    {
         let start: u64 = parsed.snap_content_start[slot];
-        let len: u64   = parsed.snap_content_len[slot];
+        let len: u64 = parsed.snap_content_len[slot];
         transition start <= 65536 && len <= 65536 - start {
             true -> do_slice(request, start, start + len, parsed.root_pkg, emit_artifact, out_buf),
             _ -> |results|::internal_failure(2)
@@ -1871,8 +2396,9 @@ terminates?
         emit_artifact: bool,
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
-    requires start <= end, end <= 65536
-    terminates? {
+        requires start <= end, end <= 65536
+        terminates?
+    {
         |emit|::compile_source_to_psi_artifact(@request.bytes[start..end], root_pkg_ord, emit_artifact, out_buf)
     }
 }
