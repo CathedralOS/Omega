@@ -1,0 +1,8 @@
+use runtime_callable_identity_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_runtime_callable_identity" };
+    _ = builder.tests.group::<|tests|::RuntimeCallableIdentityTests::run>();
+}
