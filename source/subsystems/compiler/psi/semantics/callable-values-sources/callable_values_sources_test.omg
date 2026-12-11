@@ -1,0 +1,153 @@
+use callable_values_sources.omg as cvs;
+
+public trait CallableValuesSourcesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scalar_dispatch_incoming_and_wildcard_redirection()
+    satisfies CallableValuesSourcesTests::run
+    crashes? Trap
+    terminates?
+{
+    let d_ok: |cvs|::ScalarSourceDispatch = |cvs|::classify_scalar_source(true, |cvs|::DEF_CONSTRUCTED);
+    assert_true(d_ok.status == |cvs|::ERR_OK && d_ok.source_kind == |cvs|::SRC_CONSTRUCTED);
+    let d_bad: |cvs|::ScalarSourceDispatch = |cvs|::classify_scalar_source(false, |cvs|::DEF_CONSTRUCTED);
+    assert_true(d_bad.status == |cvs|::ERR_CONTRACT_MISMATCH);
+    let d_unsup: |cvs|::ScalarSourceDispatch = |cvs|::classify_scalar_source(true, |cvs|::DEF_UNSUPPORTED);
+    assert_true(d_unsup.status == |cvs|::ERR_UNSUPPORTED_DEF);
+
+    // Incoming SSA join collects feasible target edges and validates contracts.
+    let edges: [|cvs|::IncomingEdgeSpec; 3] = [
+        |cvs|::IncomingEdgeSpec {
+            feasible: true,
+            matches_target: true,
+            binding_count: 1u64,
+            actual_is_value: true,
+            actual_contract_id: 7u64,
+            actual_value_id: 101u64
+        },
+        |cvs|::IncomingEdgeSpec {
+            feasible: false,
+            matches_target: true,
+            binding_count: 0u64,
+            actual_is_value: false,
+            actual_contract_id: 0u64,
+            actual_value_id: 0u64
+        },
+        |cvs|::IncomingEdgeSpec {
+            feasible: true,
+            matches_target: true,
+            binding_count: 1u64,
+            actual_is_value: true,
+            actual_contract_id: 7u64,
+            actual_value_id: 102u64
+        }
+    ];
+    mutable out_vals: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let inc_ok: |cvs|::IncomingResult = |cvs|::collect_incoming_scalar_sources(@edges[..], 7u64, @mutable out_vals[..]);
+    assert_true(inc_ok.status == |cvs|::ERR_OK && inc_ok.count == 2u64);
+    assert_true(out_vals[0u64] == 101u64 && out_vals[1u64] == 102u64);
+
+    // Wildcard fixed-array expansion vs element-view redirection.
+    let empty_origins: [u8; 0] = [];
+    let arr_exp: |cvs|::WildcardDecision = |cvs|::classify_wildcard_storage(|cvs|::SHAPE_FIXED_ARRAY, 8u64, true, false, @empty_origins[..]);
+    assert_true(arr_exp.action == |cvs|::WILDCARD_EXPAND_ARRAY && arr_exp.expanded_count == 8u64);
+    let arr_huge: |cvs|::WildcardDecision = |cvs|::classify_wildcard_storage(|cvs|::SHAPE_FIXED_ARRAY, 5000u64, true, false, @empty_origins[..]);
+    assert_true(arr_huge.action == |cvs|::WILDCARD_NONE);
+
+    let redir_origins: [u8; 2] = [|cvs|::ORIGIN_BACKING_OTHER, |cvs|::ORIGIN_CEILING];
+    let view_redir: |cvs|::WildcardDecision = |cvs|::classify_wildcard_storage(|cvs|::SHAPE_ELEMENT_VIEW, 0u64, false, false, @redir_origins[..]);
+    assert_true(view_redir.action == |cvs|::WILDCARD_REDIRECT_VIEW && view_redir.expanded_count == 1u64 && view_redir.ceiling_count == 1u64);
+
+    let stays_origins: [u8; 2] = [|cvs|::ORIGIN_BACKING_OTHER, |cvs|::ORIGIN_STAYS_ON_CONTAINER];
+    let view_stays: |cvs|::WildcardDecision = |cvs|::classify_wildcard_storage(|cvs|::SHAPE_ELEMENT_VIEW, 0u64, false, false, @stays_origins[..]);
+    assert_true(view_stays.action == |cvs|::WILDCARD_NONE);
+}
+
+public machine test_predecessor_storage_transfer_and_result_queries()
+    satisfies CallableValuesSourcesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact scalar payload write resolves directly to SRC_SCALAR_VALUE.
+    let exact_write: |cvs|::PredecessorTransferSpec = |cvs|::PredecessorTransferSpec {
+        binding_matched: false,
+        binding_unresolved: false,
+        param_contains_location: false,
+        overlapping_write_count: 1u64,
+        single_write_exact: true,
+        single_write_is_value: true,
+        single_write_contract_ok: true,
+        unresolved_address: false,
+        producer_has_any_writes: true,
+        is_structural_result_invocation: false,
+        derivation_copy_count: 0u64,
+        invalidated: false,
+        written_arg_available: false
+    };
+    let r_write: |cvs|::PredecessorSourceDecision = |cvs|::resolve_predecessor_storage_source(exact_write);
+    assert_true(r_write.status == |cvs|::ERR_OK && r_write.source_kind == |cvs|::SRC_SCALAR_VALUE);
+
+    // Invalidated resolved address falls back to written_argument when admissible.
+    let inv_written: |cvs|::PredecessorTransferSpec = |cvs|::PredecessorTransferSpec {
+        binding_matched: false,
+        binding_unresolved: false,
+        param_contains_location: false,
+        overlapping_write_count: 0u64,
+        single_write_exact: false,
+        single_write_is_value: false,
+        single_write_contract_ok: false,
+        unresolved_address: false,
+        producer_has_any_writes: false,
+        is_structural_result_invocation: false,
+        derivation_copy_count: 0u64,
+        invalidated: true,
+        written_arg_available: |cvs|::written_argument_admissible(true, true, true, true)
+    };
+    let r_warg: |cvs|::PredecessorSourceDecision = |cvs|::resolve_predecessor_storage_source(inv_written);
+    assert_true(r_warg.status == |cvs|::ERR_OK && r_warg.source_kind == |cvs|::SRC_WRITTEN_ARG);
+
+    // Missing formal binding on edge rejects cleanly.
+    let missing_bind: |cvs|::PredecessorTransferSpec = |cvs|::PredecessorTransferSpec {
+        binding_matched: false,
+        binding_unresolved: false,
+        param_contains_location: true,
+        overlapping_write_count: 0u64,
+        single_write_exact: false,
+        single_write_is_value: false,
+        single_write_contract_ok: false,
+        unresolved_address: false,
+        producer_has_any_writes: false,
+        is_structural_result_invocation: false,
+        derivation_copy_count: 0u64,
+        invalidated: false,
+        written_arg_available: false
+    };
+    let r_miss: |cvs|::PredecessorSourceDecision = |cvs|::resolve_predecessor_storage_source(missing_bind);
+    assert_true(r_miss.status == |cvs|::ERR_MISSING_STORAGE_BINDING);
+
+    // Result query validation for structural returns.
+    let ret_ok: [u64; 2] = [33u64, 33u64];
+    let ret_bad: [u64; 2] = [33u64, 99u64];
+    let ret_empty: [u64; 0] = [];
+    assert_true(|cvs|::validate_result_queries(true, false, true, @ret_ok[..], 33u64) == |cvs|::ERR_OK);
+    assert_true(|cvs|::validate_result_queries(true, false, true, @ret_bad[..], 33u64) == |cvs|::ERR_RESULT_TYPE_MISMATCH);
+    assert_true(|cvs|::validate_result_queries(true, false, true, @ret_empty[..], 33u64) == |cvs|::ERR_NO_NORMAL_RETURN);
+}
