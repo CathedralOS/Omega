@@ -1,0 +1,46 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+// The shared Build parser keeps dense type indices when changing files.
+machine Main::main(@mutable self) {
+    let source: @[u8] = "data Buffer=[u16;42];";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.parser.reset_syntax();
+    self.compiler.parser.build_type_pool_active = 1;
+    self.compiler.parser.type_reference_count = 16383;
+    self.compiler.parser.append_unit(source, 0);
+    assert self.compiler.parser.type_reference_count == 16385;
+    let index: i32 = self.compiler.parser.type_aliases[0].target;
+    assert index == 16384;
+    assert self.compiler.scalar_type(source, index) == omega_fixed_array_type(index, 0);
+    assert self.compiler.array_count(source, index) == 42;
+    assert self.compiler.array_element_kind(source, index) == self.compiler.integer_carrier("u16", 0, 3);
+
+    // Retained Product shapes and synthetic shapes keep their own identities.
+    self.compiler.construction.arrays[0].count = 9;
+    self.compiler.construction.arrays[49152].count = 7;
+    assert self.compiler.array_count(source, 65536) == 7;
+    self.compiler.parser.reset_syntax();
+    assert self.compiler.array_count(source, 16384) == 9;
+    self.compiler.parser.type_reference_count = 16383;
+    self.compiler.parser.append_unit(source, 0);
+    assert self.compiler.parser.resource_limit == 16384;
+    assert self.compiler.parser.resource_requested == 16385;
+
+    self.compiler.parser.reset_syntax();
+    self.compiler.parser.build_type_pool_active = 1;
+    self.compiler.parser.type_reference_count = 65535;
+    self.compiler.parser.append_unit(source, 0);
+    assert self.compiler.parser.resource_limit == 65536;
+    assert self.compiler.parser.resource_requested == 65537;
+    self.compiler.parser.reset_syntax();
+}

@@ -280,7 +280,7 @@ machine OmegaParser::applied_call_owner(@mutable self) -> i32 {
 }
 
 machine OmegaParser::append_call_owner_node(@mutable self, kind: OmegaTypeReferenceKind, left: i32, right: i32) -> i32 {
-    transition self.type_reference_count < 16384 {
+    transition self.type_rows_fit(1) {
         true -> append(self.type_reference_count)
         _ -> return -1
     }
