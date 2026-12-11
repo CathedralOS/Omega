@@ -4404,26 +4404,42 @@ public machine check_issuance_policy(
 ) -> bool
     terminates?
 {
+    check_issuance_change(prog, caller_did, 0, added_mask)
+}
+
+// An inherited access row carries the parent's read and write restrictions.
+// It does not declare a second, empty issuer list. The parent membership
+// must already belong to this value or be checked in the same admission.
+public machine check_issuance_change(
+    prog: @|pops|::ProgramArena,
+    caller_did: u64,
+    retained: u64,
+    added_mask: u64
+) -> bool
+    terminates?
+{
     transition prog.access_policies.dirty == 0 || (added_mask & (~7u64)) == 0 {
         true -> true,
-        _ -> walk(prog, caller_did, added_mask, 4)
+        _ -> walk(prog, caller_did, retained, added_mask, 4)
     }
     machine walk(
         prog: @|pops|::ProgramArena,
         caller_did: u64,
+        retained: u64,
         mask: u64,
         bit: u64
     ) -> bool
         terminates?
     {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
-            true -> step(prog, caller_did, mask, bit),
+            true -> step(prog, caller_did, retained, mask, bit),
             _ -> true
         }
     }
     machine step(
         prog: @|pops|::ProgramArena,
         caller_did: u64,
+        retained: u64,
         mask: u64,
         bit: u64
     ) -> bool
@@ -4431,14 +4447,18 @@ public machine check_issuance_policy(
         terminates?
     {
         let hit: bool = (mask & |arena|::bit_u64(bit as u8)) != 0 && prog.access_policies.has_policy[bit] != 0 && prog.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY;
-        let ok: bool = !hit || caller_in_routes(
+        let parent: u8 = prog.domains[bit].parent_bit;
+        let inherited: bool = parent >= 4 && parent < 64 && (parent as u64) != bit && (parent as u64) <= prog.domain_count
+            && prog.access_policies.has_policy[bit] == 1 && prog.access_policies.policy_len[bit] == 0
+            && prog.access_policies.policy_decl[bit] == 0 && ((retained | mask) & |arena|::bit_u64(parent)) != 0;
+        let ok: bool = !hit || inherited || caller_in_routes(
             prog,
             prog.access_policies.issuance_first[bit] as u64,
             prog.access_policies.issuance_count[bit] as u64,
             caller_did
         );
         transition ok {
-            true -> walk(prog, caller_did, mask, bit + 1),
+            true -> walk(prog, caller_did, retained, mask, bit + 1),
             _ -> false
         }
     }

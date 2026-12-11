@@ -1288,7 +1288,10 @@ public machine check_store_inst(
             _ -> {
             }
         };
-        let decomposed: bool = |psi|::is_data_type(bty) && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
+        // Layout storage reserves the payload's logical field slots too.
+        // Seed every slot before the zero-initialization probes read them.
+        let record_storage: bool = |psi|::is_data_type(bty) || |psi|::is_layout_storage_type(bty);
+        let decomposed: bool = record_storage && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
         let is_br_loc: bool = |psi|::is_borrow_type(bty) && p.elem_type != |psi|::TY_NONE;
         let sdi: u64 = ir.vals[vid].def_inst;
         let is_dummy_br: bool = is_br_loc && sdi > 0 && sdi < 1024 && is_dummy_br_op(ir.insts[sdi].op);

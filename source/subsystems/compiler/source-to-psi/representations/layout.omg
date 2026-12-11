@@ -1780,7 +1780,9 @@ public machine resolve_layout_storage_type_phash(
             _ -> 0
         }
     }
-    machine intern_pending_plan(
+}
+
+public machine intern_pending_plan(
         prog: @mutable |pops|::ProgramArena,
         td: u64,
         sat_did: u64,
@@ -1902,4 +1904,3 @@ public machine resolve_layout_storage_type_phash(
             }
         )
     }
-}

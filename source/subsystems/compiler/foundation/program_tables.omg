@@ -587,6 +587,7 @@ public const CALLF_TERMINATES: u8 = 8; // Explicit `terminates` clause
 public const CALLF_FINITE_FAM: u8 = 16; // Explicitly finite value-family roster
 
 public data CallableTable {
+    alias_parameters: [u16; 4096]; // Prefix owned by the alias, before machine binders.
     dirty: u8; // 1 if any callable alias metadata was written (O(1) fast-path skip)
     flags: [u8; 4096]; // CALLF_* bitmask per DeclId
     ret_ty: [u16; 4096]; // Resolved return TypeId per DeclId

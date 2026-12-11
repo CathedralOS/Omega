@@ -196,10 +196,18 @@ public machine scan_data(
     ) -> u64
         terminates?
     {
-        transition {
+        let next_token: u64 = match {
             lp_i < 4094 && |icor|::tok_kind(ts, lp_i) == |lex|::TOK_LT -> ca_gparams(src, ts, lp_i, name_idx, flags, flt, ltc, fgp, gpc, prog),
             lp_i < 4094 && |icor|::tok_kind(ts, lp_i) == |lex|::TOK_LPAREN -> ca_params(src, ts, lp_i + 1, name_idx, flags, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, lp_i))
+        };
+        let declaration: u64 = prog.decl_count;
+        transition next_token > 0 && declaration > 0 && declaration < |arena|::MAX_DECLS && gpc < 65536 {
+            true -> {
+                prog.callables.alias_parameters[declaration] = gpc as u16;
+                next_token
+            },
+            _ -> 0
         }
     }
 
