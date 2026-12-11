@@ -3,8 +3,7 @@ use node_ops.omg as ops;
 
 public trait PsiProofEvidenceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 machine marker_and_admission_test()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let env: |evidence|::ProofEvidenceEnvelope = |evidence|::ProofEvidenceEnvelope {
         identity: 42u64,
@@ -47,7 +45,7 @@ machine build_unary_chain(
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth
-    terminates?
+    terminates by depth - step
 {
     transition step == depth {
         true -> true,
@@ -74,7 +72,7 @@ machine build_diamond_dag(
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth
-    terminates?
+    terminates by depth - step
 {
     transition step == depth {
         true -> true,
@@ -96,7 +94,6 @@ machine build_diamond_dag(
 machine deep_chain_and_diamond_dag_equality_test()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|evidence|::ProofNode; 128];
     mutable children: [u64; 4];
@@ -137,7 +134,6 @@ machine deep_chain_and_diamond_dag_equality_test()
 machine multi_child_rules_equality_test()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|evidence|::ProofNode; 8];
     mutable children: [u64; 6];

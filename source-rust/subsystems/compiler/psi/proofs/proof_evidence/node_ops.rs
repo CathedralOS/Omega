@@ -28,13 +28,39 @@ const fn is_leaf_rule(rule: &ProofRule) -> bool {
     )
 }
 
+struct PendingWork<T> {
+    next: Option<T>,
+    stack: Vec<T>,
+}
+
+impl<T> PendingWork<T> {
+    const fn new() -> Self {
+        Self {
+            next: None,
+            stack: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, item: T) {
+        if let Some(previous) = self.next.replace(item) {
+            self.stack.push(previous);
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        self.next.take().or_else(|| self.stack.pop())
+    }
+}
+
 impl Drop for ProofRule {
     fn drop(&mut self) {
         if is_leaf_rule(self) {
             return;
         }
         let sentinel = drop_leaf_sentinel();
-        let mut stack = Vec::new();
+        let mut stack = PendingWork::new();
         drain_rule_children(self, &mut stack, sentinel);
         while let Some(mut rule) = stack.pop() {
             drain_rule_children(&mut rule, &mut stack, sentinel);
@@ -52,7 +78,7 @@ fn drop_leaf_sentinel() -> &'static Arc<ProofNode> {
     })
 }
 
-fn push_owned_arc_node_rule(arc: Arc<ProofNode>, stack: &mut Vec<ProofRule>) {
+fn push_owned_arc_node_rule(arc: Arc<ProofNode>, stack: &mut PendingWork<ProofRule>) {
     // Take each child `Arc` by value so non-unique references decrement
     // immediately before later siblings are inspected. That ensures the final
     // sibling observes refcount 1 and hands its inner rule to the iterative
@@ -67,7 +93,7 @@ fn push_owned_arc_node_rule(arc: Arc<ProofNode>, stack: &mut Vec<ProofRule>) {
 
 fn push_arc_node_rule(
     arc: &mut Arc<ProofNode>,
-    stack: &mut Vec<ProofRule>,
+    stack: &mut PendingWork<ProofRule>,
     sentinel: &Arc<ProofNode>,
 ) {
     let taken = std::mem::replace(arc, Arc::clone(sentinel));
@@ -76,7 +102,7 @@ fn push_arc_node_rule(
 
 fn drain_rule_children(
     rule: &mut ProofRule,
-    stack: &mut Vec<ProofRule>,
+    stack: &mut PendingWork<ProofRule>,
     sentinel: &Arc<ProofNode>,
 ) {
     match rule {
@@ -217,7 +243,7 @@ fn proof_nodes_equal(left: &ProofNode, right: &ProofNode) -> bool {
 
 #[inline]
 fn push_pair<'a>(
-    stack: &mut Vec<(&'a ProofNode, &'a ProofNode)>,
+    stack: &mut PendingWork<(&'a ProofNode, &'a ProofNode)>,
     left: &'a Arc<ProofNode>,
     right: &'a Arc<ProofNode>,
 ) {
@@ -230,7 +256,7 @@ fn proof_rules_equal(left: &ProofRule, right: &ProofRule) -> bool {
     if std::ptr::eq(left, right) {
         return true;
     }
-    let mut stack = Vec::new();
+    let mut stack = PendingWork::new();
     if !compare_rules_step(left, right, &mut stack) {
         return false;
     }
@@ -251,7 +277,7 @@ fn proof_rules_equal(left: &ProofRule, right: &ProofRule) -> bool {
 fn compare_rules_step<'a>(
     left: &'a ProofRule,
     right: &'a ProofRule,
-    stack: &mut Vec<(&'a ProofNode, &'a ProofNode)>,
+    stack: &mut PendingWork<(&'a ProofNode, &'a ProofNode)>,
 ) -> bool {
     match (left, right) {
         (ProofRule::IntegerFloatExact, ProofRule::IntegerFloatExact)

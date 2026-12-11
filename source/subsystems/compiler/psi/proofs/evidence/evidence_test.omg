@@ -4,8 +4,7 @@ use values_and_outputs.omg as vo;
 
 public trait PsiProofsEvidenceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine contract_write_formal_and_runtime_order_test()
     satisfies PsiProofsEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     // 2 structural params (ordinals 0, 1) + 3 scalar params [Bool, Integer, Float] (ordinals 2, 3, 4)
     mutable scalar_types: [u8; 3];
@@ -58,7 +56,6 @@ machine contract_write_formal_and_runtime_order_test()
 machine predicate_clause_body_and_scope_slot_test()
     satisfies PsiProofsEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     mutable tp: [u32; 2];
     tp[0u64] = 0u32;
@@ -84,7 +81,6 @@ machine predicate_clause_body_and_scope_slot_test()
 machine float_sources_targets_and_recursion_test()
     satisfies PsiProofsEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let s32: |vo|::FloatMeaningSource = |vo|::FloatMeaningSource {
         kind: |vo|::FLOAT_SRC_EXACT_F32_LITERAL,

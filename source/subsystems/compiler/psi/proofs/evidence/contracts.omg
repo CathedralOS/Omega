@@ -62,35 +62,35 @@ public data RuntimeFormalsResult [copy] {
 
 machine collect_runtime_formals_step(
     order: @[u8],
-    idx: u64,
+    param_index: u64,
     total: u64,
     scalar_len: u64,
     scalar_cur: u64,
     struct_cur: u64,
     out: @mutable [u32]
 ) -> bool
-    requires idx <= total
+    requires param_index <= total
     requires total <= 32u64
     requires total <= order.length
     requires total <= out.length
     requires scalar_len <= total
     requires scalar_cur <= scalar_len
     requires struct_cur <= total
-    terminates?
+    terminates by total - param_index
 {
-    transition idx == total {
+    transition param_index == total {
         true -> {
             scalar_cur == scalar_len && struct_cur == total
         },
         false -> {
-            let kind: u8 = order[idx];
+            let kind: u8 = order[param_index];
             transition kind == PARAM_KIND_SCALAR {
                 true -> {
                     transition scalar_cur < scalar_len {
                         false -> false,
                         true -> {
-                            out[scalar_cur] = idx as u32;
-                            collect_runtime_formals_step(order, idx + 1u64, total, scalar_len, scalar_cur + 1u64, struct_cur, out)
+                            out[scalar_cur] = param_index as u32;
+                            collect_runtime_formals_step(order, param_index + 1u64, total, scalar_len, scalar_cur + 1u64, struct_cur, out)
                         }
                     }
                 },
@@ -98,8 +98,8 @@ machine collect_runtime_formals_step(
                     transition struct_cur < total {
                         false -> false,
                         true -> {
-                            out[struct_cur] = idx as u32;
-                            collect_runtime_formals_step(order, idx + 1u64, total, scalar_len, scalar_cur, struct_cur + 1u64, out)
+                            out[struct_cur] = param_index as u32;
+                            collect_runtime_formals_step(order, param_index + 1u64, total, scalar_len, scalar_cur, struct_cur + 1u64, out)
                         }
                     }
                 }
@@ -118,7 +118,6 @@ public machine compute_runtime_parameter_formals(
 ) -> RuntimeFormalsResult
     requires order_len <= order.length
     requires order_len <= 32u64
-    terminates?
 {
     mutable formals: [u32; 32];
     transition scalar_len <= order_len {
