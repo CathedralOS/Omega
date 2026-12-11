@@ -83,6 +83,7 @@ pub(super) struct TextInternerStorage {
     texts: [OnceLock<Box<[OnceLock<Box<str>>]>>; TEXT_PAGES],
     pub(super) indexes: [OnceLock<TextIndex>; INDEX_GENERATIONS],
     generation: AtomicUsize,
+    minted_count: AtomicUsize,
     minted: Mutex<usize>,
 }
 
@@ -116,6 +117,7 @@ impl Default for TextInternerStorage {
             texts: [const { OnceLock::new() }; TEXT_PAGES],
             indexes: [const { OnceLock::new() }; INDEX_GENERATIONS],
             generation: AtomicUsize::new(0),
+            minted_count: AtomicUsize::new(0),
             minted: Mutex::new(0),
         }
     }
@@ -156,6 +158,9 @@ impl OwnedTextInterner {
     }
 
     pub fn slot(&self, text: &str) -> Option<usize> {
+        if self.is_empty() {
+            return None;
+        }
         let tag = text_tag(text);
         self.prefix_slot_with_tag(text, tag).or_else(|| {
             self.local
@@ -164,10 +169,12 @@ impl OwnedTextInterner {
         })
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.prefix_len + self.local.len()
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -230,6 +237,7 @@ impl TextInternerStorage {
         } else {
             text_index.words[vacant_index_slot].store(encoded_index_entry, Ordering::Release);
         }
+        self.minted_count.store(*minted, Ordering::Release);
         text_slot
     }
 
@@ -249,6 +257,9 @@ impl TextInternerStorage {
     }
 
     pub(super) fn slot_with_tag(&self, text: &str, tag: u32) -> Option<usize> {
+        if self.len() == 0 {
+            return None;
+        }
         loop {
             let generation = self.generation.load(Ordering::Acquire);
             if let Some(index) = self.indexes[generation].get()
@@ -262,11 +273,9 @@ impl TextInternerStorage {
         }
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
-        *self
-            .minted
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+        self.minted_count.load(Ordering::Acquire)
     }
 
     pub(super) fn current_index(&self) -> &TextIndex {
@@ -299,9 +308,29 @@ impl TextIndex {
             if encoded_entry == 0 {
                 return Probe::Vacant(index_slot);
             }
-            let text_slot = (encoded_entry as u32 - 1) as usize;
-            if (encoded_entry >> 32) as u32 == tag && interner.text(text_slot) == Some(text) {
-                return Probe::Found(text_slot);
+            if (encoded_entry >> 32) as u32 == tag {
+                let text_slot = (encoded_entry as u32 - 1) as usize;
+                if interner.text(text_slot) == Some(text) {
+                    return Probe::Found(text_slot);
+                }
+            }
+            index_slot = (index_slot + 1) & index_mask;
+        }
+    }
+
+    fn probe_relaxed(&self, tag: u32, text: &str, interner: &TextInternerStorage) -> Probe {
+        let index_mask = self.words.len() - 1;
+        let mut index_slot = index_start(tag, index_mask);
+        loop {
+            let encoded_entry = self.words[index_slot].load(Ordering::Relaxed);
+            if encoded_entry == 0 {
+                return Probe::Vacant(index_slot);
+            }
+            if (encoded_entry >> 32) as u32 == tag {
+                let text_slot = (encoded_entry as u32 - 1) as usize;
+                if interner.text(text_slot) == Some(text) {
+                    return Probe::Found(text_slot);
+                }
             }
             index_slot = (index_slot + 1) & index_mask;
         }
@@ -420,6 +449,27 @@ fn write_text_entry(
     output.extend(text.as_bytes())
 }
 
+fn write_storage_prefix(
+    storage: &TextInternerStorage,
+    mut remaining: usize,
+    output: &mut record_storage::RecordWriter,
+) -> Result<(), record_storage::RecordError> {
+    let mut page_index = 0usize;
+    while remaining != 0 {
+        let page = storage.texts[page_index]
+            .get()
+            .expect("a minted slot publishes its text");
+        let take = remaining.min(page.len());
+        for cell in &page[..take] {
+            let text = cell.get().expect("a minted slot publishes its text");
+            write_text_entry(output, text)?;
+        }
+        remaining -= take;
+        page_index += 1;
+    }
+    Ok(())
+}
+
 impl OwnedTextInterner {
     /*
         Each minted slot's place when the texts are sorted. Slots minted by
@@ -428,8 +478,8 @@ impl OwnedTextInterner {
     */
     pub fn sorted_numbering(&self) -> Vec<u32> {
         let length = self.len();
-        if length == 0 {
-            return Vec::new();
+        if length <= 1 {
+            return (0..length as u32).collect();
         }
         let mut entries: Vec<(&str, u32)> = Vec::with_capacity(length);
         let mut already_sorted = true;
@@ -502,14 +552,14 @@ impl record_storage::Record for OwnedTextInterner {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        let length = self.len();
+        let local_len = self.local.len();
+        let length = self.prefix_len + local_len;
         output.record(|output| {
             output.sequence(length)?;
-            for slot in 0..length {
-                let text = self.text(slot).expect("a minted slot publishes its text");
-                write_text_entry(output, text)?;
+            for prefix in &self.prefixes {
+                write_storage_prefix(&prefix.storage, prefix.end - prefix.start, output)?;
             }
-            Ok(())
+            write_storage_prefix(&self.local, local_len, output)
         })
     }
 
@@ -565,26 +615,38 @@ impl record_storage::Record for OwnedTextInterner {
                 .expect("freshly decoded text interner storage is uniquely owned");
             let index =
                 storage.indexes[0].get_or_init(|| TextIndex::with_words(target_index_words));
+            let mut page_index = 0usize;
+            let mut page_offset = 0usize;
+            let mut page_capacity = FIRST_TEXT_PAGE;
             for slot in 0..count {
                 let length = input.sequence::<u8>()?;
                 let text = std::str::from_utf8(input.take(length)?)
                     .map_err(|_| input.error("invalid UTF-8"))?;
                 let tag = text_tag(text);
-                let vacant_index_slot = match index.probe(tag, text, storage) {
+                let vacant_index_slot = match index.probe_relaxed(tag, text, storage) {
                     Probe::Found(_) => return Err(input.error("duplicate interned text")),
                     Probe::Vacant(index_slot) => index_slot,
                 };
-                let (text_page_index, text_page_offset) = text_position(slot);
-                let published = storage.texts[text_page_index].get_or_init(|| {
-                    (0..FIRST_TEXT_PAGE << text_page_index)
-                        .map(|_| OnceLock::new())
-                        .collect()
-                })[text_page_offset]
-                    .set(text.into());
+                let page = if page_offset == 0 {
+                    storage.texts[page_index]
+                        .get_or_init(|| (0..page_capacity).map(|_| OnceLock::new()).collect())
+                } else {
+                    storage.texts[page_index]
+                        .get()
+                        .expect("current decode page was initialized at offset 0")
+                };
+                let published = page[page_offset].set(text.into());
                 debug_assert!(published.is_ok(), "a text slot is minted once");
                 index.words[vacant_index_slot]
                     .store(encode_index_entry(tag, slot), Ordering::Relaxed);
+                page_offset += 1;
+                if page_offset == page_capacity {
+                    page_index += 1;
+                    page_offset = 0;
+                    page_capacity <<= 1;
+                }
             }
+            *storage.minted_count.get_mut() = count;
             *storage
                 .minted
                 .get_mut()

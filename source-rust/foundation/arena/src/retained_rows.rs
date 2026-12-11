@@ -268,6 +268,9 @@ impl<T> FromIterator<T> for RetainedRows<T> {
     fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let values = values.into_iter().map(Some).collect::<Vec<_>>();
         let length = values.len();
+        if length == 0 {
+            return Self::default();
+        }
         let records = Arena::from_storage(None, values, None, 1, true)
             .expect("retained row count exceeds slot identity")
             .into();
@@ -329,8 +332,19 @@ impl<T> DoubleEndedIterator for RetainedRowsIter<'_, T> {
             .next_back()
             .map(|handle| self.owner.row(*handle))
     }
+    #[inline]
+    fn nth_back(&mut self, skip_count: usize) -> Option<Self::Item> {
+        self.row_handles
+            .nth_back(skip_count)
+            .map(|handle| self.owner.row(*handle))
+    }
 }
-impl<T> ExactSizeIterator for RetainedRowsIter<'_, T> {}
+impl<T> ExactSizeIterator for RetainedRowsIter<'_, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.row_handles.len()
+    }
+}
 impl<T> std::iter::FusedIterator for RetainedRowsIter<'_, T> {}
 impl<'a, T> IntoIterator for &'a RetainedRows<T> {
     type Item = &'a T;
@@ -629,5 +643,18 @@ mod tests {
         assert!(fork.starts_with_shared(&empty));
         empty.clear();
         assert_eq!(Arc::as_ptr(&empty.order), empty_ptr);
+
+        // O(1) DoubleEndedIterator::nth_back & ExactSizeIterator::len + empty FromIterator.
+        let from_empty: RetainedRows<u32> = std::iter::empty().collect();
+        assert!(from_empty.is_empty());
+        let seq = RetainedRows::from(vec![10u32, 20, 30, 40, 50]);
+        let mut iter = seq.iter();
+        assert_eq!(iter.len(), 5);
+        assert_eq!(iter.nth_back(1), Some(&40));
+        assert_eq!(iter.len(), 3);
+        assert_eq!(iter.nth(1), Some(&20));
+        assert_eq!(iter.len(), 1);
+        assert_eq!(iter.next_back(), Some(&30));
+        assert_eq!(iter.next(), None);
     }
 }

@@ -18,6 +18,12 @@ public data TextPosition [copy] {
     offset: u64;
 }
 
+public data TextCursor [copy] {
+    page: u64;
+    offset: u64;
+    page_len: u64;
+}
+
 public data TextPrefixMeta [copy] {
     start: u64;
     end: u64;
@@ -76,6 +82,38 @@ public machine text_position(
     match slot <= 0xFFFF_FFFFu64 {
         true -> text_position_loop(slot + FIRST_TEXT_PAGE, 0u64, FIRST_TEXT_PAGE),
         false -> TextPosition { page: 0u64, offset: 0u64 }
+    }
+}
+
+// O(1) sequential page/offset cursor mirroring sequential decode/encode traversal
+// in `OwnedTextInterner::Record::{read, write}`.
+public machine text_cursor_start(
+) -> TextCursor {
+    TextCursor { page: 0u64, offset: 0u64, page_len: FIRST_TEXT_PAGE }
+}
+
+public machine text_cursor_next(
+    cursor: TextCursor
+) -> TextCursor {
+    match cursor.page_len > 0u64 && cursor.offset < cursor.page_len - 1u64 {
+        true -> TextCursor {
+                page: cursor.page,
+                offset: cursor.offset + 1u64,
+                page_len: cursor.page_len
+            },
+        false ->
+            match cursor.page < TEXT_PAGES && cursor.page_len <= 0x7FFF_FFFF_FFFF_FFFFu64 {
+                true -> TextCursor {
+                        page: cursor.page + 1u64,
+                        offset: 0u64,
+                        page_len: cursor.page_len << 1u64
+                    },
+                false -> TextCursor {
+                        page: cursor.page,
+                        offset: cursor.offset,
+                        page_len: cursor.page_len
+                    }
+            }
     }
 }
 
@@ -512,6 +550,23 @@ public machine is_identity_renumbering(
                 },
             _ -> true
         }
+    }
+}
+
+// Fast-path bijection validation: identity renumberings validate without
+// touching `seen_scratch`; non-identity permutations fall back to full check.
+public machine validate_renumbering_fast(
+    numbers: @[u32],
+    count: u64,
+    seen_scratch: @mutable [bool]
+) -> bool {
+    match numbers.length == count {
+        false -> false,
+        true ->
+            match is_identity_renumbering(numbers) {
+                true -> true,
+                false -> validate_renumbering(numbers, count, seen_scratch)
+            }
     }
 }
 
