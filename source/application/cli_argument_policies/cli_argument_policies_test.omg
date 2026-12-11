@@ -1,0 +1,210 @@
+use cli_argument_policies.omg as cap;
+
+public trait CliArgumentPoliciesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_token_and_directory_mapping_policies()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    let hex64: [u8; 64] = [
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        65u8,
+        66u8,
+        67u8,
+        68u8,
+        69u8,
+        70u8,
+        48u8,
+        49u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8
+    ];
+    assert_true(|cap|::trusted_artifact_digest_valid(@hex64[..]));
+    let short_hex: [u8; 4] = [48u8, 97u8, 70u8, 57u8];
+    assert_true(!|cap|::trusted_artifact_digest_valid(@short_hex[..]));
+
+    // Single-dash path is admissible for option_value, rejected by take_value; double-dash rejected by both.
+    let single_dash: [u8; 2] = [45u8, 120u8];
+    let double_dash: [u8; 3] = [45u8, 45u8, 120u8];
+    assert_true(|cap|::option_value_admissible(@single_dash[..]));
+    assert_true(!|cap|::take_value_admissible(@single_dash[..]));
+    assert_true(!|cap|::option_value_admissible(@double_dash[..]));
+    assert_true(!|cap|::take_value_admissible(@double_dash[..]));
+
+    let ok_guest: [u8; 3] = [97u8, 32u8, 98u8];
+    let nul_guest: [u8; 3] = [97u8, 0u8, 98u8];
+    assert_true(|cap|::guest_argument_valid(@ok_guest[..]));
+    assert_true(!|cap|::guest_argument_valid(@nul_guest[..]));
+
+    // "a::/b::/c" -> rightmost "::/" is at index 5
+    let map_bytes: [u8; 9] = [97u8, 58u8, 58u8, 47u8, 98u8, 58u8, 58u8, 47u8, 99u8];
+    let sep: |cap|::OptionalU64 = |cap|::find_directory_mapping_separator(@map_bytes[..]);
+    assert_true(sep.found && sep.value == 5u64);
+
+    // "::/guest" (index 0) is rejected
+    let bad_map: [u8; 5] = [58u8, 58u8, 47u8, 97u8, 98u8];
+    assert_true(!|cap|::find_directory_mapping_separator(@bad_map[..]).found);
+}
+
+public machine test_flag_combination_validators()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    match |cap|::validate_run_flag_combinations(true, true, true, false, false, false, false, false) {
+        |cap|::RunFlagValidation::ConflictingInputSources -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_run_flag_combinations(false, true, false, false, false, false, false, false) {
+        |cap|::RunFlagValidation::MissingOutputsForCases -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, false) {
+        |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true) {
+        |cap|::RunFlagValidation::Valid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |cap|::validate_audit_flag_combinations(true, true, true, false, false, true) {
+        |cap|::AuditFlagValidation::MixedLocatorAndProject -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_audit_flag_combinations(false, true, true, true, true, true) {
+        |cap|::AuditFlagValidation::RevDisallowedForLocal -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_audit_flag_combinations(false, true, true, false, true, true) {
+        |cap|::AuditFlagValidation::LocatorAudit -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |cap|::validate_program_network_grants(false, false, false, false, true) {
+        |cap|::GrantValidation::MaxDatagramRequiresPeer -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_program_network_grants(true, false, false, false, false) {
+        |cap|::GrantValidation::BindingsRequireAllowProgramLaunch -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_program_network_grants(true, true, true, true, true) {
+        |cap|::GrantValidation::Valid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |cap|::validate_inspect_flag_combinations(false, true, true, false, false, false, false, true) {
+        |cap|::InspectFlagValidation::SourceModeGivenPsiFile -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_inspect_flag_combinations(true, false, false, false, false, true, true, false) {
+        |cap|::InspectFlagValidation::ArtifactMode -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
