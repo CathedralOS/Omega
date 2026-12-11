@@ -1,0 +1,144 @@
+machine insert_sorted_step(
+    buf: @mutable [u64],
+    pos: u64,
+    key: u64
+) -> bool
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match prev > key {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_step(buf, pos - 1u64, key)
+                },
+                false -> {
+                    buf[pos] = key;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine sort_loop(
+    buf: @mutable [u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires idx <= len && len <= buf.length
+    terminates by len - idx
+{
+    match idx == len {
+        true -> true,
+        false -> {
+            let key: u64 = buf[idx];
+            _ = insert_sorted_step(buf, idx, key);
+            sort_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_loop(
+    buf: @mutable [u64],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires read_idx <= len && write_idx <= read_idx && len <= buf.length && write_idx >= 1u64
+    ensures result <= len
+    terminates by len - read_idx
+{
+    match read_idx < len {
+        false -> write_idx,
+        true -> {
+            let val: u64 = buf[read_idx];
+            let prev: u64 = buf[write_idx - 1u64];
+            match val == prev {
+                true -> dedup_sorted_loop(buf, len, read_idx + 1u64, write_idx),
+                false -> {
+                    buf[write_idx] = val;
+                    dedup_sorted_loop(buf, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_exclusions(
+    buf: @mutable [u64],
+    len: u64
+) -> u64
+    ensures result <= buf.length
+{
+    match len > buf.length {
+        true -> buf.length,
+        false ->
+            match len <= 1u64 {
+                true -> len,
+                false -> {
+                    _ = sort_loop(buf, len, 1u64);
+                    dedup_sorted_loop(buf, len, 1u64, 1u64)
+                }
+            }
+    }
+}
+
+machine bsearch_u64(
+    sorted: @[u64],
+    lo: u64,
+    size: u64,
+    limit: u64,
+    target: u64
+) -> bool
+    requires lo <= limit && limit <= sorted.length && size <= limit - lo
+    terminates by size
+{
+    match size == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = size / 2u64;
+            match half < size {
+                true ->
+                    match half <= limit - lo {
+                        true -> {
+                            let rem: u64 = size - half;
+                            match rem >= 1u64 {
+                                true -> {
+                                    let mid_val: u64 = sorted[lo + half];
+                                    match mid_val == target {
+                                        true -> true,
+                                        false ->
+                                            match mid_val < target {
+                                                true -> bsearch_u64(sorted, lo + half + 1u64, rem - 1u64, limit, target),
+                                                false -> bsearch_u64(sorted, lo, half, limit, target)
+                                            }
+                                    }
+                                },
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine exclusion_contains(
+    sorted: @[u64],
+    len: u64,
+    occurrence: u64
+) -> bool {
+    match len <= sorted.length {
+        true -> bsearch_u64(sorted, 0u64, len, len, occurrence),
+        false -> false
+    }
+}

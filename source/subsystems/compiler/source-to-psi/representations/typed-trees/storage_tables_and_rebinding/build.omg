@@ -1,0 +1,8 @@
+use storage_tables_and_rebinding_test.omg as strt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_storage_tables_and_rebinding" };
+    _ = builder.tests.group::<|strt|::StorageTablesAndRebindingTests::run>();
+}

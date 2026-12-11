@@ -1,0 +1,80 @@
+use selection_exclusions.omg as se;
+use symbol_rebinding.omg as sr;
+
+public trait StorageTablesAndRebindingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selection_exclusions()
+    satisfies StorageTablesAndRebindingTests::run
+    crashes? Trap
+{
+    mutable occs: [u64; 6] = [40u64, 10u64, 40u64, 25u64, 10u64, 99u64];
+    let n: u64 = |se|::normalize_exclusions(@mutable occs[..], 5u64);
+    require_true(n == 3u64);
+    require_true(occs[0u64] == 10u64);
+    require_true(occs[1u64] == 25u64);
+    require_true(occs[2u64] == 40u64);
+
+    require_true(|se|::exclusion_contains(@occs[..], n, 10u64));
+    require_true(|se|::exclusion_contains(@occs[..], n, 25u64));
+    require_true(|se|::exclusion_contains(@occs[..], n, 40u64));
+    require_true(!|se|::exclusion_contains(@occs[..], n, 0u64));
+    require_true(!|se|::exclusion_contains(@occs[..], n, 30u64));
+    require_true(!|se|::exclusion_contains(@occs[..], n, 99u64));
+
+    // Empty exclusion set contains nothing.
+    require_true(!|se|::exclusion_contains(@occs[..], 0u64, 10u64));
+}
+
+public machine test_symbol_rebinding_and_roster_positions()
+    satisfies StorageTablesAndRebindingTests::run
+    crashes? Trap
+{
+    let z: |sr|::SymbolPair = |sr|::SymbolPair { source: 0u32, target: 0u32 };
+    mutable exec_pairs: [|sr|::SymbolPair; 4] = [z, z, z, z];
+    mutable auth_pairs: [|sr|::SymbolPair; 4] = [z, z, z, z];
+
+    let r1: |sr|::RebindInsertResult = |sr|::insert_rebinding_pair(@mutable exec_pairs[..], 0u64, 7u32, 17u32);
+    require_true(!r1.existed && r1.new_len == 1u64);
+    let r2: |sr|::RebindInsertResult = |sr|::insert_rebinding_pair(@mutable exec_pairs[..], r1.new_len, 9u32, 19u32);
+    require_true(!r2.existed && r2.new_len == 2u64);
+    // Duplicate source preserves first match and returns existing target!
+    let r_dup: |sr|::RebindInsertResult = |sr|::insert_rebinding_pair(@mutable exec_pairs[..], r2.new_len, 7u32, 19u32);
+    require_true(r_dup.existed && r_dup.existing_target == 17u32 && r_dup.new_len == 2u64);
+
+    let a1: |sr|::RebindInsertResult = |sr|::insert_rebinding_pair(@mutable auth_pairs[..], 0u64, 9u32, 19u32);
+    require_true(!a1.existed && a1.new_len == 1u64);
+
+    require_true(|sr|::remapped_symbol(@exec_pairs[..], r_dup.new_len, 7u32) == 17u32);
+    require_true(|sr|::remapped_symbol(@auth_pairs[..], a1.new_len, 7u32) == 7u32);
+    require_true(|sr|::remapped_symbol(@auth_pairs[..], a1.new_len, 9u32) == 19u32);
+    require_true(|sr|::remapped_symbol(@exec_pairs[..], r_dup.new_len, 1000000u32) == 1000000u32);
+    // Insertion order is preserved.
+    require_true(exec_pairs[0u64].source == 7u32 && exec_pairs[1u64].source == 9u32);
+
+    // First roster position skips stale generation and out-of-range handles.
+    let h_idx: [u32; 3] = [10u32, 12u32, 14u32];
+    let h_gen: [u32; 3] = [1u32, 2u32, 2u32];
+    let pos: |sr|::RosterPosResult = |sr|::first_symbol_roster_position(5u32, @h_idx[..], @h_gen[..], 3u64, 10u32, 2u32, 5u32);
+    require_true(pos.found && pos.position == 2u32);
+
+    // Invalid symbol 0 returns not found.
+    require_true(!|sr|::first_symbol_roster_position(0u32, @h_idx[..], @h_gen[..], 3u64, 10u32, 2u32, 5u32).found);
+}
