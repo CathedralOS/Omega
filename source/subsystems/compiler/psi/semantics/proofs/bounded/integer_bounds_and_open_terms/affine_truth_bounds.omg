@@ -1,0 +1,289 @@
+// Pure Omega port of proof-admission integer affine truth-root bound evaluation.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/affine/truth_bounds.rs`.
+
+public data AffineStepKind [copy] {
+    case Add;
+    case SaturatingAdd;
+    case Subtract;
+    case Multiply;
+    case Divide;
+    case Remainder;
+    case BitwiseAndMask;
+    case MultipleRemainderTotal;
+    case NonTotal;
+}
+
+public data AffineStep [copy] {
+    kind: AffineStepKind;
+    operand: i64;
+}
+
+public data TruthBoundsStatus [copy] {
+    case Valid;
+    case TruthRootWithoutTotalImage;
+    case NonTotalDivisionImage;
+    case MappedBoundOverflow;
+    case MappedBoundOutsideCarrier;
+}
+
+public data TruthBoundsResult [copy] {
+    status: TruthBoundsStatus;
+    minimum: i64;
+    maximum: i64;
+}
+
+machine clamp_i64(
+    value: i64,
+    lo: i64,
+    hi: i64
+) -> i64 {
+    match value < lo {
+        true -> lo,
+        false ->
+            match value > hi {
+                true -> hi,
+                false -> value
+            }
+    }
+}
+
+data CheckedI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_i64(
+    a: i64,
+    b: i64
+) -> CheckedI64 {
+    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 {
+        true -> CheckedI64 { ok: false, value: 0i64 },
+        false -> CheckedI64 { ok: true, value: a + b }
+    }
+}
+
+machine checked_sub_i64(
+    a: i64,
+    b: i64
+) -> CheckedI64 {
+    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 {
+        true -> CheckedI64 { ok: false, value: 0i64 },
+        false -> CheckedI64 { ok: true, value: a - b }
+    }
+}
+
+machine checked_mul_i64(
+    a: i64,
+    b: i64
+) -> CheckedI64 {
+    match a < -32768i64 || a > 32768i64 || b < -32768i64 || b > 32768i64 {
+        true -> CheckedI64 { ok: false, value: 0i64 },
+        false -> CheckedI64 { ok: true, value: a * b }
+    }
+}
+
+machine checked_div_i64(
+    a: i64,
+    b: i64
+) -> CheckedI64 {
+    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 || b == 0i64 {
+        true -> CheckedI64 { ok: false, value: 0i64 },
+        false -> CheckedI64 { ok: true, value: a / b }
+    }
+}
+
+machine eval_truth_bounds_step(
+    is_signed: bool,
+    carrier_min: i64,
+    carrier_max: i64,
+    steps: @[AffineStep],
+    bound: u64,
+    index: u64,
+    cur_min: i64,
+    cur_max: i64,
+    saw_total_image: bool
+) -> TruthBoundsResult
+    requires index <= bound
+    terminates by bound - index
+{
+    match index >= bound || index >= steps.length {
+        true ->
+            match !saw_total_image {
+                true -> TruthBoundsResult {
+                        status: TruthBoundsStatus::TruthRootWithoutTotalImage,
+                        minimum: 0i64,
+                        maximum: 0i64
+                    },
+                false ->
+                    match cur_min < carrier_min || cur_max > carrier_max || cur_min > cur_max {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::MappedBoundOutsideCarrier,
+                                minimum: cur_min,
+                                maximum: cur_max
+                            },
+                        false -> TruthBoundsResult {
+                                status: TruthBoundsStatus::Valid,
+                                minimum: cur_min,
+                                maximum: cur_max
+                            }
+                    }
+            },
+        false -> {
+            let step: AffineStep = steps[index];
+            match step.kind {
+                AffineStepKind::Add -> {
+                    let lo: CheckedI64 = checked_add_i64(cur_min, step.operand);
+                    let hi: CheckedI64 = checked_add_i64(cur_max, step.operand);
+                    match !lo.ok || !hi.ok {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::MappedBoundOverflow,
+                                minimum: 0i64,
+                                maximum: 0i64
+                            },
+                        false -> eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, index + 1u64, lo.value, hi.value, saw_total_image)
+                    }
+                },
+                AffineStepKind::SaturatingAdd -> {
+                    let lo: CheckedI64 = checked_add_i64(cur_min, step.operand);
+                    let hi: CheckedI64 = checked_add_i64(cur_max, step.operand);
+                    match !lo.ok || !hi.ok {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::MappedBoundOverflow,
+                                minimum: 0i64,
+                                maximum: 0i64
+                            },
+                        false -> {
+                            let next_min: i64 = clamp_i64(lo.value, carrier_min, carrier_max);
+                            let next_max: i64 = clamp_i64(hi.value, carrier_min, carrier_max);
+                            eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, index + 1u64, next_min, next_max, true)
+                        }
+                    }
+                },
+                AffineStepKind::Subtract -> {
+                    let lo: CheckedI64 = checked_sub_i64(cur_min, step.operand);
+                    let hi: CheckedI64 = checked_sub_i64(cur_max, step.operand);
+                    match !lo.ok || !hi.ok {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::MappedBoundOverflow,
+                                minimum: 0i64,
+                                maximum: 0i64
+                            },
+                        false -> eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, index + 1u64, lo.value, hi.value, saw_total_image)
+                    }
+                },
+                AffineStepKind::Multiply -> {
+                    let left: CheckedI64 = checked_mul_i64(cur_min, step.operand);
+                    let right: CheckedI64 = checked_mul_i64(cur_max, step.operand);
+                    match !left.ok || !right.ok {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::MappedBoundOverflow,
+                                minimum: 0i64,
+                                maximum: 0i64
+                            },
+                        false -> {
+                            let next_min: i64 = match left.value <= right.value {
+                                true -> left.value,
+                                false -> right.value
+                            };
+                            let next_max: i64 = match left.value <= right.value {
+                                true -> right.value,
+                                false -> left.value
+                            };
+                            eval_truth_bounds_step(
+                                is_signed,
+                                carrier_min,
+                                carrier_max,
+                                steps,
+                                bound,
+                                index + 1u64,
+                                next_min,
+                                next_max,
+                                saw_total_image || step.operand == 0i64
+                            )
+                        }
+                    }
+                },
+                AffineStepKind::Divide ->
+                    match is_signed && step.operand == -1i64 {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::NonTotalDivisionImage,
+                                minimum: 0i64,
+                                maximum: 0i64
+                            },
+                        false -> {
+                            let left: CheckedI64 = checked_div_i64(carrier_min, step.operand);
+                            let right: CheckedI64 = checked_div_i64(carrier_max, step.operand);
+                            match !left.ok || !right.ok {
+                                true -> TruthBoundsResult {
+                                        status: TruthBoundsStatus::MappedBoundOverflow,
+                                        minimum: 0i64,
+                                        maximum: 0i64
+                                    },
+                                false -> {
+                                    let next_min: i64 = match left.value <= right.value {
+                                        true -> left.value,
+                                        false -> right.value
+                                    };
+                                    let next_max: i64 = match left.value <= right.value {
+                                        true -> right.value,
+                                        false -> left.value
+                                    };
+                                    eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, index + 1u64, next_min, next_max, true)
+                                }
+                            }
+                        }
+                    },
+                AffineStepKind::Remainder ->
+                    match step.operand == 0i64 || step.operand < -1073741824i64 || step.operand > 1073741824i64 {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::MappedBoundOverflow,
+                                minimum: 0i64,
+                                maximum: 0i64
+                            },
+                        false -> {
+                            let abs_d: i64 = match step.operand < 0i64 {
+                                true -> 0i64 - step.operand,
+                                false -> step.operand
+                            };
+                            let next_max: i64 = abs_d - 1i64;
+                            let next_min: i64 = match is_signed {
+                                true -> 0i64 - next_max,
+                                false -> 0i64
+                            };
+                            eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, index + 1u64, next_min, next_max, true)
+                        }
+                    },
+                AffineStepKind::BitwiseAndMask ->
+                    match step.operand < 0i64 {
+                        true -> TruthBoundsResult {
+                                status: TruthBoundsStatus::MappedBoundOutsideCarrier,
+                                minimum: 0i64,
+                                maximum: 0i64
+                            },
+                        false -> eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, index + 1u64, 0i64, step.operand, true)
+                    },
+                AffineStepKind::MultipleRemainderTotal ->
+                    eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, index + 1u64, 0i64, 0i64, true),
+                AffineStepKind::NonTotal -> TruthBoundsResult {
+                        status: TruthBoundsStatus::TruthRootWithoutTotalImage,
+                        minimum: 0i64,
+                        maximum: 0i64
+                    }
+            }
+        }
+    }
+}
+
+public machine evaluate_truth_bounds(
+    is_signed: bool,
+    carrier_min: i64,
+    carrier_max: i64,
+    steps: @[AffineStep],
+    count: u64
+) -> TruthBoundsResult {
+    let bound: u64 = match count <= steps.length {
+        true -> count,
+        false -> steps.length
+    };
+    eval_truth_bounds_step(is_signed, carrier_min, carrier_max, steps, bound, 0u64, carrier_min, carrier_max, false)
+}

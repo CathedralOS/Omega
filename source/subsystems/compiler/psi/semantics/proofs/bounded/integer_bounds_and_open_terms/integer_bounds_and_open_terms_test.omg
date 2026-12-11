@@ -1,0 +1,115 @@
+use affine_truth_bounds.omg as atb;
+use modular_normal_form.omg as mnf;
+
+public trait IntegerBoundsAndOpenTermsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_affine_truth_bounds_steps_and_guards()
+    satisfies IntegerBoundsAndOpenTermsTests::run
+    crashes? Trap
+{
+    // u8 carrier [0, 255]: (x & 15) + 10 -> [10, 25]
+    let mask_then_add: [|atb|::AffineStep; 2] = [
+        |atb|::AffineStep { kind: |atb|::AffineStepKind::BitwiseAndMask, operand: 15i64 },
+        |atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 10i64 }
+    ];
+    let r_mask: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 2u64);
+    let ok_mask: bool = match r_mask.status {
+        |atb|::TruthBoundsStatus::Valid -> true,
+        _ -> false
+    };
+    require_true(ok_mask && r_mask.minimum == 10i64 && r_mask.maximum == 25i64);
+
+    // Signed i8 [-128, 127]: SaturatingAdd(+100) clamps to [-28, 127]
+    let sat_step: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::SaturatingAdd, operand: 100i64 }];
+    let r_sat: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @sat_step[..], 1u64);
+    let ok_sat: bool = match r_sat.status {
+        |atb|::TruthBoundsStatus::Valid -> true,
+        _ -> false
+    };
+    require_true(ok_sat && r_sat.minimum == -28i64 && r_sat.maximum == 127i64);
+
+    // Signed divide by -1 is non-total (INT_MIN / -1 overflows)
+    let div_neg1: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Divide, operand: -1i64 }];
+    let r_div: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @div_neg1[..], 1u64);
+    let is_nontotal_div: bool = match r_div.status {
+        |atb|::TruthBoundsStatus::NonTotalDivisionImage -> true,
+        _ -> false
+    };
+    require_true(is_nontotal_div);
+
+    // Pure Add without a total image step fails with TruthRootWithoutTotalImage
+    let add_only: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 1i64 }];
+    let r_add: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @add_only[..], 1u64);
+    let no_total: bool = match r_add.status {
+        |atb|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
+        _ -> false
+    };
+    require_true(no_total);
+
+    // Signed remainder by 5 -> [-4, 4]
+    let rem5: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Remainder, operand: 5i64 }];
+    let r_rem: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @rem5[..], 1u64);
+    let ok_rem: bool = match r_rem.status {
+        |atb|::TruthBoundsStatus::Valid -> true,
+        _ -> false
+    };
+    require_true(ok_rem && r_rem.minimum == -4i64 && r_rem.maximum == 4i64);
+}
+
+public machine test_modular_normal_form_and_cast_intervals()
+    satisfies IntegerBoundsAndOpenTermsTests::run
+    crashes? Trap
+{
+    // In-range fast path and negative residue wrap modulo 256
+    require_true(|mnf|::normalize_coeff_mod(42i64, 256i64) == 42i64);
+    require_true(|mnf|::normalize_coeff_mod(-1i64, 256i64) == 255i64);
+    require_true(|mnf|::normalize_coeff_mod(257i64, 256i64) == 1i64);
+
+    // Mod 256: (3 + 1*x) == (259 + 257*x)
+    let lhs: [|mnf|::MonomialTerm; 2] = [
+        |mnf|::MonomialTerm { var_id: 0u32, coeff: 3i64 },
+        |mnf|::MonomialTerm { var_id: 1u32, coeff: 1i64 }
+    ];
+    let rhs: [|mnf|::MonomialTerm; 2] = [
+        |mnf|::MonomialTerm { var_id: 0u32, coeff: 259i64 },
+        |mnf|::MonomialTerm { var_id: 1u32, coeff: 257i64 }
+    ];
+    mutable scratch: [|mnf|::MonomialTerm; 8] = zero_value::<[|mnf|::MonomialTerm; 8]>();
+    require_true(|mnf|::forms_equal_modulo(@lhs[..], 2u64, @rhs[..], 2u64, 256i64, false, @mutable scratch[..]));
+
+    // Negated difference mod 256: (x - y) vs (y - x) -> false without allow_negated, true with allow_negated
+    let diff_a: [|mnf|::MonomialTerm; 2] = [
+        |mnf|::MonomialTerm { var_id: 1u32, coeff: 1i64 },
+        |mnf|::MonomialTerm { var_id: 2u32, coeff: -1i64 }
+    ];
+    let diff_b: [|mnf|::MonomialTerm; 2] = [
+        |mnf|::MonomialTerm { var_id: 1u32, coeff: -1i64 },
+        |mnf|::MonomialTerm { var_id: 2u32, coeff: 1i64 }
+    ];
+    require_true(!|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, false, @mutable scratch[..]));
+    require_true(|mnf|::forms_equal_modulo(@diff_a[..], 2u64, @diff_b[..], 2u64, 256i64, true, @mutable scratch[..]));
+
+    // Cast interval intersection: i8 [-128, 127] ∩ u8 [0, 255] = [0, 127]
+    let inter: |mnf|::IntervalResult = |mnf|::cast_interval_intersect(-128i64, 127i64, 0i64, 255i64);
+    require_true(inter.non_empty && inter.lo == 0i64 && inter.hi == 127i64);
+    let disjoint: |mnf|::IntervalResult = |mnf|::cast_interval_intersect(-10i64, -1i64, 0i64, 10i64);
+    require_true(!disjoint.non_empty);
+}

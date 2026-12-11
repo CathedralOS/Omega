@@ -43,6 +43,9 @@ impl Normalizer {
         let Some(modulus) = &self.modulus else {
             return value;
         };
+        if !value.is_negative() && &value < modulus {
+            return value;
+        }
         let (_, residue) = value.div_rem(modulus).expect("positive wrapping modulus");
         if residue.is_negative() {
             residue.add(modulus)
@@ -63,12 +66,18 @@ impl Normalizer {
     fn merge(
         &mut self,
         difference: &mut NormalForm,
-        added: NormalForm,
+        mut added: NormalForm,
         negate: bool,
     ) -> Result<(), ClosedIntegerEvaluationError> {
         use std::collections::btree_map::Entry;
 
+        if added.is_empty() {
+            return Ok(());
+        }
         self.charge(added.len())?;
+        if !negate && difference.len() < added.len() {
+            std::mem::swap(difference, &mut added);
+        }
         for (monomial, coefficient) in added {
             let coefficient = if negate {
                 coefficient.negate()
@@ -102,6 +111,9 @@ impl Normalizer {
     ) -> Result<NormalForm, ClosedIntegerEvaluationError> {
         use std::collections::btree_map::Entry;
 
+        if left.is_empty() || right.is_empty() {
+            return Ok(NormalForm::new());
+        }
         self.charge(
             left.len()
                 .checked_mul(right.len())
@@ -114,16 +126,23 @@ impl Normalizer {
                 if coefficient.is_zero() {
                     continue;
                 }
-                let mut monomial = left_monomial.clone();
-                for (atom, exponent) in right_monomial {
-                    if let Some(existing) = monomial.get_mut(atom) {
-                        *existing = existing
-                            .checked_add(*exponent)
-                            .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
-                    } else {
-                        monomial.insert(atom.clone(), *exponent);
+                let monomial = if right_monomial.is_empty() {
+                    left_monomial.clone()
+                } else if left_monomial.is_empty() {
+                    right_monomial.clone()
+                } else {
+                    let mut combined = left_monomial.clone();
+                    for (atom, exponent) in right_monomial {
+                        if let Some(existing) = combined.get_mut(atom) {
+                            *existing = existing
+                                .checked_add(*exponent)
+                                .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
+                        } else {
+                            combined.insert(atom.clone(), *exponent);
+                        }
                     }
-                }
+                    combined
+                };
                 match result.entry(monomial) {
                     Entry::Occupied(mut entry) => {
                         let merged = self.coefficient(entry.get().add(&coefficient));

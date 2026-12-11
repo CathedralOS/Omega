@@ -1,0 +1,8 @@
+use integer_bounds_and_open_terms_test.omg as ibottest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_integer_bounds_and_open_terms" };
+    _ = builder.tests.group::<|ibottest|::IntegerBoundsAndOpenTermsTests::run>();
+}

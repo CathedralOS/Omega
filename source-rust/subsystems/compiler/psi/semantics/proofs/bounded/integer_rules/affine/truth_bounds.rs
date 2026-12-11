@@ -20,8 +20,9 @@ pub fn integer_affine_truth_bounds(
     for step in &form.endpoint_steps {
         match step {
             CheckedIntegerEndpointStep::Add(value) => {
-                minimum = minimum.add(&BigInt::from_i128(*value));
-                maximum = maximum.add(&BigInt::from_i128(*value));
+                let operand = BigInt::from_i128(*value);
+                minimum = minimum.add(&operand);
+                maximum = maximum.add(&operand);
             }
             CheckedIntegerEndpointStep::SaturatingAdd(value) => {
                 let delta = BigInt::from_i128(*value);
@@ -44,12 +45,14 @@ pub fn integer_affine_truth_bounds(
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::Subtract(value) => {
-                minimum = minimum.sub(&BigInt::from_i128(*value));
-                maximum = maximum.sub(&BigInt::from_i128(*value));
+                let operand = BigInt::from_i128(*value);
+                minimum = minimum.sub(&operand);
+                maximum = maximum.sub(&operand);
             }
             CheckedIntegerEndpointStep::Multiply(value) => {
-                let left = minimum.mul(&BigInt::from_i128(*value));
-                let right = maximum.mul(&BigInt::from_i128(*value));
+                let operand = BigInt::from_i128(*value);
+                let left = minimum.mul(&operand);
+                let right = maximum.mul(&operand);
                 (minimum, maximum) = if left <= right {
                     (left, right)
                 } else {
@@ -63,12 +66,13 @@ pub fn integer_affine_truth_bounds(
                 if form.integer_type().sign() == IntegerSign::Signed && *value == -1 {
                     return Err(IntegerAffineBoundConversionError::NonTotalDivisionImage);
                 }
+                let divisor = BigInt::from_i128(*value);
                 let left = carrier_minimum
-                    .div_rem(&BigInt::from_i128(*value))
+                    .div_rem(&divisor)
                     .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
                     .0;
                 let right = carrier_maximum
-                    .div_rem(&BigInt::from_i128(*value))
+                    .div_rem(&divisor)
                     .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
                     .0;
                 (minimum, maximum) = if left <= right {

@@ -254,10 +254,14 @@ pub fn check_integer_cast_bound_conversion(
             value: *id,
         })
     }
-    let mathematical_root =
-        crate::lift_fixed_integer_relation(root_bound).unwrap_or_else(|| root_bound.clone());
-    let mathematical_conclusion =
-        crate::lift_fixed_integer_relation(conclusion).unwrap_or_else(|| conclusion.clone());
+    let mathematical_root = match crate::lift_fixed_integer_relation(root_bound) {
+        Some(lifted) => std::borrow::Cow::Owned(lifted),
+        None => std::borrow::Cow::Borrowed(root_bound),
+    };
+    let mathematical_conclusion = match crate::lift_fixed_integer_relation(conclusion) {
+        Some(lifted) => std::borrow::Cow::Owned(lifted),
+        None => std::borrow::Cow::Borrowed(conclusion),
+    };
     if let (
         Some((root_strict, root_left, root_right)),
         Some((target_strict, target_left, target_right)),
@@ -265,14 +269,18 @@ pub fn check_integer_cast_bound_conversion(
         crate::proof::mathematical_order(&mathematical_root),
         crate::proof::mathematical_order(&mathematical_conclusion),
     ) && root_strict == target_strict
-        && ((Some(root_left) == embedded_value(chain.root()).as_ref()
-            && Some(target_left) == embedded_value(chain.target()).as_ref()
-            && root_right == target_right)
-            || (Some(root_right) == embedded_value(chain.root()).as_ref()
-                && Some(target_right) == embedded_value(chain.target()).as_ref()
-                && root_left == target_left))
     {
-        return Ok(());
+        let embedded_root = embedded_value(chain.root());
+        let embedded_target = embedded_value(chain.target());
+        if (Some(root_left) == embedded_root.as_ref()
+            && Some(target_left) == embedded_target.as_ref()
+            && root_right == target_right)
+            || (Some(root_right) == embedded_root.as_ref()
+                && Some(target_right) == embedded_target.as_ref()
+                && root_left == target_left)
+        {
+            return Ok(());
+        }
     }
     let Proposition::LessOrEqual(root_left, root_right) = root_bound else {
         return Err(IntegerCastBoundConversionError::RootBoundNotLessOrEqual);
