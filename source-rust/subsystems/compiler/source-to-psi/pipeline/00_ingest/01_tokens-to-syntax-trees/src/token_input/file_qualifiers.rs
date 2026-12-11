@@ -133,7 +133,19 @@ impl<'source> FileQualifiers<'source> {
         binders: arena::HandleSpan<TypeParameter>,
         bounds: &[GenericConformanceBound],
     ) {
-        if self.uses.borrow().is_empty() {
+        let has_unresolved_root_operand = {
+            let uses = self.uses.borrow();
+            if uses.is_empty() {
+                false
+            } else {
+                let start_index = uses.partition_point(|&(offset, _)| offset < body.start);
+                uses[start_index..]
+                    .iter()
+                    .take_while(|&&(offset, _)| offset < body.end)
+                    .any(|(_, usage)| matches!(usage.role, QualifierUse::RootOperand(None)))
+            }
+        };
+        if !has_unresolved_root_operand {
             return;
         }
         let explicit = bounds
@@ -403,43 +415,58 @@ impl<'source> FileQualifiers<'source> {
         if uses.is_empty() {
             return aliases;
         }
+        let mut needs_description_apis = false;
+        let mut needs_root_operand_traits = false;
+        for (_, usage) in uses.iter() {
+            match usage.role {
+                QualifierUse::Description(_) => needs_description_apis = true,
+                QualifierUse::RootOperand(_) => needs_root_operand_traits = true,
+                _ => {}
+            }
+            if needs_description_apis && needs_root_operand_traits {
+                break;
+            }
+        }
         let mut traits: Vec<&str> = Vec::new();
         let mut named_record = false;
         let mut description_apis: Vec<&str> = Vec::new();
-        for root in &roots.items {
-            match trees.root_item(*root) {
-                Item::Use(syntax_trees::item::UseItem {
-                    root: Some(root),
-                    components,
-                    alias,
-                    ..
-                }) if root.as_str(trees) == "omega"
-                    && trees
-                        .items
-                        .identifier_path_members(*components)
-                        .iter()
-                        .map(|part| part.as_str(trees))
-                        .eq(["language", "core", "types", "reflect"]) =>
-                {
-                    let name = alias.as_str(trees);
-                    if let Err(slot) = description_apis.binary_search(&name) {
-                        description_apis.insert(slot, name);
+        if needs_description_apis || needs_root_operand_traits {
+            for root in &roots.items {
+                match trees.root_item(*root) {
+                    Item::Use(syntax_trees::item::UseItem {
+                        root: Some(root),
+                        components,
+                        alias,
+                        ..
+                    }) if needs_description_apis
+                        && root.as_str(trees) == "omega"
+                        && trees
+                            .items
+                            .identifier_path_members(*components)
+                            .iter()
+                            .map(|part| part.as_str(trees))
+                            .eq(["language", "core", "types", "reflect"]) =>
+                    {
+                        let name = alias.as_str(trees);
+                        if let Err(slot) = description_apis.binary_search(&name) {
+                            description_apis.insert(slot, name);
+                        }
                     }
-                }
-                Item::Trait(schema) => {
-                    let name = schema.name.as_str(trees);
-                    if let Err(slot) = traits.binary_search(&name) {
-                        traits.insert(slot, name);
+                    Item::Trait(schema) if needs_root_operand_traits => {
+                        let name = schema.name.as_str(trees);
+                        if let Err(slot) = traits.binary_search(&name) {
+                            traits.insert(slot, name);
+                        }
+                        named_record |= name == "Build";
                     }
-                    named_record |= name == "Build";
+                    Item::Conformance(record) if needs_root_operand_traits => {
+                        named_record |= record
+                            .alias
+                            .as_ref()
+                            .is_some_and(|name| name.as_str(trees) == "Build");
+                    }
+                    _ => {}
                 }
-                Item::Conformance(record) => {
-                    named_record |= record
-                        .alias
-                        .as_ref()
-                        .is_some_and(|name| name.as_str(trees) == "Build");
-                }
-                _ => {}
             }
         }
         for &(offset, ref usage) in uses.iter() {
