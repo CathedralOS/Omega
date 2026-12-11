@@ -19,11 +19,6 @@ pub(super) struct LogicalTable {
 }
 
 impl LogicalTable {
-    pub(super) fn interned_atom(&self, proposition: &Proposition) -> Option<TermHandle> {
-        self.atoms
-            .get(proposition)
-            .and_then(|syntax_key| self.terms[syntax_key.0])
-    }
     fn alloc(&mut self) -> SyntaxKey {
         let syntax_key = SyntaxKey(self.terms.len());
         self.terms.push(None);
@@ -138,10 +133,10 @@ pub(super) fn denote(
         prop,
         Proposition::Conjunction(_) | Proposition::Disjunction(_) | Proposition::Implication { .. }
     ) {
-        if let Some(term) = d.denotations.interned_atom(prop) {
+        let key = d.denotations.intern_atom(prop);
+        if let Some(term) = d.denotations.get(Some(key)) {
             return Ok(term);
         }
-        let key = d.denotations.intern_atom(prop);
         let term = d.denote_leaf(prop)?;
         d.denotations.publish(Some(key), term);
         return Ok(term);

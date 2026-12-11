@@ -436,26 +436,48 @@ impl FloatMeaningEGraph {
             &value,
             RawValue::Projection(..) | RawValue::Literal(_)
         ));
+        let mut inline_srcs = [0usize; 4];
+        let mut inline_src_len = 0usize;
+        let mut overflow_srcs = Vec::new();
+        let mut is_app = false;
+        let mut proj_lit = None;
+        match &value {
+            RawValue::Application { operands, .. } => {
+                is_app = true;
+                for operand in operands {
+                    if let RawOperand::Meaning(src) = *operand {
+                        if inline_src_len < inline_srcs.len() {
+                            inline_srcs[inline_src_len] = src;
+                            inline_src_len += 1;
+                        } else {
+                            overflow_srcs.push(src);
+                        }
+                    }
+                }
+            }
+            RawValue::Projection(ScalarTerm::IeeeFloatLiteral(raw), _) => {
+                proj_lit = Some(*raw);
+            }
+            RawValue::Projection(..) | RawValue::Literal(_) => {}
+        }
+
         self.terms.push(term);
         self.values.push(value);
         self.insert_raw_index(id);
 
-        match self.values[id].clone() {
-            RawValue::Application { operands, .. } => {
-                for operand in operands {
-                    if let RawOperand::Meaning(src) = operand {
-                        let r = self.root(src);
-                        self.users[r].push(id);
-                    }
-                }
-                self.queue(id);
+        if is_app {
+            for &src in inline_srcs[..inline_src_len]
+                .iter()
+                .chain(overflow_srcs.iter())
+            {
+                let r = self.root(src);
+                self.users[r].push(id);
             }
-            RawValue::Projection(ScalarTerm::IeeeFloatLiteral(raw), _) => {
-                let canon = canonical_literal(raw);
-                let lit_id = self.intern(denotation, RawValue::Literal(canon))?;
-                self.join(id, lit_id, MergeReason::LiteralProjection);
-            }
-            RawValue::Projection(..) | RawValue::Literal(_) => {}
+            self.queue(id);
+        } else if let Some(raw) = proj_lit {
+            let canon = canonical_literal(raw);
+            let lit_id = self.intern(denotation, RawValue::Literal(canon))?;
+            self.join(id, lit_id, MergeReason::LiteralProjection);
         }
         Ok(id)
     }
@@ -580,9 +602,19 @@ impl FloatMeaningEGraph {
                 }
             }
 
+            let closed = operands.iter().all(|operand| match operand {
+                RawOperand::Format(_) => true,
+                RawOperand::Meaning(src) => {
+                    let r = self.root(*src);
+                    self.literals[r].is_some()
+                }
+                RawOperand::Integer(source) => source.integer_value().is_some(),
+            });
+            if !closed {
+                continue;
+            }
             let mut arguments = Vec::with_capacity(operands.len());
-            let mut meaning_literals = Vec::new();
-            let mut closed = true;
+            let mut meaning_literals = Vec::with_capacity(operands.len());
             for operand in &operands {
                 match operand {
                     RawOperand::Format(f) => {
@@ -590,26 +622,22 @@ impl FloatMeaningEGraph {
                     }
                     RawOperand::Meaning(src) => {
                         let r = self.root(*src);
-                        let Some((lit_val, lit_node)) = self.literals[r] else {
-                            closed = false;
-                            break;
-                        };
+                        let (lit_val, lit_node) =
+                            self.literals[r].expect("closed meaning operand has literal");
                         arguments.push(FloatSemanticOperand::Meaning(meaning(lit_val)));
                         meaning_literals.push(lit_node);
                     }
                     RawOperand::Integer(source) => {
-                        let Some((_, value)) = source.integer_value() else {
-                            closed = false;
-                            break;
-                        };
+                        let (_, value) = source
+                            .integer_value()
+                            .expect("closed integer operand has value");
                         arguments.push(FloatSemanticOperand::Integer(crate::big_integer_literal(
                             IntegerMathLiteral::from_integer_value(value),
                         )));
                     }
                 }
             }
-            if closed
-                && let Some(operation) = FloatSemanticOperation::for_contract_identity(&contract)
+            if let Some(operation) = FloatSemanticOperation::for_contract_identity(&contract)
                 && let Ok(discharged) = operation.kernel_discharge(&arguments, 4096)
                 && let FloatSemanticResult::Meaning(res) = discharged.result
             {
