@@ -303,6 +303,67 @@ machine block_jump_target(
     }
 }
 
+// Boolean match arms can be separated by a test of the opposite polarity of
+// the same SSA value. Along the edge into that test, only its matching arm
+// can execute. Require exclusive arm entry before inserting cleanup into it.
+machine complementary_arm(
+    body: @|psi|::TerminalMachine,
+    test_block: u64,
+    subject: u64
+) -> u64
+    terminates?
+{
+    transition test_block > 0 && test_block <= body.block_count && test_block < |psi|::MAX_BLOCKS {
+        true -> {
+            let block: |psi|::Block = body.blocks[test_block];
+            let first: u64 = block.first_inst;
+            let terminator: u64 = block.term_inst;
+            transition first > 0 && first < |psi|::MAX_INSTS - 1 && terminator == first + 1 && terminator <= body.inst_count && terminator < |psi|::MAX_INSTS {
+                true -> {
+                    let negation: |psi|::Inst = body.insts[first];
+                    let branch: |psi|::Inst = body.insts[terminator];
+                    match negation.op == |psi|::OP_LOG_NOT && negation.arg0 == subject && negation.dst > 0 && branch.op == |psi|::OP_BRANCH && branch.arg0 == negation.dst {
+                        true -> branch.arg1,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine no_other_incoming_edge(
+    body: @|psi|::TerminalMachine,
+    destination: u64,
+    predecessor: u64,
+    block_index: u64
+) -> bool
+    terminates?
+{
+    transition {
+        destination <= 1 || destination > body.block_count || destination >= |psi|::MAX_BLOCKS -> false,
+        block_index > body.block_count -> true,
+        block_index > 0 && block_index < |psi|::MAX_BLOCKS -> {
+            let terminator: u64 = body.blocks[block_index].term_inst;
+            transition terminator > 0 && terminator <= body.inst_count && terminator < |psi|::MAX_INSTS {
+                true -> {
+                    let instruction: |psi|::Inst = body.insts[terminator];
+                    let reaches_destination: bool = (instruction.op == |psi|::OP_JUMP && instruction.arg0 == destination) || (instruction.op == |psi|::OP_BRANCH
+                        && (instruction.arg1 == destination || instruction.imm == destination));
+                    transition reaches_destination && block_index != predecessor {
+                        true -> false,
+                        _ -> no_other_incoming_edge(body, destination, predecessor, block_index + 1)
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 public machine fixup_cleanup_ir(
     prog: @|pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine
@@ -497,9 +558,18 @@ public machine fixup_cleanup_ir(
             true -> ins_t.arg1,
             _ -> 0
         };
-        let bf: u64 = match is_br {
+        let false_edge: u64 = match is_br {
             true -> ins_t.imm,
             _ -> 0
+        };
+        let opposite_arm: u64 = match is_br && bt != false_edge && block_jump_target(ir, false_edge) == 0 {
+            true -> complementary_arm(ir, false_edge, ins_t.arg0),
+            _ -> 0
+        };
+        let bf: u64 = match opposite_arm > 0 && opposite_arm != bt && no_other_incoming_edge(ir, bt, b, 1) && no_other_incoming_edge(ir, false_edge, b, 1)
+                && no_other_incoming_edge(ir, opposite_arm, false_edge, 1) {
+            true -> opposite_arm,
+            _ -> false_edge
         };
         let jt: u64 = match is_br && bt != bf {
             true -> block_jump_target(ir, bt),
