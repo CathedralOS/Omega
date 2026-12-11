@@ -1,0 +1,261 @@
+use affine_bound_mapping.omg as abm;
+
+public trait AffineBoundMappingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_route_and_additive()
+    satisfies AffineBoundMappingTests::run
+    crashes? Trap
+{
+    let r_add: |abm|::BoundRoute = |abm|::bound_route(0u32, |abm|::EndpointStepKind::OtherStep, |abm|::DirectOpKind::ExactAdd);
+    match r_add {
+        |abm|::BoundRoute::DirectAdd -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let r_corr_mul: |abm|::BoundRoute = |abm|::bound_route(1u32, |abm|::EndpointStepKind::CorrelatedMulMin, |abm|::DirectOpKind::Other);
+    match r_corr_mul {
+        |abm|::BoundRoute::CorrelatedMultiply -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let r_chain: |abm|::BoundRoute = |abm|::bound_route(2u32, |abm|::EndpointStepKind::CorrelatedMulMin, |abm|::DirectOpKind::ExactAdd);
+    match r_chain {
+        |abm|::BoundRoute::Chain -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Direct add: exact math sum (-10) + (-5) = -15 (lower)
+    let i8_c: |abm|::IntegerCarrier = |abm|::IntegerCarrier { is_signed: true, bits: 8u32 };
+    let add_exact: |abm|::BoundMapResult = |abm|::map_direct_add_bound(
+        i8_c,
+        false,
+        |abm|::ep_oriented(|abm|::ml_neg(10u64), true),
+        |abm|::ep_oriented(|abm|::ml_neg(5u64), true)
+    );
+    require_true(add_exact.ok && add_exact.is_math && add_exact.lower);
+    require_true(|abm|::ml_eq(add_exact.bound, |abm|::ml_neg(15u64)));
+
+    // Saturating add: 100 + 100 saturates to 127 in i8 (upper)
+    let add_sat: |abm|::BoundMapResult = |abm|::map_direct_add_bound(
+        i8_c,
+        true,
+        |abm|::ep_oriented(|abm|::ml_pos(100u64), false),
+        |abm|::ep_oriented(|abm|::ml_pos(100u64), false)
+    );
+    require_true(add_sat.ok && !add_sat.is_math && !add_sat.lower);
+    require_true(|abm|::ml_eq(add_sat.bound, |abm|::ml_pos(127u64)));
+
+    // Direct subtract: Exact(max=127) - Carrier(i8) => lower bound 127 - 127 = 0
+    let sub_max_carrier: |abm|::BoundMapResult = |abm|::map_direct_subtract_bound(i8_c, false, |abm|::ep_exact(|abm|::ml_pos(127u64)), |abm|::ep_carrier());
+    require_true(sub_max_carrier.ok && sub_max_carrier.is_math && sub_max_carrier.lower);
+    require_true(|abm|::ml_eq(sub_max_carrier.bound, |abm|::ml_zero()));
+
+    // Direct subtract: Exact(min=-128) - Carrier(i8) => upper bound -128 - (-128) = 0
+    let sub_min_carrier: |abm|::BoundMapResult = |abm|::map_direct_subtract_bound(i8_c, false, |abm|::ep_exact(|abm|::ml_neg(128u64)), |abm|::ep_carrier());
+    require_true(sub_min_carrier.ok && sub_min_carrier.is_math && !sub_min_carrier.lower);
+    require_true(|abm|::ml_eq(sub_min_carrier.bound, |abm|::ml_zero()));
+
+    // Wrapping evidence direction
+    require_true(|abm|::wrapping_side_needs_evidence(true, |abm|::ml_pos(1u64)));
+    require_true(!|abm|::wrapping_side_needs_evidence(false, |abm|::ml_pos(1u64)));
+    require_true(|abm|::wrapping_side_needs_evidence(false, |abm|::ml_neg(1u64)));
+    require_true(!|abm|::wrapping_side_needs_evidence(true, |abm|::ml_zero()));
+}
+
+public machine test_wrapping_mul_and_div()
+    satisfies AffineBoundMappingTests::run
+    crashes? Trap
+{
+    let i8_c: |abm|::IntegerCarrier = |abm|::IntegerCarrier { is_signed: true, bits: 8u32 };
+
+    // Wrapping add inside carrier: [-10, 20] + [-5, 30] = [-15, 50]
+    let c_wrap: |abm|::FourCornersResult = |abm|::extract_four_bound_corners(
+        i8_c,
+        |abm|::ep_oriented(|abm|::ml_neg(10u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(20u64), false),
+        |abm|::ep_oriented(|abm|::ml_neg(5u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(30u64), false),
+        |abm|::ERR_DIRECT_ADD_MISMATCH
+    );
+    require_true(c_wrap.ok && c_wrap.lower);
+    let w_ok: |abm|::BoundMapResult = |abm|::map_wrapping_additive_bound(i8_c, false, c_wrap);
+    require_true(w_ok.ok && !w_ok.is_math && w_ok.lower);
+    require_true(|abm|::ml_eq(w_ok.bound, |abm|::ml_neg(15u64)));
+
+    // Wrapping add rejects if upper end wraps even when asking for lower bound
+    let c_wrap_bad: |abm|::FourCornersResult = |abm|::extract_four_bound_corners(
+        i8_c,
+        |abm|::ep_oriented(|abm|::ml_pos(10u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(100u64), false),
+        |abm|::ep_oriented(|abm|::ml_pos(10u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(50u64), false),
+        |abm|::ERR_DIRECT_ADD_MISMATCH
+    );
+    let w_bad: |abm|::BoundMapResult = |abm|::map_wrapping_additive_bound(i8_c, false, c_wrap_bad);
+    require_true(!w_bad.ok && w_bad.err_code == |abm|::ERR_DIRECT_ADD_OVERFLOW);
+
+    // Direct multiply: [-10, 5] * [-20, 4] -> min = -100, max = 200 (exact math vs saturating i8)
+    let c_mul: |abm|::FourCornersResult = |abm|::extract_four_bound_corners(
+        i8_c,
+        |abm|::ep_oriented(|abm|::ml_pos(5u64), false),
+        |abm|::ep_oriented(|abm|::ml_neg(10u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(4u64), false),
+        |abm|::ep_oriented(|abm|::ml_neg(20u64), true),
+        |abm|::ERR_DIRECT_MUL_MISMATCH
+    );
+    require_true(c_mul.ok && !c_mul.lower);
+    let m_exact: |abm|::BoundMapResult = |abm|::map_direct_multiply_bound(i8_c, false, false, c_mul);
+    require_true(m_exact.ok && m_exact.is_math && !m_exact.lower);
+    require_true(|abm|::ml_eq(m_exact.bound, |abm|::ml_pos(200u64)));
+
+    let m_sat: |abm|::BoundMapResult = |abm|::map_direct_multiply_bound(i8_c, false, true, c_mul);
+    require_true(m_sat.ok && !m_sat.is_math && !m_sat.lower);
+    require_true(|abm|::ml_eq(m_sat.bound, |abm|::ml_pos(127u64)));
+
+    let m_wrap: |abm|::BoundMapResult = |abm|::map_direct_multiply_bound(i8_c, true, false, c_mul);
+    require_true(!m_wrap.ok && m_wrap.err_code == |abm|::ERR_DIRECT_MUL_OVERFLOW);
+
+    // Direct division: [-20, 40] / [2, 5] -> lower = -20 / 2 = -10
+    let c_div: |abm|::FourCornersResult = |abm|::extract_four_bound_corners(
+        i8_c,
+        |abm|::ep_oriented(|abm|::ml_neg(20u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(40u64), false),
+        |abm|::ep_oriented(|abm|::ml_pos(2u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(5u64), false),
+        |abm|::ERR_DIRECT_MUL_MISMATCH
+    );
+    let d_ok: |abm|::BoundMapResult = |abm|::map_direct_division_bound(i8_c, false, c_div);
+    require_true(d_ok.ok && d_ok.lower && |abm|::ml_eq(d_ok.bound, |abm|::ml_neg(10u64)));
+
+    // Direct remainder: [-20, 40] % [2, 5] -> lower = max(-20, -4) = -4
+    let rem_ok: |abm|::BoundMapResult = |abm|::map_direct_division_bound(i8_c, true, c_div);
+    require_true(rem_ok.ok && rem_ok.lower && |abm|::ml_eq(rem_ok.bound, |abm|::ml_neg(4u64)));
+
+    // Direct remainder with non-negative dividend: [5, 40] % [2, 5] -> lower = 0
+    let c_rem_pos: |abm|::FourCornersResult = |abm|::extract_four_bound_corners(
+        i8_c,
+        |abm|::ep_oriented(|abm|::ml_pos(5u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(40u64), false),
+        |abm|::ep_oriented(|abm|::ml_pos(2u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(5u64), false),
+        |abm|::ERR_DIRECT_MUL_MISMATCH
+    );
+    let rem_zero: |abm|::BoundMapResult = |abm|::map_direct_division_bound(i8_c, true, c_rem_pos);
+    require_true(rem_zero.ok && rem_zero.lower && |abm|::ml_eq(rem_zero.bound, |abm|::ml_zero()));
+
+    // Direct remainder rejects MIN % -1 overflow in i8
+    let c_min_neg1: |abm|::FourCornersResult = |abm|::extract_four_bound_corners(
+        i8_c,
+        |abm|::ep_oriented(|abm|::ml_neg(128u64), true),
+        |abm|::ep_oriented(|abm|::ml_pos(0u64), false),
+        |abm|::ep_oriented(|abm|::ml_neg(3u64), true),
+        |abm|::ep_oriented(|abm|::ml_neg(1u64), false),
+        |abm|::ERR_DIRECT_MUL_MISMATCH
+    );
+    let rem_ovf: |abm|::BoundMapResult = |abm|::map_direct_division_bound(i8_c, true, c_min_neg1);
+    require_true(!rem_ovf.ok && rem_ovf.err_code == |abm|::ERR_DIRECT_MUL_OVERFLOW);
+}
+
+public machine test_shift_and_correlated()
+    satisfies AffineBoundMappingTests::run
+    crashes? Trap
+{
+    let i8_c: |abm|::IntegerCarrier = |abm|::IntegerCarrier { is_signed: true, bits: 8u32 };
+    let i1_c: |abm|::IntegerCarrier = |abm|::IntegerCarrier { is_signed: true, bits: 1u32 };
+
+    // Left shift negative lower bound -3 by count in [1, 3] => uses max_count=3 => -24
+    let shl_neg: |abm|::BoundMapResult = |abm|::map_direct_shift_bound(i8_c, true, true, |abm|::ml_neg(3u64), 1u32, 3u32);
+    require_true(shl_neg.ok && shl_neg.is_math && shl_neg.lower);
+    require_true(|abm|::ml_eq(shl_neg.bound, |abm|::ml_neg(24u64)));
+
+    // Arithmetic right shift negative lower bound -5 by count in [1, 3] => uses min_count=1 => -3
+    let shr_neg: |abm|::BoundMapResult = |abm|::map_direct_shift_bound(i8_c, false, true, |abm|::ml_neg(5u64), 1u32, 3u32);
+    require_true(shr_neg.ok && !shr_neg.is_math && shr_neg.lower);
+    require_true(|abm|::ml_eq(shr_neg.bound, |abm|::ml_neg(3u64)));
+
+    // Correlated add & subtract
+    let ca: |abm|::BoundMapResult = |abm|::map_correlated_add_bound(1u32, 2u32, 1u32, 2u32, |abm|::ml_neg(128u64));
+    require_true(ca.ok && ca.is_math && ca.lower && |abm|::ml_eq(ca.bound, |abm|::ml_neg(128u64)));
+
+    let cs: |abm|::BoundMapResult = |abm|::map_correlated_subtract_bound(i8_c, false, true, 1u32, 2u32, 3u32, 1u32, 2u32);
+    require_true(cs.ok && cs.is_math && cs.lower && |abm|::ml_eq(cs.bound, |abm|::ml_neg(128u64)));
+
+    // Correlated multiply: positive factor (1 <= right), lower => root <= left -> min(i8)
+    let cm_pos: |abm|::BoundMapResult = |abm|::map_correlated_multiply_bound(
+        i8_c,
+        true,
+        1u32,
+        2u32,
+        3u32,
+        false,
+        0u32,
+        |abm|::ml_pos(1u64),
+        true,
+        3u32,
+        |abm|::ml_zero(),
+        1u32,
+        2u32
+    );
+    require_true(cm_pos.ok && cm_pos.lower && |abm|::ml_eq(cm_pos.bound, |abm|::ml_neg(128u64)));
+
+    // Correlated multiply: negative factor (right <= -2), lower => left <= root -> min(i8)
+    let cm_neg: |abm|::BoundMapResult = |abm|::map_correlated_multiply_bound(
+        i8_c,
+        true,
+        1u32,
+        2u32,
+        3u32,
+        true,
+        3u32,
+        |abm|::ml_zero(),
+        false,
+        0u32,
+        |abm|::ml_neg(2u64),
+        2u32,
+        1u32
+    );
+    require_true(cm_neg.ok && cm_neg.lower && |abm|::ml_eq(cm_neg.bound, |abm|::ml_neg(128u64)));
+
+    // Correlated multiply declines on i1 (holds neither 1 nor -2)
+    let cm_i1: |abm|::BoundMapResult = |abm|::map_correlated_multiply_bound(
+        i1_c,
+        true,
+        1u32,
+        2u32,
+        3u32,
+        false,
+        0u32,
+        |abm|::ml_pos(1u64),
+        true,
+        3u32,
+        |abm|::ml_zero(),
+        1u32,
+        2u32
+    );
+    require_true(!cm_i1.ok && cm_i1.err_code == |abm|::ERR_DIRECT_MUL_MISMATCH);
+}
