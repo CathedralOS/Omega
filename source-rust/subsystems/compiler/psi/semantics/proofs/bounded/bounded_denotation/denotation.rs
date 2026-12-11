@@ -1763,20 +1763,23 @@ impl Denotation {
                     | "divide_toward_positive"
                     | "divide_toward_negative"),
                 ),
-                &[x, y],
+                &[dividend, divisor],
             ) => {
                 let (_, _, _, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
-                let fmt_c = fmt_const(self, ia);
-                let dir_decl = match name {
+                let format_constant = fmt_const(self, ia);
+                let direction_declaration = match name {
                     "divide" => ia.dir_rne,
                     "divide_toward_zero" => ia.dir_rtz,
                     "divide_toward_positive" => ia.dir_rtp,
                     "divide_toward_negative" => ia.dir_rtn,
                     _ => unreachable!(),
                 };
-                let f = self.constant(ids.ieee_div);
-                let dir_c = self.constant(dir_decl);
-                self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y])
+                let divide_function = self.constant(ids.ieee_div);
+                let direction_constant = self.constant(direction_declaration);
+                self.arena.apply_arguments(
+                    divide_function,
+                    &[format_constant, direction_constant, dividend, divisor],
+                )
             }
             (
                 FloatSemanticName::Fixed(
@@ -1785,20 +1788,23 @@ impl Denotation {
                     | "square_root_toward_positive"
                     | "square_root_toward_negative"),
                 ),
-                &[x],
+                &[operand],
             ) => {
                 let (_, _, _, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
-                let fmt_c = fmt_const(self, ia);
-                let dir_decl = match name {
+                let format_constant = fmt_const(self, ia);
+                let direction_declaration = match name {
                     "square_root" => ia.dir_rne,
                     "square_root_toward_zero" => ia.dir_rtz,
                     "square_root_toward_positive" => ia.dir_rtp,
                     "square_root_toward_negative" => ia.dir_rtn,
                     _ => unreachable!(),
                 };
-                let f = self.constant(ids.ieee_sqrt);
-                let dir_c = self.constant(dir_decl);
-                self.arena.apply_arguments(f, &[fmt_c, dir_c, x])
+                let square_root_function = self.constant(ids.ieee_sqrt);
+                let direction_constant = self.constant(direction_declaration);
+                self.arena.apply_arguments(
+                    square_root_function,
+                    &[format_constant, direction_constant, operand],
+                )
             }
             _ => return Ok(None),
         };
