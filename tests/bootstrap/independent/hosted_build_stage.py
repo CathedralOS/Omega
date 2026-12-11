@@ -81,6 +81,49 @@ def observe_optimizations(run, name, successor, reference):
     return result
 
 
+def observe_test_groups(run, name):
+    requirement = b'|fix|::Checks::exercise'
+    adapter = b'|fix|::with_fixture'
+    call = b'builder.tests.group::<' + requirement + b', ' + adapter + b'>()'
+    single = b'builder.tests.group::<' + requirement + b'>()'
+    declaration = b'use fixtures.omg as fix; '
+    def stage(body, helper=b''):
+        return declaration + b'machine build(builder:@mutable BuildPlan){' + body + b'} ' + helper
+    def discard(operation):
+        return b'_ = ' + operation + b';'
+    helper = b'machine configure(builder:@mutable BuildPlan){' + discard(call) + b'}'
+    controls = [
+        ('single', stage(discard(single)), b'build', single, requirement, b''),
+        ('adapter', stage(b'configure(builder);', helper), b'configure', call, requirement, adapter),
+        ('inactive', stage(b'', helper), None, None, None, None),
+        ('wrong-handle', stage(discard(call.replace(b'builder.', b'other.'))), False, None, None, None),
+        ('wrong-field', stage(discard(call.replace(b'.tests.', b'.other.'))), False, None, None, None),
+        ('wrong-selector', stage(discard(call.replace(b'.tests.', b'::tests::'))), False, None, None, None),
+        ('wrong-arity', stage(discard(call.replace(b'>()', b', Third>()'))), False, None, None, None),
+        ('value-operand', stage(discard(call.replace(requirement, b'42u8'))), False, None, None, None),
+    ]
+    inputs = b''.join(struct.pack('<HB', len(source), len(name)) + source + name for _, source, *_ in controls)
+    out = run('test-group-requests', 3, inputs)
+    offset = 0
+    result = {}
+    for case, source, author, operation, expected, fixture in controls:
+        accepted, count = struct.unpack_from('<II', out, offset)
+        offset += 8
+        if accepted != (author is not False) or count != int(isinstance(author, bytes)):
+            raise ValueError(f'{case}: unexpected Build result {accepted} or registration count {count}')
+        if count:
+            coordinates = struct.unpack_from('<8I', out, offset)
+            offset += 32
+            actual = [span(source, start, end) if (start, end) != (0, 0) else b''
+                      for start, end in zip(coordinates[::2], coordinates[1::2])]
+            if actual != [author, operation, expected, fixture]:
+                raise ValueError(f'{case}: registration has the wrong author, operation or declaration operands: {actual}')
+        result[case] = dict(accepted=bool(accepted), registrations=count)
+    if offset != len(out):
+        raise ValueError('trailing test group observations')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('replay', type=Path, help='successful replay_hosted_build.py output')
@@ -153,6 +196,8 @@ def main():
     if source.count(call) != 1 or preparing('without-add', source.replace(call, b'')) != (path, []):
         raise ValueError('removing the executed registration must preserve only the successor path')
     selections = observe_optimizations(run, manifest['packages'][owner]['name'].encode(), successor, reference)
+    groups = observe_test_groups(run, manifest['packages'][owner]['name'].encode())
+    (work / 'test-group-observations.json').write_text(json.dumps(groups, indent=2) + '\n')
     (work / 'optimization-observations.json').write_text(json.dumps(selections, indent=2) + '\n')
     print(json.dumps({'revision': reference['revision'], 'successor': path, 'build_inputs': observed,
                       'executed_optimization_mask': selections['hosted']['mask']}))

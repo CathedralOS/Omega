@@ -35,11 +35,15 @@ def frozen_tree(packet, manifest, destination):
         path.write_bytes(arena[row['source_start']:row['source_end']])
 
 
-def observe(runner, directory, work, library):
-    output = work / (directory.name + '.tsv')
-    diagnostics = work / (directory.name + '.stderr')
+def observe(runner, directory, work, library, *, groups=False):
+    name = directory.name + ('-test-groups' if groups else '')
+    output = work / (name + '.tsv')
+    diagnostics = work / (name + '.stderr')
     with output.open('wb') as stdout, diagnostics.open('wb') as stderr:
-        result = subprocess.run([runner, directory, work / (directory.name + '-build')],
+        args = [runner, directory, work / (name + '-build')]
+        if groups:
+            args.append('--test-group-requests')
+        result = subprocess.run(args,
                                 env={**os.environ, 'OMEGA_LIBRARY_ROOT': str(library)},
                                 stdout=stdout, stderr=stderr)
     if result.returncode:
@@ -142,6 +146,8 @@ def main():
     parser.add_argument('--plan-runner', type=Path, required=True, help='bootstrap-hosted-build example binary')
     parser.add_argument('--reader', type=Path, help='optional prebuilt Omega deployment source-row reader')
     parser.add_argument('--omega', default='omega', help='compiler used to build the Omega source-row reader')
+    parser.add_argument('--test-group-requests', action='store_true',
+                        help='compare executed Build test-group declaration requests before Product typing')
     args = parser.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True)
@@ -181,6 +187,13 @@ def main():
               'product_edges': len(manifest['edges']),
               'optimization_mask': next(int(row[1]) for row in frozen_plan if row[0] == 'optimization-mask'),
               'optimization_selections': [row[1] for row in frozen_plan if row[0] == 'optimization']}
+    if args.test_group_requests:
+        original = observe(runner, reference, work, library, groups=True)
+        replay = observe(runner, frozen, work, library, groups=True)
+        if original != replay:
+            raise ValueError('executed test-group requests changed between the reference and frozen deployments')
+        report['test_group_requests'] = len(replay)
+        report['test_group_requests_sha256'] = construct.digest((work / 'frozen-test-groups.tsv').read_bytes())
     (work / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
 

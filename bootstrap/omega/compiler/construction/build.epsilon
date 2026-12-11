@@ -14,6 +14,15 @@ data GroundBuildValue {
     case SharedServices(first: i32, count: i32);
 }
 
+// An executed declaration request belongs to its issuing Build machine. Its
+// two Product operands are inert source occurrences until the Product join.
+data GroundTestGroupRequest {
+    author: OmegaRelativeSpan;
+    site: OmegaRelativeSpan;
+    requirement: OmegaRelativeSpan;
+    adapter: OmegaRelativeSpan;
+}
+
 // One fully evaluated ground Build. Its Product operands keep their authored
 // source sites until the Product resolver supplies the declaration identities.
 // Unsupported statements cannot produce a partial set of choices.
@@ -35,6 +44,10 @@ data ConstructionBuildResult {
     // statements in this particular Build machine.
     locals: [GroundBuildValue; 16384];
     registration_count: i32;
+    test_groups: [GroundTestGroupRequest; 256];
+    test_group_count: i32;
+    first_test_formation: i32;
+    pending_test_group: i32;
     // Indexed by the toolchain Optimization selection tag, independent of
     // source order. Only a reached call writes the current activation's slots.
     optimization_selected: [i32; 64];
@@ -560,6 +573,8 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.preparing_stage = 0;
     self.build.successor_expression = -1;
     self.build.product_parse_failed = 0;
+    self.build.test_group_count = 0;
+    self.build.first_test_formation = -1;
     self.reset_build_optimizations();
     self.build.registration_count = 0;
     self.build.service_count = 0;
@@ -677,6 +692,15 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         }
     }
     machine role() {
+        // Product typing must rejoin every formed declaration operand, including
+        // those in an uncalled helper. A reached event additionally owns settings.
+        transition self.build.first_test_formation >= 0 { true -> pending_tests() _ -> joined() }
+    }
+    machine pending_tests() {
+        self.build.pending_test_group = self.build.first_test_formation;
+        return 0;
+    }
+    machine joined() {
         transition application { 1 -> application_root() _ -> return self.build.entry.end == 0 }
     }
     machine application_root() {
@@ -751,11 +775,23 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
         transition row.kind {
             OmegaStatementKind::Call -> call(offset, self.parser.call_statements[row.item_index])
             OmegaStatementKind::LocalData -> local_value(offset, row.item_index, self.parser.local_data_statements[row.item_index])
-            OmegaStatementKind::Discard -> discarded(offset, self.ground_value(source, body, handle, offset, row.item_index, execute))
+            OmegaStatementKind::Discard -> discard(offset, row.item_index, self.parser.expressions[row.item_index])
             OmegaStatementKind::Assignment -> after(offset, self.assign_build_product(source, handle, package,
                 self.parser.assignment_statements[row.item_index], execute))
             _ -> finish(0)
         }
+    }
+    machine discard(offset: i32, expression: i32, syntax: OmegaExpressionSyntax) {
+        transition syntax.kind { OmegaExpressionKind::Call -> discard_call(offset, expression, self.parser.call_expressions[syntax.payload0]) _ -> value(offset, expression) }
+    }
+    machine discard_call(offset: i32, expression: i32, call: OmegaCallExpressionSyntax) {
+        transition call.argument_count == 0 {
+            true -> after(offset, self.build_test_group(source, machine_id, handle, call, execute))
+            _ -> value(offset, expression)
+        }
+    }
+    machine value(offset: i32, expression: i32) {
+        transition true { true -> discarded(offset, self.ground_value(source, body, handle, offset, expression, execute)) }
     }
     machine discarded(offset: i32, value: GroundBuildValue) {
         transition value { GroundBuildValue::Invalid -> finish(0) _ -> next(offset + 1) }
@@ -1052,5 +1088,68 @@ machine OmegaScalarCompiler::deferred_helper_unit_non_alpha(@mutable self, sourc
     machine advance(end: i32) {
         self.parser.cursor = self.parser.scan.next_cursor;
         transition true { true -> next(end) }
+    }
+}
+
+
+// Capture the installed BuildTests operation on the active mutable BuildPlan.
+// The discard form has no group-settings handle that may escape the invocation.
+machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], machine_id: i32, handle: OmegaRelativeSpan,
+    call: OmegaCallExpressionSyntax, execute: i32) -> i32 {
+    transition (self.build.checking_scope == 1) && (self.build.preparing_stage == 0) &&
+        (call.acknowledgements == 0) && (call.has_receiver == 1) && (call.name_member_count == 1) &&
+        (call.argument_count == 0) && ((call.machine_argument_count == 1) || (call.machine_argument_count == 2)) &&
+        (self.build_spelling(source, call.target, "group") == 1) && (self.toolchain_plan_receiver(source, machine_id, handle) == 1) {
+        true -> receiver(self.parser.expressions[call.receiver])
+        _ -> return 0
+    }
+    machine receiver(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return 0 }
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.path_kind { OmegaPathExpressionKind::Member -> facet(row) _ -> return 0 }
+    }
+    machine facet(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 2) && (row.payload3 == 1) &&
+            (self.parser.sources.equal_name(source, self.parser.members[row.payload0], handle) == 1) &&
+            (self.build_spelling(source, self.parser.members[row.payload0 + 1], "tests") == 1) {
+            true -> operands(0)
+            _ -> return 0
+        }
+    }
+    machine operands(index: i32) {
+        transition index < call.machine_argument_count {
+            true -> operand(index, self.parser.static_machine_arguments[call.first_machine_argument + index])
+            _ -> formed()
+        }
+    }
+    machine operand(index: i32, row: OmegaStaticMachineArgumentSyntax) {
+        transition self.provider_path(source, handle, row) { 1 -> operands(index + 1) _ -> return 0 }
+    }
+    machine formed() {
+        transition self.build.first_test_formation < 0 { true -> first() _ -> activate() }
+    }
+    machine first() { self.build.first_test_formation = call.start; transition true { true -> activate() } }
+    machine activate() {
+        transition execute { 1 -> capacity(self.build.test_group_count) _ -> return 1 }
+    }
+    machine capacity(index: i32) {
+        transition index < 256 { true -> register(index, self.parser.static_machine_arguments[call.first_machine_argument]) _ -> return 0 }
+    }
+    machine register(index: i32, requirement: OmegaStaticMachineArgumentSyntax) {
+        self.build.test_groups[index].author = self.parser.members[self.parser.machine_items[machine_id].first_path_member];
+        self.build.test_groups[index].site.start = call.start;
+        self.build.test_groups[index].site.end = call.end;
+        self.build.test_groups[index].requirement.start = requirement.start;
+        self.build.test_groups[index].requirement.end = requirement.end;
+        self.build.test_groups[index].adapter.start = 0;
+        self.build.test_groups[index].adapter.end = 0;
+        self.build.test_group_count = index + 1;
+        transition call.machine_argument_count { 2 -> adapter(index, self.parser.static_machine_arguments[call.first_machine_argument + 1]) _ -> return 1 }
+    }
+    machine adapter(index: i32, argument: OmegaStaticMachineArgumentSyntax) {
+        self.build.test_groups[index].adapter.start = argument.start;
+        self.build.test_groups[index].adapter.end = argument.end;
+        return 1;
     }
 }

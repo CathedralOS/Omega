@@ -7,8 +7,10 @@ use target::TargetProfile;
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [snapshot, output] = args.as_slice() else {
-        return Err("expected a source snapshot directory and a Build output directory".into());
+    let (snapshot, output, groups) = match args.as_slice() {
+        [snapshot, output] => (snapshot, output, false),
+        [snapshot, output, mode] if mode == "--test-group-requests" => (snapshot, output, true),
+        _ => return Err("expected SNAPSHOT OUTPUT [--test-group-requests]".into()),
     };
     let snapshot = PathBuf::from(snapshot)
         .canonicalize()
@@ -38,6 +40,65 @@ fn main() -> Result<(), String> {
             })
     };
     let evaluated = product.evaluated();
+    if groups {
+        // At this boundary the Build has returned. Product typing later rejoins
+        // the requirement and adapter in the selecting machine's Product scope.
+        let files = &product.source().parsed.files;
+        for (ordinal, event) in evaluated
+            .configuration
+            .product_selection_requests
+            .iter()
+            .filter(|event| event.test_group.is_some())
+            .enumerate()
+        {
+            let site = event.request.source_span;
+            let author = event
+                .selecting_machine
+                .ok_or("test group has no selecting machine")?;
+            let group = event
+                .test_group
+                .as_ref()
+                .ok_or("test group has no settings")?;
+            let source = files
+                .file_at(site)
+                .ok_or("test group has no Build source")?;
+            let author_source = files
+                .file_at(author)
+                .ok_or("selecting machine has no source")?;
+            let mut row = format!(
+                "test-group-request\t{ordinal}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                relative(&source.path)?,
+                site.span.start,
+                site.span.end,
+                relative(&author_source.path)?,
+                author.span.start,
+                author.span.end,
+                author_source.text_at(author.span),
+                group.disabled
+            );
+            for operand in &event.request.operands {
+                let file = files
+                    .file_at(operand.source_span)
+                    .ok_or("test operand has no Build source")?;
+                let span = operand.source_span.span;
+                if file.text_at(span).is_empty() {
+                    return Err(format!(
+                        "operand {} has an empty authored occurrence",
+                        operand.path
+                    ));
+                }
+                row.push_str(&format!(
+                    "\t{}\t{}\t{}\t{}",
+                    relative(&file.path)?,
+                    span.start,
+                    span.end,
+                    operand.path
+                ));
+            }
+            println!("{row}");
+        }
+        return Ok(());
+    }
     let mut rows = Vec::new();
     for (ordinal, (entry, _)) in evaluated.preparations.iter().enumerate() {
         rows.push(format!("successor\t{ordinal}\t{}", entry.as_str()));

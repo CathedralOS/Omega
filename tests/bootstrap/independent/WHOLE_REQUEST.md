@@ -243,6 +243,37 @@ references in `system_reach` (line 64, byte 3,902). Resolving this array
 requires the imported service declarations and the preceding Build's supplier
 scope.
 
+The scoped Epsilon observation kept all 12 package declarations, the 17
+declared edges and 13 authored Build sources from the original capture. It
+supplied seven Product files for the main entry, test fixtures and the
+service declarations. Its 161,226-byte deployment had SHA-256
+`8c7887ae8db1358ebd8b080f642bce9ef9a85c2fdf4fd1305cba16d968143287`.
+The initial Build issued the bundled system registration and the successor's
+import resolved in that scope. The ground evaluator then completed all 46
+statements of the original `product.omg` (SHA-256
+`de30e5254a03d47a40e0b5cded1daf7722f84e2a299745071a330e809694fe61`).
+It issued nine root dependency registrations, retained twelve service
+declarations for the system ceiling and recorded all ten optimization choices.
+The full graph also includes dependencies registered by supplier Builds.
+
+The final eighteen statements issued test-group declaration requests under the
+successor's `build` machine. The first registered `|app_fix|::AppUnitTests::run`
+with no fixture adapter. Each of the other seventeen supplied its own
+requirement and adapter. The ground evaluator retained the Build author,
+call site and both declaration operand intervals. All source coordinates
+agreed with an independent ordinary planner run on the complete checkout
+and on the frozen deployment. Pass `--test-group-requests` to
+`replay_hosted_build.py` to write and compare both ordered TSVs. At this
+revision both hashed to
+`bc3d6605767f0caf8727cf99f229feb8013d332b846531acb2ac4a13ad046b00`.
+
+Product typing must still resolve these inert references in their author's
+Product scope, including formations in uncalled helpers. The current
+constructor reports the first pending group at its authored call and emits
+no tape. Test discovery, test execution, and applying the selected optimization
+rules each have a downstream consumer. The complete 425- and 643-source
+deployments have separate custody and execution gates.
+
 ```sh
 python3 tests/bootstrap/independent/hosted_build_stage.py /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"
