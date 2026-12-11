@@ -37,7 +37,11 @@ fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
         &AggregateFragmentRoster {
             keys: [false, true]
                 .into_iter()
-                .flat_map(aarch64_register_aggregate_call_keys)
+                .flat_map(|darwin| {
+                    aarch64_register_aggregate_call_keys(darwin)
+                        .into_iter()
+                        .take(18)
+                })
                 .collect(),
             keys_per_group: 9,
             second_view: "x1",
@@ -45,6 +49,29 @@ fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
         },
         |catalog, model| validate_aarch64_register_constraint_catalog(catalog, model).is_ok(),
     );
+}
+
+#[test]
+fn private_one_word_aggregate_results_use_the_scalar_register_contract() {
+    let model = crate::validated_aarch64_physical_register_model();
+    let catalog = aarch64_register_constraint_catalog(model);
+    for darwin in [false, true] {
+        let scalar_keys = if darwin {
+            crate::aarch64_darwin_register_call_keys()
+        } else {
+            crate::aarch64_aapcs64_register_call_keys()
+        };
+        let aggregate_keys = aarch64_register_aggregate_call_keys(darwin);
+        assert_eq!(aggregate_keys[18..].len(), 7);
+        for (arity, &key) in (9..=15).zip(&aggregate_keys[18..]) {
+            let actual = catalog.constraint(key).unwrap();
+            let scalar = catalog.constraint(scalar_keys[arity]).unwrap();
+            assert_eq!(actual.operands, scalar.operands);
+            assert_eq!(actual.clobbers, scalar.clobbers);
+            assert_eq!(actual.implicit_uses, scalar.implicit_uses);
+            assert_eq!(actual.implicit_defs, scalar.implicit_defs);
+        }
+    }
 }
 
 #[test]
