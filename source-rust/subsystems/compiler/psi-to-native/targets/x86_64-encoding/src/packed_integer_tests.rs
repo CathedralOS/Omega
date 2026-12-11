@@ -503,6 +503,13 @@ fn vex_encodes_ffmpeg_matching_bytes_and_round_trips_all_registers_and_displacem
 #[test]
 fn widening_packing_and_signed_shift_match_gnu_assembler() {
     assert_eq!(
+        encode_check(Vpmovsxbw {
+            destination_xmm: 9,
+            source_xmm: 10
+        }),
+        [0xc4, 0x42, 0x79, 0x20, 0xca]
+    );
+    assert_eq!(
         encode_check(Vpmovsxwd {
             destination_xmm: 9,
             source_xmm: 10

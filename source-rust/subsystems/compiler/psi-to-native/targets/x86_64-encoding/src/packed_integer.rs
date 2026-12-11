@@ -694,6 +694,10 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    Vpmovsxbw {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     Vpmovzxbw {
         destination_xmm: u8,
         source_xmm: u8,

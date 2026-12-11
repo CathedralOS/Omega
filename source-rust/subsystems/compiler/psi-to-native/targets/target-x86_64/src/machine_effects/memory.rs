@@ -415,8 +415,7 @@ pub(super) fn declaration(
             },
             match semantic {
                 Semantic::PackedTableLookup2U8x16 => crate::encoder_resolved(96, Some(140)),
-                Semantic::PackedUdotAddU8x16ToU32x4 => crate::encoder_resolved(64, Some(100)),
-                _ => crate::encoder_resolved(80, Some(124)),
+                _ => crate::encoder_resolved(52, Some(80)),
             },
         ),
         Semantic::PackedFmaF32x4 | Semantic::PackedFmaF64x2 | Semantic::PackedBitSelectF32x4 => (

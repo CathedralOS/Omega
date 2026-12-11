@@ -825,6 +825,21 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::Vpmovsxbw {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                is_256: false,
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x20,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vpmovzxbw {
                 destination_xmm,
                 source_xmm,

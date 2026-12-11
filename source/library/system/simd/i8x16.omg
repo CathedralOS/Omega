@@ -1,13 +1,16 @@
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
-use simd/mask.omg as mask;
-use simd/simd.omg as simd;
-use simd/u8x16.omg as u8x16;
+use simd/i32x4.omg;
+use simd/mask.omg;
+use simd/simd.omg;
+use simd/u8x16.omg;
 
 // Portable 16-lane signed byte SIMD operations backed by u8x16 packed hardware
 // instructions (`vpaddb`, `vpcmpeqb`, `vpcmpgtb`, `vpand_u8x16`, `vpor`,
 // `vpxor`, `vpshufb`).
 
-public machine to_u8x16(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine to_u8x16(
+    input: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<u8, 16> {
     |simd|::Lanes {
         values: [
             |convert|::narrow_i8_to_u8_wrapping(input.values[0]),
@@ -30,7 +33,9 @@ public machine to_u8x16(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<u8, 16> 
     }
 }
 
-public machine from_u8x16(input: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<i8, 16> {
+public machine from_u8x16(
+    input: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<i8, 16> {
     |simd|::Lanes {
         values: [
             |convert|::narrow_u8_to_i8_wrapping(input.values[0]),
@@ -53,25 +58,50 @@ public machine from_u8x16(input: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<i8, 16
     }
 }
 
-public machine load(source: @[i8; 16]) -> |simd|::Lanes<i8, 16> {
+public machine load(
+    source: @[i8; 16]
+) -> |simd|::Lanes<i8, 16> {
     |simd|::Lanes { values: $source }
 }
 
-public machine store(destination: @mutable [i8; 16], value: @|simd|::Lanes<i8, 16>) {
+public machine store(
+    destination: @mutable [i8; 16],
+    value: @|simd|::Lanes<i8, 16>
+) {
     $destination = value.values;
 }
 
-public machine splat(value: i8) -> |simd|::Lanes<i8, 16> {
+public machine splat(
+    value: i8
+) -> |simd|::Lanes<i8, 16> {
     |simd|::Lanes {
         values: [
-            value, value, value, value, value, value, value, value,
-            value, value, value, value, value, value, value, value
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
         ]
     }
 }
 
-public machine from_slice(source: @[u8], offset: u64) -> |simd|::Lanes<i8, 16>
-requires source.length >= 16u64 && offset <= source.length - 16u64 {
+public machine from_slice(
+    source: @[u8],
+    offset: u64
+) -> |simd|::Lanes<i8, 16>
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, offset);
     from_u8x16(@raw)
 }
@@ -81,9 +111,35 @@ public machine store_slice(
     offset: u64,
     value: @|simd|::Lanes<i8, 16>
 )
-requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(value);
     |u8x16|::store_slice(destination, offset, @raw);
+}
+
+// Each i32 lane sums the products of four consecutive signed byte pairs.
+public machine dot_i8x16(
+    left: @|simd|::Lanes<i8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i32, 4> {
+    let zero: |simd|::Lanes<i32, 4> = |i32x4|::splat(0i32);
+    |i32x4|::dot_add_i8x16_lanes(@zero, left, right)
+}
+
+// Each i32 lane sums four consecutive unsigned-by-signed byte products.
+public machine dot_u8_i8_x16(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i32, 4> {
+    let top_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(128u8);
+    let low_bits: |simd|::Lanes<u8, 16> = |u8x16|::bit_and_not(@top_bit, left);
+    let high_bits: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@top_bit, left);
+    let low: |simd|::Lanes<i8, 16> = from_u8x16(@low_bits);
+    // The signed reinterpretation of the high bit has value -128.
+    let neg_high: |simd|::Lanes<i8, 16> = from_u8x16(@high_bits);
+    let low_dot: |simd|::Lanes<i32, 4> = dot_i8x16(@low, right);
+    let neg_high_dot: |simd|::Lanes<i32, 4> = dot_i8x16(@neg_high, right);
+    |i32x4|::wrapping_sub(@low_dot, @neg_high_dot)
 }
 
 public machine wrapping_add(
@@ -130,12 +186,16 @@ public machine saturating_sub(
     from_u8x16(@packed)
 }
 
-public machine wrapping_neg(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<i8, 16> {
+public machine wrapping_neg(
+    input: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16> {
     let zero: |simd|::Lanes<i8, 16> = splat(0i8);
     wrapping_sub(@zero, input)
 }
 
-public machine wrapping_abs(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<i8, 16> {
+public machine wrapping_abs(
+    input: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16> {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     mutable out: [u8; 16];
     asm { vpabsb out, raw.values }
@@ -179,10 +239,26 @@ public machine bit_xor(
     |simd|::Lanes { values: values }
 }
 
-public machine bit_not(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<i8, 16> {
+public machine bit_not(
+    input: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16> {
     let ones: [i8; 16] = [
-        -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8,
-        -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8,
+        -1i8
     ];
     mutable values: [i8; 16];
     asm { vpxor_i8x16 values, input.values, ones }
@@ -305,7 +381,8 @@ public machine shift_elements_right(
 public machine shift_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<Count>(@raw);
     from_u8x16(@out)
@@ -314,7 +391,8 @@ requires Count < 16u64 {
 public machine shift_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<Count>(@raw);
     from_u8x16(@out)
@@ -338,26 +416,36 @@ public machine rotate_elements_right(
     from_u8x16(@out)
 }
 
-machine min_i8(a: i8, b: i8) -> i8 {
+machine min_i8(
+    a: i8,
+    b: i8
+) -> i8 {
     transition a < b {
         true -> (a),
         false -> (b)
     }
 }
 
-machine max_i8(a: i8, b: i8) -> i8 {
+machine max_i8(
+    a: i8,
+    b: i8
+) -> i8 {
     transition a > b {
         true -> (a),
         false -> (b)
     }
 }
 
-public machine reduce_sum(input: @|simd|::Lanes<i8, 16>) -> i8 {
+public machine reduce_sum(
+    input: @|simd|::Lanes<i8, 16>
+) -> i8 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     |convert|::narrow_u8_to_i8_wrapping(|u8x16|::reduce_sum(@raw))
 }
 
-public machine reduce_min(input: @|simd|::Lanes<i8, 16>) -> i8 {
+public machine reduce_min(
+    input: @|simd|::Lanes<i8, 16>
+) -> i8 {
     let a0: i8 = min_i8(input.values[0], input.values[1]);
     let a1: i8 = min_i8(input.values[2], input.values[3]);
     let a2: i8 = min_i8(input.values[4], input.values[5]);
@@ -373,7 +461,9 @@ public machine reduce_min(input: @|simd|::Lanes<i8, 16>) -> i8 {
     min_i8(min_i8(b0, b1), min_i8(b2, b3))
 }
 
-public machine reduce_max(input: @|simd|::Lanes<i8, 16>) -> i8 {
+public machine reduce_max(
+    input: @|simd|::Lanes<i8, 16>
+) -> i8 {
     let a0: i8 = max_i8(input.values[0], input.values[1]);
     let a1: i8 = max_i8(input.values[2], input.values[3]);
     let a2: i8 = max_i8(input.values[4], input.values[5]);
@@ -393,7 +483,8 @@ public machine align_right_const<const Count: u64>(
     high: @|simd|::Lanes<i8, 16>,
     low: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     let h: |simd|::Lanes<u8, 16> = to_u8x16(high);
     let l: |simd|::Lanes<u8, 16> = to_u8x16(low);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::align_right_const::<Count>(@h, @l);
@@ -403,7 +494,8 @@ requires Count < 16u64 {
 public machine rotate_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_left_const::<Count>(@raw);
     from_u8x16(@out)
@@ -412,7 +504,8 @@ requires Count < 16u64 {
 public machine rotate_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_right_const::<Count>(@raw);
     from_u8x16(@out)

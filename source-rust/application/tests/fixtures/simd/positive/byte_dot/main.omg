@@ -1,0 +1,26 @@
+use {system}/simd/i8x16.omg;
+use {system}/simd/simd.omg;
+use {system}/simd/u8x16.omg;
+
+public machine main()
+    crashes? Trap
+{
+    let a: |simd|::Lanes<i8, 16> = |i8x16|::load(@[-128i8, -128i8, -128i8, -128i8, 127i8, 127i8, 127i8, 127i8, -128i8, 127i8, -1i8, 1i8, 1i8, -2i8, 3i8, -4i8]);
+    let b: |simd|::Lanes<i8, 16> = |i8x16|::load(@[-128i8, -128i8, -128i8, -128i8, 127i8, 127i8, 127i8, 127i8, 127i8, -128i8, -1i8, 1i8, -8i8, 7i8, -6i8, 5i8]);
+    let u: |simd|::Lanes<u8, 16> = |u8x16|::load(@[255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 127u8, 128u8, 255u8, 1u8, 2u8, 3u8, 4u8]);
+    let signed: |simd|::Lanes<i32, 4> = |i8x16|::dot_i8x16(@a, @b);
+    let mixed: |simd|::Lanes<i32, 4> = |i8x16|::dot_u8_i8_x16(@u, @b);
+    let ok: bool = signed.values[0] == 65536i32 && signed.values[1] == 64516i32 && signed.values[2] == -32510i32 && signed.values[3] == -60i32
+        && mixed.values[0] == -130560i32 && mixed.values[1] == 129540i32 && mixed.values[2] == -16129i32 && mixed.values[3] == 8i32;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

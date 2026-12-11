@@ -7387,6 +7387,13 @@ public machine main() {
 }
 
 #[test]
+fn packed_byte_dot_products_match_psi_and_native_at_full_range() {
+    assert_silent_return_under_each_selection(include_str!(
+        "../../fixtures/simd/positive/byte_dot/main.omg"
+    ));
+}
+
+#[test]
 fn packed_udot_sdot_and_aarch64_ldpq_stpq_zero_bytes_match_psi_and_native() {
     let source = r#"
 use {system}/simd/i32x4.omg as i32x4;

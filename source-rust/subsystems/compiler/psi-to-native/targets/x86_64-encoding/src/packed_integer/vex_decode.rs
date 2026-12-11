@@ -1325,6 +1325,13 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (2, 1, false, 0x20) if vvvv == 0 => (
+                    Self::Vpmovsxbw {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (2, 1, false, 0x30) if vvvv == 0 => (
                     Self::Vpmovzxbw {
                         destination_xmm: reg,

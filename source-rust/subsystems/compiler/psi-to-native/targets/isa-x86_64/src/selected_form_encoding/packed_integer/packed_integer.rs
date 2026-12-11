@@ -110,12 +110,20 @@ fn signed_word_distance(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 
     ]
 }
 
-// Widen before multiplying so the unsigned products never saturate at i16::MAX.
-// Each multiply-add forms two-byte sums. Horizontal add groups adjacent pairs.
-fn unsigned_dot(left: u8, right: u8, result: u8, [lo, tmp, hi]: [u8; 3]) -> [Insn; 9] {
-    let widen = |dst, src| Insn::Vpmovzxbw {
-        destination_xmm: dst,
-        source_xmm: src,
+// Widen before multiplying so pair sums are exact for the full byte range.
+fn byte_dot(left: u8, right: u8, result: u8, [lo, tmp, hi]: [u8; 3], signed: bool) -> [Insn; 9] {
+    let widen = |dst, src| {
+        if signed {
+            Insn::Vpmovsxbw {
+                destination_xmm: dst,
+                source_xmm: src,
+            }
+        } else {
+            Insn::Vpmovzxbw {
+                destination_xmm: dst,
+                source_xmm: src,
+            }
+        }
     };
     let upper = |dst, src| Insn::Vpunpckhqdq {
         destination_xmm: dst,
@@ -1206,7 +1214,7 @@ fn spec(
                         disp: 0,
                     },
                 ];
-                ops.extend(unsigned_dot(3, 4, 0, [0, 1, 2]));
+                ops.extend(byte_dot(3, 4, 0, [0, 1, 2], false));
                 ops.push(Insn::VmovdquStore {
                     source_xmm: 0,
                     base: dst,
@@ -1230,7 +1238,7 @@ fn spec(
                 free.next()
                     .expect("five candidates minus at most two inputs")
             });
-            let mut spec = pure_spec(unsigned_dot(l, r, d, scratch).to_vec(), operands, 2);
+            let mut spec = pure_spec(byte_dot(l, r, d, scratch, false).to_vec(), operands, 2);
             spec.clobbers = CLOBBERS;
             Ok(spec)
         }
@@ -1243,140 +1251,16 @@ fn spec(
                 kind,
                 Kind::PackedSdotAddI8x16ToI32x4 | Kind::PackedSdotAddI8x16ToI32x4Reg
             );
-            // Pure baseline SSE2 (+ VEX) 4-lane byte dot-product accumulate:
-            // Requires 3 scratch XMM registers `[t0, t1, t2]` disjoint from `{a, b, acc}`.
-            let emit_dot_add =
-                |ops: &mut Vec<Insn>, a: u8, b: u8, acc: u8, d: u8, [t0, t1, t2]: [u8; 3]| {
-                    ops.push(Insn::Vpxor {
-                        destination_xmm: t0,
-                        left_xmm: t0,
-                        right_xmm: t0,
-                    });
-                    if signed {
-                        // Sign-extend low 8 i8 -> i16 via unpack with zero in low byte + arithmetic >> 8.
-                        ops.extend([
-                            Insn::Vpunpcklbw {
-                                destination_xmm: t1,
-                                left_xmm: t0,
-                                right_xmm: a,
-                            },
-                            Insn::VpsrawImm {
-                                destination_xmm: t1,
-                                source_xmm: t1,
-                                count: 8,
-                            },
-                            Insn::Vpunpcklbw {
-                                destination_xmm: t2,
-                                left_xmm: t0,
-                                right_xmm: b,
-                            },
-                            Insn::VpsrawImm {
-                                destination_xmm: t2,
-                                source_xmm: t2,
-                                count: 8,
-                            },
-                            Insn::Vpmaddwd {
-                                destination_xmm: t1,
-                                left_xmm: t1,
-                                right_xmm: t2,
-                            },
-                            Insn::Vpunpckhbw {
-                                destination_xmm: t2,
-                                left_xmm: t0,
-                                right_xmm: a,
-                            },
-                            Insn::VpsrawImm {
-                                destination_xmm: t2,
-                                source_xmm: t2,
-                                count: 8,
-                            },
-                            Insn::Vpunpckhbw {
-                                destination_xmm: t0,
-                                left_xmm: t0,
-                                right_xmm: b,
-                            },
-                            Insn::VpsrawImm {
-                                destination_xmm: t0,
-                                source_xmm: t0,
-                                count: 8,
-                            },
-                            Insn::Vpmaddwd {
-                                destination_xmm: t2,
-                                left_xmm: t2,
-                                right_xmm: t0,
-                            },
-                        ]);
-                    } else {
-                        // Zero-extend low/high 8 u8 -> u16 via unpack with zero in high byte.
-                        ops.extend([
-                            Insn::Vpunpcklbw {
-                                destination_xmm: t1,
-                                left_xmm: a,
-                                right_xmm: t0,
-                            },
-                            Insn::Vpunpcklbw {
-                                destination_xmm: t2,
-                                left_xmm: b,
-                                right_xmm: t0,
-                            },
-                            Insn::Vpmaddwd {
-                                destination_xmm: t1,
-                                left_xmm: t1,
-                                right_xmm: t2,
-                            },
-                            Insn::Vpunpckhbw {
-                                destination_xmm: t2,
-                                left_xmm: a,
-                                right_xmm: t0,
-                            },
-                            Insn::Vpunpckhbw {
-                                destination_xmm: t0,
-                                left_xmm: b,
-                                right_xmm: t0,
-                            },
-                            Insn::Vpmaddwd {
-                                destination_xmm: t2,
-                                left_xmm: t2,
-                                right_xmm: t0,
-                            },
-                        ]);
-                    }
-                    // Horizontally add adjacent 32-bit pairs in (t1=lo, t2=hi) -> 4x32-bit dot, then + acc:
-                    // t0 = [lo0, hi0, lo1, hi1], t2 = [lo2, hi2, lo3, hi3]
-                    // t1 = [lo0, lo2, hi0, hi2], t2 = [lo1, lo3, hi1, hi3]
-                    ops.extend([
-                        Insn::Vpunpckldq {
-                            destination_xmm: t0,
-                            left_xmm: t1,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpunpckhdq {
-                            destination_xmm: t2,
-                            left_xmm: t1,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpunpckldq {
-                            destination_xmm: t1,
-                            left_xmm: t0,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpunpckhdq {
-                            destination_xmm: t2,
-                            left_xmm: t0,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpaddd {
-                            destination_xmm: t1,
-                            left_xmm: t1,
-                            right_xmm: t2,
-                        },
-                        Insn::Vpaddd {
-                            destination_xmm: d,
-                            left_xmm: acc,
-                            right_xmm: t1,
-                        },
-                    ]);
-                };
+            // Scratch registers are disjoint from the inputs, including the accumulator.
+            let emit_dot_add = |ops: &mut Vec<Insn>, a, b, acc, dst, scratch: [u8; 3]| {
+                let dot = scratch[0];
+                ops.extend(byte_dot(a, b, dot, scratch, signed));
+                ops.push(Insn::Vpaddd {
+                    destination_xmm: dst,
+                    left_xmm: acc,
+                    right_xmm: dot,
+                });
+            };
             if matches!(
                 kind,
                 Kind::PackedUdotAddU8x16ToU32x4 | Kind::PackedSdotAddI8x16ToI32x4
@@ -1387,7 +1271,7 @@ fn spec(
                     Family::PackedUdotAddU8x16ToU32x4
                 };
                 let [a, b, acc, dst] = loop_regs::<4>(physical, alternative, family, operands, 4)?;
-                let mut ops = Vec::with_capacity(21);
+                let mut ops = Vec::with_capacity(14);
                 ops.extend([
                     Insn::VmovdquLoad {
                         destination_xmm: 3,
@@ -1439,7 +1323,7 @@ fn spec(
                 free.next()
                     .expect("six candidates minus at most three inputs")
             });
-            let mut ops = Vec::with_capacity(17);
+            let mut ops = Vec::with_capacity(10);
             emit_dot_add(&mut ops, a, b, acc, d, scratch);
             let mut spec = pure_spec(ops, operands, 3);
             spec.clobbers = CLOBBERS;

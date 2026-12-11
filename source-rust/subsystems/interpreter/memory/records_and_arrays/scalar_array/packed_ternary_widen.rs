@@ -8,6 +8,37 @@ use semantic_vocabulary::{
 use terminal_psi::{StructuralArgument, StructuralOperationResult};
 use terminal_semantics::PackedArrayRole;
 
+fn signed_byte_dot_add(left: [i64; 16], right: [i64; 16], accumulator: [i64; 4]) -> [i32; 4] {
+    std::array::from_fn(|lane| {
+        let start = lane * 4;
+        let mut sum = accumulator[lane] as i32;
+        for k in start..start + 4 {
+            let product = i32::from(left[k] as i8) * i32::from(right[k] as i8);
+            sum = sum.wrapping_add(product);
+        }
+        sum
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::signed_byte_dot_add;
+
+    #[test]
+    fn signed_byte_dot_preserves_full_products_and_wraps_only_the_accumulator() {
+        let left = [
+            -128, -128, -128, -128, 127, -128, 0, 7, -128, -128, 127, 127, 1, 2, 3, 4,
+        ];
+        let right = [
+            -128, -128, -128, -128, -128, 127, -128, 2, 127, 127, -128, -128, 4, 3, 2, 1,
+        ];
+        assert_eq!(
+            signed_byte_dot_add(left, right, [i64::from(i32::MAX), 0, 0, -20]),
+            [i32::MIN + 65535, -32498, -65024, 0]
+        );
+    }
+}
+
 impl TerminalExecution<'_> {
     pub(super) fn execute_packed_integer_ternary(
         &mut self,
@@ -164,13 +195,7 @@ impl TerminalExecution<'_> {
                 let av: [i64; 16] = self.packed_input_i64_lanes(a, input_check)?;
                 let bv: [i64; 16] = self.packed_input_i64_lanes(b, input_check)?;
                 let cv: [i64; 4] = self.packed_input_i64_lanes(c, third_check)?;
-                let elements = (0..4).map(|lane| {
-                    let base = lane * 4;
-                    let mut sum = cv[lane] as i32;
-                    for k in 0..4 {
-                        let prod = i32::from(av[base + k] as i8) * i32::from(bv[base + k] as i8);
-                        sum = sum.wrapping_add(prod);
-                    }
+                let elements = signed_byte_dot_add(av, bv, cv).into_iter().map(|sum| {
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
                         value: IntegerValue::Signed(i128::from(sum)),
