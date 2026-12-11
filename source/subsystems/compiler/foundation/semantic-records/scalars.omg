@@ -52,6 +52,10 @@ public data OptBoundedSignedInteger [copy] {
     value: BoundedSignedInteger;
 }
 
+// ScalarConditionRole tags (`scalar_condition_role.rs`).
+public const SCALAR_CONDITION_PREREQUISITE: u8 = 1u8;
+public const SCALAR_CONDITION_RESULT: u8 = 2u8;
+
 public data ScalarTypeDesc [copy] {
     kind: u8;
     int_carrier: u8;
@@ -59,6 +63,17 @@ public data ScalarTypeDesc [copy] {
     int_bits: u16;
     float_format: u8;
     callable_contract_id: u64;
+}
+
+public data QualifiedScalarType [copy] {
+    scalar_type: ScalarTypeDesc;
+    qualifications: u64;
+}
+
+public data ScalarAddressModel [copy] {
+    carrier: ClosedIntegerType;
+    semantics_version: u32;
+    commitment: [u8; 32];
 }
 
 public machine closed_int_supported_address(
@@ -159,6 +174,35 @@ public machine atomic_cell_scalar_supported(
                 || scalar.int_bits == 32u16 || scalar.int_bits == 64u16)),
         _ -> false
     }
+}
+
+public machine qualified_scalar_from_scalar(
+    scalar: ScalarTypeDesc
+) -> QualifiedScalarType {
+    QualifiedScalarType { scalar_type: scalar, qualifications: 0u64 }
+}
+
+machine commitment_has_nonzero_byte(
+    commitment: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= commitment.length
+    terminates by commitment.length - byte_index
+{
+    transition byte_index < commitment.length {
+        true ->
+            match commitment[byte_index] != 0u8 {
+                true -> true,
+                _ -> commitment_has_nonzero_byte(commitment, byte_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+public machine scalar_address_model_is_mathematical(
+    model: @ScalarAddressModel
+) -> bool {
+    closed_int_is_address(model.carrier) && model.semantics_version != 0u32 && commitment_has_nonzero_byte(@model.commitment[..], 0u64)
 }
 
 // Encodes `ScalarType` identity bytes matching `identity_encoding.rs` 1:1.

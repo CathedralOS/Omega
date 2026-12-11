@@ -1,0 +1,1027 @@
+// Packed SIMD integer/float operations and scalar bit operations with canonical
+// Psi wire tags, immediate validation, and zero-allocation wire codecs.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/scalars/packed_operations.rs`
+// and `source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/wire_fields.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+// Validation and wire-decoding status codes.
+public const PACKED_OP_OK: u8 = 0u8;
+public const PACKED_OP_ERR_INVALID_TAG: u8 = 1u8;
+public const PACKED_OP_ERR_TRUNCATED: u8 = 2u8;
+public const PACKED_OP_ERR_INVALID_IMMEDIATE: u8 = 3u8;
+
+// ScalarBitOperation canonical wire tags (0..=2).
+public const SCALAR_BIT_TRAILING_ZEROS: u8 = 0u8;
+public const SCALAR_BIT_LEADING_ZEROS: u8 = 1u8;
+public const SCALAR_BIT_SWAP_BYTES: u8 = 2u8;
+public const SCALAR_BIT_MAX_TAG: u8 = 2u8;
+
+// PackedIntegerBinaryOperation canonical wire tags (0..=149).
+public const PACKED_INT_BIN_WRAPPING_ADD_I16X8: u8 = 0u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_I16X8: u8 = 1u8;
+public const PACKED_INT_BIN_SHUFFLE_I16X8: u8 = 2u8;
+public const PACKED_INT_BIN_WRAPPING_ADD_U8X16: u8 = 3u8;
+public const PACKED_INT_BIN_MIN_I16X8: u8 = 4u8;
+public const PACKED_INT_BIN_CMP_GT_I16X8: u8 = 5u8;
+public const PACKED_INT_BIN_BIT_AND_I16X8: u8 = 6u8;
+public const PACKED_INT_BIN_BIT_AND_NOT_I16X8: u8 = 7u8;
+public const PACKED_INT_BIN_WRAPPING_ADD_U32X4: u8 = 8u8;
+public const PACKED_INT_BIN_UDOT_U8X16_TO_U32X4: u8 = 9u8;
+public const PACKED_INT_BIN_BIT_XOR_U64X2: u8 = 10u8;
+public const PACKED_INT_BIN_CLMUL_STEP_U64X2: u8 = 11u8;
+public const PACKED_INT_BIN_ABS_DIFF_I16X8: u8 = 12u8;
+public const PACKED_INT_BIN_WRAPPING_MUL_I16X8: u8 = 13u8;
+public const PACKED_INT_BIN_SHUFFLE_BYTES_U8X16: u8 = 14u8;
+public const PACKED_INT_BIN_BIT_OR_U8X16: u8 = 15u8;
+public const PACKED_INT_BIN_WRAPPING_ADD_I32X4: u8 = 16u8;
+public const PACKED_INT_BIN_WRAPPING_MUL_I32X4: u8 = 17u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_I32X4: u8 = 18u8;
+public const PACKED_INT_BIN_PACK_I32X4_PAIR_TO_I16X8_SATURATING: u8 = 19u8;
+public const PACKED_INT_BIN_CONCAT_U8X8: u8 = 20u8;
+public const PACKED_INT_BIN_NARROW_PAIR_I16X8_TO_U8X16_SATURATING: u8 = 21u8;
+public const PACKED_INT_BIN_CMP_EQ_U8X16: u8 = 22u8;
+public const PACKED_INT_BIN_CMP_GT_I8X16: u8 = 23u8;
+public const PACKED_INT_BIN_BIT_AND_U8X16: u8 = 24u8;
+public const PACKED_INT_BIN_BIT_AND_U32X4: u8 = 25u8;
+public const PACKED_INT_BIN_BIT_AND_NOT_U32X4: u8 = 26u8;
+public const PACKED_INT_BIN_BIT_XOR_U32X4: u8 = 27u8;
+public const PACKED_INT_BIN_BIT_OR_U32X4: u8 = 28u8;
+public const PACKED_INT_BIN_UNPACK_LOW_DOUBLEWORDS_U32X4: u8 = 29u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_DOUBLEWORDS_U32X4: u8 = 30u8;
+public const PACKED_INT_BIN_UNPACK_LOW_QUADWORDS_U32X4: u8 = 31u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_QUADWORDS_U32X4: u8 = 32u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_U8X16: u8 = 33u8;
+public const PACKED_INT_BIN_MIN_U8X16: u8 = 34u8;
+public const PACKED_INT_BIN_MAX_U8X16: u8 = 35u8;
+public const PACKED_INT_BIN_CMP_EQ_U32X4: u8 = 36u8;
+public const PACKED_INT_BIN_CMP_GT_I32X4: u8 = 37u8;
+public const PACKED_INT_BIN_MUL_HIGH_I16X8: u8 = 38u8;
+public const PACKED_INT_BIN_MUL_HIGH_ROUND_SCALE_I16X8: u8 = 39u8;
+public const PACKED_INT_BIN_WRAPPING_ADD_U64X2: u8 = 40u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_U64X2: u8 = 41u8;
+public const PACKED_INT_BIN_MAX_I16X8: u8 = 42u8;
+public const PACKED_INT_BIN_CMP_EQ_I16X8: u8 = 43u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_U32X4: u8 = 44u8;
+public const PACKED_INT_BIN_SATURATING_ADD_U8X16: u8 = 45u8;
+public const PACKED_INT_BIN_SATURATING_SUB_U8X16: u8 = 46u8;
+public const PACKED_INT_BIN_SATURATING_ADD_I8X16: u8 = 47u8;
+public const PACKED_INT_BIN_SATURATING_SUB_I8X16: u8 = 48u8;
+public const PACKED_INT_BIN_SATURATING_ADD_I16X8: u8 = 49u8;
+public const PACKED_INT_BIN_SATURATING_SUB_I16X8: u8 = 50u8;
+public const PACKED_INT_BIN_SATURATING_ADD_U16X8: u8 = 51u8;
+public const PACKED_INT_BIN_SATURATING_SUB_U16X8: u8 = 52u8;
+public const PACKED_INT_BIN_MIN_I8X16: u8 = 53u8;
+public const PACKED_INT_BIN_MAX_I8X16: u8 = 54u8;
+public const PACKED_INT_BIN_MIN_U16X8: u8 = 55u8;
+public const PACKED_INT_BIN_MAX_U16X8: u8 = 56u8;
+public const PACKED_INT_BIN_MIN_I32X4: u8 = 57u8;
+public const PACKED_INT_BIN_MAX_I32X4: u8 = 58u8;
+public const PACKED_INT_BIN_MIN_U32X4: u8 = 59u8;
+public const PACKED_INT_BIN_MAX_U32X4: u8 = 60u8;
+public const PACKED_INT_BIN_AVG_U8X16: u8 = 61u8;
+public const PACKED_INT_BIN_AVG_U16X8: u8 = 62u8;
+public const PACKED_INT_BIN_MUL_HIGH_U16X8: u8 = 63u8;
+public const PACKED_INT_BIN_MUL_ADD_WORDS_TO_I32X4: u8 = 64u8;
+public const PACKED_INT_BIN_CMP_EQ_U64X2: u8 = 65u8;
+public const PACKED_INT_BIN_CMP_GT_I64X2: u8 = 66u8;
+public const PACKED_INT_BIN_ALIGN_RIGHT_BYTES_U8X16: u8 = 67u8;
+public const PACKED_INT_BIN_UNPACK_LOW_DOUBLEWORDS_I32X4: u8 = 68u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_DOUBLEWORDS_I32X4: u8 = 69u8;
+public const PACKED_INT_BIN_UNPACK_LOW_QUADWORDS_I32X4: u8 = 70u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_QUADWORDS_I32X4: u8 = 71u8;
+public const PACKED_INT_BIN_BIT_AND_I32X4: u8 = 72u8;
+public const PACKED_INT_BIN_BIT_AND_NOT_I32X4: u8 = 73u8;
+public const PACKED_INT_BIN_BIT_OR_I32X4: u8 = 74u8;
+public const PACKED_INT_BIN_BIT_XOR_I32X4: u8 = 75u8;
+public const PACKED_INT_BIN_BIT_OR_I16X8: u8 = 76u8;
+public const PACKED_INT_BIN_BIT_XOR_I16X8: u8 = 77u8;
+public const PACKED_INT_BIN_BIT_AND_U16X8: u8 = 78u8;
+public const PACKED_INT_BIN_BIT_AND_NOT_U16X8: u8 = 79u8;
+public const PACKED_INT_BIN_BIT_OR_U16X8: u8 = 80u8;
+public const PACKED_INT_BIN_BIT_XOR_U16X8: u8 = 81u8;
+public const PACKED_INT_BIN_BIT_AND_I8X16: u8 = 82u8;
+public const PACKED_INT_BIN_BIT_AND_NOT_I8X16: u8 = 83u8;
+public const PACKED_INT_BIN_BIT_OR_I8X16: u8 = 84u8;
+public const PACKED_INT_BIN_BIT_XOR_I8X16: u8 = 85u8;
+public const PACKED_INT_BIN_BIT_AND_NOT_U8X16: u8 = 86u8;
+public const PACKED_INT_BIN_AVG_U8X8: u8 = 87u8;
+public const PACKED_INT_BIN_WIDEN_ADD_U8X8_TO_I16X8: u8 = 88u8;
+public const PACKED_INT_BIN_WIDEN_ADD_LOW_U8X16_TO_I16X8: u8 = 89u8;
+public const PACKED_INT_BIN_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u8 = 90u8;
+public const PACKED_INT_BIN_WIDEN_MUL_U8X8_TO_U16X8: u8 = 91u8;
+public const PACKED_INT_BIN_WRAPPING_ADD_I16X16: u8 = 92u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_I16X16: u8 = 93u8;
+public const PACKED_INT_BIN_MUL_ADD_WORDS_I16X16_TO_I32X8: u8 = 94u8;
+public const PACKED_INT_BIN_WRAPPING_ADD_I32X8: u8 = 95u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_I32X8: u8 = 96u8;
+public const PACKED_INT_BIN_WRAPPING_MUL_I32X8: u8 = 97u8;
+public const PACKED_INT_BIN_PACK_I32X8_PAIR_TO_I16X16_SATURATING: u8 = 98u8;
+public const PACKED_INT_BIN_NARROW_PAIR_I16X16_TO_U8X32_SATURATING: u8 = 99u8;
+public const PACKED_INT_BIN_WRAPPING_ADD_U8X32: u8 = 100u8;
+public const PACKED_INT_BIN_WRAPPING_SUB_U8X32: u8 = 101u8;
+public const PACKED_INT_BIN_BIT_XOR_U8X32: u8 = 102u8;
+public const PACKED_INT_BIN_BIT_AND_U8X32: u8 = 103u8;
+public const PACKED_INT_BIN_BIT_OR_U8X32: u8 = 104u8;
+public const PACKED_INT_BIN_MIN_U8X32: u8 = 105u8;
+public const PACKED_INT_BIN_MAX_U8X32: u8 = 106u8;
+public const PACKED_INT_BIN_EQUAL_U8X32: u8 = 107u8;
+public const PACKED_INT_BIN_UNPACK_LOW_WORDS_IN_LANES_I16X16: u8 = 108u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_WORDS_IN_LANES_I16X16: u8 = 109u8;
+public const PACKED_INT_BIN_PACK_I32X8_PAIR_IN_LANES_TO_I16X16_SATURATING: u8 = 110u8;
+public const PACKED_INT_BIN_UNPACK_LOW_DOUBLEWORDS_IN_LANES_I16X16: u8 = 111u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_DOUBLEWORDS_IN_LANES_I16X16: u8 = 112u8;
+public const PACKED_INT_BIN_UNPACK_LOW_QUADWORDS_IN_LANES_I16X16: u8 = 113u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_QUADWORDS_IN_LANES_I16X16: u8 = 114u8;
+public const PACKED_INT_BIN_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32_SATURATING: u8 = 115u8;
+public const PACKED_INT_BIN_CMP_GE_U16X8: u8 = 116u8;
+public const PACKED_INT_BIN_CMP_GT_U16X8: u8 = 117u8;
+public const PACKED_INT_BIN_SUB_HALVING_U16X8: u8 = 118u8;
+public const PACKED_INT_BIN_SHIFT_LANES_I16X8: u8 = 119u8;
+public const PACKED_INT_BIN_SHIFT_LANES_U16X8: u8 = 120u8;
+public const PACKED_INT_BIN_BROADCAST_PAIR_I16X4_TO_I16X16: u8 = 121u8;
+public const PACKED_INT_BIN_CONCAT_PAIR_U8X16_TO_U8X32: u8 = 122u8;
+public const PACKED_INT_BIN_WRAPPING_MUL_I16X16: u8 = 123u8;
+public const PACKED_INT_BIN_MUL_HIGH_ROUND_SCALE_I16X16: u8 = 124u8;
+public const PACKED_INT_BIN_UNPACK_LOW_DWORDS_IN_LANES_I32X8: u8 = 125u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_DWORDS_IN_LANES_I32X8: u8 = 126u8;
+public const PACKED_INT_BIN_UNPACK_LOW_BYTES_IN_LANES_U8X32: u8 = 127u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_BYTES_IN_LANES_U8X32: u8 = 128u8;
+public const PACKED_INT_BIN_UNPACK_LOW_WORDS_IN_LANES_U8X32: u8 = 129u8;
+public const PACKED_INT_BIN_UNPACK_HIGH_WORDS_IN_LANES_U8X32: u8 = 130u8;
+public const PACKED_INT_BIN_SHUFFLE_BYTES_U8X32: u8 = 131u8;
+public const PACKED_INT_BIN_MAX_I32X8: u8 = 132u8;
+public const PACKED_INT_BIN_BIT_AND_I32X8: u8 = 133u8;
+public const PACKED_INT_BIN_BIT_OR_I32X8: u8 = 134u8;
+public const PACKED_INT_BIN_PERMUTE_VAR_I32X8: u8 = 135u8;
+public const PACKED_INT_BIN_MIN_I16X16: u8 = 136u8;
+public const PACKED_INT_BIN_MAX_I16X16: u8 = 137u8;
+public const PACKED_INT_BIN_BIT_OR_I16X16: u8 = 138u8;
+public const PACKED_INT_BIN_MIN_I32X8: u8 = 139u8;
+public const PACKED_INT_BIN_CMP_GT_I16X16: u8 = 140u8;
+public const PACKED_INT_BIN_BIT_AND_I16X16: u8 = 141u8;
+public const PACKED_INT_BIN_BIT_AND_NOT_I16X16: u8 = 142u8;
+public const PACKED_INT_BIN_ABS_DIFF_I16X16: u8 = 143u8;
+public const PACKED_INT_BIN_CONCAT_PAIR_I16X8_TO_I16X16: u8 = 144u8;
+public const PACKED_INT_BIN_MUL_HIGH_I16X16: u8 = 145u8;
+public const PACKED_INT_BIN_MUL_ADD_BYTES_U8X16_I8X16_SATURATING_TO_I16X8: u8 = 146u8;
+public const PACKED_INT_BIN_MUL_ADD_BYTES_U8X32_I8X32_SATURATING_TO_I16X16: u8 = 147u8;
+public const PACKED_INT_BIN_ALIGN_RIGHT_BYTES_U8X32: u8 = 148u8;
+public const PACKED_INT_BIN_PERMUTE_2X128_I16X16: u8 = 149u8;
+public const PACKED_INT_BIN_MAX_TAG: u8 = 149u8;
+
+// PackedIntegerUnaryOperation canonical wire tags (0..=74).
+public const PACKED_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I16X8: u8 = 0u8;
+public const PACKED_INT_UNARY_WIDEN_U8X8_TO_I16X8: u8 = 1u8;
+public const PACKED_INT_UNARY_NARROW_I16X8_TO_U8X8_SATURATING: u8 = 2u8;
+public const PACKED_INT_UNARY_LOAD_I16X4_ZERO_EXTEND: u8 = 3u8;
+public const PACKED_INT_UNARY_WIDEN_U8X4_TO_I16X8: u8 = 4u8;
+public const PACKED_INT_UNARY_NARROW_I16X8_TO_U8X4_SATURATING: u8 = 5u8;
+public const PACKED_INT_UNARY_ABS_I16X8: u8 = 6u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I32X4: u8 = 7u8;
+public const PACKED_INT_UNARY_WIDEN_I16X4_TO_I32X4: u8 = 8u8;
+public const PACKED_INT_UNARY_NARROW_I32X4_TO_I16X4_SATURATING: u8 = 9u8;
+public const PACKED_INT_UNARY_DEINTERLEAVE_3_U8X16: u8 = 10u8;
+public const PACKED_INT_UNARY_INTERLEAVE_3_U8X16: u8 = 11u8;
+public const PACKED_INT_UNARY_DEINTERLEAVE_4_U8X16: u8 = 12u8;
+public const PACKED_INT_UNARY_INTERLEAVE_4_U8X16: u8 = 13u8;
+public const PACKED_INT_UNARY_WIDEN_DUP_U8X4_TO_I16X8: u8 = 14u8;
+public const PACKED_INT_UNARY_ROUNDING_SHIFT_RIGHT_ARITHMETIC_I32X4: u8 = 15u8;
+public const PACKED_INT_UNARY_WIDEN_LOW_I16X8_TO_I32X4: u8 = 16u8;
+public const PACKED_INT_UNARY_WIDEN_HIGH_I16X8_TO_I32X4: u8 = 17u8;
+public const PACKED_INT_UNARY_INTERLEAVE_4_U8X8: u8 = 18u8;
+public const PACKED_INT_UNARY_MOVEMASK_U8X16: u8 = 19u8;
+public const PACKED_INT_UNARY_SHIFT_LEFT_U32X4: u8 = 20u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_U32X4: u8 = 21u8;
+public const PACKED_INT_UNARY_LOAD_LE_U32X4: u8 = 22u8;
+public const PACKED_INT_UNARY_SHIFT_LEFT_I16X8: u8 = 23u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X8: u8 = 24u8;
+public const PACKED_INT_UNARY_SHIFT_LEFT_U64X2: u8 = 25u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_U64X2: u8 = 26u8;
+public const PACKED_INT_UNARY_ABS_I8X16: u8 = 27u8;
+public const PACKED_INT_UNARY_ABS_I32X4: u8 = 28u8;
+public const PACKED_INT_UNARY_SHIFT_LEFT_BYTES_U8X16: u8 = 29u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_BYTES_U8X16: u8 = 30u8;
+public const PACKED_INT_UNARY_SHUFFLE_U32X4: u8 = 31u8;
+public const PACKED_INT_UNARY_SHIFT_LEFT_I32X4: u8 = 32u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X4: u8 = 33u8;
+public const PACKED_INT_UNARY_MOVEMASK_U32X4: u8 = 34u8;
+public const PACKED_INT_UNARY_MOVEMASK_U64X2: u8 = 35u8;
+public const PACKED_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING: u8 = 36u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I16X16: u8 = 37u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I32X8: u8 = 38u8;
+public const PACKED_INT_UNARY_WIDEN_U8X16_TO_I16X16: u8 = 39u8;
+public const PACKED_INT_UNARY_WIDEN_I16X8_TO_I32X8: u8 = 40u8;
+public const PACKED_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_I16X8_TO_U8X8_UNSIGNED_SATURATING: u8 = 41u8;
+public const PACKED_INT_UNARY_REDUCE_ADD_U8X16: u8 = 42u8;
+public const PACKED_INT_UNARY_REDUCE_MIN_U8X16: u8 = 43u8;
+public const PACKED_INT_UNARY_REDUCE_MAX_U8X16: u8 = 44u8;
+public const PACKED_INT_UNARY_REDUCE_ADD_I16X8: u8 = 45u8;
+public const PACKED_INT_UNARY_REDUCE_MIN_I16X8: u8 = 46u8;
+public const PACKED_INT_UNARY_REDUCE_MAX_I16X8: u8 = 47u8;
+public const PACKED_INT_UNARY_REDUCE_MIN_U16X8: u8 = 48u8;
+public const PACKED_INT_UNARY_REDUCE_MAX_U16X8: u8 = 49u8;
+public const PACKED_INT_UNARY_REDUCE_ADD_I32X4: u8 = 50u8;
+public const PACKED_INT_UNARY_REDUCE_MIN_I32X4: u8 = 51u8;
+public const PACKED_INT_UNARY_REDUCE_MAX_I32X4: u8 = 52u8;
+public const PACKED_INT_UNARY_REDUCE_MIN_U32X4: u8 = 53u8;
+public const PACKED_INT_UNARY_REDUCE_MAX_U32X4: u8 = 54u8;
+public const PACKED_INT_UNARY_LOAD_LE_I16X8: u8 = 55u8;
+public const PACKED_INT_UNARY_STORE_LE_I16X8: u8 = 56u8;
+public const PACKED_INT_UNARY_LOAD_LE_U16X8: u8 = 57u8;
+public const PACKED_INT_UNARY_STORE_LE_U16X8: u8 = 58u8;
+public const PACKED_INT_UNARY_LOAD_LE_I32X4: u8 = 59u8;
+public const PACKED_INT_UNARY_STORE_LE_I32X4: u8 = 60u8;
+public const PACKED_INT_UNARY_STORE_LE_U32X4: u8 = 61u8;
+public const PACKED_INT_UNARY_CAST_U16X8_TO_I16X8: u8 = 62u8;
+public const PACKED_INT_UNARY_CAST_I16X8_TO_U16X8: u8 = 63u8;
+public const PACKED_INT_UNARY_CAST_U32X4_TO_I32X4: u8 = 64u8;
+public const PACKED_INT_UNARY_CAST_I32X4_TO_U32X4: u8 = 65u8;
+public const PACKED_INT_UNARY_WIDEN_LOW_IN_LANES_U8X32_TO_I16X16: u8 = 66u8;
+public const PACKED_INT_UNARY_WIDEN_HIGH_IN_LANES_U8X32_TO_I16X16: u8 = 67u8;
+public const PACKED_INT_UNARY_LOW_HALF_U8X32: u8 = 68u8;
+public const PACKED_INT_UNARY_HIGH_HALF_U8X32: u8 = 69u8;
+public const PACKED_INT_UNARY_WIDEN_U8X8_TO_I32X8: u8 = 70u8;
+public const PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8: u8 = 71u8;
+public const PACKED_INT_UNARY_BITCAST_I32X8_TO_U8X32: u8 = 72u8;
+public const PACKED_INT_UNARY_SHIFT_LEFT_I16X16: u8 = 73u8;
+public const PACKED_INT_UNARY_BITCAST_I16X16_TO_U8X32: u8 = 74u8;
+public const PACKED_INT_UNARY_MAX_TAG: u8 = 74u8;
+
+// PackedIntegerTernaryOperation canonical wire tags (0..=8).
+public const PACKED_INT_TERNARY_TABLE_LOOKUP_2_U8X16: u8 = 0u8;
+public const PACKED_INT_TERNARY_MUL_ADD_I16X8: u8 = 1u8;
+public const PACKED_INT_TERNARY_MUL_SUB_I16X8: u8 = 2u8;
+public const PACKED_INT_TERNARY_WIDEN_MUL_ADD_U8X8_TO_U16X8: u8 = 3u8;
+public const PACKED_INT_TERNARY_UDOT_ADD_U8X16_TO_U32X4: u8 = 4u8;
+public const PACKED_INT_TERNARY_SDOT_ADD_I8X16_TO_I32X4: u8 = 5u8;
+public const PACKED_INT_TERNARY_USDOT_ADD_U8_I8X16_TO_I32X4: u8 = 6u8;
+public const PACKED_INT_TERNARY_SDOT_ADD_I8X32_TO_I32X8: u8 = 7u8;
+public const PACKED_INT_TERNARY_USDOT_ADD_U8_I8X32_TO_I32X8: u8 = 8u8;
+public const PACKED_INT_TERNARY_MAX_TAG: u8 = 8u8;
+
+// PackedFloatUnaryOperation canonical wire tags (0..=26).
+public const PACKED_FLOAT_UNARY_SPLAT_F32X8: u8 = 0u8;
+public const PACKED_FLOAT_UNARY_HSUM_F32X8: u8 = 1u8;
+public const PACKED_FLOAT_UNARY_SQRT_F32X4: u8 = 2u8;
+public const PACKED_FLOAT_UNARY_SQRT_F64X2: u8 = 3u8;
+public const PACKED_FLOAT_UNARY_CONVERT_I32X4_TO_F32X4: u8 = 4u8;
+public const PACKED_FLOAT_UNARY_CONVERT_F32X4_TO_I32X4_SATURATING: u8 = 5u8;
+public const PACKED_FLOAT_UNARY_NEG_F32X4: u8 = 6u8;
+public const PACKED_FLOAT_UNARY_SHUFFLE_F32X4: u8 = 7u8;
+public const PACKED_FLOAT_UNARY_ABS_F32X4: u8 = 8u8;
+public const PACKED_FLOAT_UNARY_ABS_F64X2: u8 = 9u8;
+public const PACKED_FLOAT_UNARY_NEG_F64X2: u8 = 10u8;
+public const PACKED_FLOAT_UNARY_HSUM_F32X4: u8 = 11u8;
+public const PACKED_FLOAT_UNARY_HMIN_F32X4: u8 = 12u8;
+public const PACKED_FLOAT_UNARY_HMAX_F32X4: u8 = 13u8;
+public const PACKED_FLOAT_UNARY_HSUM_F64X2: u8 = 14u8;
+public const PACKED_FLOAT_UNARY_HMIN_F64X2: u8 = 15u8;
+public const PACKED_FLOAT_UNARY_HMAX_F64X2: u8 = 16u8;
+public const PACKED_FLOAT_UNARY_LOAD_LE_F32X4: u8 = 17u8;
+public const PACKED_FLOAT_UNARY_STORE_LE_F32X4: u8 = 18u8;
+public const PACKED_FLOAT_UNARY_LOAD_LE_F64X2: u8 = 19u8;
+public const PACKED_FLOAT_UNARY_STORE_LE_F64X2: u8 = 20u8;
+public const PACKED_FLOAT_UNARY_CONVERT_F16X4_TO_F32X4: u8 = 21u8;
+public const PACKED_FLOAT_UNARY_CONVERT_F32X4_TO_F16X4: u8 = 22u8;
+public const PACKED_FLOAT_UNARY_CONVERT_F16X8_TO_F32X8: u8 = 23u8;
+public const PACKED_FLOAT_UNARY_CONVERT_F32X8_TO_F16X8: u8 = 24u8;
+public const PACKED_FLOAT_UNARY_CONVERT_F32X8_TO_I32X8_SATURATING: u8 = 25u8;
+public const PACKED_FLOAT_UNARY_CONVERT_I32X8_TO_F32X8: u8 = 26u8;
+public const PACKED_FLOAT_UNARY_MAX_TAG: u8 = 26u8;
+
+// PackedFloatBinaryOperation canonical wire tags (tags 3 and 7 are retired).
+public const PACKED_FLOAT_BINARY_ADD_F32X4: u8 = 0u8;
+public const PACKED_FLOAT_BINARY_SUB_F32X4: u8 = 1u8;
+public const PACKED_FLOAT_BINARY_MUL_F32X4: u8 = 2u8;
+public const PACKED_FLOAT_BINARY_ADD_F32X8: u8 = 4u8;
+public const PACKED_FLOAT_BINARY_SUB_F32X8: u8 = 5u8;
+public const PACKED_FLOAT_BINARY_MUL_F32X8: u8 = 6u8;
+public const PACKED_FLOAT_BINARY_DIV_F32X4: u8 = 8u8;
+public const PACKED_FLOAT_BINARY_ADD_F64X2: u8 = 9u8;
+public const PACKED_FLOAT_BINARY_SUB_F64X2: u8 = 10u8;
+public const PACKED_FLOAT_BINARY_MUL_F64X2: u8 = 11u8;
+public const PACKED_FLOAT_BINARY_DIV_F64X2: u8 = 12u8;
+public const PACKED_FLOAT_BINARY_CMP_EQ_F32X4: u8 = 13u8;
+public const PACKED_FLOAT_BINARY_CMP_LT_F32X4: u8 = 14u8;
+public const PACKED_FLOAT_BINARY_CMP_LE_F32X4: u8 = 15u8;
+public const PACKED_FLOAT_BINARY_CMP_EQ_F64X2: u8 = 16u8;
+public const PACKED_FLOAT_BINARY_CMP_LT_F64X2: u8 = 17u8;
+public const PACKED_FLOAT_BINARY_CMP_LE_F64X2: u8 = 18u8;
+public const PACKED_FLOAT_BINARY_MIN_F32X4: u8 = 19u8;
+public const PACKED_FLOAT_BINARY_MAX_F32X4: u8 = 20u8;
+public const PACKED_FLOAT_BINARY_MIN_F64X2: u8 = 21u8;
+public const PACKED_FLOAT_BINARY_MAX_F64X2: u8 = 22u8;
+public const PACKED_FLOAT_BINARY_MIN_F32X8: u8 = 23u8;
+public const PACKED_FLOAT_BINARY_MAX_F32X8: u8 = 24u8;
+public const PACKED_FLOAT_BINARY_MAX_TAG: u8 = 24u8;
+
+// PackedFloatTernaryOperation canonical wire tags (tags 1, 2, and 4 are retired).
+public const PACKED_FLOAT_TERNARY_FMA_F32X4: u8 = 0u8;
+public const PACKED_FLOAT_TERNARY_FMA_F32X8: u8 = 3u8;
+public const PACKED_FLOAT_TERNARY_FMA_F64X2: u8 = 5u8;
+public const PACKED_FLOAT_TERNARY_BIT_SELECT_F32X4: u8 = 6u8;
+
+// Flat copy descriptors carrying canonical tag + inline immediate payload.
+public data PackedIntegerBinaryOp [copy] {
+    tag: u8;
+    immediate: u8;
+    shuffle_lanes: [u8; 8];
+}
+
+public data PackedIntegerUnaryOp [copy] {
+    tag: u8;
+    immediate: u8;
+}
+
+public data PackedFloatUnaryOp [copy] {
+    tag: u8;
+    control: u8;
+}
+
+public data PackedIntegerBinaryDecodeResult [copy] {
+    status: u8;
+    next_offset: u64;
+    operation: PackedIntegerBinaryOp;
+}
+
+public data PackedIntegerUnaryDecodeResult [copy] {
+    status: u8;
+    next_offset: u64;
+    operation: PackedIntegerUnaryOp;
+}
+
+public data PackedFloatUnaryDecodeResult [copy] {
+    status: u8;
+    next_offset: u64;
+    operation: PackedFloatUnaryOp;
+}
+
+public data PackedTagDecodeResult [copy] {
+    status: u8;
+    next_offset: u64;
+    tag: u8;
+}
+
+public machine packed_int_binary_plain(
+    tag: u8
+) -> PackedIntegerBinaryOp {
+    PackedIntegerBinaryOp {
+        tag: tag,
+        immediate: 0u8,
+        shuffle_lanes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    }
+}
+
+public machine packed_int_binary_shuffle_i16x8(
+    lanes: [u8; 8]
+) -> PackedIntegerBinaryOp {
+    PackedIntegerBinaryOp {
+        tag: PACKED_INT_BIN_SHUFFLE_I16X8,
+        immediate: 0u8,
+        shuffle_lanes: lanes
+    }
+}
+
+public machine packed_int_binary_with_immediate(
+    tag: u8,
+    immediate: u8
+) -> PackedIntegerBinaryOp {
+    PackedIntegerBinaryOp {
+        tag: tag,
+        immediate: immediate,
+        shuffle_lanes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    }
+}
+
+public machine packed_int_unary_plain(
+    tag: u8
+) -> PackedIntegerUnaryOp {
+    PackedIntegerUnaryOp { tag: tag, immediate: 0u8 }
+}
+
+public machine packed_int_unary_with_immediate(
+    tag: u8,
+    immediate: u8
+) -> PackedIntegerUnaryOp {
+    PackedIntegerUnaryOp { tag: tag, immediate: immediate }
+}
+
+public machine packed_float_unary_plain(
+    tag: u8
+) -> PackedFloatUnaryOp {
+    PackedFloatUnaryOp { tag: tag, control: 0u8 }
+}
+
+public machine packed_float_unary_shuffle_f32x4(
+    control: u8
+) -> PackedFloatUnaryOp {
+    PackedFloatUnaryOp { tag: PACKED_FLOAT_UNARY_SHUFFLE_F32X4, control: control }
+}
+
+// Tag validity checks.
+public machine scalar_bit_op_tag_is_valid(
+    tag: u8
+) -> bool {
+    tag <= SCALAR_BIT_MAX_TAG
+}
+
+public machine packed_int_ternary_tag_is_valid(
+    tag: u8
+) -> bool {
+    tag <= PACKED_INT_TERNARY_MAX_TAG
+}
+
+public machine packed_float_binary_tag_is_valid(
+    tag: u8
+) -> bool {
+    tag <= PACKED_FLOAT_BINARY_MAX_TAG && tag != 3u8 && tag != 7u8
+}
+
+public machine packed_float_ternary_tag_is_valid(
+    tag: u8
+) -> bool {
+    tag == PACKED_FLOAT_TERNARY_FMA_F32X4 || tag == PACKED_FLOAT_TERNARY_FMA_F32X8 || tag == PACKED_FLOAT_TERNARY_FMA_F64X2 || tag == PACKED_FLOAT_TERNARY_BIT_SELECT_F32X4
+}
+
+// Payload kind and immediate bounds validation for PackedIntegerBinaryOperation.
+// Returns 0 = no immediate, 1 = single immediate byte, 8 = 8 shuffle lane bytes.
+public machine packed_int_binary_payload_bytes(
+    tag: u8
+) -> u64 {
+    match tag {
+        2u8 -> 8u64,
+        67u8 -> 1u64,
+        148u8 -> 1u64,
+        149u8 -> 1u64,
+        _ -> 0u64
+    }
+}
+
+machine shuffle_lanes_are_valid(
+    lanes: @[u8],
+    lane_index: u64
+) -> bool
+    requires lane_index <= lanes.length
+    terminates by lanes.length - lane_index
+{
+    transition lane_index < lanes.length {
+        true ->
+            match lanes[lane_index] < 16u8 {
+                true -> shuffle_lanes_are_valid(lanes, lane_index + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+public machine validate_packed_int_binary(
+    operation: PackedIntegerBinaryOp
+) -> u8 {
+    match operation.tag <= PACKED_INT_BIN_MAX_TAG {
+        false -> PACKED_OP_ERR_INVALID_TAG,
+        true ->
+            match operation.tag {
+                2u8 ->
+                    match shuffle_lanes_are_valid(@operation.shuffle_lanes[..], 0u64) {
+                        true -> PACKED_OP_OK,
+                        _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
+                    },
+                67u8 ->
+                    match operation.immediate < 16u8 {
+                        true -> PACKED_OP_OK,
+                        _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
+                    },
+                148u8 ->
+                    match operation.immediate < 16u8 {
+                        true -> PACKED_OP_OK,
+                        _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
+                    },
+                _ -> PACKED_OP_OK
+            }
+    }
+}
+
+// Payload immediate upper bound for PackedIntegerUnaryOperation:
+// 0 = no immediate, 9 = count <= 8, 16 = count < 16, 32 = count < 32,
+// 64 = count < 64, 256 = arbitrary u8 control byte.
+public machine packed_int_unary_immediate_limit(
+    tag: u8
+) -> u16 {
+    match tag {
+        0u8 -> 16u16,
+        7u8 -> 32u16,
+        15u8 -> 32u16,
+        20u8 -> 32u16,
+        21u8 -> 32u16,
+        23u8 -> 16u16,
+        24u8 -> 16u16,
+        25u8 -> 64u16,
+        26u8 -> 64u16,
+        29u8 -> 16u16,
+        30u8 -> 16u16,
+        31u8 -> 256u16,
+        32u8 -> 32u16,
+        33u8 -> 32u16,
+        36u8 -> 9u16,
+        37u8 -> 16u16,
+        38u8 -> 32u16,
+        41u8 -> 9u16,
+        71u8 -> 32u16,
+        73u8 -> 16u16,
+        _ -> 0u16
+    }
+}
+
+public machine validate_packed_int_unary(
+    operation: PackedIntegerUnaryOp
+) -> u8 {
+    match operation.tag <= PACKED_INT_UNARY_MAX_TAG {
+        false -> PACKED_OP_ERR_INVALID_TAG,
+        true -> {
+            let limit: u16 = packed_int_unary_immediate_limit(operation.tag);
+            match limit == 0u16 || (operation.immediate as u16) < limit {
+                true -> PACKED_OP_OK,
+                _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
+            }
+        }
+    }
+}
+
+public machine validate_packed_float_unary(
+    operation: PackedFloatUnaryOp
+) -> u8 {
+    match operation.tag <= PACKED_FLOAT_UNARY_MAX_TAG {
+        true -> PACKED_OP_OK,
+        _ -> PACKED_OP_ERR_INVALID_TAG
+    }
+}
+
+// Wire codecs matching `wire_fields.rs` 1:1.
+machine write_shuffle_lanes(
+    out: @mutable [u8],
+    offset: u64,
+    lanes: @[u8],
+    lane_index: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length && lane_index <= lanes.length
+    terminates by lanes.length - lane_index
+{
+    transition lane_index < lanes.length {
+        true -> {
+            let written: |cb|::WriteResult = |cb|::write_byte(out, offset, lanes[lane_index]);
+            match written.ok && written.next_pos <= out.length {
+                true -> write_shuffle_lanes(out, written.next_pos, lanes, lane_index + 1u64),
+                _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+            }
+        },
+        _ -> |cb|::WriteResult { ok: true, next_pos: offset }
+    }
+}
+
+public machine encode_packed_int_binary(
+    operation: PackedIntegerBinaryOp,
+    out: @mutable [u8],
+    offset: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length
+{
+    match validate_packed_int_binary(operation) == PACKED_OP_OK {
+        false -> |cb|::WriteResult { ok: false, next_pos: offset },
+        true -> {
+            let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
+            match tag_write.ok && tag_write.next_pos <= out.length {
+                false -> |cb|::WriteResult { ok: false, next_pos: offset },
+                true -> {
+                    let payload_bytes: u64 = packed_int_binary_payload_bytes(operation.tag);
+                    match payload_bytes {
+                        0u64 -> tag_write,
+                        1u64 -> |cb|::write_byte(out, tag_write.next_pos, operation.immediate),
+                        _ -> write_shuffle_lanes(out, tag_write.next_pos, @operation.shuffle_lanes[..], 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_packed_int_binary(
+    bytes: @[u8],
+    offset: u64
+) -> PackedIntegerBinaryDecodeResult
+    requires offset <= bytes.length
+{
+    let empty_op: PackedIntegerBinaryOp = packed_int_binary_plain(0u8);
+    match offset < bytes.length {
+        false -> PackedIntegerBinaryDecodeResult {
+                status: PACKED_OP_ERR_TRUNCATED,
+                next_offset: offset,
+                operation: empty_op
+            },
+        true -> {
+            let tag: u8 = bytes[offset];
+            let after_tag: u64 = offset + 1u64;
+            match tag <= PACKED_INT_BIN_MAX_TAG {
+                false -> PackedIntegerBinaryDecodeResult {
+                        status: PACKED_OP_ERR_INVALID_TAG,
+                        next_offset: offset,
+                        operation: empty_op
+                    },
+                true -> {
+                    let payload_bytes: u64 = packed_int_binary_payload_bytes(tag);
+                    match payload_bytes {
+                        0u64 -> PackedIntegerBinaryDecodeResult {
+                                status: PACKED_OP_OK,
+                                next_offset: after_tag,
+                                operation: packed_int_binary_plain(tag)
+                            },
+                        1u64 ->
+                            match after_tag < bytes.length {
+                                false -> PackedIntegerBinaryDecodeResult {
+                                        status: PACKED_OP_ERR_TRUNCATED,
+                                        next_offset: offset,
+                                        operation: empty_op
+                                    },
+                                true -> {
+                                    let decoded: PackedIntegerBinaryOp = packed_int_binary_with_immediate(tag, bytes[after_tag]);
+                                    let status: u8 = validate_packed_int_binary(decoded);
+                                    match status == PACKED_OP_OK {
+                                        true -> PackedIntegerBinaryDecodeResult {
+                                                status: PACKED_OP_OK,
+                                                next_offset: after_tag + 1u64,
+                                                operation: decoded
+                                            },
+                                        _ -> PackedIntegerBinaryDecodeResult { status: status, next_offset: offset, operation: empty_op }
+                                    }
+                                }
+                            },
+                        _ -> {
+                            mutable lanes: [u8; 8];
+                            decode_shuffle_i16x8_lanes(bytes, offset, after_tag, @mutable lanes, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_shuffle_i16x8_lanes(
+        bytes: @[u8],
+        start_offset: u64,
+        cursor: u64,
+        lanes: @mutable [u8; 8],
+        lane_index: u64
+    ) -> PackedIntegerBinaryDecodeResult
+        requires start_offset <= bytes.length && cursor <= bytes.length && lane_index <= 8u64
+        terminates by 8u64 - lane_index
+    {
+        let empty_op: PackedIntegerBinaryOp = packed_int_binary_plain(0u8);
+        transition lane_index < 8u64 {
+            true ->
+                match cursor < bytes.length {
+                    false -> PackedIntegerBinaryDecodeResult {
+                            status: PACKED_OP_ERR_TRUNCATED,
+                            next_offset: start_offset,
+                            operation: empty_op
+                        },
+                    true -> {
+                        let lane: u8 = bytes[cursor];
+                        lanes[lane_index] = lane;
+                        decode_shuffle_i16x8_lanes(bytes, start_offset, cursor + 1u64, lanes, lane_index + 1u64)
+                    }
+                },
+            _ -> {
+                let copied_lanes: [u8; 8] = [
+                    lanes[0u64],
+                    lanes[1u64],
+                    lanes[2u64],
+                    lanes[3u64],
+                    lanes[4u64],
+                    lanes[5u64],
+                    lanes[6u64],
+                    lanes[7u64]
+                ];
+                let decoded: PackedIntegerBinaryOp = packed_int_binary_shuffle_i16x8(copied_lanes);
+                let status: u8 = validate_packed_int_binary(decoded);
+                match status == PACKED_OP_OK {
+                    true -> PackedIntegerBinaryDecodeResult {
+                            status: PACKED_OP_OK,
+                            next_offset: cursor,
+                            operation: decoded
+                        },
+                    _ -> PackedIntegerBinaryDecodeResult {
+                            status: status,
+                            next_offset: start_offset,
+                            operation: empty_op
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_packed_int_unary(
+    operation: PackedIntegerUnaryOp,
+    out: @mutable [u8],
+    offset: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length
+{
+    match validate_packed_int_unary(operation) == PACKED_OP_OK {
+        false -> |cb|::WriteResult { ok: false, next_pos: offset },
+        true -> {
+            let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
+            match tag_write.ok && tag_write.next_pos <= out.length {
+                false -> |cb|::WriteResult { ok: false, next_pos: offset },
+                true ->
+                    match packed_int_unary_immediate_limit(operation.tag) == 0u16 {
+                        true -> tag_write,
+                        _ -> |cb|::write_byte(out, tag_write.next_pos, operation.immediate)
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_packed_int_unary(
+    bytes: @[u8],
+    offset: u64
+) -> PackedIntegerUnaryDecodeResult
+    requires offset <= bytes.length
+{
+    let empty_op: PackedIntegerUnaryOp = packed_int_unary_plain(0u8);
+    match offset < bytes.length {
+        false -> PackedIntegerUnaryDecodeResult {
+                status: PACKED_OP_ERR_TRUNCATED,
+                next_offset: offset,
+                operation: empty_op
+            },
+        true -> {
+            let tag: u8 = bytes[offset];
+            let after_tag: u64 = offset + 1u64;
+            match tag <= PACKED_INT_UNARY_MAX_TAG {
+                false -> PackedIntegerUnaryDecodeResult {
+                        status: PACKED_OP_ERR_INVALID_TAG,
+                        next_offset: offset,
+                        operation: empty_op
+                    },
+                true ->
+                    match packed_int_unary_immediate_limit(tag) == 0u16 {
+                        true -> PackedIntegerUnaryDecodeResult {
+                                status: PACKED_OP_OK,
+                                next_offset: after_tag,
+                                operation: packed_int_unary_plain(tag)
+                            },
+                        _ ->
+                            match after_tag < bytes.length {
+                                false -> PackedIntegerUnaryDecodeResult {
+                                        status: PACKED_OP_ERR_TRUNCATED,
+                                        next_offset: offset,
+                                        operation: empty_op
+                                    },
+                                true -> {
+                                    let decoded: PackedIntegerUnaryOp = packed_int_unary_with_immediate(tag, bytes[after_tag]);
+                                    let status: u8 = validate_packed_int_unary(decoded);
+                                    match status == PACKED_OP_OK {
+                                        true -> PackedIntegerUnaryDecodeResult {
+                                                status: PACKED_OP_OK,
+                                                next_offset: after_tag + 1u64,
+                                                operation: decoded
+                                            },
+                                        _ -> PackedIntegerUnaryDecodeResult { status: status, next_offset: offset, operation: empty_op }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_packed_float_unary(
+    operation: PackedFloatUnaryOp,
+    out: @mutable [u8],
+    offset: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length
+{
+    match validate_packed_float_unary(operation) == PACKED_OP_OK {
+        false -> |cb|::WriteResult { ok: false, next_pos: offset },
+        true -> {
+            let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
+            match tag_write.ok && tag_write.next_pos <= out.length {
+                false -> |cb|::WriteResult { ok: false, next_pos: offset },
+                true ->
+                    match operation.tag == PACKED_FLOAT_UNARY_SHUFFLE_F32X4 {
+                        true -> |cb|::write_byte(out, tag_write.next_pos, operation.control),
+                        _ -> tag_write
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_packed_float_unary(
+    bytes: @[u8],
+    offset: u64
+) -> PackedFloatUnaryDecodeResult
+    requires offset <= bytes.length
+{
+    let empty_op: PackedFloatUnaryOp = packed_float_unary_plain(0u8);
+    match offset < bytes.length {
+        false -> PackedFloatUnaryDecodeResult {
+                status: PACKED_OP_ERR_TRUNCATED,
+                next_offset: offset,
+                operation: empty_op
+            },
+        true -> {
+            let tag: u8 = bytes[offset];
+            let after_tag: u64 = offset + 1u64;
+            match tag <= PACKED_FLOAT_UNARY_MAX_TAG {
+                false -> PackedFloatUnaryDecodeResult {
+                        status: PACKED_OP_ERR_INVALID_TAG,
+                        next_offset: offset,
+                        operation: empty_op
+                    },
+                true ->
+                    match tag == PACKED_FLOAT_UNARY_SHUFFLE_F32X4 {
+                        false -> PackedFloatUnaryDecodeResult {
+                                status: PACKED_OP_OK,
+                                next_offset: after_tag,
+                                operation: packed_float_unary_plain(tag)
+                            },
+                        true ->
+                            match after_tag < bytes.length {
+                                false -> PackedFloatUnaryDecodeResult {
+                                        status: PACKED_OP_ERR_TRUNCATED,
+                                        next_offset: offset,
+                                        operation: empty_op
+                                    },
+                                true ->
+                                    PackedFloatUnaryDecodeResult {
+                                        status: PACKED_OP_OK,
+                                        next_offset: after_tag + 1u64,
+                                        operation: packed_float_unary_shuffle_f32x4(bytes[after_tag])
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_scalar_bit_op(
+    tag: u8,
+    out: @mutable [u8],
+    offset: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length
+{
+    match scalar_bit_op_tag_is_valid(tag) {
+        true -> |cb|::write_byte(out, offset, tag),
+        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+    }
+}
+
+public machine decode_scalar_bit_op(
+    bytes: @[u8],
+    offset: u64
+) -> PackedTagDecodeResult
+    requires offset <= bytes.length
+{
+    match offset < bytes.length {
+        false -> PackedTagDecodeResult {
+                status: PACKED_OP_ERR_TRUNCATED,
+                next_offset: offset,
+                tag: 0u8
+            },
+        true -> {
+            let tag: u8 = bytes[offset];
+            match scalar_bit_op_tag_is_valid(tag) {
+                true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
+                _ -> PackedTagDecodeResult {
+                        status: PACKED_OP_ERR_INVALID_TAG,
+                        next_offset: offset,
+                        tag: 0u8
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_packed_int_ternary(
+    tag: u8,
+    out: @mutable [u8],
+    offset: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length
+{
+    match packed_int_ternary_tag_is_valid(tag) {
+        true -> |cb|::write_byte(out, offset, tag),
+        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+    }
+}
+
+public machine decode_packed_int_ternary(
+    bytes: @[u8],
+    offset: u64
+) -> PackedTagDecodeResult
+    requires offset <= bytes.length
+{
+    match offset < bytes.length {
+        false -> PackedTagDecodeResult {
+                status: PACKED_OP_ERR_TRUNCATED,
+                next_offset: offset,
+                tag: 0u8
+            },
+        true -> {
+            let tag: u8 = bytes[offset];
+            match packed_int_ternary_tag_is_valid(tag) {
+                true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
+                _ -> PackedTagDecodeResult {
+                        status: PACKED_OP_ERR_INVALID_TAG,
+                        next_offset: offset,
+                        tag: 0u8
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_packed_float_binary(
+    tag: u8,
+    out: @mutable [u8],
+    offset: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length
+{
+    match packed_float_binary_tag_is_valid(tag) {
+        true -> |cb|::write_byte(out, offset, tag),
+        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+    }
+}
+
+public machine decode_packed_float_binary(
+    bytes: @[u8],
+    offset: u64
+) -> PackedTagDecodeResult
+    requires offset <= bytes.length
+{
+    match offset < bytes.length {
+        false -> PackedTagDecodeResult {
+                status: PACKED_OP_ERR_TRUNCATED,
+                next_offset: offset,
+                tag: 0u8
+            },
+        true -> {
+            let tag: u8 = bytes[offset];
+            match packed_float_binary_tag_is_valid(tag) {
+                true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
+                _ -> PackedTagDecodeResult {
+                        status: PACKED_OP_ERR_INVALID_TAG,
+                        next_offset: offset,
+                        tag: 0u8
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_packed_float_ternary(
+    tag: u8,
+    out: @mutable [u8],
+    offset: u64
+) -> |cb|::WriteResult
+    requires offset <= out.length
+{
+    match packed_float_ternary_tag_is_valid(tag) {
+        true -> |cb|::write_byte(out, offset, tag),
+        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+    }
+}
+
+public machine decode_packed_float_ternary(
+    bytes: @[u8],
+    offset: u64
+) -> PackedTagDecodeResult
+    requires offset <= bytes.length
+{
+    match offset < bytes.length {
+        false -> PackedTagDecodeResult {
+                status: PACKED_OP_ERR_TRUNCATED,
+                next_offset: offset,
+                tag: 0u8
+            },
+        true -> {
+            let tag: u8 = bytes[offset];
+            match packed_float_ternary_tag_is_valid(tag) {
+                true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
+                _ -> PackedTagDecodeResult {
+                        status: PACKED_OP_ERR_INVALID_TAG,
+                        next_offset: offset,
+                        tag: 0u8
+                    }
+            }
+        }
+    }
+}
