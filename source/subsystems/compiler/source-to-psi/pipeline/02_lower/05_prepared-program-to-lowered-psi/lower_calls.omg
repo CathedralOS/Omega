@@ -4314,7 +4314,7 @@ machine resolve_slot_tf_target(
         }
     }
 
-    // Explicit value arguments lose their carrier type during generic parsing.
+    // The scalar argument evaluator checks these binders before specialization.
     machine method_binders_have_checked_carriers(
         prog: @|pops|::ProgramArena,
         did: u64
@@ -4337,7 +4337,7 @@ machine resolve_slot_tf_target(
     {
         transition {
             idx == end -> true,
-            idx < end && idx < |arena|::MAX_GPARAMS && prog.gparams[idx].kind != |arena|::GPARAM_CONST && prog.gparams[idx].kind != |arena|::GPARAM_RUNTIME_VAL ->
+            idx < end && idx < |arena|::MAX_GPARAMS && (prog.gparams[idx].kind != |arena|::GPARAM_CONST || prog.gparams[idx].const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(prog.gparams[idx].const_ty_id) > 0) && prog.gparams[idx].kind != |arena|::GPARAM_RUNTIME_VAL ->
                 check_binders(prog, idx + 1, end),
             _ -> false
         }

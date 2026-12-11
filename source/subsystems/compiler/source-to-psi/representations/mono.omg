@@ -192,7 +192,10 @@ machine tws_step_app_args(
         requires top < 24, idx < 16
         terminates?
     {
-        let cv: |mcor|::ConstEvalRes = |mcor|::eval_const_garg(src, prog, a_s, a_l, parent_sub);
+        let cv: |mcor|::ConstEvalRes = match gp.const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(gp.const_ty_id) > 0 {
+            true -> |mcor|::eval_scalar_const(src, prog, a_s, a_l, parent_sub, gp.const_ty_id),
+            _ -> |mcor|::eval_const_garg(src, prog, a_s, a_l, parent_sub)
+        };
         let ok_rt: bool = !cv.ok && |mcor|::is_runtime_val_gparam(src, gp) && |mcor|::is_runtime_val_arg_ident(src, a_s, a_l);
         transition {
             cv.ok -> store_val_arg(stk, top, idx, |arena|::GPARAM_CONST, cv.val),
@@ -3691,7 +3694,10 @@ machine parse_one_explicit_garg(
         requires idx < 16
         terminates?
     {
-        let cv: |mcor|::ConstEvalRes = |mcor|::eval_const_garg(src, prog, a_s, a_l, cur_subst);
+        let cv: |mcor|::ConstEvalRes = match gp.const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(gp.const_ty_id) > 0 {
+            true -> |mcor|::eval_scalar_const(src, prog, a_s, a_l, cur_subst, gp.const_ty_id),
+            _ -> |mcor|::eval_const_garg(src, prog, a_s, a_l, cur_subst)
+        };
         let ok_rt: bool = !cv.ok && |mcor|::is_runtime_val_gparam(src, gp) && |mcor|::is_runtime_val_arg_ident(src, a_s, a_l);
         transition {
             cv.ok -> write_v(|arena|::GPARAM_CONST, cv.val, idx, out_subst),

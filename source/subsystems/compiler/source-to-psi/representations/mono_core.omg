@@ -1060,8 +1060,21 @@ public machine eval_const_u64(
 ) -> ConstEvalRes
     terminates?
 {
+    eval_scalar_const(src, prog, start, len, subst, 0)
+}
+
+public machine eval_scalar_const(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    start: u64,
+    len: u64,
+    subst: @TypeSubst,
+    carrier: u16
+) -> ConstEvalRes
+    terminates?
+{
     transition start <= src.length && len <= src.length - start && len > 0 {
-        true -> do_eval(src, prog, start, start + len, subst),
+        true -> do_eval(src, prog, start, start + len, carrier, subst),
         _ -> ConstEvalRes { ok: false, val: 0 }
     }
     machine do_eval(
@@ -1069,12 +1082,13 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s0: u64,
         e0: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         requires s0 <= e0, e0 <= src.length
         terminates?
     {
-        eval_expr_top(src, prog, s0, e0, subst)
+        eval_expr_top(src, prog, s0, e0, carrier, subst)
     }
     machine find_first_binop(
         src: @[u8],
@@ -1193,6 +1207,41 @@ public machine eval_const_u64(
             }
         }
     }
+    machine fits_carrier(
+        value: u64,
+        carrier: u16
+    ) -> bool
+        terminates?
+    {
+        let width: u64 = |psi|::int_bit_width(carrier);
+        let bits: u64 = match width > 0 && |psi|::is_signed_type(carrier) {
+            true -> width - 1,
+            _ -> width
+        };
+        transition {
+            carrier == 0 || bits == 64 -> true,
+            carrier == |psi|::TY_BOOL -> (value <= 1),
+            width > 0 && bits < 64 -> (value < (1u64 << bits)),
+            _ -> false
+        }
+    }
+    machine suffix_type(
+        suf: u8
+    ) -> u16
+        terminates?
+    {
+        transition suf {
+            |lex|::INT_SUF_U8 -> |psi|::TY_U8,
+            |lex|::INT_SUF_U16 -> |psi|::TY_U16,
+            |lex|::INT_SUF_U32 -> |psi|::TY_U32,
+            |lex|::INT_SUF_U64 -> |psi|::TY_U64,
+            |lex|::INT_SUF_I8 -> |psi|::TY_I8,
+            |lex|::INT_SUF_I16 -> |psi|::TY_I16,
+            |lex|::INT_SUF_I32 -> |psi|::TY_I32,
+            |lex|::INT_SUF_I64 -> |psi|::TY_I64,
+            _ -> 0
+        }
+    }
     machine apply_binop(
         op: u8,
         a: u64,
@@ -1235,12 +1284,13 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s0: u64,
         e0: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         requires s0 <= e0, e0 <= src.length
         terminates?
     {
-        loop_expr(src, prog, s0, e0, 0, 0, subst, 0)
+        loop_expr(src, prog, s0, e0, 0, 0, carrier, subst, 0)
         machine loop_expr(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -1248,6 +1298,7 @@ public machine eval_const_u64(
             e0: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1265,7 +1316,7 @@ public machine eval_const_u64(
                 _ -> s
             };
             transition e > s && e <= src.length && steps < 32 {
-                true -> step_expr(src, prog, s, e, acc, pend, subst, steps),
+                true -> step_expr(src, prog, s, e, acc, pend, carrier, subst, steps),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             }
         }
@@ -1276,6 +1327,7 @@ public machine eval_const_u64(
             e: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1285,16 +1337,16 @@ public machine eval_const_u64(
             let op_i: u64 = find_first_binop(src, s, e, 1);
             let has_op: bool = op_i > s && op_i < e - 1;
             let tv: ConstEvalRes = match has_op {
-                true -> eval_term_top(src, prog, s, op_i, subst),
-                _ -> eval_term_top(src, prog, s, e, subst)
+                true -> eval_term_top(src, prog, s, op_i, carrier, subst),
+                _ -> eval_term_top(src, prog, s, e, carrier, subst)
             };
             let comb: ConstEvalRes = match tv.ok {
                 true -> apply_binop(pend, acc, tv.val),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             };
             transition {
-                !comb.ok -> ConstEvalRes { ok: false, val: 0 },
-                has_op && op_i < e -> loop_expr(src, prog, op_i + 1, e, comb.val, src[op_i], subst, steps + 1),
+                !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
+                has_op && op_i < e -> loop_expr(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
                 _ -> comb
             }
         }
@@ -1304,12 +1356,13 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s0: u64,
         e0: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         requires s0 <= e0, e0 <= src.length
         terminates?
     {
-        loop_term(src, prog, s0, e0, 0, 0, subst, 0)
+        loop_term(src, prog, s0, e0, 0, 0, carrier, subst, 0)
         machine loop_term(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -1317,6 +1370,7 @@ public machine eval_const_u64(
             e0: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1334,7 +1388,7 @@ public machine eval_const_u64(
                 _ -> s
             };
             transition e > s && e <= src.length && steps < 32 {
-                true -> step_term(src, prog, s, e, acc, pend, subst, steps),
+                true -> step_term(src, prog, s, e, acc, pend, carrier, subst, steps),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             }
         }
@@ -1345,6 +1399,7 @@ public machine eval_const_u64(
             e: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1354,16 +1409,16 @@ public machine eval_const_u64(
             let op_i: u64 = find_first_binop(src, s, e, 2);
             let has_op: bool = op_i > s && op_i < e - 1;
             let av: ConstEvalRes = match has_op {
-                true -> eval_atom_top(src, prog, s, op_i, subst),
-                _ -> eval_atom_top(src, prog, s, e, subst)
+                true -> eval_atom_top(src, prog, s, op_i, carrier, subst),
+                _ -> eval_atom_top(src, prog, s, e, carrier, subst)
             };
             let comb: ConstEvalRes = match av.ok {
                 true -> apply_binop(pend, acc, av.val),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             };
             transition {
-                !comb.ok -> ConstEvalRes { ok: false, val: 0 },
-                has_op && op_i < e -> loop_term(src, prog, op_i + 1, e, comb.val, src[op_i], subst, steps + 1),
+                !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
+                has_op && op_i < e -> loop_term(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
                 _ -> comb
             }
         }
@@ -1373,6 +1428,7 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s0: u64,
         e0: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         requires s0 <= e0, e0 <= src.length
@@ -1390,8 +1446,8 @@ public machine eval_const_u64(
         };
         let wrapped: bool = e > s && e <= src.length && e - s >= 2 && src[s] == 40 && src[e - 1] == 41 && paren_wraps_all(src, s, e);
         transition {
-            wrapped && s + 1 < e && e <= src.length -> eval_expr_in(src, prog, s + 1, e - 1, subst),
-            e > s && e <= src.length -> try_lit(src, prog, s, e - s, subst),
+            wrapped && s + 1 < e && e <= src.length -> eval_expr_in(src, prog, s + 1, e - 1, carrier, subst),
+            e > s && e <= src.length -> try_lit(src, prog, s, e - s, carrier, subst),
             _ -> ConstEvalRes { ok: false, val: 0 }
         }
     }
@@ -1400,12 +1456,13 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s0: u64,
         e0: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         requires s0 <= e0, e0 <= src.length
         terminates?
     {
-        loop_ei(src, prog, s0, e0, 0, 0, subst, 0)
+        loop_ei(src, prog, s0, e0, 0, 0, carrier, subst, 0)
         machine loop_ei(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -1413,6 +1470,7 @@ public machine eval_const_u64(
             e0: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1430,7 +1488,7 @@ public machine eval_const_u64(
                 _ -> s
             };
             transition e > s && e <= src.length && steps < 32 {
-                true -> step_ei(src, prog, s, e, acc, pend, subst, steps),
+                true -> step_ei(src, prog, s, e, acc, pend, carrier, subst, steps),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             }
         }
@@ -1441,6 +1499,7 @@ public machine eval_const_u64(
             e: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1450,16 +1509,16 @@ public machine eval_const_u64(
             let op_i: u64 = find_first_binop(src, s, e, 1);
             let has_op: bool = op_i > s && op_i < e - 1;
             let tv: ConstEvalRes = match has_op {
-                true -> eval_term_in(src, prog, s, op_i, subst),
-                _ -> eval_term_in(src, prog, s, e, subst)
+                true -> eval_term_in(src, prog, s, op_i, carrier, subst),
+                _ -> eval_term_in(src, prog, s, e, carrier, subst)
             };
             let comb: ConstEvalRes = match tv.ok {
                 true -> apply_binop(pend, acc, tv.val),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             };
             transition {
-                !comb.ok -> ConstEvalRes { ok: false, val: 0 },
-                has_op && op_i < e -> loop_ei(src, prog, op_i + 1, e, comb.val, src[op_i], subst, steps + 1),
+                !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
+                has_op && op_i < e -> loop_ei(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
                 _ -> comb
             }
         }
@@ -1469,12 +1528,13 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s0: u64,
         e0: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         requires s0 <= e0, e0 <= src.length
         terminates?
     {
-        loop_ti(src, prog, s0, e0, 0, 0, subst, 0)
+        loop_ti(src, prog, s0, e0, 0, 0, carrier, subst, 0)
         machine loop_ti(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -1482,6 +1542,7 @@ public machine eval_const_u64(
             e0: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1499,7 +1560,7 @@ public machine eval_const_u64(
                 _ -> s
             };
             transition e > s && e <= src.length && steps < 32 {
-                true -> step_ti(src, prog, s, e, acc, pend, subst, steps),
+                true -> step_ti(src, prog, s, e, acc, pend, carrier, subst, steps),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             }
         }
@@ -1510,6 +1571,7 @@ public machine eval_const_u64(
             e: u64,
             acc: u64,
             pend: u8,
+            carrier: u16,
             subst: @TypeSubst,
             steps: u64
         ) -> ConstEvalRes
@@ -1558,7 +1620,7 @@ public machine eval_const_u64(
                     }
             };
             let av: ConstEvalRes = match le > ls && le <= src.length {
-                true -> try_lit(src, prog, ls, le - ls, subst),
+                true -> try_lit(src, prog, ls, le - ls, carrier, subst),
                 _ -> ConstEvalRes { ok: false, val: 0 }
             };
             let comb: ConstEvalRes = match av.ok {
@@ -1566,8 +1628,8 @@ public machine eval_const_u64(
                 _ -> ConstEvalRes { ok: false, val: 0 }
             };
             transition {
-                !comb.ok -> ConstEvalRes { ok: false, val: 0 },
-                has_op && op_i < e -> loop_ti(src, prog, op_i + 1, e, comb.val, src[op_i], subst, steps + 1),
+                !comb.ok || !fits_carrier(comb.val, carrier) || (pend != 0 && carrier == |psi|::TY_BOOL) -> ConstEvalRes { ok: false, val: 0 },
+                has_op && op_i < e -> loop_ti(src, prog, op_i + 1, e, comb.val, src[op_i], carrier, subst, steps + 1),
                 _ -> comb
             }
         }
@@ -1577,14 +1639,15 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s: u64,
         l: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         terminates?
     {
         let p: |lex|::ParsedInt = |lex|::parse_int_span(src, s, l);
-        transition p.ok {
+        transition p.ok && (carrier == 0 || (|psi|::int_bit_width(carrier) > 0 && (p.suf_kind == |lex|::INT_SUF_NONE || suffix_type(p.suf_kind) == carrier))) {
             true -> ConstEvalRes { ok: true, val: p.val },
-            _ -> try_subst(src, prog, s, l, subst)
+            _ -> try_subst(src, prog, s, l, carrier, subst)
         }
     }
     machine try_subst(
@@ -1592,6 +1655,7 @@ public machine eval_const_u64(
         prog: @|pops|::ProgramArena,
         s: u64,
         l: u64,
+        carrier: u16,
         subst: @TypeSubst
     ) -> ConstEvalRes
         terminates?
@@ -1599,8 +1663,12 @@ public machine eval_const_u64(
         let gidx: u64 = find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_CONST, s, l);
         let is_static: bool = gidx > 0 && gidx <= (subst.arg_count as u64) && gidx <= 16 && subst.arg_kinds[gidx - 1] == |arena|::GPARAM_CONST;
         transition is_static {
-            true -> read_sc(subst, gidx - 1),
-            _ -> try_decl_const(src, prog, s, l)
+            true ->
+                match carrier == 0 || get_non_lt_gparam(prog, subst.template_decl, gidx - 1).const_ty_id == carrier {
+                    true -> read_sc(subst, gidx - 1),
+                    _ -> ConstEvalRes { ok: false, val: 0 }
+                },
+            _ -> try_decl_const(src, prog, carrier, s, l)
         }
     }
     machine read_sc(
@@ -1615,6 +1683,7 @@ public machine eval_const_u64(
     machine try_decl_const(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        carrier: u16,
         s: u64,
         l: u64
     ) -> ConstEvalRes
@@ -1641,20 +1710,26 @@ public machine eval_const_u64(
         let k_true: [u8; 4] = "true";
         let k_false: [u8; 5] = "false";
         transition {
-            cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS -> read_dc(prog, cid),
-            span_eq_lit(src, s, l, @k_true[..]) -> ConstEvalRes { ok: true, val: 1 },
-            span_eq_lit(src, s, l, @k_false[..]) -> ConstEvalRes { ok: true, val: 0 },
+            cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS -> read_dc(src, prog, carrier, cid),
+            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_true[..]) -> ConstEvalRes { ok: true, val: 1 },
+            (carrier == 0 || carrier == |psi|::TY_BOOL) && span_eq_lit(src, s, l, @k_false[..]) -> ConstEvalRes { ok: true, val: 0 },
             _ -> ConstEvalRes { ok: false, val: 0 }
         }
     }
     machine read_dc(
+        src: @[u8],
         prog: @|pops|::ProgramArena,
+        carrier: u16,
         cid: u64
     ) -> ConstEvalRes
         requires cid < |arena|::MAX_DECLS
         terminates?
     {
-        ConstEvalRes { ok: true, val: prog.decls[cid].const_val }
+        let d: |ptab|::Decl = prog.decls[cid];
+        ConstEvalRes {
+            ok: carrier == 0 || |arena|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len) == carrier,
+            val: d.const_val
+        }
     }
 }
 
@@ -5242,6 +5317,8 @@ public machine check_callable_contract_compat(
         let req_ok: bool = pc_ok && all_kind_matched(
             src,
             prog,
+            id,
+            ad,
             id.first_contract,
             id.contract_count,
             ad.first_contract,
@@ -5251,6 +5328,8 @@ public machine check_callable_contract_compat(
         let ens_ok: bool = req_ok && all_kind_matched(
             src,
             prog,
+            ad,
+            id,
             ad.first_contract,
             ad.contract_count,
             id.first_contract,
@@ -5335,6 +5414,8 @@ public machine check_callable_contract_compat(
     machine all_kind_matched(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
         sf: u64,
         sc: u64,
         df: u64,
@@ -5345,13 +5426,15 @@ public machine check_callable_contract_compat(
     {
         transition sf <= |arena|::MAX_CONTRACTS && sc <= |arena|::MAX_CONTRACTS && sf + sc <= |arena|::MAX_CONTRACTS && df <= |arena|::MAX_CONTRACTS
                 && dc <= |arena|::MAX_CONTRACTS && df + dc <= |arena|::MAX_CONTRACTS {
-            true -> walk_s(src, prog, sf, sc, df, dc, want_k, 0),
+            true -> walk_s(src, prog, left, right, sf, sc, df, dc, want_k, 0),
             _ -> false
         }
     }
     machine walk_s(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
         sf: u64,
         sc: u64,
         df: u64,
@@ -5363,13 +5446,15 @@ public machine check_callable_contract_compat(
         terminates?
     {
         transition k < sc && sf + k < |arena|::MAX_CONTRACTS {
-            true -> step_s(src, prog, sf, sc, df, dc, want_k, k, sf + k),
+            true -> step_s(src, prog, left, right, sf, sc, df, dc, want_k, k, sf + k),
             _ -> true
         }
     }
     machine step_s(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
         sf: u64,
         sc: u64,
         df: u64,
@@ -5382,15 +5467,17 @@ public machine check_callable_contract_compat(
         terminates?
     {
         let cs: |ptab|::ContractSpan = prog.contracts[slot];
-        let ok: bool = cs.kind != want_k || has_contract_match(src, prog, df, dc, want_k, cs.start, cs.len);
+        let ok: bool = cs.kind != want_k || has_contract_match(src, prog, left, right, df, dc, want_k, cs.start, cs.len);
         transition ok {
-            true -> walk_s(src, prog, sf, sc, df, dc, want_k, k + 1),
+            true -> walk_s(src, prog, left, right, sf, sc, df, dc, want_k, k + 1),
             _ -> false
         }
     }
     machine has_contract_match(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
         df: u64,
         dc: u64,
         want_k: u8,
@@ -5400,11 +5487,13 @@ public machine check_callable_contract_compat(
         requires df <= |arena|::MAX_CONTRACTS, dc <= |arena|::MAX_CONTRACTS, df + dc <= |arena|::MAX_CONTRACTS
         terminates?
     {
-        walk_d(src, prog, df, dc, want_k, s, l, 0)
+        walk_d(src, prog, left, right, df, dc, want_k, s, l, 0)
     }
     machine walk_d(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
         df: u64,
         dc: u64,
         want_k: u8,
@@ -5416,13 +5505,15 @@ public machine check_callable_contract_compat(
         terminates?
     {
         transition j < dc && df + j < |arena|::MAX_CONTRACTS {
-            true -> step_d(src, prog, df, dc, want_k, s, l, j, df + j),
+            true -> step_d(src, prog, left, right, df, dc, want_k, s, l, j, df + j),
             _ -> false
         }
     }
     machine step_d(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
         df: u64,
         dc: u64,
         want_k: u8,
@@ -5435,9 +5526,104 @@ public machine check_callable_contract_compat(
         terminates?
     {
         let cd: |ptab|::ContractSpan = prog.contracts[slot];
-        transition cd.kind == want_k && spans_eq(src, cd.start, cd.len, s, l) {
+        transition cd.kind == want_k && contract_matches(src, prog, left, right, s, l, cd.start, cd.len) {
             true -> true,
-            _ -> walk_d(src, prog, df, dc, want_k, s, l, j + 1)
+            _ -> walk_d(src, prog, left, right, df, dc, want_k, s, l, j + 1)
+        }
+    }
+    machine contract_matches(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
+        ls: u64,
+        ll: u64,
+        rs: u64,
+        rl: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            spans_eq(src, ls, ll, rs, rl) -> true,
+            ls <= src.length && ll <= src.length - ls && rs <= src.length && rl <= src.length - rs -> {
+                mutable lt: |lex|::SmallTokenStream;
+                mutable rt: |lex|::SmallTokenStream;
+                let ok: bool = |lex|::lex_slice_small(@src[ls..ls + ll], @mutable lt) && |lex|::lex_slice_small(@src[rs..rs + rl], @mutable rt);
+                match ok && lt.count == rt.count {
+                    true -> compare_tokens(src, prog, left, right, @lt, @rt, ls, rs, 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine compare_tokens(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        left: |ptab|::Decl,
+        right: |ptab|::Decl,
+        lt: @|lex|::SmallTokenStream,
+        rt: @|lex|::SmallTokenStream,
+        ls: u64,
+        rs: u64,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i > lt.count -> true,
+            i > 0 && i < 128 -> {
+                let l: |lex|::Token = lt.tokens[i];
+                let r: |lex|::Token = rt.tokens[i];
+                // Only compare renamed parameters inside scalar predicates. Other
+                // expression forms can introduce local names or qualified paths.
+                let binding: bool = l.kind == |lex|::TOK_IDENT;
+                let scalar: bool = binding || l.kind == |lex|::TOK_INT || l.kind == |lex|::TOK_TRUE || l.kind == |lex|::TOK_FALSE || l.kind == |lex|::TOK_LPAREN
+                    || l.kind == |lex|::TOK_RPAREN || l.kind == |lex|::TOK_EQ2 || l.kind == |lex|::TOK_NEQ || l.kind == |lex|::TOK_LE || l.kind == |lex|::TOK_GE
+                    || l.kind == |lex|::TOK_LT || l.kind == |lex|::TOK_GT || l.kind == |lex|::TOK_AMP2 || l.kind == |lex|::TOK_PIPE2 || l.kind == |lex|::TOK_BANG
+                    || l.kind == |lex|::TOK_PLUS || l.kind == |lex|::TOK_MINUS || l.kind == |lex|::TOK_STAR || l.kind == |lex|::TOK_SLASH || l.kind == |lex|::TOK_PERCENT;
+                match scalar && l.kind == r.kind && ls <= src.length && l.start <= src.length - ls && rs <= src.length && r.start <= src.length - rs {
+                    true -> {
+                        let lp: u64 = match binding {
+                            true -> param_slot(src, prog, left, ls + l.start, l.len, 0),
+                            _ -> 0
+                        };
+                        let rp: u64 = match binding {
+                            true -> param_slot(src, prog, right, rs + r.start, r.len, 0),
+                            _ -> 0
+                        };
+                        let result_name: [u8; 6] = "result";
+                        let known: bool = !binding || lp > 0 || span_eq_lit(src, ls + l.start, l.len, @result_name[..]);
+                        match known && lp == rp && (lp > 0 || spans_eq(src, ls + l.start, l.len, rs + r.start, r.len)) {
+                            true -> compare_tokens(src, prog, left, right, lt, rt, ls, rs, i + 1),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine param_slot(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        start: u64,
+        len: u64,
+        k: u64
+    ) -> u64
+        terminates?
+    {
+        transition k < d.param_count && d.first_param < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - d.first_param {
+            true -> {
+                let p: |ptab|::Param = prog.params[d.first_param + k];
+                match spans_eq(src, start, len, p.name_start, p.name_len) {
+                    true -> k + 1,
+                    _ -> param_slot(src, prog, d, start, len, k + 1)
+                }
+            },
+            _ -> 0
         }
     }
 }
