@@ -36,6 +36,7 @@ Tested in `source/mark3/pass4_emit/elf64_test.omg`.
 */
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use representations/output_buffer.omg as obuf;
@@ -1172,6 +1173,7 @@ public data ElfImportPatchResult [copy] {
 public machine collect_elf_import_patches(
     out: @mutable |obuf|::OutputBuffer,
     bindings: @mutable ElfImportBindings,
+    program: @|pops|::ProgramArena,
     fixup_index: u64
 ) -> ElfImportPatchResult
     terminates?
@@ -1179,11 +1181,12 @@ public machine collect_elf_import_patches(
     transition {
         out.fixup_count > |obuf|::OUT_MAX_FIXUPS -> ElfImportPatchResult { ok: false, refused_issuer_decl: 0 },
         fixup_index >= out.fixup_count -> ElfImportPatchResult { ok: true, refused_issuer_decl: 0 },
-        _ -> collect_one(out, bindings, fixup_index)
+        _ -> collect_one(out, bindings, program, fixup_index)
     }
     machine collect_one(
         out: @mutable |obuf|::OutputBuffer,
         bindings: @mutable ElfImportBindings,
+        program: @|pops|::ProgramArena,
         fixup_index: u64
     ) -> ElfImportPatchResult
         requires fixup_index < |obuf|::OUT_MAX_FIXUPS
@@ -1192,17 +1195,25 @@ public machine collect_elf_import_patches(
         let fixup: |obuf|::Fixup = out.fixups[fixup_index];
         let offset: u64 = fixup.patch_pos as u64;
         let slot: u8 = match fixup.kind == |obuf|::FIXUP_CALL {
-            true -> find_import(bindings, fixup.target_id as u64, 0),
+            true -> {
+                let callee: u64 = fixup.target_id as u64;
+                let direct_slot: u8 = find_import(bindings, callee, 0);
+                let requirement: u64 = |pops|::foreign_binding_requirement(program, callee);
+                match direct_slot == 255 && requirement != callee {
+                    true -> find_import(bindings, requirement, 0),
+                    _ -> direct_slot
+                }
+            },
             _ -> 255
         };
         transition {
-            slot == 255 || is_emitted(out, fixup.target_id as u64) -> collect_elf_import_patches(out, bindings, fixup_index + 1),
+            slot == 255 || is_emitted(out, fixup.target_id as u64) -> collect_elf_import_patches(out, bindings, program, fixup_index + 1),
             // A raw ELF locator carries no issuer evidence for a qualified result.
             fixup.target_id < |arena|::MAX_DECLS && out.decl_needs_result_issuer[fixup.target_id] ->
                 ElfImportPatchResult { ok: false, refused_issuer_decl: fixup.target_id as u64 },
             offset > 0 && offset <= 65532 && offset + 4 <= out.len && (out.bytes[offset - 1] == 232 || out.bytes[offset - 1] == 233) && elf_link_add_call_patch(@mutable bindings.spec, (offset - 1) as u32, slot) -> {
                 out.fixups[fixup_index].kind = |obuf|::FIXUP_ELF_IMPORT;
-                collect_elf_import_patches(out, bindings, fixup_index + 1)
+                collect_elf_import_patches(out, bindings, program, fixup_index + 1)
             },
             _ -> ElfImportPatchResult { ok: false, refused_issuer_decl: 0 }
         }

@@ -6896,7 +6896,8 @@ public machine lower_nonscalar_const_field_read(
                 byte_off: 0,
                 type_id: |psi|::TY_NONE,
                 owner_did: 0,
-                member_slot: 0
+                member_slot: 0,
+                ..
             }
     };
     let fv: u64 = match fp.ok && (expected_ty == |psi|::TY_NONE || fp.type_id == expected_ty) {

@@ -1690,7 +1690,8 @@ public machine lower_nested_match(
                                     byte_off: 0,
                                     type_id: |psi|::TY_NONE,
                                     owner_did: 0,
-                                    member_slot: 0
+                                    member_slot: 0,
+                                    ..
                                 }
                         };
                         let rhs: |lcor|::ExprResult = match fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ {
@@ -1779,7 +1780,8 @@ public machine lower_nested_match(
                             byte_off: 0,
                             type_id: |psi|::TY_NONE,
                             owner_did: 0,
-                            member_slot: 0
+                            member_slot: 0,
+                            ..
                         }
                 };
                 let is_da: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4092
@@ -3226,7 +3228,8 @@ public machine lower_block_expr(
                         byte_off: 0,
                         type_id: |psi|::TY_NONE,
                         owner_did: 0,
-                        member_slot: 0
+                        member_slot: 0,
+                        ..
                     }
             };
             let is_dyn_arr: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4092
@@ -4888,7 +4891,8 @@ public machine lower_block_expr(
                                         byte_off: 0,
                                         type_id: |psi|::TY_NONE,
                                         owner_did: 0,
-                                        member_slot: 0
+                                        member_slot: 0,
+                                        ..
                                     }
                             };
                             let is_da: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS
@@ -5083,7 +5087,8 @@ public machine lower_block_expr(
                                     byte_off: 0,
                                     type_id: |psi|::TY_NONE,
                                     owner_did: 0,
-                                    member_slot: 0
+                                    member_slot: 0,
+                                    ..
                                 }
                         };
                         let is_da: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS
@@ -5326,7 +5331,8 @@ public machine lower_block_expr(
                             byte_off: 0,
                             type_id: |psi|::TY_NONE,
                             owner_did: 0,
-                            member_slot: 0
+                            member_slot: 0,
+                            ..
                         }
                 };
                 let is_dyn_arr: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4092

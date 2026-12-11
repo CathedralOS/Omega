@@ -752,7 +752,15 @@ public machine rewrite_psi_mod_nat_ffi(
         let tag: u8 = pm.op_tag[o];
         let is_call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
         let sym: u8 = match is_call {
-            true -> find_sym(req_dids, syms, cnt, pm.op_arg0[o], 0),
+            true -> {
+                let callee: u64 = pm.op_arg0[o];
+                let direct_symbol: u8 = find_sym(req_dids, syms, cnt, callee, 0);
+                let requirement: u64 = |pops|::foreign_binding_requirement(prog, callee);
+                match direct_symbol == 0 && requirement != callee {
+                    true -> find_sym(req_dids, syms, cnt, requirement, 0),
+                    _ -> direct_symbol
+                }
+            },
             _ -> 0
         };
         let extent: u64 = match sym == |sa_cor|::NAT_SYM_MEMSET && pm.op_res_ty[o] == |psi|::TY_BORROW_MUT && pm.op_imm[o] == 3 {

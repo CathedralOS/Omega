@@ -2,6 +2,28 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use program_tables.omg as ptab;
 
+// An admitted foreign binding names the requirement template. The checked
+// call still carries the concrete declaration for its contract and ABI.
+public machine foreign_binding_requirement(
+    program: @ProgramArena,
+    callee: u64
+) -> u64
+    terminates?
+{
+    transition callee > 0 && callee < |ptab|::MAX_DECLS && callee <= program.decl_count {
+        true -> {
+            let declaration: |ptab|::Decl = program.decls[callee];
+            let origin: u64 = declaration.mono_origin_decl;
+            transition declaration.mono_id > 0 && origin > 0 && origin < callee && origin < |ptab|::MAX_DECLS && (declaration.flags & (|ptab|::FLAG_BOUNDARY_OP | |ptab|::FLAG_HAS_BODY)) == |ptab|::FLAG_BOUNDARY_OP
+                    && program.decls[origin].parent_decl == declaration.parent_decl && (program.decls[origin].flags & (|ptab|::FLAG_BOUNDARY_OP | |ptab|::FLAG_HAS_BODY)) == |ptab|::FLAG_BOUNDARY_OP {
+                true -> origin,
+                _ -> callee
+            }
+        },
+        _ -> callee
+    }
+}
+
 public data ProgramArena {
     has_atomic_types: bool;
     private_progress_checked: bool;

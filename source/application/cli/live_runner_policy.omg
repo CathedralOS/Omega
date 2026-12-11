@@ -2207,7 +2207,7 @@ public machine os_handle_build_loaded(
     };
     pol.elf_imports.spec.call_patch_count = 0;
     let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.import_count > 0 {
-        true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.elf_imports, 0),
+        true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.elf_imports, prog, 0),
         false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
     };
     let linked: u64 = match main_id > 0 && imports.ok {

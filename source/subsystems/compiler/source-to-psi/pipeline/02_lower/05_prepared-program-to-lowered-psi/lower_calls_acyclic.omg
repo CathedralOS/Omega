@@ -5575,7 +5575,8 @@ public machine lower_field_read_ex_mono(
                 byte_off: 0,
                 type_id: |psi|::TY_NONE,
                 owner_did: 0,
-                member_slot: 0
+                member_slot: 0,
+                ..
             }
     };
     let is_br_chain: bool = br_fp.ok && |psi|::is_borrow_type(br_fp.type_id) && br_fp.next_tok < 4093 && |lcor|::tok_kind(ts, br_fp.next_tok) == |lex|::TOK_DOT
@@ -5764,7 +5765,8 @@ public machine lower_field_read_ex_mono(
                     byte_off: 0,
                     type_id: |psi|::TY_NONE,
                     owner_did: 0,
-                    member_slot: 0
+                    member_slot: 0,
+                    ..
                 }
         };
         let layout_entry: u64 = match nfp.ok && |psi|::is_layout_storage_type(next_rec) && nfp.owner_did == |lcor|::resolve_ls_or_data_did(prog, next_rec)
@@ -5841,7 +5843,8 @@ public machine lower_field_read_ex_mono(
             byte_off: 0,
             type_id: rec_ty,
             owner_did: 0,
-            member_slot: 0
+            member_slot: 0,
+            ..
         };
         let res: |lcor|::ExprResult = match carrier != 0 {
             true -> lower_atomic_member_mono(src, prog, mono, ts, base, pid, fp, is_deref, carrier, ir),
