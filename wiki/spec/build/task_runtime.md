@@ -333,6 +333,26 @@ operation/resource facts, not fields of a universal runtime lattice. Implementin
 `Task`'s cancellation request contract does not promise every task observes the
 request.
 
+## WorkerPool dispatch completion
+
+A [scoped slice dispatch](../language/concurrency.md#workerpool-scoped-slice-dispatch)
+uses the pool's resident workers for the duration of one dispatch. It publishes
+the checked loans before a worker can begin its callback. A worker observes that
+publication before accessing any input or output, and relinquishes its loans
+before publishing completion for the issued shard. The coordinator observes
+completion for every issued shard through an atomic barrier before recovering
+the loans and returning. This ordering makes each shard's writes visible to the
+caller after dispatch.
+
+The barrier uses `cpu_pause()` while spinning. The atomic publication and
+observation establish synchronization. The pause instruction only supplies a
+processor hint. The pool can retain its workers between dispatches while each
+dispatch uses the original backing storage directly.
+
+Psi and one-worker execution run the same shard callbacks inline in ascending
+shard-index order. They end each callback's access on completion and return only
+after the last issued shard completes.
+
 ## Owned activations and typed replies
 
 Source code can hold unique execution custody over an activation as a linear

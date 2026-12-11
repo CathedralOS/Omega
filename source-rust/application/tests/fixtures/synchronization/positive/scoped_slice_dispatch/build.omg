@@ -1,0 +1,15 @@
+use {omega}/build/dependency.omg;
+use main.omg as application;
+use {system}/worker_pool.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "scoped_slice_dispatch" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
+    let comparison: TestGroup = builder.tests.group::<|application|::Checks::matrix_vector_product>();
+    Build::select_provider::<|worker_pool|::FloatSliceShardTask, |application|::MatrixVectorShard>(builder, linux_x86_64, comparison);
+}

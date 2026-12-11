@@ -458,20 +458,22 @@ pub fn check_provider_reach(
         declarations.sort_unstable_by_key(|&(decl, _)| decl);
     }
     let mut headers = CallableHeaders::new();
-    for (caller, targets) in calls.iter() {
-        for callable in std::iter::once(caller).chain(targets.iter().map(|&(callee, _)| callee)) {
-            if !headers.contains(callable) {
-                let header = scope
-                    .callable_declaration(callable)
-                    .and_then(|symbol| {
-                        declarations
-                            .binary_search_by_key(&symbol, |&(decl, _)| decl)
-                            .ok()
-                            .map(|index| declarations[index].1)
-                    })
-                    .ok_or_else(|| error("dependency reach lost a callable's checked package"))?;
-                headers.insert(callable, header);
-            }
+    // Dependency gates inspect the entry even when its body has no call edges.
+    let graph_callables = calls.iter().flat_map(|(caller, targets)| {
+        std::iter::once(caller).chain(targets.iter().map(|&(callee, _)| callee))
+    });
+    for callable in std::iter::once(entry).chain(graph_callables) {
+        if !headers.contains(callable) {
+            let header = scope
+                .callable_declaration(callable)
+                .and_then(|symbol| {
+                    declarations
+                        .binary_search_by_key(&symbol, |&(declaration, _)| declaration)
+                        .ok()
+                        .map(|index| declarations[index].1)
+                })
+                .ok_or_else(|| error("dependency reach lost a callable's checked package"))?;
+            headers.insert(callable, header);
         }
     }
     let mut raw_registered: Vec<(

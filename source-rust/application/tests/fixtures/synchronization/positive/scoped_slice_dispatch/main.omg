@@ -1,0 +1,128 @@
+use {system}/worker_pool.omg;
+
+public MatrixVectorShard satisfies |worker_pool|::FloatSliceShardTask {
+    machine run(
+        weights: @[f32],
+        activations: @[f32],
+        output_shard: @mutable [f32],
+        output_offset: u64
+    )
+        reaches none
+        terminates?
+    {
+        visit(weights, activations, output_shard, 0u64, output_offset);
+
+        machine visit(
+            weights: @[f32],
+            activations: @[f32],
+            output_shard: @mutable [f32],
+            shard_index: u64,
+            row_index: u64
+        )
+            reaches none
+            terminates?
+        {
+            transition shard_index < output_shard.length && row_index < 4u64 && weights.length >= 8u64 && activations.length >= 2u64 {
+                true -> write_row(weights, activations, output_shard, shard_index, row_index),
+                false -> done()
+            }
+        }
+
+        machine write_row(
+            weights: @[f32],
+            activations: @[f32],
+            output_shard: @mutable [f32],
+            shard_index: u64,
+            row_index: u64
+        )
+            requires shard_index < output_shard.length, row_index < 4u64, weights.length >= 8u64, activations.length >= 2u64
+            reaches none
+            terminates?
+        {
+            let weight_offset: u64 = row_index * 2u64;
+            output_shard[shard_index] = weights[weight_offset] * activations[0] + weights[weight_offset + 1u64] * activations[1];
+            visit(weights, activations, output_shard, shard_index + 1u64, row_index + 1u64);
+        }
+
+        machine done()
+            reaches none
+        {
+        }
+    }
+}
+
+trait Checks {
+    machine matrix_vector_product()
+        reaches none
+        terminates?
+        crashes? Trap;
+}
+
+machine one_shard()
+    satisfies Checks::matrix_vector_product
+    terminates?
+    crashes? Trap
+{
+    check_shards(4u64);
+}
+
+machine two_shards()
+    satisfies Checks::matrix_vector_product
+    terminates?
+    crashes? Trap
+{
+    check_shards(2u64);
+}
+
+machine four_shards()
+    satisfies Checks::matrix_vector_product
+    terminates?
+    crashes? Trap
+{
+    check_shards(1u64);
+}
+
+machine check_shards(
+    shard_width: u64
+)
+    reaches none
+    terminates?
+    crashes? Trap
+{
+    transition shard_width > 0u64 {
+        true -> run(shard_width),
+        false -> fail()
+    }
+
+    machine run(
+        shard_width: u64
+    )
+        requires shard_width > 0u64
+        reaches none
+        terminates?
+        crashes? Trap
+    {
+        let weights: [f32; 8] = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32];
+        let activations: [f32; 2] = [2.0f32, 3.0f32];
+        mutable output: [f32; 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32];
+        |worker_pool|::dispatch_float_slice_shards_inline(@weights[..], @activations[..], @mutable output[..], shard_width);
+        transition output[0] == 8.0f32 && output[1] == 18.0f32 && output[2] == 28.0f32 && output[3] == 38.0f32 {
+            true -> passed(),
+            false -> fail()
+        }
+    }
+
+    machine passed()
+        reaches none
+    {
+    }
+    machine fail()
+        reaches none
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main() {
+}

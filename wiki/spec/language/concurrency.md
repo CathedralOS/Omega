@@ -13,6 +13,26 @@ ordinary library data and policy. Omega has no built-in `select` or privileged
 task-group construct. Physical storage, provider custody, and task-claim
 ownership are tracked independently.
 
+## WorkerPool scoped slice dispatch
+
+A `WorkerPool` scoped dispatch may lend shared read-only input slices
+(`@[Element]`) and exclusive mutable output shards (`@mutable [Element]`) to
+resident workers. The dispatch checks that all output shards are in bounds and
+pairwise disjoint before issuing any shard. Ordinary loan rules also exclude
+overlap between an output shard and any shared input. Dispatch lends views of
+the caller's storage and reuses the pool's workers.
+
+Each callback receives the shared inputs and its own output shard for that
+invocation. The worker relinquishes those loans on completion. Neither the
+callback nor the worker may retain access past completion, including through a
+stored view or a delegated activation. The caller keeps the backing live and
+respects the outstanding loans until the scope recovers them.
+
+The scope returns only after observing completion of every issued shard and
+recovering every loan. The [task runtime](../build/task_runtime.md#workerpool-dispatch-completion)
+defines the completion barrier. Psi and one-worker execution invoke the same
+shard callbacks sequentially in shard-index order.
+
 ## Atomic operations
 
 Atomics are dedicated core storage cells, not ordinary integers made implicitly
