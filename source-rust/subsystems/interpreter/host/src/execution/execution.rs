@@ -412,16 +412,31 @@ fn execute_installed_with_analysis_mode<'program>(
                 .iter()
                 .map(|component| component.selection().receiving_boundary())
                 .collect::<Vec<_>>();
-            component_slots.sort_unstable();
+            if !component_slots.is_sorted() {
+                component_slots.sort_unstable();
+            }
             component_slots.dedup();
-            std::borrow::Cow::Owned(
-                requirements
-                    .imports
-                    .iter()
-                    .copied()
-                    .filter(|boundary| component_slots.binary_search(boundary).is_err())
-                    .collect::<Vec<_>>(),
-            )
+            let mut filtered = Vec::with_capacity(requirements.imports.len());
+            if requirements.imports.is_sorted() {
+                let mut slot_index = 0usize;
+                for &boundary in &requirements.imports {
+                    while slot_index < component_slots.len()
+                        && component_slots[slot_index] < boundary
+                    {
+                        slot_index += 1;
+                    }
+                    if component_slots.get(slot_index) != Some(&boundary) {
+                        filtered.push(boundary);
+                    }
+                }
+            } else {
+                for &boundary in &requirements.imports {
+                    if component_slots.binary_search(&boundary).is_err() {
+                        filtered.push(boundary);
+                    }
+                }
+            }
+            std::borrow::Cow::Owned(filtered)
         };
     host.bind_instance(
         &mut instance,

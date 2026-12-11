@@ -307,7 +307,9 @@ impl OwnedPsiProvider {
                     .map(|text| (text, boundary))
             })
             .collect();
-        left_boundaries_by_identity.sort_unstable_by_key(|&(identity_text, _)| identity_text);
+        if !left_boundaries_by_identity.is_sorted_by_key(|&(identity_text, _)| identity_text) {
+            left_boundaries_by_identity.sort_unstable_by_key(|&(identity_text, _)| identity_text);
+        }
         let mut members = Vec::with_capacity(export.members.len());
         for member in &export.members {
             let boundary = right
@@ -373,7 +375,9 @@ impl OwnedPsiProvider {
                 supplies,
             });
         }
-        members.sort_unstable_by_key(|m| m.receiving);
+        if !members.is_sorted_by_key(|member| member.receiving) {
+            members.sort_unstable_by_key(|member| member.receiving);
+        }
         Ok(Self {
             receiver: receiver.artifact().view().identity(),
             schema_declaration: declaration,
