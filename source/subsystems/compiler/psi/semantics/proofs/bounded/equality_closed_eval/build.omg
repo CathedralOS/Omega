@@ -1,0 +1,8 @@
+use equality_closed_eval_test.omg as ecetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_equality_closed_eval" };
+    _ = builder.tests.group::<|ecetest|::EqualityClosedEvalTests::run>();
+}

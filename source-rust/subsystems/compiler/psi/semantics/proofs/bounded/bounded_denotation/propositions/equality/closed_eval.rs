@@ -236,15 +236,15 @@ impl Denotation {
                 })
             })
         {
-            let int = self.integer_constant()?;
-            if let (Some(lv), Some(rv)) =
-                (self.closed_math_value(left), self.closed_math_value(right))
-            {
-                let res = bin_op.eval_big(&lv, &rv);
+            let lv = self.closed_math_value(left);
+            let rv = self.closed_math_value(right);
+            if let (Some(lv), Some(rv)) = (lv.as_ref(), rv.as_ref()) {
+                let res = bin_op.eval_big(lv, rv);
                 let res_t = self.math_literal(res.clone())?;
                 if let Some(evidence) =
-                    self.derive_closed_binary_eq(bin_op, &lv, &rv, &res, left, right, res_t)?
+                    self.derive_closed_binary_eq(bin_op, lv, rv, &res, left, right, res_t)?
                 {
+                    let int = self.integer_constant()?;
                     return Ok(Some(Equation {
                         carrier: int,
                         from: term,
@@ -253,8 +253,8 @@ impl Denotation {
                     }));
                 }
             }
-            if bin_op == BinaryOp::Add && self.closed_math_value(right).is_some_and(|v| v.is_zero())
-            {
+            if bin_op == BinaryOp::Add && rv.as_ref().is_some_and(BigInt::is_zero) {
+                let int = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_add_zero_right);
                 let evidence = self.app(f, left);
@@ -265,8 +265,8 @@ impl Denotation {
                     evidence,
                 }));
             }
-            if bin_op == BinaryOp::Add && self.closed_math_value(left).is_some_and(|v| v.is_zero())
-            {
+            if bin_op == BinaryOp::Add && lv.as_ref().is_some_and(BigInt::is_zero) {
+                let int = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_add_zero_left);
                 let evidence = self.app(f, right);
@@ -282,7 +282,7 @@ impl Denotation {
             // (and drops `+ 0` if they cancel) without falling back to an
             // unbound primitive decision assumption on `x`.
             if bin_op == BinaryOp::Add
-                && self.closed_math_value(right).is_some()
+                && rv.is_some()
                 && let Term::Apply {
                     function: inner_fn,
                     argument: inner_right,
@@ -297,6 +297,7 @@ impl Denotation {
                 )
                 && self.closed_math_value(inner_right).is_some()
             {
+                let int = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let assoc = self.constant(order.int_add_assoc);
                 let evidence = self
@@ -311,8 +312,8 @@ impl Denotation {
                     evidence,
                 }));
             }
-            if bin_op == BinaryOp::Sub && self.closed_math_value(right).is_some_and(|v| v.is_zero())
-            {
+            if bin_op == BinaryOp::Sub && rv.as_ref().is_some_and(BigInt::is_zero) {
+                let int = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_sub_zero);
                 let evidence = self.app(f, left);
@@ -324,7 +325,7 @@ impl Denotation {
                 }));
             }
             if bin_op == BinaryOp::Mul
-                && self.closed_math_value(left) == Some(BigInt::from_u64(1))
+                && lv.as_ref().is_some_and(|v| v.to_u64() == Some(1))
                 && self.tables.integer_theory.pow2_laws().is_some_and(|p| {
                     matches!(
                         self.arena.get(right),
@@ -333,6 +334,7 @@ impl Denotation {
                     )
                 })
             {
+                let int = self.integer_constant()?;
                 let (_, _, mul) = self.ensure_integer_mul_laws()?;
                 let f = self.constant(mul.int_mul_one_left);
                 let evidence = self.app(f, right);
@@ -655,7 +657,6 @@ impl Denotation {
         l: TermHandle,
         r: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let zero_big = BigInt::from_u64(0);
         if let (Some((al, ar)), Some(rv)) = (self.int_and_parts(l), self.closed_math_value(r)) {
             let mask_side = if let Some(cv) = self.closed_math_value(ar)
                 && !cv.is_negative()
@@ -673,6 +674,7 @@ impl Denotation {
                     self.closed_literal_order(strict, &mask_v, &rv, mask_t, r)?
             {
                 let (core, _, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+                let zero_big = BigInt::from_u64(0);
                 let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(zero_le_mask) =
                     self.closed_literal_order(false, &zero_big, &mask_v, zero_t, mask_t)?
@@ -710,6 +712,7 @@ impl Denotation {
                 None
             };
             if let Some((commuted, other, mask_t, mask_v)) = mask_side {
+                let zero_big = BigInt::from_u64(0);
                 let zero_t = self.math_literal(zero_big.clone())?;
                 if let Some(l_rel_zero) =
                     self.closed_literal_order(strict, &lv, &zero_big, l, zero_t)?
@@ -806,7 +809,6 @@ impl Denotation {
         b_t: TermHandle,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle, TermHandle)>, BoundedDenotationError> {
         let one_big = BigInt::from_u64(1);
-        let one_t = self.math_literal(one_big.clone())?;
         let step_v = if add {
             q.add(&one_big)
         } else {
@@ -815,6 +817,7 @@ impl Denotation {
         if !closed_predicates::PredicateBudget::admits_literal_bits(step_v.bit_length()) {
             return Ok(None);
         }
+        let one_t = self.math_literal(one_big.clone())?;
         let step_t = self.math_literal(step_v.clone())?;
         let step_op = if add { BinaryOp::Add } else { BinaryOp::Sub };
         let step_expr = self.binary_terms(step_op, q_t, one_t)?;
@@ -856,20 +859,18 @@ impl Denotation {
         }
         let (core, order, _, _, div_laws) = self.integer_div_laws()?;
         let int = self.constant(core.int);
-        let zero_big = BigInt::from_u64(0);
-        let one_big = BigInt::from_u64(1);
-        let neg_one_big = BigInt::from_i64(-1);
-        let zero_t = self.math_literal(zero_big.clone())?;
-        let one_t = self.math_literal(one_big.clone())?;
-        let neg_one_t = self.math_literal(neg_one_big.clone())?;
         let q_t = self.math_literal(q.clone())?;
         let quot_t = self.int_quot_terms(a_t, b_t)?;
 
         let (le_upper, le_lower) = if !b.is_negative() {
+            let one_big = BigInt::from_u64(1);
+            let one_t = self.math_literal(one_big.clone())?;
             let Some(one_le_b) = self.closed_literal_order(false, &one_big, b, one_t, b_t)? else {
                 return Ok(None);
             };
             let le_upper = if !a.is_negative() && !a.is_zero() {
+                let zero_big = BigInt::from_u64(0);
+                let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(zero_le_q) =
                     self.closed_literal_order(false, &zero_big, &q, zero_t, q_t)?
                 else {
@@ -906,6 +907,8 @@ impl Denotation {
                     .apply_arguments(head, &[b_t, a_t, q_t, one_le_b, a_le_mul])
             };
             let le_lower = if a.is_negative() {
+                let zero_big = BigInt::from_u64(0);
+                let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(q_le_zero) =
                     self.closed_literal_order(false, &q, &zero_big, q_t, zero_t)?
                 else {
@@ -943,12 +946,16 @@ impl Denotation {
             };
             (le_upper, le_lower)
         } else {
+            let neg_one_big = BigInt::from_i64(-1);
+            let neg_one_t = self.math_literal(neg_one_big.clone())?;
             let Some(b_le_neg1) =
                 self.closed_literal_order(false, b, &neg_one_big, b_t, neg_one_t)?
             else {
                 return Ok(None);
             };
             let le_upper = if a.is_negative() {
+                let zero_big = BigInt::from_u64(0);
+                let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(zero_le_q) =
                     self.closed_literal_order(false, &zero_big, &q, zero_t, q_t)?
                 else {
@@ -985,6 +992,8 @@ impl Denotation {
                     .apply_arguments(head, &[b_t, a_t, q_t, b_le_neg1, mul_le_a])
             };
             let le_lower = if !a.is_negative() && !a.is_zero() {
+                let zero_big = BigInt::from_u64(0);
+                let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(q_le_zero) =
                     self.closed_literal_order(false, &q, &zero_big, q_t, zero_t)?
                 else {
@@ -1345,15 +1354,13 @@ impl Denotation {
             });
             self.app(head, left_t)
         } else {
-            let mut a_bits = Vec::new();
-            let mut b_bits = Vec::new();
-            let (mut ta, mut tb) = (left_value, right_value);
-            while ta > 0 && tb > 0 {
-                a_bits.push((ta & 1) != 0);
-                b_bits.push((tb & 1) != 0);
-                ta >>= 1;
-                tb >>= 1;
-            }
+            let shared_bits =
+                (128 - left_value.leading_zeros()).min(128 - right_value.leading_zeros());
+            let (ta, tb) = if shared_bits == 128 {
+                (0u128, 0u128)
+            } else {
+                (left_value >> shared_bits, right_value >> shared_bits)
+            };
             let mut cur_res = if is_and { ta & tb } else { ta | tb };
             let mut a_hi_t = applied_u128(self, ta)?;
             let mut b_hi_t = applied_u128(self, tb)?;
@@ -1375,7 +1382,9 @@ impl Denotation {
                 });
                 self.app(head, a_hi_t)
             };
-            for (a_odd, b_odd) in a_bits.into_iter().rev().zip(b_bits.into_iter().rev()) {
+            for bit_index in (0..shared_bits).rev() {
+                let a_odd = ((left_value >> bit_index) & 1) != 0;
+                let b_odd = ((right_value >> bit_index) & 1) != 0;
                 let res_odd = if is_and {
                     a_odd && b_odd
                 } else {
@@ -1449,6 +1458,12 @@ impl Denotation {
         goal: TermHandle,
         ev: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if !matches!(
+            self.arena.get(prem),
+            Term::Sigma { codomain, .. } if !self.occurs_free(codomain, 0)
+        ) {
+            return Ok(None);
+        }
         let mut leaves = Vec::new();
         let mut stack = vec![(prem, ev)];
         while let Some((ty, term)) = stack.pop() {
