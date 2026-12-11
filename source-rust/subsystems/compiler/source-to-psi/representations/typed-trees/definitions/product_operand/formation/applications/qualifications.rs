@@ -38,8 +38,8 @@ impl Lower<'_> {
                     "a static type qualification without its authored name",
                 ));
             }
-            let name = graph.names.get(*name).clone();
-            let symbol = self.symbol(&name, &name.text, SymbolKind::Domain)?;
+            let name = graph.names.get(*name);
+            let symbol = self.symbol(name, &name.text, SymbolKind::Domain)?;
             let definition = self.program.domain_definition(symbol).ok_or(unserved(
                 "a static type qualification without its domain declaration",
             ))?;
@@ -51,11 +51,16 @@ impl Lower<'_> {
                     "a domain qualification with a computed index pattern",
                 ));
             }
-            let parameters = index_parameters(self.program, definition).to_vec();
+            let parameters_slice = index_parameters(self.program, definition);
             let supplied = graph.type_arguments.span(*arguments).ok_or(unserved(
                 "a static domain qualification without its index tuple",
             ))?;
-            let arguments = self.closed_arguments(&parameters, &name, supplied, Self::ty)?;
+            let arguments = if parameters_slice.is_empty() {
+                self.closed_arguments(&[], name, supplied, Self::ty)?
+            } else {
+                let parameters = parameters_slice.to_vec();
+                self.closed_arguments(&parameters, name, supplied, Self::ty)?
+            };
             let definition = self
                 .program
                 .domain_definition(symbol)
@@ -75,7 +80,7 @@ impl Lower<'_> {
                 .domain_definition(symbol)
                 .expect("retaining an application keeps its declaration");
             let mut qualification = definition.applied_constraint(
-                Identifier::generated(name.text),
+                Identifier::generated(name.text.as_str()),
                 arguments,
                 instance,
             );

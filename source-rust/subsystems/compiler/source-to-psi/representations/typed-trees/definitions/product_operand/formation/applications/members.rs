@@ -5,6 +5,26 @@ use super::{
     TypeReferenceHandle, TypedTrees, unserved,
 };
 
+fn join_operand_path<'a>(parts: impl Iterator<Item = &'a str> + Clone) -> String {
+    let mut capacity = 0usize;
+    let mut count = 0usize;
+    for part in parts.clone() {
+        capacity += part.len();
+        count += 1;
+    }
+    if count > 1 {
+        capacity += (count - 1) * 2;
+    }
+    let mut joined = String::with_capacity(capacity);
+    for (index, part) in parts.enumerate() {
+        if index > 0 {
+            joined.push_str("::");
+        }
+        joined.push_str(part);
+    }
+    joined
+}
+
 /// The declaration-only part of a member selector. Arguments stay in this
 /// graph and are checked against the selected owner's parameter telescope.
 pub fn selected_member_path(graph: &ProductStaticOperandGraph) -> Result<String, &'static str> {
@@ -43,12 +63,12 @@ pub fn selected_member_path(graph: &ProductStaticOperandGraph) -> Result<String,
     if owner_names.is_empty() || member_names.is_empty() {
         return Err("a member selector has an empty owner or member path");
     }
-    Ok(owner_names
-        .iter()
-        .chain(member_names)
-        .map(|name| name.text.as_str())
-        .collect::<Vec<_>>()
-        .join("::"))
+    Ok(join_operand_path(
+        owner_names
+            .iter()
+            .chain(member_names)
+            .map(|name| name.text.as_str()),
+    ))
 }
 
 /// Prepare the closed data occurrence that supplies a deferred Product member.
@@ -77,11 +97,7 @@ pub fn prepare_member_owner(
         let name = names
             .last()
             .ok_or(unserved("a member selector with an empty owner path"))?;
-        let path = names
-            .iter()
-            .map(|part| part.text.as_str())
-            .collect::<Vec<_>>()
-            .join("::");
+        let path = join_operand_path(names.iter().map(|part| part.text.as_str()));
         let source = crate::source_state::product_operand::ProductSourceLookups::new(program);
         let mut lower = Lower {
             program,
@@ -159,8 +175,13 @@ impl Lower<'_> {
             regions.push(region);
             actuals.push(name.clone());
         }
-        let parameters = self.program.declaration_type_parameters(owner).to_vec();
-        let arguments = self.closed_arguments(&parameters, name, arguments, Lower::argument)?;
+        let parameters_slice = self.program.declaration_type_parameters(owner);
+        let arguments = if parameters_slice.is_empty() {
+            self.closed_arguments(&[], name, arguments, Lower::argument)?
+        } else {
+            let parameters = parameters_slice.to_vec();
+            self.closed_arguments(&parameters, name, arguments, Lower::argument)?
+        };
         let arguments = self
             .program
             .type_reference_table
