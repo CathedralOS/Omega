@@ -326,7 +326,7 @@ pub(super) fn emit_int256(
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
 
-    let avx_vnni = builder.avx_vnni;
+    let vnni_encoding = builder.vnni_encoding;
 
     // x86-64 AVX2 path: emit 256-bit VECTOR256 register instructions directly.
     if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
@@ -353,12 +353,12 @@ pub(super) fn emit_int256(
             LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
                 let (kind, semantic) = if *operation == Tern::SdotAddI8x32ToI32x8 {
                     (
-                        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { avx_vnni },
+                        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { vnni_encoding },
                         MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
                     )
-                } else if avx_vnni {
+                } else if let Some(encoding) = vnni_encoding {
                     (
-                        SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg,
+                        SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { encoding },
                         MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg,
                     )
                 } else {
@@ -372,7 +372,10 @@ pub(super) fn emit_int256(
                 let right = emit_load256(1)?;
                 let accumulator = emit_load256(2)?;
                 let destination = push_typed_scratch(builder, key, 3, vec256_ty)?;
-                if kind == SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg {
+                if matches!(
+                    kind,
+                    SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. }
+                ) {
                     builder.emit(
                         kind,
                         key,

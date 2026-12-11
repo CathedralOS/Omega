@@ -1324,7 +1324,7 @@ fn size(semantic: Semantic) -> Size {
             crate::encoder_resolved(10, Some(11))
         }
         Semantic::PackedFmaF32x8Reg => crate::encoder_resolved(5, Some(10)),
-        Semantic::PackedAvxVnniDotAddU8I8x32Reg => crate::encoder_resolved(5, Some(5)),
+        Semantic::PackedAvxVnniDotAddU8I8x32Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedSdotAddI8x32ToI32x8Reg => crate::encoder_resolved(32, Some(62)),
         Semantic::PackedUsdotAddU8I8x32ToI32x8Reg => crate::encoder_resolved(52, Some(62)),
         Semantic::PackedConvertF16x8ToF32x8Reg => crate::encoder_resolved(5, Some(5)),

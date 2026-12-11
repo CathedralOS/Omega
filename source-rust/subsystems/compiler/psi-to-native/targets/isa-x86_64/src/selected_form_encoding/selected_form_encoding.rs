@@ -447,7 +447,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedFmaF32x8Reg
             | SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. }
             | SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
-            | SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg
+            | SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. }
             | SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
             | SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
             | SelectedInstructionKind::PackedHsumF32x8ToF32Reg

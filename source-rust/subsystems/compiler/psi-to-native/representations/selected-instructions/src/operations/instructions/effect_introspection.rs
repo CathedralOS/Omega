@@ -471,7 +471,7 @@ impl SelectedInstructionKind {
             | Self::PackedFmaF32x8Reg
             | Self::PackedSdotAddI8x32ToI32x8Reg { .. }
             | Self::PackedUsdotAddU8I8x32ToI32x8Reg
-            | Self::PackedAvxVnniDotAddU8I8x32Reg
+            | Self::PackedAvxVnniDotAddU8I8x32Reg { .. }
             | Self::PackedConvertF16x8ToF32x8Reg
             | Self::PackedConvertF32x8ToF16x8Reg
             | Self::PackedHsumF32x8ToF32Reg
@@ -1457,7 +1457,7 @@ impl SelectedInstructionKind {
             | Self::PackedFmaF32x8Reg
             | Self::PackedSdotAddI8x32ToI32x8Reg { .. }
             | Self::PackedUsdotAddU8I8x32ToI32x8Reg
-            | Self::PackedAvxVnniDotAddU8I8x32Reg
+            | Self::PackedAvxVnniDotAddU8I8x32Reg { .. }
             | Self::PackedConvertF16x8ToF32x8Reg
             | Self::PackedConvertF32x8ToF16x8Reg
             | Self::PackedHsumF32x8ToF32Reg

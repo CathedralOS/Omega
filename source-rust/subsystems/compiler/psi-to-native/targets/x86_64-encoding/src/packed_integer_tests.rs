@@ -1603,6 +1603,20 @@ fn avx2_int256_instructions_round_trip() {
             }
         }
     }
+    // GNU as and objdump, Intel syntax with an explicit EVEX prefix.
+    for (accumulator_ymm, unsigned_bytes_ymm, signed_bytes_ymm, expected) in [
+        (1, 2, 3, [0x62, 0xf2, 0x6d, 0x28, 0x50, 0xcb]),
+        (8, 9, 15, [0x62, 0x52, 0x35, 0x28, 0x50, 0xc7]),
+    ] {
+        assert_eq!(
+            encode_check(EvexVpdpbusdYmm {
+                accumulator_ymm,
+                unsigned_bytes_ymm,
+                signed_bytes_ymm
+            }),
+            expected
+        );
+    }
     // Spot-check canonical Intel encodings for 256-bit YMM forms.
     assert_eq!(
         encode_check(VpdpbusdYmm {

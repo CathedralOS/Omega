@@ -1259,7 +1259,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedFmaF32x8Reg => MachineSemanticKind::PackedFmaF32x8Reg,
         SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. } => MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
         SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg => MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg,
-        SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg => MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg,
+        SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. } => MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg,
         SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg => MachineSemanticKind::PackedConvertF16x8ToF32x8Reg,
         SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg => MachineSemanticKind::PackedConvertF32x8ToF16x8Reg,
         SelectedInstructionKind::PackedHsumF32x8ToF32Reg => {
