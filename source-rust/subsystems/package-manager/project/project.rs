@@ -196,13 +196,13 @@ impl ExecutedBuild {
                 result.requests(),
             )?;
         for demand in result.demanded_sources() {
-            let pos = self
+            let prepared_request_index = self
                 .requests
                 .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| *key)
                 .map_err(|_| {
                     "workspace member demanded a dependency that was never prepared".to_owned()
                 })?;
-            let request = &self.requests[pos].1;
+            let request = &self.requests[prepared_request_index].1;
             let provider = &settled[request.settled];
             if provider.declaration.identity() != demand.package {
                 return Err("workspace catalog demanded another dependency instance"
@@ -323,13 +323,13 @@ impl SourceHost<'_, '_> {
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
         let root_identity = declaration.identity();
-        let mut reused = Vec::<usize>::new();
+        let mut settled_source_indexes = Vec::<usize>::new();
         let mut next = declaration.clone().resolve()?;
         loop {
             let pending = match next {
                 ExecutedSourceResolution::Complete(graph) => {
-                    for i in reused {
-                        let settled = &self.settled[i];
+                    for settled_source_index in settled_source_indexes {
+                        let settled = &self.settled[settled_source_index];
                         let current = graph.compilation_inputs(settled.declaration.identity())?;
                         if current.source_inputs() != settled.build.inputs().source_inputs() {
                             return Err("settled helper Build differs from the final source graph"
@@ -382,15 +382,15 @@ impl SourceHost<'_, '_> {
                     }
                     BuildSourceAcquisition::Execute(dependency) => {
                         let acquired = dependency.acquired_source();
-                        let i = self.settle_dependency_command(
+                        let settled_source_index = self.settle_dependency_command(
                             acquired,
                             purpose,
                             &backing,
                             alias.as_deref(),
                         )?;
-                        let (_, next) =
-                            dependency.complete_declared(&self.settled[i].declaration)?;
-                        reused.push(i);
+                        let (_, next) = dependency
+                            .complete_declared(&self.settled[settled_source_index].declaration)?;
+                        settled_source_indexes.push(settled_source_index);
                         break next;
                     }
                 }
@@ -409,12 +409,12 @@ impl SourceHost<'_, '_> {
             && backing.directories.is_empty()
             && backing.delegated_filesystem.is_none()
             && backing.network.is_none()
-            && let Some(i) = self
+            && let Some(observed_build_index) = self
                 .observed
                 .iter()
                 .position(|(source, _)| source.same_source(acquired))
         {
-            let (source, mut stage) = self.observed.swap_remove(i);
+            let (source, mut stage) = self.observed.swap_remove(observed_build_index);
             acquired.verify_reused_capture(&source)?;
             stage.receiving.adopt_selection(acquired)?;
             Ok(stage)

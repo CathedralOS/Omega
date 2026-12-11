@@ -28,12 +28,12 @@ impl SourceHost<'_, '_> {
         // A suspended query may have already seen some of these occurrences. A demand
         // must agree with exactly that preparation, even when another alias names the same source.
         for demand in returned.demanded_sources() {
-            let pos = prepared
+            let prepared_request_index = prepared
                 .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| *key)
                 .map_err(|_| {
                     "the staged Build demanded a dependency that was never prepared".to_owned()
                 })?;
-            let request = &prepared[pos].1;
+            let request = &prepared[prepared_request_index].1;
             if self.settled[request.settled].declaration.identity() != demand.package {
                 return Err("the staged Build demanded another dependency instance"
                     .to_owned()
