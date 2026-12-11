@@ -116,31 +116,32 @@ machine find_request_bsearch(
     purpose: u8,
     ordinal: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> LookupResult
-    requires count <= entries.length, hi <= count, lo <= hi
-    terminates by rem
+    requires count <= entries.length && lo <= count && span <= count - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+    match span == 0 {
+        true -> LookupResult { found: false, value: 0 },
+        false -> {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            match half <= span_minus_one && half < count - lo {
                 true -> {
+                    let mid: u64 = lo + half;
                     let e: RequestEntry = entries[mid];
                     match req_key_eq(e.purpose, e.ordinal, purpose, ordinal) {
                         true -> LookupResult { found: true, value: e.settled_idx },
                         false ->
                             match req_key_less(e.purpose, e.ordinal, purpose, ordinal) {
-                                true -> find_request_bsearch(entries, count, purpose, ordinal, mid + 1, hi, rem - 1),
-                                false -> find_request_bsearch(entries, count, purpose, ordinal, lo, mid, rem - 1)
+                                true -> find_request_bsearch(entries, count, purpose, ordinal, mid + 1, span_minus_one - half),
+                                false -> find_request_bsearch(entries, count, purpose, ordinal, lo, half)
                             }
                     }
                 },
                 false -> LookupResult { found: false, value: 0 }
             }
-        },
-        false -> LookupResult { found: false, value: 0 }
+        }
     }
 }
 
@@ -152,7 +153,7 @@ public machine find_prepared_request(
 ) -> LookupResult
     requires count <= entries.length
 {
-    find_request_bsearch(entries, count, purpose, ordinal, 0, count, count)
+    find_request_bsearch(entries, count, purpose, ordinal, 0, count)
 }
 
 machine find_existing_req_bsearch(
@@ -161,32 +162,33 @@ machine find_existing_req_bsearch(
     purpose: u8,
     ordinal: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    remaining_span: u64
 ) -> LookupResult
-    requires count <= entries.length, high_index <= count, low_index <= high_index
+    requires count <= entries.length && low_index <= count && remaining_span <= count - low_index
     ensures !result.found || result.value < count
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0 {
-        true -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2;
-            transition low_index <= middle_index && middle_index < high_index {
+    match remaining_span == 0 {
+        true -> LookupResult { found: false, value: 0 },
+        false -> {
+            let span_minus_one: u64 = remaining_span - 1;
+            let half_span: u64 = remaining_span / 2;
+            match half_span <= span_minus_one && half_span < count - low_index {
                 true -> {
+                    let middle_index: u64 = low_index + half_span;
                     let entry: RequestEntry = entries[middle_index];
                     match req_key_eq(entry.purpose, entry.ordinal, purpose, ordinal) {
                         true -> LookupResult { found: true, value: middle_index },
                         false ->
                             match req_key_less(entry.purpose, entry.ordinal, purpose, ordinal) {
-                                true -> find_existing_req_bsearch(entries, count, purpose, ordinal, middle_index + 1, high_index, remaining_steps - 1),
-                                false -> find_existing_req_bsearch(entries, count, purpose, ordinal, low_index, middle_index, remaining_steps - 1)
+                                true -> find_existing_req_bsearch(entries, count, purpose, ordinal, middle_index + 1, span_minus_one - half_span),
+                                false -> find_existing_req_bsearch(entries, count, purpose, ordinal, low_index, half_span)
                             }
                     }
                 },
                 false -> LookupResult { found: false, value: 0 }
             }
-        },
-        false -> LookupResult { found: false, value: 0 }
+        }
     }
 }
 
@@ -251,7 +253,7 @@ public machine upsert_prepared_request(
                     }
                 },
                 false -> {
-                    let existing: LookupResult = find_existing_req_bsearch(entries, count, entry.purpose, entry.ordinal, 0, count, count);
+                    let existing: LookupResult = find_existing_req_bsearch(entries, count, entry.purpose, entry.ordinal, 0, count);
                     match existing.found {
                         true -> {
                             transition existing.value < entries.length {
