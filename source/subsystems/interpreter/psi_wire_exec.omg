@@ -353,8 +353,8 @@ public machine eval_simple_op(
                 let addr: u64 = |pw_cod|::place_addr(st, f, a0);
                 do_set_ptr(st, f, dst, addr, 1)
             },
-            56 -> do_slice_read(st, f, dst, rty, a0, v1),
-            63 -> do_slice_write(st, f, dst, rty, v0, v1),
+            56 -> do_slice_read(st, f, dst, rty, a0, v1, imm),
+            63 -> do_slice_write(st, f, dst, rty, v0, v1, imm),
             11 ->
                 do_set(
                     st,
@@ -2295,13 +2295,36 @@ public machine eval_simple_op(
         };
         do_set(st, f, dst, slen)
     }
+    // Project at the array element stride before selecting a scalar field.
+    // A plain scalar slice has no encoded projection.
+    machine slice_scalar_address(
+        data: u64,
+        index: u64,
+        projection: u64,
+        width: u64
+    ) -> u64
+        terminates?
+    {
+        let offset: u64 = projection & 16777215;
+        let element_size: u64 = (projection >> 24) & 65535;
+        let stride: u64 = match element_size > 0 {
+            true -> element_size,
+            _ -> width
+        };
+        transition index < |pw_cod|::PSI_MAX_MEM && stride > 0 && stride <= |pw_cod|::PSI_MAX_MEM && offset < stride && width <= stride - offset
+                && width <= 8 {
+            true -> |pw_cod|::add_addr(|pw_cod|::add_addr(data, index * stride), offset),
+            _ -> |pw_cod|::PSI_MAX_MEM
+        }
+    }
     machine do_slice_read(
         st: @mutable |pw_cod|::PsiExecState,
         f: u64,
         dst: u64,
         rty: u16,
         slice_p: u64,
-        idx: u64
+        idx: u64,
+        projection: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
@@ -2313,11 +2336,7 @@ public machine eval_simple_op(
             _ -> 0
         };
         let sz: u64 = |psi|::scalar_byte_size(rty);
-        let off: u64 = match idx <= |pw_cod|::PSI_MAX_MEM && sz <= 8 {
-            true -> idx * sz,
-            _ -> |pw_cod|::PSI_MAX_MEM
-        };
-        let eff_addr: u64 = |pw_cod|::add_addr(data_ptr, off);
+        let eff_addr: u64 = slice_scalar_address(data_ptr, idx, projection, sz);
         transition (!is_hdr || idx < slen) && sz > 0 && eff_addr <= |pw_cod|::PSI_MAX_MEM && sz <= |pw_cod|::PSI_MAX_MEM - eff_addr {
             true -> {
                 let rv: u64 = |pw_cod|::mem_read_le(st, eff_addr, sz);
@@ -2332,7 +2351,8 @@ public machine eval_simple_op(
         slice_p: u64,
         rty: u16,
         idx: u64,
-        v: u64
+        v: u64,
+        projection: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
@@ -2344,11 +2364,7 @@ public machine eval_simple_op(
             _ -> 0
         };
         let sz: u64 = |psi|::scalar_byte_size(rty);
-        let off: u64 = match idx <= |pw_cod|::PSI_MAX_MEM && sz <= 8 {
-            true -> idx * sz,
-            _ -> |pw_cod|::PSI_MAX_MEM
-        };
-        let eff_addr: u64 = |pw_cod|::add_addr(data_ptr, off);
+        let eff_addr: u64 = slice_scalar_address(data_ptr, idx, projection, sz);
         transition (!is_hdr || idx < slen) && sz > 0 && eff_addr <= |pw_cod|::PSI_MAX_MEM && sz <= |pw_cod|::PSI_MAX_MEM - eff_addr {
             true -> {
                 |pw_cod|::mem_write_le(st, eff_addr, sz, v);
