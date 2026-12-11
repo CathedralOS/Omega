@@ -2,6 +2,33 @@ use super::Instruction::*;
 use super::*;
 
 #[test]
+fn streaming_stores_encode_exact_vex_forms() {
+    for (instruction, expected) in [
+        (
+            VmovntdqStore {
+                base: 12,
+                disp: 0,
+                source_xmm: 9,
+            },
+            &[0xc4, 0x41, 0x79, 0xe7, 0x0c, 0x24][..],
+        ),
+        (
+            VmovntpsYmmStore {
+                base: 13,
+                disp: 0,
+                source_ymm: 0,
+            },
+            &[0xc4, 0xc1, 0x7c, 0x2b, 0x45, 0],
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+    }
+}
+
+#[test]
 fn sse2_encodes_unaligned_addresses_and_register_extensions() {
     for (instruction, expected) in [
         (
@@ -295,6 +322,16 @@ fn vex_encodes_ffmpeg_matching_bytes_and_round_trips_all_registers_and_displacem
                         base: r1,
                         disp,
                         source_xmm: r0,
+                    },
+                    VmovntdqStore {
+                        base: r1,
+                        disp,
+                        source_xmm: r0,
+                    },
+                    VmovntpsYmmStore {
+                        base: r1,
+                        disp,
+                        source_ymm: r0,
                     },
                     VmovqLoad {
                         destination_xmm: r0,

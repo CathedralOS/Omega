@@ -1488,6 +1488,16 @@ impl Instruction {
                 disp,
                 source_xmm: reg,
             },
+            (false, 1, 1, 0xe7) => Self::VmovntdqStore {
+                base: rm,
+                disp,
+                source_xmm: reg,
+            },
+            (true, 1, 0, 0x2b) => Self::VmovntpsYmmStore {
+                base: rm,
+                disp,
+                source_ymm: reg,
+            },
             (false, 1, 2, 0x7e) => Self::VmovqLoad {
                 destination_xmm: reg,
                 base: rm,

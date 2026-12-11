@@ -124,6 +124,17 @@ pub enum CompilerPrimitive {
     NativeBorrow(NativeBorrow),
     ScalarBit(ScalarBitPrimitive),
     ByteWordAccess(ByteWordAccessPrimitive),
+    CacheMemory(CacheMemoryPrimitive),
+}
+
+/// Portable cache and spin hints with checked memory operands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CacheMemoryPrimitive {
+    StoreStreamU8x16,
+    StoreStreamF32x8,
+    PrefetchReadT0,
+    PrefetchReadNta,
+    CpuPause,
 }
 
 /// Checked unaligned little-endian scalar word load/store primitives in
@@ -517,6 +528,46 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "fence",
         BundledFile::CoreAtomic,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::AtomicFence),
+    ),
+    row(
+        "hardware/cache_memory.omg",
+        "store_stream_u8x16",
+        BundledFile::CoreCacheMemory,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
+            CacheMemoryPrimitive::StoreStreamU8x16,
+        )),
+    ),
+    row(
+        "hardware/cache_memory.omg",
+        "store_stream_f32x8",
+        BundledFile::CoreCacheMemory,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
+            CacheMemoryPrimitive::StoreStreamF32x8,
+        )),
+    ),
+    row(
+        "hardware/cache_memory.omg",
+        "prefetch_read_t0",
+        BundledFile::CoreCacheMemory,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
+            CacheMemoryPrimitive::PrefetchReadT0,
+        )),
+    ),
+    row(
+        "hardware/cache_memory.omg",
+        "prefetch_read_nta",
+        BundledFile::CoreCacheMemory,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
+            CacheMemoryPrimitive::PrefetchReadNta,
+        )),
+    ),
+    row(
+        "hardware/cache_memory.omg",
+        "cpu_pause",
+        BundledFile::CoreCacheMemory,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
+            CacheMemoryPrimitive::CpuPause,
+        )),
     ),
     row(
         "numeric/integer.omg",

@@ -1,0 +1,20 @@
+public machine store_stream_u8x16<'into, 'from>(
+    destination: @'into mutable [u8; 16],
+    value: @'from[u8; 16]
+)
+    reaches none;
+
+public machine store_stream_f32x8<'into, 'from>(
+    destination: @'into mutable [f32; 8],
+    value: @'from[f32; 8]
+)
+    reaches none;
+
+public machine prefetch_read_t0<'from>(source: @'from[u8])
+    reaches none;
+
+public machine prefetch_read_nta<'from>(source: @'from[u8])
+    reaches none;
+
+public machine cpu_pause()
+    reaches none;
