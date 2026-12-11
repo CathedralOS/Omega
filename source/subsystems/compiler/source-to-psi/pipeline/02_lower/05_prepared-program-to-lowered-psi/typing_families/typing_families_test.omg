@@ -1,0 +1,347 @@
+use declarations.omg as decl;
+use evidence_fields.omg as ef;
+
+public data Trap {}
+
+public trait Stage05TypingFamiliesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_is_family_and_theorem_classifiers()
+    satisfies Stage05TypingFamiliesTests::run
+    crashes? Trap
+{
+    let tparams: [|decl|::DataParamRow; 3] = [
+        |decl|::DataParamRow { symbol: 10u64, kind: |decl|::TPARAM_VALUE },
+        |decl|::DataParamRow { symbol: 11u64, kind: |decl|::TPARAM_TYPE },
+        |decl|::DataParamRow { symbol: 12u64, kind: |decl|::TPARAM_OTHER }
+    ];
+    let vec_family: |decl|::DataDeclMeta = |decl|::DataDeclMeta {
+        symbol: 1u64,
+        has_quotient: false,
+        contains_itself_directly: true,
+        tparam_start: 0u64,
+        tparam_len: 2u64,
+        field_start: 0u64,
+        field_len: 0u64
+    };
+    let type_only: |decl|::DataDeclMeta = |decl|::DataDeclMeta {
+        symbol: 2u64,
+        has_quotient: false,
+        contains_itself_directly: true,
+        tparam_start: 1u64,
+        tparam_len: 1u64,
+        field_start: 0u64,
+        field_len: 0u64
+    };
+    let quotient_family: |decl|::DataDeclMeta = |decl|::DataDeclMeta {
+        symbol: 3u64,
+        has_quotient: true,
+        contains_itself_directly: true,
+        tparam_start: 0u64,
+        tparam_len: 2u64,
+        field_start: 0u64,
+        field_len: 0u64
+    };
+    let mixed_other: |decl|::DataDeclMeta = |decl|::DataDeclMeta {
+        symbol: 4u64,
+        has_quotient: false,
+        contains_itself_directly: true,
+        tparam_start: 0u64,
+        tparam_len: 3u64,
+        field_start: 0u64,
+        field_len: 0u64
+    };
+
+    assert_true(|decl|::is_family(vec_family, @tparams[..]));
+    assert_true(!|decl|::is_family(type_only, @tparams[..]));
+    assert_true(!|decl|::is_family(quotient_family, @tparams[..]));
+    assert_true(!|decl|::is_family(mixed_other, @tparams[..]));
+
+    assert_true(|decl|::is_family_theorem(true, false, 1u64, true, true));
+    assert_true(!|decl|::is_family_theorem(true, true, 1u64, true, true));
+    assert_true(!|decl|::is_family_theorem(true, false, 1u64, false, true));
+}
+
+public machine test_written_index_every_name_and_evidence_lowering()
+    satisfies Stage05TypingFamiliesTests::run
+    crashes? Trap
+{
+    // Node 0: Name(100), Node 1: Literal(1), Node 2: Add(0, 1), Node 3: Name(999)
+    let nodes: [|decl|::IndexNodeRow; 4] = [
+        |decl|::IndexNodeRow {
+            kind: |decl|::INDEX_NODE_NAME,
+            symbol_or_val: 100u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::IndexNodeRow {
+            kind: |decl|::INDEX_NODE_LITERAL,
+            symbol_or_val: 1u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::IndexNodeRow {
+            kind: |decl|::INDEX_NODE_ADD,
+            symbol_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 1u64
+        },
+        |decl|::IndexNodeRow {
+            kind: |decl|::INDEX_NODE_NAME,
+            symbol_or_val: 999u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        }
+    ];
+    let own: [u64; 2] = [50u64, 100u64];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_terms: [|decl|::EvidenceTermNode; 8] = [
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |decl|::EvidenceTermNode {
+            kind: 0u64,
+            param_or_val: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        }
+    ];
+
+    assert_true(|decl|::written_index_every_name(@nodes[..], 2u64, @own[..], @mutable stack[..], 16u64));
+    assert_true(!|decl|::written_index_every_name(@nodes[..], 3u64, @own[..], @mutable stack[..], 16u64));
+
+    let lowered: |decl|::LowerIndexOutcome = |decl|::lower_written_index_to_evidence(@nodes[..], 2u64, @own[..], @mutable out_terms[..]);
+    assert_eq_u64(lowered.status, |decl|::FAM_OK);
+    assert_eq_u64(lowered.term_count, 3u64);
+    assert_eq_u64(out_terms[0u64].kind, |decl|::EV_TERM_PARAM);
+    assert_eq_u64(out_terms[0u64].param_or_val, 1u64);
+    assert_eq_u64(out_terms[1u64].kind, |decl|::EV_TERM_LITERAL);
+    assert_eq_u64(out_terms[1u64].param_or_val, 1u64);
+    assert_eq_u64(out_terms[2u64].kind, |decl|::EV_TERM_ADD);
+
+    let unbound: |decl|::LowerIndexOutcome = |decl|::lower_written_index_to_evidence(@nodes[..], 3u64, @own[..], @mutable out_terms[..]);
+    assert_eq_u64(unbound.status, |decl|::FAM_ERR_UNBOUND_INDEX);
+}
+
+public machine test_holds_evidence_and_held_evidence_fast_paths()
+    satisfies Stage05TypingFamiliesTests::run
+    crashes? Trap
+{
+    let tparams: [|decl|::DataParamRow; 1] = [|decl|::DataParamRow { symbol: 10u64, kind: |decl|::TPARAM_VALUE }];
+    let fields: [|ef|::DataFieldRow; 2] = [
+        |ef|::DataFieldRow {
+            symbol: 500u64,
+            is_erased: false,
+            names_indexed_data: false,
+            family_record_id: 0u64
+        },
+        |ef|::DataFieldRow {
+            symbol: 501u64,
+            is_erased: true,
+            names_indexed_data: true,
+            family_record_id: 77u64
+        }
+    ];
+    let decls: [|decl|::DataDeclMeta; 2] = [
+        |decl|::DataDeclMeta {
+            symbol: 1u64,
+            has_quotient: false,
+            contains_itself_directly: false,
+            tparam_start: 0u64,
+            tparam_len: 1u64,
+            field_start: 0u64,
+            field_len: 2u64
+        },
+        |decl|::DataDeclMeta {
+            symbol: 2u64,
+            has_quotient: false,
+            contains_itself_directly: true,
+            tparam_start: 0u64,
+            tparam_len: 1u64,
+            field_start: 0u64,
+            field_len: 2u64
+        }
+    ];
+
+    assert_true(|ef|::holds_evidence(decls[0u64], @tparams[..], @fields[..]));
+    // Family itself is not a holder.
+    assert_true(!|ef|::holds_evidence(decls[1u64], @tparams[..], @fields[..]));
+
+    let held: [|ef|::HeldRow; 1] = [|ef|::HeldRow { symbol: 300u64, family_record_id: 88u64 }];
+    let holders: [|ef|::HolderRow; 1] = [|ef|::HolderRow { symbol: 400u64, data_idx: 0u64 }];
+    let direct: |ef|::EvidenceLookup = |ef|::held_evidence_lookup(|ef|::EXPR_NAME, 300u64, 0u64, @held[..], @holders[..], @decls[..], @tparams[..], @fields[..]);
+    assert_true(direct.found);
+    assert_eq_u64(direct.family_record_id, 88u64);
+
+    let member: |ef|::EvidenceLookup = |ef|::held_evidence_lookup(
+        |ef|::EXPR_MEMBER,
+        400u64,
+        501u64,
+        @held[..],
+        @holders[..],
+        @decls[..],
+        @tparams[..],
+        @fields[..]
+    );
+    assert_true(member.found);
+    assert_eq_u64(member.family_record_id, 77u64);
+
+    // Invalid field symbol 0 short-circuits cleanly.
+    let zero_field: |ef|::EvidenceLookup = |ef|::held_evidence_lookup(
+        |ef|::EXPR_MEMBER,
+        400u64,
+        0u64,
+        @held[..],
+        @holders[..],
+        @decls[..],
+        @tparams[..],
+        @fields[..]
+    );
+    assert_true(!zero_field.found);
+}
+
+public machine test_collect_index_operators_root_fast_path_and_nested_const_exprs()
+    satisfies Stage05TypingFamiliesTests::run
+    crashes? Trap
+{
+    // TypeRefs: 0=Plain, 1=ConstExpr(expr 0), 2=ConstExpr(expr 3 leaf), 3=Generic(args=[1, 2])
+    let type_refs: [|ef|::TypeRefOpRow; 4] = [
+        |ef|::TypeRefOpRow {
+            kind: |ef|::TREF_OTHER,
+            arg_start: 0u64,
+            arg_len: 0u64,
+            expr_root: 0u64
+        },
+        |ef|::TypeRefOpRow {
+            kind: |ef|::TREF_CONST_EXPR,
+            arg_start: 0u64,
+            arg_len: 0u64,
+            expr_root: 0u64
+        },
+        |ef|::TypeRefOpRow {
+            kind: |ef|::TREF_CONST_EXPR,
+            arg_start: 0u64,
+            arg_len: 0u64,
+            expr_root: 3u64
+        },
+        |ef|::TypeRefOpRow {
+            kind: |ef|::TREF_GENERIC,
+            arg_start: 0u64,
+            arg_len: 2u64,
+            expr_root: 0u64
+        }
+    ];
+    let arg_pool: [u64; 2] = [1u64, 2u64];
+    // Exprs: 0=Binary(1, 2), 1=Leaf, 2=Binary(3, 4), 3=Leaf, 4=Leaf
+    let exprs: [|ef|::ExprOpRow; 5] = [
+        |ef|::ExprOpRow { is_binary: true, left_idx: 1u64, right_idx: 2u64 },
+        |ef|::ExprOpRow { is_binary: false, left_idx: 0u64, right_idx: 0u64 },
+        |ef|::ExprOpRow { is_binary: true, left_idx: 3u64, right_idx: 4u64 },
+        |ef|::ExprOpRow { is_binary: false, left_idx: 0u64, right_idx: 0u64 },
+        |ef|::ExprOpRow { is_binary: false, left_idx: 0u64, right_idx: 0u64 }
+    ];
+    mutable type_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable expr_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_ops: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Plain root fast path returns 0 ops immediately.
+    let plain: |ef|::CollectOpsOutcome = |ef|::collect_index_operators(
+        0u64,
+        @type_refs[..],
+        @arg_pool[..],
+        @exprs[..],
+        @mutable type_stack[..],
+        @mutable expr_stack[..],
+        @mutable out_ops[..],
+        32u64
+    );
+    assert_eq_u64(plain.status, |ef|::OPS_OK);
+    assert_eq_u64(plain.op_count, 0u64);
+
+    // Generic root collects both binary ops (0 and 2) and skips leaf const expr 3.
+    let collected: |ef|::CollectOpsOutcome = |ef|::collect_index_operators(
+        3u64,
+        @type_refs[..],
+        @arg_pool[..],
+        @exprs[..],
+        @mutable type_stack[..],
+        @mutable expr_stack[..],
+        @mutable out_ops[..],
+        32u64
+    );
+    assert_eq_u64(collected.status, |ef|::OPS_OK);
+    assert_eq_u64(collected.op_count, 2u64);
+    assert_eq_u64(out_ops[0u64], 0u64);
+    assert_eq_u64(out_ops[1u64], 2u64);
+}

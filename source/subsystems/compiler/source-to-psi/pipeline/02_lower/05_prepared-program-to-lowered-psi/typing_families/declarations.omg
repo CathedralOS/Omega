@@ -1,0 +1,351 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) indexed data family
+// declaration classifiers and written-index lowering.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/families/declarations.rs`
+// and `WrittenIndex` operations from `evidence_uses.rs`.
+
+public const FAM_OK: u64 = 0u64;
+public const FAM_ERR_UNBOUND_INDEX: u64 = 1u64;
+public const FAM_ERR_OUT_OF_RANGE: u64 = 2u64;
+public const FAM_ERR_CAPACITY: u64 = 3u64;
+
+public const TPARAM_VALUE: u64 = 1u64;
+public const TPARAM_CONST: u64 = 2u64;
+public const TPARAM_TYPE: u64 = 3u64;
+public const TPARAM_OTHER: u64 = 4u64;
+
+public const INDEX_NODE_NAME: u64 = 1u64;
+public const INDEX_NODE_LITERAL: u64 = 2u64;
+public const INDEX_NODE_ADD: u64 = 3u64;
+public const INDEX_NODE_SUB: u64 = 4u64;
+public const INDEX_NODE_MUL: u64 = 5u64;
+
+public const EV_TERM_PARAM: u64 = 1u64;
+public const EV_TERM_LITERAL: u64 = 2u64;
+public const EV_TERM_ADD: u64 = 3u64;
+public const EV_TERM_SUB: u64 = 4u64;
+public const EV_TERM_MUL: u64 = 5u64;
+
+public data DataDeclMeta [copy] {
+    symbol: u64;
+    has_quotient: bool;
+    contains_itself_directly: bool;
+    tparam_start: u64;
+    tparam_len: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data DataParamRow [copy] {
+    symbol: u64;
+    kind: u64;
+}
+
+public data IndexNodeRow [copy] {
+    kind: u64;
+    symbol_or_val: u64;
+    left_idx: u64;
+    right_idx: u64;
+}
+
+public data EvidenceTermNode [copy] {
+    kind: u64;
+    param_or_val: u64;
+    left_idx: u64;
+    right_idx: u64;
+}
+
+public data LowerIndexOutcome [copy] {
+    status: u64;
+    root_term_idx: u64;
+    term_count: u64;
+}
+
+data FoundPos [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine scan_family_params_loop(
+    tparams: @[DataParamRow],
+    start: u64,
+    len: u64,
+    offset: u64,
+    saw_value: bool
+) -> bool
+    requires start <= tparams.length
+    requires len <= tparams.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> saw_value,
+        false -> {
+            let k: u64 = tparams[start + offset].kind;
+            match k == TPARAM_VALUE {
+                true -> scan_family_params_loop(tparams, start, len, offset + 1u64, true),
+                false ->
+                    match k == TPARAM_TYPE {
+                        false -> false,
+                        true -> scan_family_params_loop(tparams, start, len, offset + 1u64, saw_value)
+                    }
+            }
+        }
+    }
+}
+
+// Single-pass classifier matching `Program::is_family`: self-containing,
+// non-quotient data with at least one value parameter and all parameters
+// being value or type.
+public machine is_family(
+    data_decl: DataDeclMeta,
+    tparams: @[DataParamRow]
+) -> bool {
+    match !data_decl.has_quotient && data_decl.contains_itself_directly && data_decl.tparam_start <= tparams.length && data_decl.tparam_len <= tparams.length - data_decl.tparam_start {
+        false -> false,
+        true -> scan_family_params_loop(tparams, data_decl.tparam_start, data_decl.tparam_len, 0u64, false)
+    }
+}
+
+public machine is_family_theorem(
+    has_entry_state: bool,
+    has_return_type: bool,
+    param_count: u64,
+    param_is_erased: bool,
+    param_names_family: bool
+) -> bool {
+    has_entry_state && !has_return_type && param_count == 1u64 && param_is_erased && param_names_family
+}
+
+machine find_u64_pos_loop(
+    items: @[u64],
+    target: u64,
+    pos: u64
+) -> FoundPos
+    requires pos <= items.length
+    ensures result.found == false || result.index < items.length
+    terminates by items.length - pos
+{
+    match pos == items.length {
+        true -> FoundPos { found: false, index: 0u64 },
+        false ->
+            match items[pos] == target {
+                true -> FoundPos { found: true, index: pos },
+                false -> find_u64_pos_loop(items, target, pos + 1u64)
+            }
+    }
+}
+
+machine every_name_step(
+    nodes: @[IndexNodeRow],
+    cur_idx: u64,
+    allowed: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    steps: u64
+) -> bool
+    requires cur_idx < nodes.length
+    requires sp <= stack.length
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> false,
+        false -> {
+            let node: IndexNodeRow = nodes[cur_idx];
+            match node.kind == INDEX_NODE_LITERAL {
+                true -> every_name_loop(nodes, allowed, stack, sp, steps - 1u64),
+                false ->
+                    match node.kind == INDEX_NODE_NAME {
+                        true ->
+                            match find_u64_pos_loop(allowed, node.symbol_or_val, 0u64).found {
+                                false -> false,
+                                true -> every_name_loop(nodes, allowed, stack, sp, steps - 1u64)
+                            },
+                        false ->
+                            match stack.length >= 2u64 {
+                                false -> false,
+                                true ->
+                                    match sp <= stack.length - 2u64 {
+                                        false -> false,
+                                        true -> {
+                                            stack[sp] = node.right_idx;
+                                            stack[sp + 1u64] = node.left_idx;
+                                            every_name_loop(nodes, allowed, stack, sp + 2u64, steps - 1u64)
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine every_name_loop(
+    nodes: @[IndexNodeRow],
+    allowed: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    steps: u64
+) -> bool
+    requires sp <= stack.length
+    terminates by steps
+{
+    match sp == 0u64 {
+        true -> true,
+        false ->
+            match steps == 0u64 {
+                true -> false,
+                false -> {
+                    let next_idx: u64 = stack[sp - 1u64];
+                    match next_idx < nodes.length {
+                        false -> false,
+                        true -> every_name_step(nodes, next_idx, allowed, stack, sp - 1u64, steps - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+// Checks every `Name` leaf of a `WrittenIndex` belongs to `allowed`, with a
+// zero-scratch fast path for leaf roots.
+public machine written_index_every_name(
+    nodes: @[IndexNodeRow],
+    root_idx: u64,
+    allowed: @[u64],
+    stack: @mutable [u64],
+    step_budget: u64
+) -> bool {
+    match root_idx < nodes.length {
+        false -> false,
+        true -> {
+            let root: IndexNodeRow = nodes[root_idx];
+            match root.kind == INDEX_NODE_LITERAL {
+                true -> true,
+                false ->
+                    match root.kind == INDEX_NODE_NAME {
+                        true -> find_u64_pos_loop(allowed, root.symbol_or_val, 0u64).found,
+                        false ->
+                            match stack.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    stack[0u64] = root_idx;
+                                    every_name_loop(nodes, allowed, stack, 1u64, step_budget)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine lower_index_pool_loop(
+    nodes: @[IndexNodeRow],
+    count: u64,
+    pos: u64,
+    own_symbols: @[u64],
+    out_terms: @mutable [EvidenceTermNode]
+) -> LowerIndexOutcome
+    requires count <= nodes.length
+    requires count <= out_terms.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> LowerIndexOutcome { status: FAM_OK, root_term_idx: 0u64, term_count: count },
+        false -> {
+            let node: IndexNodeRow = nodes[pos];
+            match node.kind == INDEX_NODE_LITERAL {
+                true -> {
+                    out_terms[pos] = EvidenceTermNode {
+                        kind: EV_TERM_LITERAL,
+                        param_or_val: node.symbol_or_val,
+                        left_idx: 0u64,
+                        right_idx: 0u64
+                    };
+                    lower_index_pool_loop(nodes, count, pos + 1u64, own_symbols, out_terms)
+                },
+                false ->
+                    match node.kind == INDEX_NODE_NAME {
+                        true -> {
+                            let found: FoundPos = find_u64_pos_loop(own_symbols, node.symbol_or_val, 0u64);
+                            match found.found {
+                                false -> LowerIndexOutcome {
+                                        status: FAM_ERR_UNBOUND_INDEX,
+                                        root_term_idx: 0u64,
+                                        term_count: pos
+                                    },
+                                true -> {
+                                    out_terms[pos] = EvidenceTermNode {
+                                        kind: EV_TERM_PARAM,
+                                        param_or_val: found.index,
+                                        left_idx: 0u64,
+                                        right_idx: 0u64
+                                    };
+                                    lower_index_pool_loop(nodes, count, pos + 1u64, own_symbols, out_terms)
+                                }
+                            }
+                        },
+                        false ->
+                            match node.left_idx < pos && node.right_idx < pos {
+                                false -> LowerIndexOutcome {
+                                        status: FAM_ERR_OUT_OF_RANGE,
+                                        root_term_idx: 0u64,
+                                        term_count: pos
+                                    },
+                                true -> {
+                                    let ev_kind: u64 = match node.kind == INDEX_NODE_ADD {
+                                        true -> EV_TERM_ADD,
+                                        false ->
+                                            match node.kind == INDEX_NODE_SUB {
+                                                true -> EV_TERM_SUB,
+                                                false -> EV_TERM_MUL
+                                            }
+                                    };
+                                    out_terms[pos] = EvidenceTermNode {
+                                        kind: ev_kind,
+                                        param_or_val: 0u64,
+                                        left_idx: node.left_idx,
+                                        right_idx: node.right_idx
+                                    };
+                                    lower_index_pool_loop(nodes, count, pos + 1u64, own_symbols, out_terms)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Lowers a topological prefix `nodes[0..=root_idx]` into flat
+// `EvidenceTermNode` entries in a single O(N) tail-recursive pass, mapping
+// names to their `own_symbols` parameter ordinals.
+public machine lower_written_index_to_evidence(
+    nodes: @[IndexNodeRow],
+    root_idx: u64,
+    own_symbols: @[u64],
+    out_terms: @mutable [EvidenceTermNode]
+) -> LowerIndexOutcome {
+    match root_idx < nodes.length {
+        false -> LowerIndexOutcome {
+                status: FAM_ERR_OUT_OF_RANGE,
+                root_term_idx: 0u64,
+                term_count: 0u64
+            },
+        true -> {
+            let count: u64 = root_idx + 1u64;
+            match count <= out_terms.length {
+                false -> LowerIndexOutcome {
+                        status: FAM_ERR_CAPACITY,
+                        root_term_idx: 0u64,
+                        term_count: 0u64
+                    },
+                true -> {
+                    let res: LowerIndexOutcome = lower_index_pool_loop(nodes, count, 0u64, own_symbols, out_terms);
+                    match res.status == FAM_OK {
+                        false -> res,
+                        true -> LowerIndexOutcome { status: FAM_OK, root_term_idx: root_idx, term_count: count }
+                    }
+                }
+            }
+        }
+    }
+}

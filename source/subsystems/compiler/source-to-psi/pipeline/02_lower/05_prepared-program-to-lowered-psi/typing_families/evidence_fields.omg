@@ -1,0 +1,436 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) erased indexed-evidence
+// field lookup, literal fast paths, and ConstExpression index-operator
+// collection.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/families/evidence_fields.rs`
+// and `complete_index_operators` from `evidence_uses.rs`.
+
+use declarations.omg as decl;
+
+public const EXPR_NAME: u64 = 1u64;
+public const EXPR_MEMBER: u64 = 2u64;
+public const EXPR_OTHER: u64 = 3u64;
+
+public const TREF_OTHER: u64 = 0u64;
+public const TREF_GENERIC: u64 = 1u64;
+public const TREF_CONST_EXPR: u64 = 2u64;
+
+public const OPS_OK: u64 = 0u64;
+public const OPS_ERR_CAPACITY: u64 = 1u64;
+
+public data DataFieldRow [copy] {
+    symbol: u64;
+    is_erased: bool;
+    names_indexed_data: bool;
+    family_record_id: u64;
+}
+
+public data HeldRow [copy] {
+    symbol: u64;
+    family_record_id: u64;
+}
+
+public data HolderRow [copy] {
+    symbol: u64;
+    data_idx: u64;
+}
+
+public data EvidenceLookup [copy] {
+    found: bool;
+    family_record_id: u64;
+}
+
+public data TypeRefOpRow [copy] {
+    kind: u64;
+    arg_start: u64;
+    arg_len: u64;
+    expr_root: u64;
+}
+
+public data ExprOpRow [copy] {
+    is_binary: bool;
+    left_idx: u64;
+    right_idx: u64;
+}
+
+public data CollectOpsOutcome [copy] {
+    status: u64;
+    op_count: u64;
+}
+
+machine any_evidence_field_loop(
+    fields: @[DataFieldRow],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= fields.length
+    requires len <= fields.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> false,
+        false -> {
+            let f: DataFieldRow = fields[start + offset];
+            match f.is_erased && f.names_indexed_data {
+                true -> true,
+                false -> any_evidence_field_loop(fields, start, len, offset + 1u64)
+            }
+        }
+    }
+}
+
+// True when `data_decl` is non-family data holding at least one erased
+// indexed-data field.
+public machine holds_evidence(
+    data_decl: |decl|::DataDeclMeta,
+    tparams: @[|decl|::DataParamRow],
+    fields: @[DataFieldRow]
+) -> bool {
+    match |decl|::is_family(data_decl, tparams) {
+        true -> false,
+        false ->
+            match data_decl.field_start <= fields.length && data_decl.field_len <= fields.length - data_decl.field_start {
+                false -> false,
+                true -> any_evidence_field_loop(fields, data_decl.field_start, data_decl.field_len, 0u64)
+            }
+    }
+}
+
+machine find_evidence_field_loop(
+    fields: @[DataFieldRow],
+    start: u64,
+    len: u64,
+    offset: u64,
+    field_sym: u64
+) -> EvidenceLookup
+    requires start <= fields.length
+    requires len <= fields.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> EvidenceLookup { found: false, family_record_id: 0u64 },
+        false -> {
+            let f: DataFieldRow = fields[start + offset];
+            match f.is_erased && f.names_indexed_data && f.symbol == field_sym {
+                true -> EvidenceLookup { found: true, family_record_id: f.family_record_id },
+                false -> find_evidence_field_loop(fields, start, len, offset + 1u64, field_sym)
+            }
+        }
+    }
+}
+
+// Fast-path field evidence lookup: invalid field symbol 0 short-circuits
+// immediately before scanning data fields.
+public machine field_evidence_lookup(
+    data_decl: |decl|::DataDeclMeta,
+    tparams: @[|decl|::DataParamRow],
+    fields: @[DataFieldRow],
+    field_sym: u64
+) -> EvidenceLookup {
+    match field_sym == 0u64 || |decl|::is_family(data_decl, tparams) {
+        true -> EvidenceLookup { found: false, family_record_id: 0u64 },
+        false ->
+            match data_decl.field_start <= fields.length && data_decl.field_len <= fields.length - data_decl.field_start {
+                false -> EvidenceLookup { found: false, family_record_id: 0u64 },
+                true -> find_evidence_field_loop(fields, data_decl.field_start, data_decl.field_len, 0u64, field_sym)
+            }
+    }
+}
+
+machine find_held_loop(
+    held: @[HeldRow],
+    sym: u64,
+    pos: u64
+) -> EvidenceLookup
+    requires pos <= held.length
+    terminates by held.length - pos
+{
+    match pos == held.length {
+        true -> EvidenceLookup { found: false, family_record_id: 0u64 },
+        false ->
+            match held[pos].symbol == sym {
+                true -> EvidenceLookup { found: true, family_record_id: held[pos].family_record_id },
+                false -> find_held_loop(held, sym, pos + 1u64)
+            }
+    }
+}
+
+data FoundHolder [copy] {
+    found: bool;
+    data_idx: u64;
+}
+
+machine find_holder_loop(
+    holders: @[HolderRow],
+    sym: u64,
+    pos: u64
+) -> FoundHolder
+    requires pos <= holders.length
+    terminates by holders.length - pos
+{
+    match pos == holders.length {
+        true -> FoundHolder { found: false, data_idx: 0u64 },
+        false ->
+            match holders[pos].symbol == sym {
+                true -> FoundHolder { found: true, data_idx: holders[pos].data_idx },
+                false -> find_holder_loop(holders, sym, pos + 1u64)
+            }
+    }
+}
+
+// Resolves direct held evidence (`Name`) or holder field evidence (`Member`)
+// with immediate short-circuits when `held` or `holders` is empty.
+public machine held_evidence_lookup(
+    expr_kind: u64,
+    sym_or_recv: u64,
+    field_sym: u64,
+    held: @[HeldRow],
+    holders: @[HolderRow],
+    data_decls: @[|decl|::DataDeclMeta],
+    tparams: @[|decl|::DataParamRow],
+    fields: @[DataFieldRow]
+) -> EvidenceLookup {
+    match expr_kind == EXPR_NAME {
+        true ->
+            match held.length == 0u64 {
+                true -> EvidenceLookup { found: false, family_record_id: 0u64 },
+                false -> find_held_loop(held, sym_or_recv, 0u64)
+            },
+        false ->
+            match expr_kind == EXPR_MEMBER && holders.length > 0u64 && field_sym != 0u64 {
+                false -> EvidenceLookup { found: false, family_record_id: 0u64 },
+                true -> {
+                    let h: FoundHolder = find_holder_loop(holders, sym_or_recv, 0u64);
+                    match h.found && h.data_idx < data_decls.length {
+                        false -> EvidenceLookup { found: false, family_record_id: 0u64 },
+                        true -> field_evidence_lookup(data_decls[h.data_idx], tparams, fields, field_sym)
+                    }
+                }
+            }
+    }
+}
+
+data PushU64Outcome [copy] {
+    ok: bool;
+    new_len: u64;
+}
+
+machine push_args_loop(
+    arg_pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    type_stack: @mutable [u64],
+    tsp: u64
+) -> PushU64Outcome
+    requires start <= arg_pool.length
+    requires len <= arg_pool.length - start
+    requires offset <= len
+    requires tsp <= type_stack.length
+    ensures result.new_len <= type_stack.length
+    terminates by len - offset
+{
+    match offset == len {
+        true -> PushU64Outcome { ok: true, new_len: tsp },
+        false ->
+            match tsp < type_stack.length {
+                false -> PushU64Outcome { ok: false, new_len: tsp },
+                true -> {
+                    type_stack[tsp] = arg_pool[start + offset];
+                    push_args_loop(arg_pool, start, len, offset + 1u64, type_stack, tsp + 1u64)
+                }
+            }
+    }
+}
+
+machine walk_const_expr_ops_loop(
+    exprs: @[ExprOpRow],
+    expr_stack: @mutable [u64],
+    esp: u64,
+    out_ops: @mutable [u64],
+    op_len: u64,
+    steps: u64
+) -> CollectOpsOutcome
+    requires esp <= expr_stack.length
+    requires op_len <= out_ops.length
+    ensures result.op_count <= out_ops.length
+    terminates by steps
+{
+    match esp == 0u64 {
+        true -> CollectOpsOutcome { status: OPS_OK, op_count: op_len },
+        false ->
+            match steps == 0u64 {
+                true -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: op_len },
+                false -> {
+                    let e_idx: u64 = expr_stack[esp - 1u64];
+                    let next_esp: u64 = esp - 1u64;
+                    match e_idx < exprs.length {
+                        false -> walk_const_expr_ops_loop(exprs, expr_stack, next_esp, out_ops, op_len, steps - 1u64),
+                        true -> {
+                            let row: ExprOpRow = exprs[e_idx];
+                            match row.is_binary {
+                                false -> walk_const_expr_ops_loop(exprs, expr_stack, next_esp, out_ops, op_len, steps - 1u64),
+                                true ->
+                                    match op_len < out_ops.length && expr_stack.length >= 2u64 {
+                                        false -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: op_len },
+                                        true ->
+                                            match next_esp <= expr_stack.length - 2u64 {
+                                                false -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: op_len },
+                                                true -> {
+                                                    out_ops[op_len] = e_idx;
+                                                    expr_stack[next_esp] = row.left_idx;
+                                                    expr_stack[next_esp + 1u64] = row.right_idx;
+                                                    walk_const_expr_ops_loop(exprs, expr_stack, next_esp + 2u64, out_ops, op_len + 1u64, steps - 1u64)
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine collect_ops_type_loop(
+    type_refs: @[TypeRefOpRow],
+    arg_pool: @[u64],
+    exprs: @[ExprOpRow],
+    type_stack: @mutable [u64],
+    tsp: u64,
+    expr_stack: @mutable [u64],
+    out_ops: @mutable [u64],
+    op_len: u64,
+    steps: u64
+) -> CollectOpsOutcome
+    requires tsp <= type_stack.length
+    requires op_len <= out_ops.length
+    ensures result.op_count <= out_ops.length
+    terminates by steps
+{
+    match tsp == 0u64 {
+        true -> CollectOpsOutcome { status: OPS_OK, op_count: op_len },
+        false ->
+            match steps == 0u64 {
+                true -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: op_len },
+                false -> {
+                    let t_idx: u64 = type_stack[tsp - 1u64];
+                    let next_tsp: u64 = tsp - 1u64;
+                    match t_idx < type_refs.length {
+                        false -> collect_ops_type_loop(type_refs, arg_pool, exprs, type_stack, next_tsp, expr_stack, out_ops, op_len, steps - 1u64),
+                        true -> {
+                            let row: TypeRefOpRow = type_refs[t_idx];
+                            match row.kind == TREF_GENERIC {
+                                true ->
+                                    match row.arg_start <= arg_pool.length && row.arg_len <= arg_pool.length - row.arg_start {
+                                        false -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: op_len },
+                                        true -> {
+                                            let pushed: PushU64Outcome = push_args_loop(arg_pool, row.arg_start, row.arg_len, 0u64, type_stack, next_tsp);
+                                            match pushed.ok {
+                                                false -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: op_len },
+                                                true ->
+                                                    collect_ops_type_loop(
+                                                        type_refs,
+                                                        arg_pool,
+                                                        exprs,
+                                                        type_stack,
+                                                        pushed.new_len,
+                                                        expr_stack,
+                                                        out_ops,
+                                                        op_len,
+                                                        steps - 1u64
+                                                    )
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match row.kind == TREF_CONST_EXPR {
+                                        false ->
+                                            collect_ops_type_loop(type_refs, arg_pool, exprs, type_stack, next_tsp, expr_stack, out_ops, op_len, steps - 1u64),
+                                        true ->
+                                            match row.expr_root < exprs.length && exprs[row.expr_root].is_binary {
+                                                false ->
+                                                    collect_ops_type_loop(
+                                                        type_refs,
+                                                        arg_pool,
+                                                        exprs,
+                                                        type_stack,
+                                                        next_tsp,
+                                                        expr_stack,
+                                                        out_ops,
+                                                        op_len,
+                                                        steps - 1u64
+                                                    ),
+                                                true ->
+                                                    match expr_stack.length > 0u64 {
+                                                        false -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: op_len },
+                                                        true -> {
+                                                            expr_stack[0u64] = row.expr_root;
+                                                            let walked: CollectOpsOutcome = walk_const_expr_ops_loop(
+                                                                exprs,
+                                                                expr_stack,
+                                                                1u64,
+                                                                out_ops,
+                                                                op_len,
+                                                                steps
+                                                            );
+                                                            match walked.status == OPS_OK {
+                                                                false -> walked,
+                                                                true ->
+                                                                    collect_ops_type_loop(
+                                                                        type_refs,
+                                                                        arg_pool,
+                                                                        exprs,
+                                                                        type_stack,
+                                                                        next_tsp,
+                                                                        expr_stack,
+                                                                        out_ops,
+                                                                        walked.op_count,
+                                                                        steps - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Collects all binary expression indices inside `ConstExpression` index
+// arguments reachable from `root_ref`, with zero-scratch fast paths for plain
+// roots and non-binary leaf const expressions.
+public machine collect_index_operators(
+    root_ref: u64,
+    type_refs: @[TypeRefOpRow],
+    arg_pool: @[u64],
+    exprs: @[ExprOpRow],
+    type_stack: @mutable [u64],
+    expr_stack: @mutable [u64],
+    out_ops: @mutable [u64],
+    step_budget: u64
+) -> CollectOpsOutcome {
+    match root_ref < type_refs.length {
+        false -> CollectOpsOutcome { status: OPS_OK, op_count: 0u64 },
+        true -> {
+            let root: TypeRefOpRow = type_refs[root_ref];
+            match root.kind == TREF_GENERIC || root.kind == TREF_CONST_EXPR {
+                false -> CollectOpsOutcome { status: OPS_OK, op_count: 0u64 },
+                true ->
+                    match type_stack.length > 0u64 {
+                        false -> CollectOpsOutcome { status: OPS_ERR_CAPACITY, op_count: 0u64 },
+                        true -> {
+                            type_stack[0u64] = root_ref;
+                            collect_ops_type_loop(type_refs, arg_pool, exprs, type_stack, 1u64, expr_stack, out_ops, 0u64, step_budget)
+                        }
+                    }
+            }
+        }
+    }
+}
