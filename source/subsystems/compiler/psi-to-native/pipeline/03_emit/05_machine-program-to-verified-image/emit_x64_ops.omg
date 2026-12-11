@@ -3089,7 +3089,11 @@ public machine emit_m16_op(
         111 -> emit_call_ind_x64(out, plan, vb, ins), // OP_CALL_INDIRECT: mov r10, rax; call r10
         112 -> true, // OP_PACK_SOME (uniform fields already stored)
         113 -> emit_m16_imm(out, plan, vb, ins.dst, ins.arg0), // OP_OPEN_SOME (erased witness handle)
-        114 -> emit_m16_imm(out, plan, vb, ins.dst, ins.arg0), // OP_REFLECT_QUERY
+        114 ->
+            match ins.imm == |psi|::REFLECT_Q_FIELD && ins.type_id == |psi|::TY_FIELD_INFO {
+                true -> emit_field_descriptor(prog, out, plan, vb, ins.dst, ins.arg0, ins.arg1),
+                _ -> emit_m16_imm(out, plan, vb, ins.dst, ins.arg0)
+            },
         115 -> emit_saddr_x64(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_STORAGE_ADDR: lea/mov rax, [rbp-off] + foff
         116 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0), // OP_MACHINE_ADDR: lea rax, [rip+disp32]
         117 -> emit_m16_imm(out, plan, vb, ins.dst, 64), // OP_CODE_LAYOUT (late native metadata)
@@ -3097,6 +3101,36 @@ public machine emit_m16_op(
         119 -> true, // OP_WITNESS_LOAN (erased)
         120 -> emit_m16_imm(out, plan, vb, ins.dst, ins.imm), // OP_FIXED_ARR_LEN
         _ -> false
+    }
+    machine emit_field_descriptor(
+        prog: @|pops|::ProgramArena,
+        out: @mutable |obuf|::OutputBuffer,
+        plan: @|ra|::RegAllocPlan,
+        value_base: u64,
+        destination: u64,
+        declaration_id: u64,
+        ordinal: u64
+    ) -> bool
+        terminates?
+    {
+        transition declaration_id > 0 && declaration_id < |arena|::MAX_DECLS && ordinal < |arena|::MAX_MEMBERS {
+            true -> {
+                let first_member: u64 = prog.decls[declaration_id].first_member;
+                transition ordinal < prog.decls[declaration_id].member_count && first_member > 0 && first_member < |arena|::MAX_MEMBERS && ordinal < |arena|::MAX_MEMBERS - first_member {
+                    true -> {
+                        let flags: u8 = prog.member_flags[first_member + ordinal];
+                        let erased: u64 = match (flags & |arena|::MEMBER_ERASED) != 0 {
+                            true -> 1,
+                            _ -> 0
+                        };
+                        // The low word is the ordinal; byte four is the erased flag.
+                        emit_m16_imm(out, plan, value_base, destination, ordinal | (erased << 32) | (declaration_id << 40))
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
     machine emit_m16_imm(
         out: @mutable |obuf|::OutputBuffer,

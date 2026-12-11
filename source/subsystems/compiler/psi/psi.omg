@@ -2273,6 +2273,10 @@ public const REFLECT_Q_PARAMETER: u64 = 5;
 public const REFLECT_Q_TYPE_KEY: u64 = 6;
 public const REFLECT_Q_METADATA: u64 = 7;
 
+// FieldInfo projections stored in the field selector side table.
+public const FIELD_INFO_DECLARATION_POSITION: u64 = 1;
+public const FIELD_INFO_IS_ERASED: u64 = 2;
+
 // OP_FCMP imm codes:
 public const FCMP_EQ: u64 = 0;
 public const FCMP_NEQ: u64 = 1;

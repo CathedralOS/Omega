@@ -5411,6 +5411,19 @@ public machine lower_field_read_ex_mono(
             true -> |lcor|::emit_val_inst_local(op, rty, pid, 0, 0, pos, ir),
             _ -> 0
         };
+        let selector: u64 = match {
+            |lcor|::span_eq(src, f_pos, f_len, "declaration_position") -> |psi|::FIELD_INFO_DECLARATION_POSITION,
+            |lcor|::span_eq(src, f_pos, f_len, "is_erased") -> |psi|::FIELD_INFO_IS_ERASED,
+            _ -> 0
+        };
+        match vid > 0 && selector > 0 {
+            true -> {
+                let instruction_index: u64 = ir.inst_count;
+                |lcor|::stamp_inst_field(ir, instruction_index, selector, |psi|::ACC_OP_READ);
+            },
+            _ -> {
+            }
+        };
         match vid > 0 && vid < |psi|::MAX_VALS && rty == |psi|::TY_SLICE {
             true -> {
                 ir.val_elem_types[vid] = |psi|::TY_U8;
