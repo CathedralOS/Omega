@@ -1091,6 +1091,25 @@ fn validate_frame_layout_plan(
         {
             return Err(Error::NonCanonicalLayout);
         }
+        let effective_preservation_offset = match unwind.continuation {
+            FrameContinuationCustody::CallerActivationStack { .. }
+                if low_preservation.is_none() =>
+            {
+                top_aligned_preservation_offset(
+                    preservation_offset,
+                    area,
+                    row.frame_size_bytes,
+                    preservation_alignment,
+                    !storage.slots.is_empty(),
+                )
+            }
+            FrameContinuationCustody::CallerActivationStack { .. }
+            | FrameContinuationCustody::LinkRegister { .. } => preservation_offset,
+        };
+        let effective_area = storage
+            .abstract_area_bytes
+            .checked_add(effective_preservation_offset)
+            .ok_or(Error::GeometryOverflow)?;
         if row.machine != source.machine
             || row.contains_call != calls
             || row.pre_call_stack_alignment != call_site.stack_alignment_bytes
@@ -1105,7 +1124,9 @@ fn validate_frame_layout_plan(
                 .any(|(placed, abstract_slot)| {
                     placed.abstract_slot != abstract_slot.id
                         || placed.storage_view != abstract_slot.storage_view
-                        || placed.frame_offset_bytes.checked_sub(preservation_offset)
+                        || placed
+                            .frame_offset_bytes
+                            .checked_sub(effective_preservation_offset)
                             != Some(abstract_slot.abstract_offset_bytes)
                         || placed.size_bytes != abstract_slot.size_bytes
                         || placed.alignment_bytes != abstract_slot.alignment_bytes
@@ -1113,8 +1134,8 @@ fn validate_frame_layout_plan(
                             placed.frame_offset_bytes,
                             placed.size_bytes,
                             placed.alignment_bytes,
-                            preservation_offset,
-                            area,
+                            effective_preservation_offset,
+                            effective_area,
                         )
                 })
         {
@@ -1208,6 +1229,29 @@ fn validate_frame_layout_plan(
         }
     }
     Ok(())
+}
+
+pub const fn top_aligned_preservation_offset(
+    base_preservation_offset: u64,
+    used_area_bytes: u64,
+    frame_size_bytes: u64,
+    preservation_alignment: u64,
+    has_callee_saves: bool,
+) -> u64 {
+    if !has_callee_saves
+        || preservation_alignment == 0
+        || used_area_bytes < base_preservation_offset
+    {
+        return base_preservation_offset;
+    }
+    let Some(top_padding) = frame_size_bytes.checked_sub(used_area_bytes) else {
+        return base_preservation_offset;
+    };
+    if top_padding != 0 && top_padding.is_multiple_of(preservation_alignment) {
+        base_preservation_offset + top_padding
+    } else {
+        base_preservation_offset
+    }
 }
 
 pub const fn minimal_aligned_extent(used: u64, extent: u64, alignment: u64, residue: u64) -> bool {
@@ -1414,6 +1458,22 @@ mod tests {
 
         assert!(minimal_aligned_extent(16, 24, 16, 8));
         assert!(!minimal_aligned_extent(16, 40, 16, 8));
+        assert_eq!(
+            super::top_aligned_preservation_offset(0, 16, 24, 8, true),
+            8
+        );
+        assert_eq!(
+            super::top_aligned_preservation_offset(0, 24, 24, 8, true),
+            0
+        );
+        assert_eq!(
+            super::top_aligned_preservation_offset(32, 64, 72, 16, true),
+            32
+        );
+        assert_eq!(
+            super::top_aligned_preservation_offset(0, 16, 24, 8, false),
+            0
+        );
         assert!(save_region_is_disjoint(32, 8, 8, 32, 48));
         assert!(!save_region_is_disjoint(36, 8, 8, 32, 48));
 

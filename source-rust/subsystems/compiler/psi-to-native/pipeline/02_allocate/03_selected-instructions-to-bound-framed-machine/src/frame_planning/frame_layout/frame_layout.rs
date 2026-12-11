@@ -323,24 +323,18 @@ fn function_layout(
     {
         return Err(TargetFrameLayoutError::NonCanonicalLayout);
     }
-    let preservation_offset = if let Some(area) = low_preservation {
+    let base_preservation_offset = if let Some(area) = low_preservation {
         area.preservation_offset
     } else if local_storage_slots.is_empty() && callee_save_slots.is_empty() {
         outgoing_extent
     } else {
         align_up_frame(local_extent, preservation_alignment)?
     };
-    for slot in &mut callee_save_slots {
-        slot.frame_offset_bytes = slot
-            .frame_offset_bytes
-            .checked_add(preservation_offset)
-            .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
-    }
     let used_area_bytes = if low_preservation.is_some() {
         local_extent
     } else {
         callee_save_area_bytes
-            .checked_add(preservation_offset)
+            .checked_add(base_preservation_offset)
             .ok_or(TargetFrameLayoutError::GeometryOverflow)?
     };
     let locals_need_aligned_activation = local_storage.iter().any(|slot| {
@@ -451,6 +445,26 @@ fn function_layout(
 
     if frame_size_bytes > MAX_FRAME_BYTES {
         return Err(TargetFrameLayoutError::FrameExceedsAddressableExtent { frame_size_bytes });
+    }
+
+    let preservation_offset = match unwind.continuation {
+        FrameContinuationCustody::CallerActivationStack { .. } if low_preservation.is_none() => {
+            top_aligned_preservation_offset(
+                base_preservation_offset,
+                used_area_bytes,
+                frame_size_bytes,
+                preservation_alignment,
+                !callee_save_slots.is_empty(),
+            )
+        }
+        FrameContinuationCustody::CallerActivationStack { .. }
+        | FrameContinuationCustody::LinkRegister { .. } => base_preservation_offset,
+    };
+    for slot in &mut callee_save_slots {
+        slot.frame_offset_bytes = slot
+            .frame_offset_bytes
+            .checked_add(preservation_offset)
+            .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
     }
 
     let slot_intervals: Vec<(selected_instructions::LocalStorageSlotId, u64, u64)> =

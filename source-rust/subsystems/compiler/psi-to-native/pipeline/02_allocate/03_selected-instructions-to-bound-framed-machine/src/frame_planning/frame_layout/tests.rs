@@ -504,7 +504,12 @@ fn narrow_outgoing_payload_aligns_preservation_without_activation_locals() {
         assert_eq!(layout.outgoing_abi_area.byte_size, outgoing_end);
         assert!(layout.local_storage_slots.is_empty());
         let saved = &layout.callee_save_slots[0];
-        assert_eq!(saved.frame_offset_bytes, outgoing_end + 4);
+        let expected_offset = match target.architecture {
+            target::Architecture::X86_64 => layout.frame_size_bytes - saved.size_bytes,
+            _ => outgoing_end + 4,
+        };
+        assert_eq!(saved.frame_offset_bytes, expected_offset);
+        assert!(saved.frame_offset_bytes >= outgoing_end + 4);
         assert!(
             saved
                 .frame_offset_bytes
@@ -923,7 +928,8 @@ fn windows_frames_separate_shadow_space_from_preservation_storage() {
             layout
                 .callee_save_slots
                 .iter()
-                .all(|slot| slot.frame_offset_bytes == 32)
+                .all(|slot| slot.frame_offset_bytes == expected_extent - area
+                    && slot.frame_offset_bytes >= 32)
         );
     }
     assert_eq!(
@@ -1074,6 +1080,92 @@ fn arm64_disjoint_arrays_use_one_reservation() {
         shared.local_storage_slots[0].frame_offset_bytes,
         shared.local_storage_slots[1].frame_offset_bytes
     );
+}
+
+#[test]
+fn x86_64_top_aligns_callee_saved_gprs_across_parities_and_keeps_win64_xmm_aligned() {
+    for (target, abi, gpr_names) in [
+        (
+            NativeTarget::linux_x64(),
+            FrameAbiPreservationConvention::SystemVAMD64,
+            &["rbx", "rbp", "r12", "r13"][..],
+        ),
+        (
+            NativeTarget::windows_x64(),
+            FrameAbiPreservationConvention::MicrosoftX64,
+            &["rbx", "rsi", "rdi", "rbp"][..],
+        ),
+    ] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let model = environment.physical().model();
+        for local_count in [0_usize, 1, 2] {
+            let locals: Vec<_> = (0..local_count as u32).map(spill).collect();
+            for save_count in 1..=gpr_names.len() {
+                let saves: Vec<_> = gpr_names[..save_count]
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| CalleeSaveFrameSlot {
+                        abstract_slot: machine_code::NonAuthoritativeCalleeSaveSlotId(index as u16),
+                        storage_view: model.view_named(name).unwrap().id,
+                        frame_offset_bytes: (index as u64) * 8,
+                        size_bytes: 8,
+                        alignment_bytes: 8,
+                    })
+                    .collect();
+                let area = (save_count as u64) * 8;
+                let layout =
+                    frame_with_saves(&environment, abi, true, false, &[], &locals, area, saves)
+                        .unwrap();
+                assert_eq!(layout.frame_size_bytes % 16, 8);
+                let top_start = layout.frame_size_bytes - area;
+                for (index, slot) in layout.callee_save_slots.iter().enumerate() {
+                    assert_eq!(
+                        slot.frame_offset_bytes,
+                        top_start + (index as u64) * 8,
+                        "{target:?} locals={local_count} saves={save_count} slot={index}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Windows x64 with a 16-byte-aligned XMM callee-save keeps 16-byte alignment.
+    let win64 =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let model = win64.physical().model();
+    let saves = vec![
+        CalleeSaveFrameSlot {
+            abstract_slot: machine_code::NonAuthoritativeCalleeSaveSlotId(0),
+            storage_view: model.view_named("rbx").unwrap().id,
+            frame_offset_bytes: 0,
+            size_bytes: 8,
+            alignment_bytes: 8,
+        },
+        CalleeSaveFrameSlot {
+            abstract_slot: machine_code::NonAuthoritativeCalleeSaveSlotId(1),
+            storage_view: model.view_named("xmm6").unwrap().id,
+            frame_offset_bytes: 16,
+            size_bytes: 16,
+            alignment_bytes: 16,
+        },
+    ];
+    let layout = frame_with_saves(
+        &win64,
+        FrameAbiPreservationConvention::MicrosoftX64,
+        true,
+        false,
+        &[],
+        &[],
+        32,
+        saves,
+    )
+    .unwrap();
+    assert_eq!(layout.frame_size_bytes, 72);
+    assert_eq!(layout.callee_save_slots[0].frame_offset_bytes, 32);
+    assert_eq!(layout.callee_save_slots[1].frame_offset_bytes, 48);
+    assert_eq!(layout.callee_save_slots[1].frame_offset_bytes % 16, 0);
 }
 
 fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
