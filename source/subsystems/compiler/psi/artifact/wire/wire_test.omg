@@ -34,7 +34,6 @@ machine make_fp(
     seed: u8
 ) -> [u8; 32]
     requires seed <= 200u8
-    terminates?
 {
     mutable out: [u8; 32] = |wire|::bytes32_zero();
     fill(@mutable out, seed, 0u64);
@@ -43,15 +42,15 @@ machine make_fp(
     machine fill(
         out: @mutable [u8; 32],
         seed: u8,
-        i: u64
+        byte_index: u64
     )
-        requires seed <= 200u8 && i <= 32u64
-        terminates?
+        requires seed <= 200u8 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                out[i] = seed + (i as u8);
-                fill(out, seed, i + 1u64)
+                out[byte_index] = seed + (byte_index as u8);
+                fill(out, seed, byte_index + 1u64)
             },
             _ -> {
             }
@@ -62,7 +61,6 @@ machine make_fp(
 public machine test_load_account_and_preparation_units()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     let dflt: |wire|::PsiLoadLimits = |wire|::psi_load_limits_default();
     require_true(!dflt.has_max_input_bytes && dflt.work_units == |wire|::DEFAULT_LOAD_WORK_UNITS);
@@ -98,7 +96,6 @@ public machine test_load_account_and_preparation_units()
 public machine test_optimization_execution_record_roundtrip_and_errors()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(10u8) };
@@ -152,7 +149,6 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
 public machine test_artifact_manifest_and_publication_sensitivity()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: make_fp(30u8) };
@@ -178,7 +174,6 @@ public machine test_artifact_manifest_and_publication_sensitivity()
 public machine test_debug_map_validation_and_package_event_tags()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let src_a: [u8; 5] = "alpha";
@@ -231,7 +226,6 @@ public machine test_debug_map_validation_and_package_event_tags()
 public machine test_observation_profile_header_ordering_and_validation()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(30u8) };
     mutable buf: [u8; 73];
@@ -318,7 +312,6 @@ public machine test_observation_profile_header_ordering_and_validation()
 public machine test_wire_verification_seals_citations_and_identity_rows()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     // Obligation evidence seal fingerprinting and tamper sensitivity.
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
@@ -388,7 +381,6 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
 public machine test_semantic_prefix()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     // Boundary(5), then the empty identity and two distinct names with the same initial bucket.
     // The final byte belongs to the following table and must remain unread.
@@ -516,11 +508,12 @@ machine same_prefix(
     actual: @[u8],
     byte_index: u64
 ) -> bool
-    terminates?
+    requires byte_index <= actual.length
+    terminates by actual.length - byte_index
 {
     transition {
         byte_index == actual.length -> true,
-        byte_index >= actual.length || byte_index >= expected.length || actual[byte_index] != expected[byte_index] -> false,
+        byte_index >= expected.length || actual[byte_index] != expected[byte_index] -> false,
         _ -> same_prefix(expected, actual, byte_index + 1)
     }
 }

@@ -17,15 +17,13 @@ public trait CallValidationTests {
     machine run(
         bufs: @mutable CallValidationTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CallValidationTestFn = machine(bufs: @mutable CallValidationTestBufs) crashes? Trap terminates?;
+public data CallValidationTestFn = machine(bufs: @mutable CallValidationTestBufs) crashes? Trap;
 
 public machine with_call_validation_bufs<const Test: CallValidationTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CallValidationTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_task_activation_validation_and_refusals(
 )
     satisfies CallValidationTests::run
     crashes? Trap
-    terminates?
 {
     // Empty demands fast path.
     bufs.ta_mod.demands_len = 0u64;
@@ -150,7 +147,6 @@ public machine test_installed_interrupts_validation_and_refusals(
 )
     satisfies CallValidationTests::run
     crashes? Trap
-    terminates?
 {
     // Fast path: 0 calls and 0 registrations passes immediately.
     assert_ok(|ii|::ii_validate_installed_interrupts(

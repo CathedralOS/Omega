@@ -151,23 +151,21 @@ public machine bytes32_zero(
 public machine bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
-    eq_loop(a, b, 0u64)
+) -> bool {
+    eq_loop(@a[..], @b[..], 0u64)
 
     machine eq_loop(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        a: @[u8],
+        b: @[u8],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires a.length == 32u64 && b.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> eq_loop(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> eq_loop(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -178,33 +176,30 @@ public machine bytes32_eq(
 public machine terminal_psi_identity_eq(
     a: TerminalPsiIdentity,
     b: TerminalPsiIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     a.vocabulary_marker == b.vocabulary_marker && bytes32_eq(a.program_fingerprint, b.program_fingerprint)
 }
 
 machine copy_bytes32_into(
     dst: @mutable [u8],
-    src: [u8; 32]
+    src: @[u8]
 )
-    requires dst.length == 32u64
-    terminates?
+    requires dst.length == 32u64 && src.length == 32u64
 {
     copy_loop(dst, src, 0u64)
 
     machine copy_loop(
         dst: @mutable [u8],
-        src: [u8; 32],
-        i: u64
+        src: @[u8],
+        byte_index: u64
     )
-        requires dst.length == 32u64 && i <= 32u64
-        terminates?
+        requires dst.length == 32u64 && src.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                dst[i] = src[i];
-                copy_loop(dst, src, i + 1u64)
+                dst[byte_index] = src[byte_index];
+                copy_loop(dst, src, byte_index + 1u64)
             },
             _ -> {
             }
@@ -216,7 +211,6 @@ machine read_bytes32_from(
     src: @[u8]
 ) -> [u8; 32]
     requires src.length == 32u64
-    terminates?
 {
     mutable out: [u8; 32] = bytes32_zero();
     read_loop(src, @mutable out, 0u64);
@@ -225,15 +219,15 @@ machine read_bytes32_from(
     machine read_loop(
         src: @[u8],
         out: @mutable [u8; 32],
-        i: u64
+        byte_index: u64
     )
-        requires src.length == 32u64 && i <= 32u64
-        terminates?
+        requires src.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                out[i] = src[i];
-                read_loop(src, out, i + 1u64)
+                out[byte_index] = src[byte_index];
+                read_loop(src, out, byte_index + 1u64)
             },
             _ -> {
             }
@@ -262,9 +256,7 @@ public machine artifact_hash_section(
     enc: @mutable |de|::DomainDigestEncoder,
     domain: @[u8],
     bytes: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |de|::dde_content(enc, domain, bytes)
 }
 
@@ -276,9 +268,7 @@ public machine artifact_identity_digest(
     installation: [u8; 32],
     has_debug: bool,
     debug: [u8; 32]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable payload: [u8; 134];
     zero_buf(@mutable payload[..], 0u64);
     let marker: [u8; 2] = |cb|::u16_to_le_bytes(MANIFEST_FORMAT_MARKER);
@@ -287,12 +277,12 @@ public machine artifact_identity_digest(
     payload[1] = marker[1];
     payload[2] = vocab[0];
     payload[3] = vocab[1];
-    copy_bytes32_into(@mutable payload[4u64..36u64], semantic.program_fingerprint);
-    copy_bytes32_into(@mutable payload[36u64..68u64], optimization);
+    copy_bytes32_into(@mutable payload[4u64..36u64], @semantic.program_fingerprint[..]);
+    copy_bytes32_into(@mutable payload[36u64..68u64], @optimization[..]);
     let pos: u64 = match has_installation {
         true -> {
             payload[68] = 1u8;
-            copy_bytes32_into(@mutable payload[69u64..101u64], installation);
+            copy_bytes32_into(@mutable payload[69u64..101u64], @installation[..]);
             101u64
         },
         _ -> {
@@ -305,7 +295,7 @@ public machine artifact_identity_digest(
             payload[pos] = 1u8;
             let dbg_start: u64 = pos + 1u64;
             let dbg_end: u64 = pos + 33u64;
-            copy_bytes32_into(@mutable payload[dbg_start..dbg_end], debug);
+            copy_bytes32_into(@mutable payload[dbg_start..dbg_end], @debug[..]);
             dbg_end
         },
         _ -> {
@@ -318,15 +308,15 @@ public machine artifact_identity_digest(
 
     machine zero_buf(
         buf: @mutable [u8],
-        i: u64
+        byte_index: u64
     )
-        requires i <= buf.length
-        terminates?
+        requires byte_index <= buf.length
+        terminates by buf.length - byte_index
     {
-        transition i < buf.length {
+        transition byte_index < buf.length {
             true -> {
-                buf[i] = 0u8;
-                zero_buf(buf, i + 1u64)
+                buf[byte_index] = 0u8;
+                zero_buf(buf, byte_index + 1u64)
             },
             _ -> {
             }
@@ -342,9 +332,7 @@ public machine artifact_manifest_build(
     installation_bytes: @[u8],
     has_debug: bool,
     debug_bytes: @[u8]
-) -> TerminalArtifactManifest
-    terminates?
-{
+) -> TerminalArtifactManifest {
     let inst_domain: [u8; 34] = "psi-terminal-installation-section\0";
     let dbg_domain: [u8; 27] = "psi-terminal-debug-section\0";
     let inst_fp: [u8; 32] = match has_installation {
@@ -373,9 +361,7 @@ public machine artifact_manifest_with_publication(
     enc: @mutable |de|::DomainDigestEncoder,
     manifest: TerminalArtifactManifest,
     publication_bytes: @[u8]
-) -> TerminalArtifactManifest
-    terminates?
-{
+) -> TerminalArtifactManifest {
     let pub_domain: [u8; 24] = "psi-publication-section\0";
     let pub_fp: [u8; 32] = artifact_hash_section(enc, @pub_domain[..], publication_bytes);
     let base: [u8; 32] = match manifest.has_publication {
@@ -393,8 +379,8 @@ public machine artifact_manifest_with_publication(
     };
     mutable subject: [u8; 64];
     zero_64(@mutable subject[..], 0u64);
-    copy_bytes32_into(@mutable subject[0u64..32u64], base);
-    copy_bytes32_into(@mutable subject[32u64..64u64], pub_fp);
+    copy_bytes32_into(@mutable subject[0u64..32u64], @base[..]);
+    copy_bytes32_into(@mutable subject[32u64..64u64], @pub_fp[..]);
     let published_domain: [u8; 23] = "psi-published-artifact\0";
     let final_id: [u8; 32] = |de|::dde_content(enc, @published_domain[..], @subject[..]);
     TerminalArtifactManifest {
@@ -411,15 +397,15 @@ public machine artifact_manifest_with_publication(
 
     machine zero_64(
         buf: @mutable [u8],
-        i: u64
+        byte_index: u64
     )
-        requires i <= buf.length
-        terminates?
+        requires byte_index <= buf.length
+        terminates by buf.length - byte_index
     {
-        transition i < buf.length {
+        transition byte_index < buf.length {
             true -> {
-                buf[i] = 0u8;
-                zero_64(buf, i + 1u64)
+                buf[byte_index] = 0u8;
+                zero_64(buf, byte_index + 1u64)
             },
             _ -> {
             }
@@ -480,9 +466,7 @@ public machine opt_exec_record_new(
     selections: |optsel|::PsiOptimizationSelections,
     input_semantic: TerminalPsiIdentity,
     output_semantic: TerminalPsiIdentity
-) -> OptExecRecordResult
-    terminates?
-{
+) -> OptExecRecordResult {
     match |optsel|::psi_opt_sel_is_empty(selections) && !terminal_psi_identity_eq(input_semantic, output_semantic) {
         true ->
             OptExecRecordResult {
@@ -521,9 +505,7 @@ public machine opt_exec_record_new(
 public machine opt_exec_record_validate_output(
     record: PsiOptimizationExecutionRecord,
     semantic: TerminalPsiIdentity
-) -> u8
-    terminates?
-{
+) -> u8 {
     match terminal_psi_identity_eq(record.output_semantic, semantic) {
         true -> OPT_EXEC_OK,
         _ -> OPT_EXEC_ERR_OUTPUT_MISMATCH
@@ -532,9 +514,7 @@ public machine opt_exec_record_validate_output(
 
 public machine opt_exec_record_encode(
     record: PsiOptimizationExecutionRecord
-) -> OptExecEncodeResult
-    terminates?
-{
+) -> OptExecEncodeResult {
     mutable out_bytes: [u8; 111];
     zero_111(@mutable out_bytes[..], 0u64);
     let sel_wire: |optsel|::PsiOptEncodeResult = |optsel|::psi_opt_sel_encode(record.selections);
@@ -563,34 +543,34 @@ public machine opt_exec_record_encode(
     out_bytes[15] = len_le[5];
     out_bytes[16] = len_le[6];
     out_bytes[17] = len_le[7];
-    copy_sel(@mutable out_bytes[..], sel_wire.bytes, 0u64, sel_len);
+    copy_sel(@mutable out_bytes[..], @sel_wire.bytes[..], 0u64, sel_len);
     let in_off: u64 = OPT_EXEC_HEADER_LEN + sel_len;
     let in_vocab: [u8; 2] = |cb|::u16_to_le_bytes(record.input_semantic.vocabulary_marker);
     out_bytes[in_off] = in_vocab[0];
     out_bytes[in_off + 1u64] = in_vocab[1];
     let in_fp_start: u64 = in_off + 2u64;
     let in_fp_end: u64 = in_off + 34u64;
-    copy_bytes32_into(@mutable out_bytes[in_fp_start..in_fp_end], record.input_semantic.program_fingerprint);
+    copy_bytes32_into(@mutable out_bytes[in_fp_start..in_fp_end], @record.input_semantic.program_fingerprint[..]);
     let out_off: u64 = in_fp_end;
     let out_vocab: [u8; 2] = |cb|::u16_to_le_bytes(record.output_semantic.vocabulary_marker);
     out_bytes[out_off] = out_vocab[0];
     out_bytes[out_off + 1u64] = out_vocab[1];
     let out_fp_start: u64 = out_off + 2u64;
     let out_fp_end: u64 = out_off + 34u64;
-    copy_bytes32_into(@mutable out_bytes[out_fp_start..out_fp_end], record.output_semantic.program_fingerprint);
+    copy_bytes32_into(@mutable out_bytes[out_fp_start..out_fp_end], @record.output_semantic.program_fingerprint[..]);
     OptExecEncodeResult { len: out_fp_end, bytes: out_bytes }
 
     machine zero_111(
         buf: @mutable [u8],
-        i: u64
+        byte_index: u64
     )
-        requires i <= buf.length
-        terminates?
+        requires byte_index <= buf.length
+        terminates by buf.length - byte_index
     {
-        transition i < buf.length {
+        transition byte_index < buf.length {
             true -> {
-                buf[i] = 0u8;
-                zero_111(buf, i + 1u64)
+                buf[byte_index] = 0u8;
+                zero_111(buf, byte_index + 1u64)
             },
             _ -> {
             }
@@ -599,17 +579,17 @@ public machine opt_exec_record_encode(
 
     machine copy_sel(
         dst: @mutable [u8],
-        src: [u8; 25],
-        i: u64,
-        n: u64
+        src: @[u8],
+        byte_index: u64,
+        count: u64
     )
-        requires dst.length == 111u64 && n <= 25u64 && i <= n
-        terminates?
+        requires dst.length == 111u64 && src.length == 25u64 && count <= 25u64 && byte_index <= count
+        terminates by count - byte_index
     {
-        transition i < n {
+        transition byte_index < count {
             true -> {
-                dst[OPT_EXEC_HEADER_LEN + i] = src[i];
-                copy_sel(dst, src, i + 1u64, n)
+                dst[OPT_EXEC_HEADER_LEN + byte_index] = src[byte_index];
+                copy_sel(dst, src, byte_index + 1u64, count)
             },
             _ -> {
             }
@@ -620,9 +600,7 @@ public machine opt_exec_record_encode(
 public machine opt_exec_record_decode(
     enc: @mutable |de|::DomainDigestEncoder,
     bytes: @[u8]
-) -> OptExecRecordResult
-    terminates?
-{
+) -> OptExecRecordResult {
     match bytes.length < OPT_EXEC_HEADER_LEN {
         true -> OptExecRecordResult {
                 status: OPT_EXEC_ERR_UNEXPECTED_END,
@@ -693,9 +671,7 @@ public machine opt_exec_record_decode(
         enc: @mutable |de|::DomainDigestEncoder,
         tail: @[u8],
         selections: |optsel|::PsiOptimizationSelections
-    ) -> OptExecRecordResult
-        terminates?
-    {
+    ) -> OptExecRecordResult {
         match tail.length < OPT_EXEC_IDENTITY_PAIR_LEN {
             true ->
                 OptExecRecordResult {
@@ -807,18 +783,14 @@ public machine debug_subject_tag_valid(
 public machine debug_source_digest(
     enc: @mutable |de|::DomainDigestEncoder,
     source: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 26] = "psi-terminal-debug-source\0";
     |de|::dde_content(enc, @domain[..], source)
 }
 
 public machine debug_files_strictly_increasing(
     files: @[DebugSourceFileEntry]
-) -> bool
-    terminates?
-{
+) -> bool {
     match files.length == 0u64 {
         true -> true,
         _ -> check_from(files, 0u64, 0u32)
@@ -826,18 +798,18 @@ public machine debug_files_strictly_increasing(
 
     machine check_from(
         files: @[DebugSourceFileEntry],
-        i: u64,
+        file_index: u64,
         prev_id: u32
     ) -> bool
-        requires i <= files.length
-        terminates?
+        requires file_index <= files.length
+        terminates by files.length - file_index
     {
-        transition i < files.length {
+        transition file_index < files.length {
             true -> {
-                let id: u32 = files[i].id;
-                match id == 0u32 || (i > 0u64 && id <= prev_id) {
+                let id: u32 = files[file_index].id;
+                match id == 0u32 || (file_index > 0u64 && id <= prev_id) {
                     true -> false,
-                    _ -> check_from(files, i + 1u64, id)
+                    _ -> check_from(files, file_index + 1u64, id)
                 }
             },
             _ -> true
@@ -849,31 +821,45 @@ public machine debug_files_strictly_increasing(
 public machine debug_find_file_binary(
     files: @[DebugSourceFileEntry],
     target_id: u32
-) -> DebugFileLookupResult
-    terminates?
-{
+) -> DebugFileLookupResult {
     bsearch(files, target_id, 0u64, files.length)
 
     machine bsearch(
         files: @[DebugSourceFileEntry],
         target_id: u32,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> DebugFileLookupResult
-        requires lo <= hi && hi <= files.length
-        terminates?
+        requires low_index <= files.length, remaining_span <= files.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let mid_id: u32 = files[mid].id;
-                match mid_id == target_id {
-                    true -> DebugFileLookupResult { found: true, index: mid },
-                    _ ->
-                        match mid_id < target_id {
-                            true -> bsearch(files, target_id, mid + 1u64, hi),
-                            _ -> bsearch(files, target_id, lo, mid)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= files.length - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < files.length {
+                            true -> {
+                                let mid_id: u32 = files[mid_index].id;
+                                match mid_id == target_id {
+                                    true -> DebugFileLookupResult { found: true, index: mid_index },
+                                    _ ->
+                                        match mid_id < target_id {
+                                            true -> {
+                                                let next_low: u64 = mid_index + 1u64;
+                                                let consumed_span: u64 = half_span + 1u64;
+                                                let right_span: u64 = remaining_span - consumed_span;
+                                                bsearch(files, target_id, next_low, right_span)
+                                            },
+                                            _ -> bsearch(files, target_id, low_index, half_span)
+                                        }
+                                }
+                            },
+                            _ -> DebugFileLookupResult { found: false, index: 0u64 }
                         }
+                    },
+                    _ -> DebugFileLookupResult { found: false, index: 0u64 }
                 }
             },
             _ -> DebugFileLookupResult { found: false, index: 0u64 }
@@ -884,9 +870,7 @@ public machine debug_find_file_binary(
 public machine debug_validate_span(
     files: @[DebugSourceFileEntry],
     span: DebugSourceSpan
-) -> u8
-    terminates?
-{
+) -> u8 {
     let lookup: DebugFileLookupResult = debug_find_file_binary(files, span.file);
     match !lookup.found || lookup.index >= files.length {
         true -> DEBUG_SPAN_ERR_UNKNOWN_FILE,
