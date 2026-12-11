@@ -1,0 +1,8 @@
+use entry_dispatch_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "entry_planning_entry_dispatch" };
+    _ = builder.tests.group::<|test|::EntryDispatchTests::run>();
+}

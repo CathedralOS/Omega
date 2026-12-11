@@ -1,0 +1,225 @@
+// Stage 03 returning-job inline call homes and bridge planning.
+// 1:1 port of source-rust/.../entry-planning/src/retained_call.rs.
+
+public const BACKING_LENGTH_OFFSET: u32 = 0u32;
+
+public const VALUE_CLASS_INTEGER: u64 = 0u64;
+public const VALUE_CLASS_FLOAT: u64 = 1u64;
+public const VALUE_CLASS_OTHER: u64 = 2u64;
+
+public const RC_STATUS_OK: u64 = 0u64;
+public const RC_STATUS_INCOMPATIBLE_PLAN: u64 = 1u64;
+public const RC_STATUS_UNSUPPORTED_TRANSPORT: u64 = 2u64;
+public const RC_STATUS_FRAME_OVERFLOW: u64 = 3u64;
+
+const MAX_U32_U64: u64 = 4294967295u64;
+const MAX_U64_VAL: u64 = 18446744073709551615u64;
+
+public data ReturningValueSpec [copy] {
+    present: bool;
+    value_class: u64;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data ReturningJobHomes [copy] {
+    argument: u32;
+    result: u32;
+    bytes: u32;
+    alignment: u16;
+}
+
+public data PackReturningHomesResult [copy] {
+    status: u64;
+    homes: ReturningJobHomes;
+}
+
+public machine empty_returning_homes(
+) -> ReturningJobHomes {
+    ReturningJobHomes { argument: 0u32, result: 0u32, bytes: 0u32, alignment: 8u16 }
+}
+
+public machine absent_value_spec(
+) -> ReturningValueSpec {
+    ReturningValueSpec {
+        present: false,
+        value_class: VALUE_CLASS_INTEGER,
+        byte_size: 0u32,
+        alignment: 1u16
+    }
+}
+
+machine is_pow2_u16(
+    value: u16
+) -> bool {
+    let v: u64 = value as u64;
+    match v == 0u64 {
+        true -> false,
+        false -> (v & (v - 1u64)) == 0u64
+    }
+}
+
+machine max_u16(
+    lhs: u16,
+    rhs: u16
+) -> u16 {
+    match lhs >= rhs {
+        true -> lhs,
+        false -> rhs
+    }
+}
+
+data AddHomeStepResult [copy] {
+    status: u64;
+    offset: u32;
+    next_end: u32;
+    next_align: u16;
+}
+
+machine add_returning_home(
+    end: u32,
+    current_align: u16,
+    spec: ReturningValueSpec
+) -> AddHomeStepResult {
+    match spec.present {
+        false -> AddHomeStepResult {
+                status: RC_STATUS_OK,
+                offset: end,
+                next_end: end,
+                next_align: current_align
+            },
+        true -> {
+            let class_ok: bool = spec.value_class == VALUE_CLASS_INTEGER || spec.value_class == VALUE_CLASS_FLOAT;
+            match class_ok && is_pow2_u16(spec.alignment) && (spec.byte_size as u64) != 0u64 {
+                false -> AddHomeStepResult {
+                        status: RC_STATUS_UNSUPPORTED_TRANSPORT,
+                        offset: 0u32,
+                        next_end: end,
+                        next_align: current_align
+                    },
+                true -> {
+                    let next_align: u16 = max_u16(current_align, spec.alignment);
+                    let end_u64: u64 = end as u64;
+                    let align_u64: u64 = spec.alignment as u64;
+                    let size_u64: u64 = spec.byte_size as u64;
+                    match align_u64 == 0u64 {
+                        true -> AddHomeStepResult {
+                                status: RC_STATUS_UNSUPPORTED_TRANSPORT,
+                                offset: 0u32,
+                                next_end: end,
+                                next_align: next_align
+                            },
+                        false -> {
+                            let rem: u64 = end_u64 % align_u64;
+                            let pad: u64 = match rem == 0u64 {
+                                true -> 0u64,
+                                false -> align_u64 - rem
+                            };
+                            match pad > MAX_U32_U64 - end_u64 {
+                                true -> AddHomeStepResult {
+                                        status: RC_STATUS_FRAME_OVERFLOW,
+                                        offset: 0u32,
+                                        next_end: end,
+                                        next_align: next_align
+                                    },
+                                false -> {
+                                    let offset_u64: u64 = end_u64 + pad;
+                                    match size_u64 > MAX_U32_U64 - offset_u64 {
+                                        true -> AddHomeStepResult {
+                                                status: RC_STATUS_FRAME_OVERFLOW,
+                                                offset: 0u32,
+                                                next_end: end,
+                                                next_align: next_align
+                                            },
+                                        false ->
+                                            AddHomeStepResult {
+                                                status: RC_STATUS_OK,
+                                                offset: offset_u64 as u32,
+                                                next_end: (offset_u64 + size_u64) as u32,
+                                                next_align: next_align
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Packs the backing-length header (8 bytes) plus optional scalar argument and
+// result homes for a returning-job inline adapter.
+public machine pack_returning_job_homes(
+    argument: ReturningValueSpec,
+    result: ReturningValueSpec
+) -> PackReturningHomesResult {
+    let arg_res: AddHomeStepResult = add_returning_home(8u32, 8u16, argument);
+    match arg_res.status == RC_STATUS_OK {
+        false -> PackReturningHomesResult { status: arg_res.status, homes: empty_returning_homes() },
+        true -> {
+            let ret_res: AddHomeStepResult = add_returning_home(arg_res.next_end, arg_res.next_align, result);
+            match ret_res.status == RC_STATUS_OK {
+                false -> PackReturningHomesResult { status: ret_res.status, homes: empty_returning_homes() },
+                true ->
+                    PackReturningHomesResult {
+                        status: RC_STATUS_OK,
+                        homes: ReturningJobHomes {
+                            argument: arg_res.offset,
+                            result: ret_res.offset,
+                            bytes: ret_res.next_end,
+                            alignment: ret_res.next_align
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Checks whether caller-supplied `[base, base + length)` satisfies alignment,
+// byte extent, and non-wrapping address bounds for `homes`.
+public machine returning_job_fits(
+    homes: ReturningJobHomes,
+    base: u64,
+    length: u64
+) -> bool {
+    let align_u64: u64 = homes.alignment as u64;
+    match base == 0u64 || align_u64 == 0u64 {
+        true -> false,
+        false -> (base % align_u64) == 0u64 && (homes.bytes as u64) <= length && length <= MAX_U64_VAL - base
+    }
+}
+
+// Validates pointer geometry and single-job scalar parameter shape, then packs
+// the inline returning-job homes.
+public machine plan_returning_job_bridge(
+    pointer_size: u64,
+    pointer_alignment: u64,
+    param_count: u64,
+    scalar_param_count: u64,
+    has_scalar_param0: bool,
+    argument: ReturningValueSpec,
+    result: ReturningValueSpec
+) -> PackReturningHomesResult {
+    match pointer_size == 8u64 && pointer_alignment == 8u64 {
+        false -> PackReturningHomesResult {
+                status: RC_STATUS_INCOMPATIBLE_PLAN,
+                homes: empty_returning_homes()
+            },
+        true -> {
+            match param_count == 0u64 && scalar_param_count == 0u64 {
+                true -> pack_returning_job_homes(absent_value_spec(), result),
+                false -> {
+                    match param_count == 1u64 && scalar_param_count == 1u64 && has_scalar_param0 {
+                        true -> pack_returning_job_homes(argument, result),
+                        false -> PackReturningHomesResult {
+                                status: RC_STATUS_UNSUPPORTED_TRANSPORT,
+                                homes: empty_returning_homes()
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
