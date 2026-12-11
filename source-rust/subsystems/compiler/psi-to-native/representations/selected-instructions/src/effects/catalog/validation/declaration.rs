@@ -66,11 +66,13 @@ pub(super) fn validate_declaration_header(
             semantic,
         ));
     }
-    let temporary_stack = architecture == target::Architecture::X86_64
-        && (matches!(
-            semantic,
-            MachineSemanticKind::SystemRegisterRead | MachineSemanticKind::SystemRegisterWrite
-        ) || matches!(semantic, MachineSemanticKind::NearestIeeeFloatArithmetic(form) if form.operation.rounding_direction().is_some()));
+    let temporary_stack = (architecture == target::Architecture::Aarch64
+        && semantic == MachineSemanticKind::CpuFeatureProbe)
+        || architecture == target::Architecture::X86_64
+            && (matches!(
+                semantic,
+                MachineSemanticKind::SystemRegisterRead | MachineSemanticKind::SystemRegisterWrite
+            ) || matches!(semantic, MachineSemanticKind::NearestIeeeFloatArithmetic(form) if form.operation.rounding_direction().is_some()));
     if semantic == MachineSemanticKind::PortWrite
         && (architecture != target::Architecture::X86_64
             || !constraint.operands.is_empty()
@@ -429,6 +431,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::ModelSpecificWrite
         | MachineSemanticKind::ProcessorHalt
         | MachineSemanticKind::SwapGsBase
+        | MachineSemanticKind::CpuFeatureProbe
         | MachineSemanticKind::TimeStampCounterRead
         | MachineSemanticKind::SoftwareInterrupt
         | MachineSemanticKind::InterruptControl

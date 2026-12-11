@@ -165,3 +165,58 @@ pub fn readback(
     }
     Ok(calls)
 }
+
+/// Each selected AArch64 probe owns one BL field. Resolve it through the
+/// ordinary object import table, sharing any existing matching symbol.
+pub(super) fn cpu_probes(
+    source: &ObjectPublication,
+    functions: &[ObjectFunctionLocation],
+    object: &mut native_object::ObjectPlan,
+    relocations: &mut native_object::RelocationPlan,
+) -> Result<(), Error> {
+    if source.text().target.architecture != target::Architecture::Aarch64 {
+        return Ok(());
+    }
+    let mut imported = None;
+    for (placed, function) in source.text().functions.iter().zip(functions) {
+        for span in placed.instructions().filter(|span| {
+            span.alternative.family
+                == selected_instructions::MachineAlternativeFamily::CpuFeatureProbe
+        }) {
+            let symbol = if let Some(symbol) = imported {
+                symbol
+            } else {
+                let locator = physical_recipes::imports::cpu_probe(source.text().target)
+                    .map_err(Error::Mismatch)?;
+                let existing =
+                    native_object::object_symbol_handle_by_foreign_locator(object, &locator);
+                let symbol = if object.layout.symbols.is_valid(existing) {
+                    existing
+                } else {
+                    object.layout.insert_import(
+                        native_object::normalized_foreign_import_symbol_name(&locator),
+                        &locator,
+                    )
+                };
+                imported = Some(symbol);
+                symbol
+            };
+            let offset = super::host(span.section_offset)?
+                .checked_add(isa_aarch64::PROBE_CALL_OFFSET)
+                .ok_or(Error::Overflow)?;
+            relocations.push_record(native_object::RelocationRecord {
+                origin: native_object::RelocationOrigin::Instruction {
+                    function_symbol_handle: function.symbol,
+                    selected_instruction_index: span.instruction.0,
+                },
+                section: native_object::SectionKind::Text,
+                offset,
+                byte_width: 4,
+                symbol_handle: symbol,
+                addend: 0,
+                kind: native_object::RelocationKind::Aarch64Branch26,
+            });
+        }
+    }
+    Ok(())
+}

@@ -85,6 +85,7 @@ pub(super) fn prepare_cohort_host<'program>(
         target,
         program.runtime_provisions(),
         x86_flags,
+        terminal_runtime::capture_host_cpu_features(target),
         terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
         layouts,
         entry,
@@ -274,6 +275,7 @@ pub(super) fn execute(
         native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
         filesystem,
         x86_flags,
+        cpu_features: terminal_runtime::capture_host_cpu_features(target),
         memory_ordering: terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
             target,
         ),

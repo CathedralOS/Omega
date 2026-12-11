@@ -563,6 +563,7 @@ machine main() reaches none crashes? Trap {
             native_services: Default::default(),
             native_provider: None,
             x86_flags: None,
+            cpu_features: None,
             memory_ordering: None,
             provider_proposal: None,
             artifact: editor_artifact,

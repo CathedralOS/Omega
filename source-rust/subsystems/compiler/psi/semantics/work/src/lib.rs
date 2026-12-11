@@ -105,6 +105,7 @@ impl WorkSchedule {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::BooleanConstant { .. }
+            | OperationKind::CpuSupports { .. }
             | OperationKind::BooleanStructuralField { .. }
             | OperationKind::StructuralCaseMembership { .. }
             | terminal_psi::structural_leaf_copy_pair_pattern!()

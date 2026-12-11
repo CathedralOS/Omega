@@ -19,6 +19,33 @@ impl Program<'_> {
         }
         let origin = SourceOrigin::of(table.source_span(expression));
         let violation = |what: &str| reject(id, origin, what);
+        if matches!(usage, ClauseUse::Proposition)
+            && let ExpressionNode::Call(call) = table.expression(expression)
+        {
+            use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
+            let target = self
+                .entered_machine(call.target_symbol)
+                .unwrap_or(call.target_symbol);
+            if let Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(
+                architecture,
+            ))) = typed.sealed_callable(target)
+            {
+                let feature = self.read_cpu_feature(
+                    id,
+                    target,
+                    architecture,
+                    table.expression_handles(call.arguments),
+                    origin,
+                )?;
+                return Ok(ClauseTerm::Proposition(
+                    match self.shared.folded_cpu_support(feature) {
+                        Some(true) => Proposition::Truth,
+                        Some(false) => Proposition::Falsehood,
+                        None => Proposition::CpuSupports(feature),
+                    },
+                ));
+            }
+        }
         // A parameter of a named proposition being read is the argument
         // written for it where the proposition was applied, in every use: an
         // operand with or without an expected type, a scalar, or a place.

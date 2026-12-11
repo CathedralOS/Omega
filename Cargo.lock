@@ -997,6 +997,7 @@ version = "0.1.0"
 dependencies = [
  "arena",
  "diagnostics",
+ "language-core",
  "numerics",
  "prepared-source",
  "semantic-vocabulary",
@@ -1955,6 +1956,7 @@ dependencies = [
  "application-identity",
  "arena",
  "bignum",
+ "language-core",
  "layout-plans",
  "numerics",
  "schema-reflection",

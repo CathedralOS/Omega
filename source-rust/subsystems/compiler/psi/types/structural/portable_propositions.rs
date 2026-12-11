@@ -849,6 +849,13 @@ where
                 self.byte(1);
                 true
             }
+            Proposition::CpuSupports(feature) => {
+                let (architecture, tag) = feature.tags();
+                self.byte(30);
+                self.byte(architecture);
+                self.byte(tag);
+                true
+            }
             Proposition::Atom(id) => {
                 if self.strict {
                     return false;

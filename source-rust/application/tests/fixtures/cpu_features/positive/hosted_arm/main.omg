@@ -1,0 +1,19 @@
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+machine main()
+    crashes? Trap
+{
+    transition |arm|::cpu_supports(|arm|::Feature::Sve) {
+        true -> supported(),
+        false -> missing()
+    }
+
+    machine supported() {
+    }
+
+    machine missing()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

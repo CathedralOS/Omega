@@ -54,7 +54,7 @@ mod x86_features;
 pub use aarch64_features::Aarch64FeatureRequirement;
 pub use cpu_feature_policies::target_cpu_feature_policies;
 pub use language_core::cpu_features::{
-    Aarch64FeatureSet, Aarch64TargetFeature, CpuFeature, CpuFeaturePolicy,
+    Aarch64FeatureSet, Aarch64TargetFeature, CpuFeature, CpuFeaturePolicy, CpuFeatureSet,
     SimdTargetFeatureRequirement, TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature,
     packed_primitive_features,
 };

@@ -57,7 +57,7 @@ pub use execution::{
     TerminalClockSnapshot, TerminalDomainExitDelegation, TerminalFilesystemDelegation,
     TerminalNativeServiceDelegation, TerminalOutputLimits, TerminalProgramLaunchDelegation,
     TerminalRuntimeContainment, TerminalRuntimeError, TerminalRuntimeObservation,
-    TerminalRuntimeRequest, capture_host_x86_flags,
+    TerminalRuntimeRequest, capture_host_cpu_features, capture_host_x86_flags,
 };
 pub use native_provider_runtime::run_worker_if_requested as run_native_provider_worker_if_requested;
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;
@@ -73,10 +73,7 @@ pub fn execute_streaming(
     request: TerminalRuntimeRequest<'_>,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let host = execution::HostedTerminalProgram::prepare(request)?;
-    let installation = host
-        .program()
-        .admit_runtime_supplies(host.supplies())
-        .map_err(TerminalRuntimeError::Requirements)?;
+    let installation = host.admit_runtime_supplies(None)?;
     execution::execute_installed_streaming(host, installation, std::num::NonZeroU64::MAX)
 }
 
@@ -85,9 +82,6 @@ pub fn execute_sliced(
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let host = execution::HostedTerminalProgram::prepare(request)?;
-    let installation = host
-        .program()
-        .admit_runtime_supplies(host.supplies())
-        .map_err(TerminalRuntimeError::Requirements)?;
+    let installation = host.admit_runtime_supplies(None)?;
     execution::execute_installed(host, installation, quantum)
 }

@@ -36,6 +36,7 @@ emission:
 */
 
 pub(crate) use ::wire::codec_bytes;
+pub mod el1_cpu_features;
 mod floating_control;
 mod frame_protocol;
 pub use target_aarch64::decode_aarch64_generated_entry;
@@ -176,6 +177,7 @@ pub(crate) use register_model::{
     aarch64_physical_register_model_ref, aarch64_register_constraint_catalog_for,
     canonical_aarch64_physical_register_model_identity,
 };
+pub use selected_form_encoding::cpu_features::{PROBE_CALL_OFFSET, encode_cpu_probe};
 pub use selected_form_encoding::hosted_read_byte::{
     decode_aarch64_selected_hosted_read_byte, encode_aarch64_selected_hosted_read_byte_form,
     validate_aarch64_selected_hosted_read_byte_form,
@@ -207,6 +209,7 @@ pub use selected_form_encoding::{
     validate_aarch64_selected_normalized_foreign_call_template,
     validate_aarch64_selected_scalar_call_template,
 };
+pub use target_aarch64::form_effects::register_access::probe_effects as cpu_probe_effects;
 
 pub use selected_form_encoding::encode_aarch64_selected_floating_control_form;
 pub use selected_form_encoding::{

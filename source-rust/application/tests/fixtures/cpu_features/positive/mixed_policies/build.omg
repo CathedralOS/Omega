@@ -10,6 +10,10 @@ machine build(
         feature: |x86|::Feature::Avx2,
         policy: CpuFeaturePolicy::Guaranteed
     };
+    builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::CompareExchange16Bytes,
+        policy: CpuFeaturePolicy::Disabled
+    };
     builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
         feature: |x86|::Feature::Avx2,
         policy: CpuFeaturePolicy::Disabled
@@ -19,4 +23,5 @@ machine build(
         policy: CpuFeaturePolicy::Runtime
     };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::CpuQueries::check>();
 }

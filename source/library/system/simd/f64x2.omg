@@ -1,28 +1,42 @@
-use simd/mask.omg as mask;
-use simd/simd.omg as simd;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use simd/mask.omg;
+use simd/simd.omg;
 
 // Portable 2-lane IEEE-754 binary64 SIMD operations.
 
-public machine load(source: @[f64; 2]) -> |simd|::Lanes<f64, 2> {
+public machine load(
+    source: @[f64; 2]
+) -> |simd|::Lanes<f64, 2> {
     |simd|::Lanes { values: $source }
 }
 
-public machine store(destination: @mutable [f64; 2], value: @|simd|::Lanes<f64, 2>) {
+public machine store(
+    destination: @mutable [f64; 2],
+    value: @|simd|::Lanes<f64, 2>
+) {
     $destination = value.values;
 }
 
-public machine splat(value: f64) -> |simd|::Lanes<f64, 2> {
+public machine splat(
+    value: f64
+) -> |simd|::Lanes<f64, 2> {
     |simd|::Lanes { values: [value, value] }
 }
 
-machine load_le_bytes_array(raw: @[u8; 16]) -> |simd|::Lanes<f64, 2> {
+machine load_le_bytes_array(
+    raw: @[u8; 16]
+) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
     asm { vload_le_f64x2 values, raw }
     |simd|::Lanes { values: values }
 }
 
-public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<f64, 2>
-requires source.length >= 16u64 && offset <= source.length - 16u64 {
+public machine from_le_bytes(
+    source: @[u8],
+    offset: u64
+) -> |simd|::Lanes<f64, 2>
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     load_le_bytes_array(raw)
 }
@@ -32,14 +46,17 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<f64, 2>
 )
-requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     mutable encoded: [u8; 16];
     asm { vstore_le_f64x2 encoded, value.values }
     $raw = encoded;
 }
 
-public machine to_le_bytes(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<u8, 16> {
+public machine to_le_bytes(
+    input: @|simd|::Lanes<f64, 2>
+) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
     asm { vstore_le_f64x2 values, input.values }
     |simd|::Lanes { values: values }
@@ -81,7 +98,9 @@ public machine div(
     |simd|::Lanes { values: values }
 }
 
-public machine sqrt(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<f64, 2> {
+public machine sqrt(
+    input: @|simd|::Lanes<f64, 2>
+) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
     asm { vsqrtpd values, input.values }
     |simd|::Lanes { values: values }
@@ -91,19 +110,25 @@ public machine fma(
     a: @|simd|::Lanes<f64, 2>,
     b: @|simd|::Lanes<f64, 2>,
     c: @|simd|::Lanes<f64, 2>
-) -> |simd|::Lanes<f64, 2> {
+) -> |simd|::Lanes<f64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     mutable values: [f64; 2];
     asm { vfmaddpd values, a.values, b.values, c.values }
     |simd|::Lanes { values: values }
 }
 
-public machine neg(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<f64, 2> {
+public machine neg(
+    input: @|simd|::Lanes<f64, 2>
+) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
     asm { vnegpd values, input.values }
     |simd|::Lanes { values: values }
 }
 
-public machine abs(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<f64, 2> {
+public machine abs(
+    input: @|simd|::Lanes<f64, 2>
+) -> |simd|::Lanes<f64, 2> {
     mutable values: [f64; 2];
     asm { vabspd values, input.values }
     |simd|::Lanes { values: values }
@@ -202,7 +227,10 @@ public machine shift_elements_left(
         false -> check_one(input, count)
     }
 
-    machine check_one(input: @|simd|::Lanes<f64, 2>, count: u64) -> |simd|::Lanes<f64, 2> {
+    machine check_one(
+        input: @|simd|::Lanes<f64, 2>,
+        count: u64
+    ) -> |simd|::Lanes<f64, 2> {
         transition count == 1u64 {
             true -> (|simd|::Lanes { values: [input.values[1], 0.0f64] }),
             false -> (|simd|::Lanes { values: [0.0f64, 0.0f64] })
@@ -219,7 +247,10 @@ public machine shift_elements_right(
         false -> check_one(input, count)
     }
 
-    machine check_one(input: @|simd|::Lanes<f64, 2>, count: u64) -> |simd|::Lanes<f64, 2> {
+    machine check_one(
+        input: @|simd|::Lanes<f64, 2>,
+        count: u64
+    ) -> |simd|::Lanes<f64, 2> {
         transition count == 1u64 {
             true -> (|simd|::Lanes { values: [0.0f64, input.values[0]] }),
             false -> (|simd|::Lanes { values: [0.0f64, 0.0f64] })
@@ -244,19 +275,25 @@ public machine rotate_elements_right(
     rotate_elements_left(input, count)
 }
 
-public machine reduce_sum(input: @|simd|::Lanes<f64, 2>) -> f64 {
+public machine reduce_sum(
+    input: @|simd|::Lanes<f64, 2>
+) -> f64 {
     mutable out: [f64; 1];
     asm { hsum_f64x2 out, input.values }
     out[0]
 }
 
-public machine reduce_min(input: @|simd|::Lanes<f64, 2>) -> f64 {
+public machine reduce_min(
+    input: @|simd|::Lanes<f64, 2>
+) -> f64 {
     mutable out: [f64; 1];
     asm { hmin_f64x2 out, input.values }
     out[0]
 }
 
-public machine reduce_max(input: @|simd|::Lanes<f64, 2>) -> f64 {
+public machine reduce_max(
+    input: @|simd|::Lanes<f64, 2>
+) -> f64 {
     mutable out: [f64; 1];
     asm { hmax_f64x2 out, input.values }
     out[0]

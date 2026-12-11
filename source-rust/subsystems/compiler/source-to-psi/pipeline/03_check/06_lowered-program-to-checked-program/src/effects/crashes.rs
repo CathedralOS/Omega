@@ -152,7 +152,7 @@ fn compose_goal(guard: Guard, coverage: Proposition) -> Proposition {
 enum Guard {
     /// A `Crash` terminator's clauses: path decisions known before it.
     Path(Vec<Proposition>),
-    /// A call's: the callee's route for the cause, with the call's actuals.
+    /// A callee route restated over actuals or an instruction fault predicate.
     Route(Proposition),
     /// A Trapping operation's: it crashes unless this holds.
     Unless(Proposition),
@@ -195,6 +195,35 @@ fn operation_site<'a>(
                 "crash coverage names no operation in this machine",
             )
         })?;
+    if cause == CrashCause::Trap {
+        let mut requirements = Vec::new();
+        for &(site, feature, policy) in &tables.cpu_obligations {
+            if site != operation {
+                continue;
+            }
+            if policy == language_core::cpu_features::CpuFeaturePolicy::Disabled {
+                return Err(refusal(
+                    RefusalReason::Unsupported,
+                    id,
+                    concerns,
+                    "instruction requires a disabled CPU feature",
+                ));
+            }
+            // Each missing extension is independently sufficient to fault.
+            // Keep this predicate independent of the published crash routes.
+            requirements.push(Proposition::Implication {
+                premise: Box::new(Proposition::CpuSupports(feature)),
+                conclusion: Box::new(Proposition::Falsehood),
+            });
+        }
+        if !requirements.is_empty() {
+            return Ok(Guard::Route(if requirements.len() == 1 {
+                requirements.remove(0)
+            } else {
+                Proposition::Disjunction(requirements)
+            }));
+        }
+    }
     if let Some(semantics) = terminal_semantics::trapping_integer_semantics(found, types)
         .map_err(crate::semantics_refusal(id, found.id))?
     {

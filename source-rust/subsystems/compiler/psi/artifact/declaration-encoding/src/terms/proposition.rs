@@ -332,6 +332,12 @@ fn write_proposition_row(writer: &mut Writer, proposition: &Proposition) -> Resu
     match proposition {
         Proposition::Truth => writer.u8(1),
         Proposition::Falsehood => writer.u8(2),
+        Proposition::CpuSupports(feature) => {
+            writer.u8(30);
+            let (architecture, tag) = feature.tags();
+            writer.u8(architecture);
+            writer.u8(tag);
+        }
         Proposition::Atom(id) => {
             writer.u8(3);
             writer.id(*id);
@@ -546,6 +552,14 @@ fn read_proposition_row(
                 binder,
                 body,
             }
+        }
+        30 => {
+            let architecture = reader.u8()?;
+            let tag = reader.u8()?;
+            Proposition::CpuSupports(
+                language_core::cpu_features::CpuFeature::from_tags(architecture, tag)
+                    .ok_or(CodecError::InvalidTag("CpuFeature", tag))?,
+            )
         }
         28 => Proposition::PortWritten {
             port: decode_scalar_term(reader)?,

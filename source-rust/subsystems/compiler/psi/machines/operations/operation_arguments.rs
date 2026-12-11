@@ -293,6 +293,7 @@ impl OperationKind {
             | Self::IntegerConstant { .. }
             | Self::ReadScalarApplication { .. }
             | Self::BooleanConstant { .. }
+            | Self::CpuSupports { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::EstablishStructuralArray { .. }
             | Self::EstablishZeroedStructural { .. }

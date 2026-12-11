@@ -1465,3 +1465,71 @@ fn wasm_targets_bind_program_entry_and_partition_mixed_width_check_targets() {
         false,
     );
 }
+
+#[test]
+fn cpu_feature_queries_fold_for_each_deployment() {
+    configure_library();
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "deployment_queries",
+        false,
+    )
+    .unwrap();
+    let build_path = temp.path().join("build.omg");
+    std::fs::write(
+        &build_path,
+        include_str!("fixtures/cpu_features/positive/deployments/build.omg"),
+    )
+    .unwrap();
+    std::fs::write(
+        temp.path().join("main.omg"),
+        include_str!("fixtures/cpu_features/positive/deployments/main.omg"),
+    )
+    .unwrap();
+    let profiles = [TargetProfile::WindowsX64, TargetProfile::LinuxX64];
+    let product = package_manager::project::open_product(
+        &build_path,
+        TargetProfile::LinuxX64,
+        true,
+        &temp.path().join(".omega-build"),
+        None,
+    )
+    .unwrap();
+    let stage = product.product_stage(&profiles).unwrap();
+    let mut timings = source_compiler::CompileTimings::default();
+    let checked = stage.check_targets(&profiles, None, &mut timings).unwrap();
+    assert!(checked.published_psi().is_none());
+    let published = stage
+        .publish(&mut Vec::new(), &mut Default::default(), &mut timings)
+        .unwrap();
+    for profile in profiles {
+        checked.for_target(profile).unwrap();
+        let compiler::Program::CheckedSource { publication, .. } =
+            published.program(profile, Vec::new()).unwrap()
+        else {
+            panic!("expected checked source");
+        };
+        let artifact = publication.into_parts().0;
+        let mut constants = Vec::new();
+        let module = artifact.semantic_module();
+        for machine in &module.machines {
+            let name = machine
+                .contract
+                .declaration
+                .as_ref()
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()));
+            if !name.is_some_and(|name| name.contains("available")) {
+                continue;
+            }
+            for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
+                match operation.kind {
+                    terminal_psi::OperationKind::CpuSupports { .. } => {
+                        panic!("unfolded query for {profile:?}")
+                    }
+                    terminal_psi::OperationKind::BooleanConstant { value } => constants.push(value),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(constants, [profile == TargetProfile::LinuxX64]);
+    }
+}

@@ -55,6 +55,7 @@ pub enum AsmRegisterOperation {
     /// Write a compiler-sealed symbolic entry-stub identity to an admitted MSR (`IA32_LSTAR`).
     ModelSpecificEntryWrite,
     TimeStampCounterRead,
+    CpuFeatureProbe(crate::cpu_features::CpuFeature),
     GlobalDescriptorTable(AsmGlobalDescriptorTableOperation), // Native descriptor access; byte loan retained separately.
     TaskRegisterActivate,
     TaskRegisterRead,
@@ -105,6 +106,12 @@ impl AsmRegisterOperation {
             Self::ModelSpecificWrite => 0x301,
             Self::ModelSpecificEntryWrite => 0x302,
             Self::TimeStampCounterRead => 0x303,
+            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::X86_64(feature)) => {
+                0x800 | feature.tag() as u16
+            }
+            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::Aarch64(feature)) => {
+                0x900 | feature.tag() as u16
+            }
         }
     }
 
@@ -217,6 +224,7 @@ impl AsmRegisterOperation {
         !matches!(
             self,
             Self::SystemRead(AsmSystemRegister::Rflags)
+                | Self::CpuFeatureProbe(_)
                 | Self::TimeStampCounterRead
                 | Self::CpuPause
                 | Self::PrefetchRead { .. }
@@ -246,6 +254,7 @@ impl AsmRegisterOperation {
             Self::TaskRegisterRead | Self::SegmentRead(_) => &[],
             Self::SegmentReload(_) => &[U64, U16, U64, U64],
             Self::SystemRead(_)
+            | Self::CpuFeatureProbe(_)
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::CpuPause
@@ -271,9 +280,10 @@ impl AsmRegisterOperation {
             Self::SystemRead(_) | Self::ModelSpecificRead | Self::TimeStampCounterRead => {
                 Some(AsmRegisterCarrier::U64)
             }
-            Self::PortRead | Self::TaskRegisterActivate | Self::SegmentReload(_) => {
-                Some(AsmRegisterCarrier::U8)
-            }
+            Self::CpuFeatureProbe(_)
+            | Self::PortRead
+            | Self::TaskRegisterActivate
+            | Self::SegmentReload(_) => Some(AsmRegisterCarrier::U8),
             Self::PortRead16 | Self::TaskRegisterRead | Self::SegmentRead(_) => {
                 Some(AsmRegisterCarrier::U16)
             }
@@ -288,6 +298,9 @@ impl AsmRegisterOperation {
                 register.target_applicability()
             }
             Self::MemoryFence(kind) => kind.target(),
+            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::Aarch64(_)) => {
+                AsmTargetApplicability::Aarch64
+            }
             Self::CpuPause | Self::PrefetchRead { .. } => AsmTargetApplicability::Any,
             _ => AsmTargetApplicability::X86_64,
         }
@@ -295,6 +308,8 @@ impl AsmRegisterOperation {
 
     pub const fn is_admitted(self) -> bool {
         match self {
+            // Native expansion only. Psi carries the dedicated CpuSupports operation.
+            Self::CpuFeatureProbe(_) => false,
             Self::SystemRead(_)
             | Self::PortRead
             | Self::PortWrite

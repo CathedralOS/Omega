@@ -694,6 +694,7 @@ machine_semantic_kinds! {
     { fixed ModelSpecificWrite },
     { fixed ProcessorHalt },
     { fixed SwapGsBase },
+    { fixed CpuFeatureProbe },
     { fixed TimeStampCounterRead },
     { fixed SoftwareInterrupt },
     { fixed InterruptControl },
@@ -823,6 +824,7 @@ pub enum MachineAlternativeFamily {
     ModelSpecificWrite,
     ProcessorHalt,
     SwapGsBase,
+    CpuFeatureProbe,
     TimeStampCounterRead,
     SoftwareInterrupt,
     InterruptControl,
@@ -1437,6 +1439,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::ModelSpecificWrite => Self::ModelSpecificWrite,
             MachineSemanticKind::ProcessorHalt => Self::ProcessorHalt,
             MachineSemanticKind::SwapGsBase => Self::SwapGsBase,
+            MachineSemanticKind::CpuFeatureProbe => Self::CpuFeatureProbe,
             MachineSemanticKind::TimeStampCounterRead => Self::TimeStampCounterRead,
             MachineSemanticKind::SoftwareInterrupt => Self::SoftwareInterrupt,
             MachineSemanticKind::InterruptControl => Self::InterruptControl,
@@ -2402,6 +2405,11 @@ pub enum MachineEncodedStackEffect {
         stack_pointer: RegisterViewId,
         return_address_byte_count: u16,
     },
+}
+
+impl MachineEncodedStackEffect {
+    /// Saved caller registers, link, flags and sysctl output storage.
+    pub const AARCH64_CPU_PROBE_BYTES: u16 = 688;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

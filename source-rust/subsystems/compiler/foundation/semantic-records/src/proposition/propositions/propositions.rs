@@ -14,6 +14,7 @@ pub enum Proposition {
     Truth,
     Falsehood,
     Atom(PropositionId),
+    CpuSupports(language_core::cpu_features::CpuFeature),
     Equal(ScalarTerm, ScalarTerm),
     LessThan(ScalarTerm, ScalarTerm),
     LessOrEqual(ScalarTerm, ScalarTerm),
@@ -180,6 +181,7 @@ impl Proposition {
             Self::Truth
             | Self::Falsehood
             | Self::Atom(_)
+            | Self::CpuSupports(_)
             | Self::StructuralCaseMembership { .. } => Ok(()),
             Self::DeclarationIdentity(clause) => clause.validate(),
             Self::FloatIntegerConversion(clause) => clause
@@ -500,7 +502,10 @@ impl PropositionContext {
                 }
             };
             match proposition {
-                Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_) => {}
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_) => {}
                 Proposition::DeclarationIdentity(clause) => {
                     clause.validate()?;
                     for source in clause.float_sources() {

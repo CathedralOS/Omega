@@ -766,7 +766,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 429] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 430] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -887,6 +887,7 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 429] = 
     AARCH64_EXTEND_INTEGER_WORD,
     AARCH64_ACCESSOR_READ,
     AARCH64_ACCESSOR_WRITE,
+    AARCH64_CPU_FEATURE_PROBE,
     AARCH64_SYSTEM_REGISTER_READ,
     AARCH64_SYSTEM_REGISTER_WRITE,
     AARCH64_SCALED_INDEXED_LOAD,
@@ -1197,6 +1198,9 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 429] = 
     AARCH64_PREFETCH_READ,
     AARCH64_STREAMING_COPY,
 ];
+
+pub const AARCH64_CPU_FEATURE_PROBE: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(904);
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =
     RegisterConstraintKey::instruction(902);

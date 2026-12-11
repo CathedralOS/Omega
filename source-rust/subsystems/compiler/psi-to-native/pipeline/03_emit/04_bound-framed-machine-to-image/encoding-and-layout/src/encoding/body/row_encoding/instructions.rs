@@ -190,6 +190,16 @@ pub(super) fn encode_scalar(
                     alternative,
                     &views,
                 ),
+                HostedChannel::None
+                    if matches!(
+                        kind,
+                        SelectedInstructionKind::RegisterAccess {
+                            operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_)
+                        }
+                    ) =>
+                {
+                    isa_aarch64::encode_cpu_probe(target, physical, kind, alternative, &views)
+                }
                 HostedChannel::None => {
                     encode_aarch64_selected_form(physical, kind, alternative, &views)
                 }

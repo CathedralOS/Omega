@@ -309,6 +309,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         self.execute_native_code_layout(operation, machine)?;
                                         OperationFlow::Advance
                                     }
+                                    OperationKind::CpuSupports { feature } => {
+                                        let supported = self.processor_state()
+                                            .and_then(|state| state.runtime_cpu_supports(feature))
+                                            .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                                                "CPU feature query requires observations for its ISA",
+                                            ))?;
+                                        self.store_scalar(operation, TerminalScalarValue::Boolean(supported))?
+                                    }
                                     OperationKind::FixedArrayLength { .. } => {
                                         let machine = self.program.machine(self.current_machine)?;
                                         let length = terminal_semantics::fixed_array_length(self.structural_types(), machine, operation)

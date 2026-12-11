@@ -45,8 +45,10 @@ pub(super) fn execute(
         native_services: TerminalNativeServiceDelegation::Unprovided,
         native_provider: None,
         x86_flags: terminal_runtime::capture_host_x86_flags(target)?,
-        memory_ordering:
-            terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
+        cpu_features: terminal_runtime::capture_host_cpu_features(target),
+        memory_ordering: terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
+            target,
+        ),
         provider_proposal: None,
         artifact: program.artifact,
         target: Some(target),

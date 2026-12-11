@@ -212,6 +212,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::ScalarApplication { .. }
         | ExpressionKind::Zero
         | ExpressionKind::Boolean(_)
+        | ExpressionKind::CpuSupports(_)
         | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::Slot(_)
         | ExpressionKind::SavedSubject(_)

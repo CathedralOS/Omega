@@ -10,6 +10,7 @@ declarative AArch64 word constructors and canonical byte validation.
 mod calls;
 mod control;
 mod core_encoding;
+pub(crate) mod cpu_features;
 mod float_forms;
 mod hosted;
 mod operations;

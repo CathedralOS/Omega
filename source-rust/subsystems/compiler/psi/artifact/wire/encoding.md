@@ -64,6 +64,8 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 323 adds CpuSupports operation 159 and proposition 30. Both encode the same architecture and feature tags.
+
 Marker 322 adds operation tag 158 for a bounded native slice borrow. The
 ordinary reference form keeps tag 145 and its single address operand.
 
@@ -1069,6 +1071,7 @@ integer math and content operands are their own encodings inside the row.
 | 27 | Boxed | proposition (the boxed strict one) |
 | 28 | PortWritten | scalar term + scalar term (`port: u16`, `byte: u8`) |
 | 29 | ModelSpecificWritten | scalar term + scalar term (`index: u32`, `value: u64`) |
+| 30 | CpuSupports | architecture byte and ISA feature tag, as for operation 159 |
 
 Tags 12, 18 and 19 are retired; a decoder rejects them.
 
@@ -1325,6 +1328,7 @@ addition requires both operands and the result to share an integer carrier.
 | 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4, 6 UsdotAddU8I8x16ToI32x4, 7 SdotAddI8x32ToI32x8, 8 UsdotAddU8I8x32ToI32x8, 9 UsdotAddU8I8x64ToI32x16), a, b, and c structural arguments |
 | 157 | StoreStructuralField (streaming discardable replacement) | destination place id + structural path + field id + structural argument |
 | 158 | BorrowAt (bounded slice) | base address value id (u64) + element count value id (u64); affine shared or mutable slice result specifies element type and access |
+| 159 | CpuSupports | architecture byte (0 x86-64, 1 AArch64), then ISA catalog feature tag byte |
 
 PackedIntegerUnary selector 75 reads 32 unsigned bytes as eight consecutive little-endian signed 32-bit integers. It has no immediate operand.
 
@@ -3802,7 +3806,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 322 | yes |
+| semantic module | `PSITERM\0` | 323 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

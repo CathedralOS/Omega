@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+language-core = { path = "../../../foundation/language-core" }
 bignum = { path = "../../../../../foundation/bignum" }
 application-identity = { path = "../../identities/applications" }
 access-vocabulary = { path = "../../access/policies" }

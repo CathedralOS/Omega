@@ -411,6 +411,7 @@ impl<'a> RegisteredTests<'a> {
             })?;
         // Each test nominates one entry for the target whose group selected it.
         source.product.calling_targets = std::slice::from_ref(selected);
+        source.product.realization_targets = std::slice::from_ref(selected);
         let target = *selected;
         let mut timings = if std::env::var_os("OMEGA_TEST_TIMINGS").is_some() {
             crate::CompileTimings::enabled()

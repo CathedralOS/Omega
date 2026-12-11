@@ -554,6 +554,7 @@ impl<'p> Converter<'p, '_> {
             ExpressionKind::Slot(_)
             | ExpressionKind::Payload { .. }
             | ExpressionKind::Integer(_)
+            | ExpressionKind::CpuSupports(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::MachineValue { .. }
                 if nested || returns =>

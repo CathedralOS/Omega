@@ -125,6 +125,7 @@ fn run() -> Result<bool, String> {
             provider_proposal: None,
             x86_flags: terminal_runtime::capture_host_x86_flags(target)
                 .map_err(|e| e.to_string())?,
+            cpu_features: None,
             memory_ordering:
                 terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
             work_budget: budget.get(),

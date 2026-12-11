@@ -1,8 +1,6 @@
 use super::child_types;
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
-#[cfg(test)]
-use std::collections::BTreeSet;
 use terminal_psi::{StructuralPathSegment as Path, StructuralTypeDeclaration, StructuralTypeShape};
 
 pub fn validate_complete_claim_frontier<'a>(

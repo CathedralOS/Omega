@@ -65,6 +65,12 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
             encode_scalar_term(bytes, index);
             encode_scalar_term(bytes, value);
         }
+        Proposition::CpuSupports(feature) => {
+            let (architecture, tag) = feature.tags();
+            bytes.u8(30);
+            bytes.u8(architecture);
+            bytes.u8(tag);
+        }
         Proposition::Atom(id) => {
             bytes.u8(3);
             bytes.id(*id);

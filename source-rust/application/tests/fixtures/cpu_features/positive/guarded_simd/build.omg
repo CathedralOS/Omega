@@ -1,0 +1,14 @@
+use main.omg as app;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "guarded_simd" };
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::DispatchTests::check>();
+}

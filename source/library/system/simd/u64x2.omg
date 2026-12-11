@@ -1,3 +1,5 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -233,7 +235,9 @@ public machine bit_not(
 public machine cmp_eq(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable out: [u64; 2];
     asm { vpcmpeqq out, left.values, right.values }
     |mask|::Mask { lanes: out }
@@ -242,7 +246,9 @@ public machine cmp_eq(
 public machine cmp_ne(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
     |mask|::not_u64x2(@eq)
 }
@@ -420,7 +426,9 @@ public machine reduce_xor(
 public machine clmul(
     left: u64,
     right: u64
-) -> |simd|::Lanes<u64, 2> {
+) -> |simd|::Lanes<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq) || !|arm|::cpu_supports(|arm|::Feature::Pmull)
+{
     let left_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [left, 0u64] };
     let right_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [right, 0u64] };
     let left_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(@left_lanes);

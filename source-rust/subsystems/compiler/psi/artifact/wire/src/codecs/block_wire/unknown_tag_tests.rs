@@ -66,3 +66,37 @@ fn unassigned_operation_tags_71_and_72_reject() {
         ));
     }
 }
+
+#[test]
+fn cpu_feature_queries_round_trip_every_catalog_case() {
+    use language_core::cpu_features::{Aarch64TargetFeature, CpuFeature, X86TargetFeature};
+
+    let (mut module, _, _) = module_with_one_operation();
+    for feature in X86TargetFeature::ALL
+        .into_iter()
+        .map(CpuFeature::X86_64)
+        .chain(
+            Aarch64TargetFeature::ALL
+                .into_iter()
+                .map(CpuFeature::Aarch64),
+        )
+    {
+        module.machines[0].blocks[0].operations[0].kind = OperationKind::CpuSupports { feature };
+        let bytes = encode_module(&module).unwrap();
+        assert_eq!(decode_module(&bytes).unwrap(), module);
+    }
+}
+
+#[test]
+fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
+    use super::{Reader, decode_operation_kind};
+
+    assert!(matches!(
+        decode_operation_kind(&mut Reader::new(&[159, 2, 1])),
+        Err(CodecError::InvalidTag("CpuFeatureArchitecture", 2))
+    ));
+    assert!(matches!(
+        decode_operation_kind(&mut Reader::new(&[159, 1, 255])),
+        Err(CodecError::InvalidTag("CpuFeature", 255))
+    ));
+}

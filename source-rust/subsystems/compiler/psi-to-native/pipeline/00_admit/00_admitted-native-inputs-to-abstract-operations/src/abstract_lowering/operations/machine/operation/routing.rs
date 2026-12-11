@@ -27,6 +27,12 @@ pub(super) fn lower(
     lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
 ) -> Result<AbstractOperation, LoweringError> {
     match &operation.kind {
+        OperationKind::CpuSupports { feature } => Ok(AbstractOperation::RegisterAccess {
+            psi_operation: operation.id,
+            service: None,
+            event: terminal_psi::RegisterAccessEvent::CpuFeatureProbe(*feature),
+            result: operation.result.scalar().map(Into::into),
+        }),
         OperationKind::FixedArrayLength { source } => {
             let invalid = |reason| LoweringError::InvalidFixedArrayLength {
                 operation: operation.id,

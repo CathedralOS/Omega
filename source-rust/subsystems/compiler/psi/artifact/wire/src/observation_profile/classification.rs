@@ -114,6 +114,7 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         | CallStructuralWithScalarArguments { .. }
         | IntegerConstant { .. }
         | BooleanConstant { .. }
+        | CpuSupports { .. }
         | IeeeFloatConstant { .. }
         | IeeeFloatCompare { .. }
         | ScalarRepresentationView { .. }

@@ -2,6 +2,7 @@
 //! generic check forms of one typed program.
 
 use crate::source_state::TypedTrees;
+use language_core::cpu_features::{CpuFeature, TargetCpuFeaturePolicies};
 use symbols::SymbolHandle;
 
 /// What every elaboration of one typed program reads in common. A
@@ -9,8 +10,17 @@ use symbols::SymbolHandle;
 /// the closure, each conformance witness and each generic form it reads, so
 /// none of them derives it again.
 pub(crate) type SharedReading = std::sync::Arc<SharedProgram>;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
+    shared_reading_with_cpu_policies(typed, &[])
+}
+
+pub(crate) fn shared_reading_with_cpu_policies(
+    typed: &TypedTrees,
+    cpu_feature_policies: &[Option<TargetCpuFeaturePolicies>],
+) -> SharedReading {
     std::sync::Arc::new(SharedProgram {
+        cpu_feature_policies: cpu_feature_policies.to_vec(),
         incomplete_scopes: {
             use crate::source_state::machine::MachineBodyStatus;
             let mut entries = Vec::new();
@@ -124,6 +134,7 @@ impl WidthParameterTypes {
 }
 
 pub(crate) struct SharedProgram {
+    cpu_feature_policies: Vec<Option<TargetCpuFeaturePolicies>>,
     /// Plain integer source types indexed by the declaration that supplies
     /// the width. Each generic reading uses its own machine/value bindings.
     pub(crate) width_parameter_types: std::sync::OnceLock<WidthParameterTypes>,
@@ -162,6 +173,57 @@ type SealedCollectionCatalog = Vec<(
 )>;
 
 impl SharedProgram {
+    pub(crate) fn packed_obligations(
+        &self,
+        primitive: language_core::sealed_intrinsics::PackedIntegerPrimitive,
+    ) -> Vec<(CpuFeature, language_core::cpu_features::CpuFeaturePolicy)> {
+        use language_core::cpu_features::{
+            Aarch64FeatureSet, CpuFeaturePolicy, X86FeatureSet, packed_primitive_features,
+        };
+        let required = packed_primitive_features(primitive);
+        let mut obligations = Vec::new();
+        let mut include = |feature, policy| {
+            if policy != CpuFeaturePolicy::Guaranteed && !obligations.contains(&(feature, policy)) {
+                obligations.push((feature, policy));
+            }
+        };
+        for row in self.cpu_feature_policies.iter().copied().flatten() {
+            match row {
+                TargetCpuFeaturePolicies::X86_64 { .. } => {
+                    for feature in required.x86_64.iter().map(CpuFeature::X86_64) {
+                        include(feature, row.policy(feature).expect("x86 requirement"));
+                    }
+                }
+                TargetCpuFeaturePolicies::Aarch64 { .. } => {
+                    for feature in required.aarch64.iter().map(CpuFeature::Aarch64) {
+                        include(feature, row.policy(feature).expect("AArch64 requirement"));
+                    }
+                }
+            }
+        }
+        if self.cpu_feature_policies.is_empty() || self.cpu_feature_policies.contains(&None) {
+            for feature in required
+                .x86_64
+                .iter()
+                .filter(|feature| !X86FeatureSet::BASELINE_X86_64.contains(*feature))
+            {
+                include(CpuFeature::X86_64(feature), CpuFeaturePolicy::Runtime);
+            }
+            for feature in required
+                .aarch64
+                .iter()
+                .filter(|feature| !Aarch64FeatureSet::BASELINE_AARCH64.contains(*feature))
+            {
+                include(CpuFeature::Aarch64(feature), CpuFeaturePolicy::Runtime);
+            }
+        }
+        obligations
+    }
+
+    pub(crate) fn folded_cpu_support(&self, feature: CpuFeature) -> Option<bool> {
+        common_cpu_feature_value(&self.cpu_feature_policies, feature)
+    }
+
     pub(crate) fn exact_toolchain_sources(
         &self,
         typed: &TypedTrees,
@@ -348,5 +410,53 @@ impl SharedProgram {
             .iter()
             .filter(|slot| slot.get().is_some())
             .count()
+    }
+}
+
+/// Psi shared by several target entries can use a constant only when every
+/// entry agrees on that exact observation.
+fn common_cpu_feature_value(
+    policies: &[Option<TargetCpuFeaturePolicies>],
+    feature: CpuFeature,
+) -> Option<bool> {
+    let (first, remaining) = policies.split_first()?;
+    let value = first.as_ref()?.supports(feature, None)?;
+    remaining
+        .iter()
+        .all(|policy| policy.and_then(|row| row.supports(feature, None)) == Some(value))
+        .then_some(value)
+}
+
+#[cfg(test)]
+mod cpu_feature_tests {
+    use super::common_cpu_feature_value;
+    use language_core::cpu_features::{
+        CpuFeature, TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature,
+    };
+
+    #[test]
+    fn cpu_queries_fold_only_when_the_active_targets_agree() {
+        let feature = CpuFeature::X86_64(X86TargetFeature::Avx);
+        let guaranteed = Some(TargetCpuFeaturePolicies::X86_64 {
+            guaranteed: X86FeatureSet::from_feature(X86TargetFeature::Avx2).with_implied(),
+            disabled: X86FeatureSet::EMPTY,
+        });
+        let disabled = Some(TargetCpuFeaturePolicies::X86_64 {
+            guaranteed: X86FeatureSet::EMPTY,
+            disabled: X86FeatureSet::from_feature(X86TargetFeature::Avx),
+        });
+        let runtime = Some(TargetCpuFeaturePolicies::X86_64 {
+            guaranteed: X86FeatureSet::EMPTY,
+            disabled: X86FeatureSet::EMPTY,
+        });
+
+        assert_eq!(common_cpu_feature_value(&[guaranteed], feature), Some(true));
+        assert_eq!(common_cpu_feature_value(&[disabled], feature), Some(false));
+        assert_eq!(common_cpu_feature_value(&[runtime], feature), None);
+        assert_eq!(
+            common_cpu_feature_value(&[guaranteed, disabled], feature),
+            None
+        );
+        assert_eq!(common_cpu_feature_value(&[guaranteed, None], feature), None);
     }
 }

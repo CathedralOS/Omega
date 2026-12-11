@@ -217,6 +217,7 @@ pub fn target_register_environment_identity(
         selected_keys.model_specific_write,
         selected_keys.processor_halt,
         selected_keys.swap_gs_base,
+        selected_keys.cpu_feature_probe,
         selected_keys.time_stamp_counter_read,
         selected_keys.software_interrupt,
         selected_keys.privileged_crash,

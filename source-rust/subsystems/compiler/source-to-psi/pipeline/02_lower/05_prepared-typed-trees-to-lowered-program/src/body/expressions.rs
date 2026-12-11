@@ -283,6 +283,7 @@ pub enum BorrowWindow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
+    CpuSupports(language_core::cpu_features::CpuFeature),
     /// Operand indices follow source evaluation order.
     Atomic(AtomicOperation),
     /// Value-producing inline assembly read (`in`, `read_cr*`, `rdmsr`, `pushfq`, system registers).
@@ -354,6 +355,10 @@ pub enum ExpressionKind {
         measure: crate::source_state::expression::CollectionMeasure,
     },
     PackedInteger {
+        obligations: Vec<(
+            language_core::cpu_features::CpuFeature,
+            language_core::cpu_features::CpuFeaturePolicy,
+        )>,
         operation: PackedIntegerOperation,
         operands: Vec<Expression>,
     },

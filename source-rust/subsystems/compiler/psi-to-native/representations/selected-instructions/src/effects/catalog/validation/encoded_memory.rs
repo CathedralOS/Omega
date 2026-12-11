@@ -24,6 +24,20 @@ pub(super) fn validate_encoded_memory_and_stack(
         (
             MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
                 stack_pointer: memory_pointer,
+                byte_count: MachineEncodedStackEffect::AARCH64_CPU_PROBE_BYTES,
+            },
+            MachineEncodedStackEffect::TemporaryBytesV1 {
+                stack_pointer,
+                byte_count: MachineEncodedStackEffect::AARCH64_CPU_PROBE_BYTES,
+            },
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if architecture == target::Architecture::Aarch64
+            && memory_pointer == stack_pointer
+            && declaration.memory == crate::MachineMemoryEffect::TemporaryStackStorageV1
+            && declaration.semantic == MachineSemanticKind::CpuFeatureProbe => {}
+        (
+            MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
+                stack_pointer: memory_pointer,
                 byte_count: 8,
             },
             MachineEncodedStackEffect::TemporaryBytesV1 {

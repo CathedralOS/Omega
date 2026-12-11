@@ -251,7 +251,10 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
 ) -> Result<(), CodecError> {
     if matches!(
         proposition,
-        Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_)
+        Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
     ) {
         return Ok(());
     }

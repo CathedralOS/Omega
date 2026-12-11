@@ -209,7 +209,7 @@ fn prepare_inner(
             }
         }
         for state in program.machine_states(machine) {
-            let state_result = state.statement_nodes.handles().last();
+            let state_result = state.statement_nodes.handles().next_back();
             for statement in program.body_statement_handles(state.statement_nodes) {
                 match program.statement_table.statement(statement) {
                     StatementNode::Assembly(_) => {}

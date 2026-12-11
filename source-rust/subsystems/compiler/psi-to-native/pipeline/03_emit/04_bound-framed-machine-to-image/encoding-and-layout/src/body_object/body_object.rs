@@ -118,13 +118,14 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
         alignment: host(text.section_alignment)?,
     });
     let calls = imports::placed_calls(source, &functions, &foreign_calls)?;
-    let (object, mut relocations) =
+    let (mut object, mut relocations) =
         object
             .with_import_relocations(&calls)
             .map_err(|error| match error {
                 crate::ImportRelocationError::Mismatch(reason) => Error::Mismatch(reason),
                 crate::ImportRelocationError::Overflow => Error::Overflow,
             })?;
+    imports::cpu_probes(source, &functions, &mut object, &mut relocations)?;
     if let Some(pool) = &byte_literal_pool {
         relocations.extend(byte_literals::records(pool, &functions)?);
     }

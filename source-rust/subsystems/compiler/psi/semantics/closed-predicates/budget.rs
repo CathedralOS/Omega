@@ -156,7 +156,10 @@ impl PredicateBudget {
                 self.scalar(index, depth + 1)?;
                 self.scalar(value, depth + 1)?;
             }
-            Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_) => {}
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_) => {}
         }
         Ok(())
     }

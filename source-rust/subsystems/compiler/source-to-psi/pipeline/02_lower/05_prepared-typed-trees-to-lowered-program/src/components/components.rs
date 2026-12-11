@@ -1263,6 +1263,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         | ExpressionKind::NativeCodeLayout { .. }
         | ExpressionKind::MachineAddress { .. }
         | ExpressionKind::Zero
+        | ExpressionKind::CpuSupports(_)
         | ExpressionKind::Boolean(_)
         | ExpressionKind::Slot(_) => {}
         ExpressionKind::NativeBorrow {

@@ -1200,6 +1200,7 @@ impl<'a> Storage<'a> {
             | OperationKind::BooleanStructuralField { .. }
             | OperationKind::StructuralCaseMembership { .. }
             | OperationKind::SelectMachine { .. }
+            | OperationKind::CpuSupports { .. }
             | OperationKind::ReadScalarApplication { .. } => {}
             kind if kind.module_invocation().is_some()
                 || kind.callable_invocation().is_some()

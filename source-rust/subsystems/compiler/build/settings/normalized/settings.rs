@@ -128,9 +128,15 @@ pub enum X86DeploymentClaim {
     Avx512F,
 }
 
+fn has_x86_realization(profile: target::TargetProfile) -> bool {
+    profile
+        .native_realization()
+        .is_some_and(|native| native.architecture == target::Architecture::X86_64)
+}
+
 impl X86DeploymentClaim {
     pub fn x86_features(self, profile: target::TargetProfile) -> target::X86FeatureSet {
-        if profile.native_target().architecture != target::Architecture::X86_64 {
+        if !has_x86_realization(profile) {
             return target::X86FeatureSet::EMPTY;
         }
         match self {
@@ -178,7 +184,7 @@ impl X86DeploymentClaim {
             )
             | (_, None) => Ok(None),
             (Self::AvxFma3 | Self::AvxFma3AvxVnni, Some(profile))
-                if profile.native_target().architecture != target::Architecture::X86_64 =>
+                if !has_x86_realization(profile) =>
             {
                 Ok(None)
             }

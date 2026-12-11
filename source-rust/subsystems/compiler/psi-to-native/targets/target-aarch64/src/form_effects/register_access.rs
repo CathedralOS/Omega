@@ -46,3 +46,41 @@ pub fn declaration(read: bool, constraint: RegisterConstraintKey) -> MachineEffe
         effects(read),
     )
 }
+
+pub fn probe_effects() -> MachineEncodedEffects {
+    use selected_instructions::{MachineEncodedMemoryEffect, MachineEncodedStackEffect};
+    let stack_pointer = crate::form_effects::cached_units().sp_view;
+    let byte_count = MachineEncodedStackEffect::AARCH64_CPU_PROBE_BYTES;
+    MachineEncodedEffects {
+        implicit_unit_uses: crate::aarch64_physical_register_model_ref()
+            .view_named("sp")
+            .expect("canonical stack pointer")
+            .units
+            .clone(),
+        memory: MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
+            stack_pointer,
+            byte_count,
+        },
+        stack: MachineEncodedStackEffect::TemporaryBytesV1 {
+            stack_pointer,
+            byte_count,
+        },
+        trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ..MachineEncodedEffects::fallthrough_v1(Vec::new(), vec![0])
+    }
+}
+
+pub const PROBE_BYTES: u16 = 352;
+
+pub fn cpu_probe(constraint: RegisterConstraintKey) -> MachineEffectDeclaration {
+    MachineEffectDeclaration::single(
+        MachineSemanticKind::CpuFeatureProbe,
+        constraint,
+        MachineMemoryEffect::TemporaryStackStorageV1,
+        MachineTrapBehavior::MayArchitecturalFaultV1,
+        MachineBarrier::ExternalEffect,
+        MachineAlternativeFamily::CpuFeatureProbe,
+        MachineSizeKnowledge::ExactBytes(PROBE_BYTES),
+        probe_effects(),
+    )
+}

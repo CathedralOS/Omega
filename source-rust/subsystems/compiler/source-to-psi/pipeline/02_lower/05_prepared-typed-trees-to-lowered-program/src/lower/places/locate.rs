@@ -854,6 +854,7 @@ impl<'a> Lowering<'a> {
             }
             ExpressionKind::PackedInteger {
                 operation: primitive,
+                obligations,
                 operands,
             } => {
                 let mut captured = Vec::with_capacity(operands.len());
@@ -941,6 +942,24 @@ impl<'a> Lowering<'a> {
                         }
                     }
                 };
+                if !obligations.is_empty() {
+                    let before = self.here()?;
+                    self.obligation(
+                        terminal_check_tables::obligations::ObligationKind::CrashCoverage {
+                            site: terminal_check_tables::obligations::CrashSite::Operation(
+                                operation,
+                            ),
+                            cause: semantic_vocabulary::CrashCause::Trap,
+                        },
+                        before,
+                        expression.source,
+                    );
+                    self.tables.cpu_obligations.extend(
+                        obligations
+                            .iter()
+                            .map(|&(feature, policy)| (operation, feature, policy)),
+                    );
+                }
                 let (root, place) = self.produce(operation, value_type, kind)?;
                 self.unknown_contents(place, operation)?;
                 self.name_contents(place, value_type)?;
@@ -1021,6 +1040,7 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::Boolean(_)
+            | ExpressionKind::CpuSupports(_)
             | ExpressionKind::MachineValue { .. }
             | ExpressionKind::IsCase { .. }
             | ExpressionKind::ByteElement { .. }

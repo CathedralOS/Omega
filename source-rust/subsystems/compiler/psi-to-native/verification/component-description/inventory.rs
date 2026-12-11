@@ -243,6 +243,7 @@ pub fn derive_component_inventory(
                     OperationKind::IntegerConstant { .. }
                     | OperationKind::SelectMachine { .. }
                     | OperationKind::BooleanConstant { .. }
+                    | OperationKind::CpuSupports { .. }
                     | OperationKind::IeeeFloatConstant { .. }
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }

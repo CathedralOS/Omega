@@ -23,6 +23,7 @@ pub struct FactId(u32);
 enum Node {
     Truth,
     Falsehood,
+    CpuSupports(language_core::cpu_features::CpuFeature),
     Atom(PropositionId),
     Equal(TermId, TermId),
     LessThan(TermId, TermId),
@@ -166,6 +167,7 @@ impl MachinePropositions {
                 let node = match term {
                     P::Truth => Node::Truth,
                     P::Falsehood => Node::Falsehood,
+                    P::CpuSupports(feature) => Node::CpuSupports(*feature),
                     P::Atom(id) => Node::Atom(*id),
                     P::Equal(a, b) => Node::Equal(self.terms.intern(a), self.terms.intern(b)),
                     P::LessThan(a, b) => Node::LessThan(self.terms.intern(a), self.terms.intern(b)),
@@ -256,6 +258,7 @@ impl MachinePropositions {
                         | P::Universal { .. } => self.combine_child_inputs(parts, &mut scratch),
                         P::Truth | P::Falsehood => (Span::EMPTY, true),
                         P::Atom(_)
+                        | P::CpuSupports(_)
                         | P::IeeeFloatComparison { .. }
                         | P::StructuralCaseMembership { .. }
                         | P::ContentConservation(_) => (Span::EMPTY, false),
@@ -340,6 +343,7 @@ impl MachinePropositions {
                 match *self.rows.get(id.0) {
                     Node::Truth => P::Truth,
                     Node::Falsehood => P::Falsehood,
+                    Node::CpuSupports(feature) => P::CpuSupports(feature),
                     Node::Atom(id) => P::Atom(id),
                     Node::Equal(a, b) => P::Equal(self.terms.term(a), self.terms.term(b)),
                     Node::LessThan(a, b) => P::LessThan(self.terms.term(a), self.terms.term(b)),

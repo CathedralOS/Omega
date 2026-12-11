@@ -56,6 +56,7 @@ pub(in crate::read) fn walk<'a, E>(
             | ExpressionKind::CollectionSubslice { .. }
             | ExpressionKind::Zero
             | ExpressionKind::WideInteger(_)
+            | ExpressionKind::CpuSupports(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::MachineValue { .. }
             | ExpressionKind::Array { .. }

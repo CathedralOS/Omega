@@ -525,6 +525,18 @@ fn balanced_temporary_stack(
     kind: SelectedInstructionKind,
     effects: &MachineEncodedEffects,
 ) -> bool {
+    if architecture == Architecture::Aarch64
+        && matches!(
+            kind,
+            SelectedInstructionKind::RegisterAccess {
+                operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
+                    target::CpuFeature::Aarch64(_)
+                )
+            }
+        )
+    {
+        return *effects == isa_aarch64::cpu_probe_effects();
+    }
     if architecture != Architecture::X86_64 {
         return false;
     }

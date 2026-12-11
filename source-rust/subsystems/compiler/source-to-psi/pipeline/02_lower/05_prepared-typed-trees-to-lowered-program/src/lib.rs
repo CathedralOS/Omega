@@ -132,7 +132,9 @@ pub(crate) use elaboration::{
 pub(crate) use elaboration::{
     capture_source_questions, finish_reading, install_storage_plan, lower_program,
 };
-pub(crate) use shared::{SharedReading, WidthParameterTypes, shared_reading};
+#[cfg(test)]
+pub(crate) use shared::shared_reading;
+pub(crate) use shared::{SharedReading, WidthParameterTypes};
 pub(crate) use terminal_check_tables::{Construct, Refusal};
 pub(crate) use unserved::{CallbackWitness, refuse, reject};
 

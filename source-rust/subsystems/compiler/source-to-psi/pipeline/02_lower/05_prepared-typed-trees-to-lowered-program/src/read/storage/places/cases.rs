@@ -4,6 +4,44 @@ use super::members::foreign;
 use super::*;
 
 impl Program<'_> {
+    pub(in crate::read) fn read_cpu_feature(
+        &self,
+        id: MachineId,
+        target: SymbolHandle,
+        architecture: language_core::cpu_features::CpuFeatureArchitecture,
+        arguments: &[ExpressionHandle],
+        source: crate::SourceOrigin,
+    ) -> Checked<language_core::cpu_features::CpuFeature> {
+        use language_core::cpu_features::CpuFeature;
+        let refusal = || {
+            crate::reject(
+                id,
+                source,
+                "CPU feature query requires a case of its ISA's Feature type",
+            )
+        };
+        let [argument] = arguments else {
+            return Err(refusal());
+        };
+        let (_, entry) = self.declaration(id, target)?;
+        let Some([parameter]) = self.typed.state_parameters(entry).as_array() else {
+            return Err(refusal());
+        };
+        let definition = self
+            .typed
+            .closed_data_definition(parameter.type_reference)
+            .ok_or_else(refusal)?;
+        let symbol = self.named_case(*argument).ok_or_else(refusal)?;
+        let case = self
+            .typed
+            .data_members(definition)
+            .iter()
+            .filter_map(|member| member.as_variant())
+            .find(|case| case.symbol == symbol && self.typed.data_payload_fields(case).is_empty())
+            .ok_or_else(refusal)?;
+        CpuFeature::from_source_case(architecture, case.name.as_str()).ok_or_else(refusal)
+    }
+
     /// The case an expression names when it stands where a case is
     /// expected: a name path that resolves to a case symbol, or a case
     /// literal with no payload operand. Stage 01 writes the right operand of

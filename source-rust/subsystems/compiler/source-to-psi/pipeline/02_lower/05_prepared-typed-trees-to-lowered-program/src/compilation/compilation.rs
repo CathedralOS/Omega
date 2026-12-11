@@ -556,6 +556,7 @@ pub(crate) fn prepare_closure_with_address_type<'source>(
         address_type,
         None,
         None,
+        &[],
     )
 }
 
@@ -574,6 +575,7 @@ pub(crate) fn prepare_closure_with_demand<'source>(
         semantic_vocabulary::IntegerType::supported_address_representation(),
         demanded,
         None,
+        &[],
     )
 }
 
@@ -586,6 +588,7 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
     address_type: semantic_vocabulary::IntegerType,
     demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
     deferred_subject_machines: Option<&crate::source_state::references::DeclarationSelection>,
+    cpu_feature_policies: &[Option<language_core::cpu_features::TargetCpuFeaturePolicies>],
 ) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
     let domain_schemas = owner.domain_schemas();
     let typed = owner.trees();
@@ -605,7 +608,7 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
             return Ok(unformed(TerminalCompilation::FormationDefect(defect)));
         }
     }
-    let captures = crate::shared_reading(typed);
+    let captures = crate::shared::shared_reading_with_cpu_policies(typed, cpu_feature_policies);
     let build_arrivals = || {
         compilation
             .bindings

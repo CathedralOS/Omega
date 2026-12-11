@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/mask.omg;
 use simd/simd.omg;
 use simd/u32x4.omg;
@@ -270,7 +271,9 @@ public machine cmp_ne(
 public machine cmp_gt(
     left: @|simd|::Lanes<u32, 8>,
     right: @|simd|::Lanes<u32, 8>
-) -> |mask|::Mask<u32, 8> {
+) -> |mask|::Mask<u32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let l0: |simd|::Lanes<u32, 4> = low(left);
     let r0: |simd|::Lanes<u32, 4> = low(right);
     let l1: |simd|::Lanes<u32, 4> = high(left);
@@ -283,14 +286,18 @@ public machine cmp_gt(
 public machine cmp_lt(
     left: @|simd|::Lanes<u32, 8>,
     right: @|simd|::Lanes<u32, 8>
-) -> |mask|::Mask<u32, 8> {
+) -> |mask|::Mask<u32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     cmp_gt(right, left)
 }
 
 public machine cmp_ge(
     left: @|simd|::Lanes<u32, 8>,
     right: @|simd|::Lanes<u32, 8>
-) -> |mask|::Mask<u32, 8> {
+) -> |mask|::Mask<u32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let lt: |mask|::Mask<u32, 8> = cmp_gt(right, left);
     |mask|::not_u32x8(@lt)
 }
@@ -298,7 +305,9 @@ public machine cmp_ge(
 public machine cmp_le(
     left: @|simd|::Lanes<u32, 8>,
     right: @|simd|::Lanes<u32, 8>
-) -> |mask|::Mask<u32, 8> {
+) -> |mask|::Mask<u32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let gt: |mask|::Mask<u32, 8> = cmp_gt(left, right);
     |mask|::not_u32x8(@gt)
 }
@@ -306,7 +315,9 @@ public machine cmp_le(
 public machine min(
     left: @|simd|::Lanes<u32, 8>,
     right: @|simd|::Lanes<u32, 8>
-) -> |simd|::Lanes<u32, 8> {
+) -> |simd|::Lanes<u32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let l0: |simd|::Lanes<u32, 4> = low(left);
     let r0: |simd|::Lanes<u32, 4> = low(right);
     let l1: |simd|::Lanes<u32, 4> = high(left);
@@ -319,7 +330,9 @@ public machine min(
 public machine max(
     left: @|simd|::Lanes<u32, 8>,
     right: @|simd|::Lanes<u32, 8>
-) -> |simd|::Lanes<u32, 8> {
+) -> |simd|::Lanes<u32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let l0: |simd|::Lanes<u32, 4> = low(left);
     let r0: |simd|::Lanes<u32, 4> = low(right);
     let l1: |simd|::Lanes<u32, 4> = high(left);
@@ -333,7 +346,9 @@ public machine clamp(
     input: @|simd|::Lanes<u32, 8>,
     lo: @|simd|::Lanes<u32, 8>,
     hi: @|simd|::Lanes<u32, 8>
-) -> |simd|::Lanes<u32, 8> {
+) -> |simd|::Lanes<u32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let bounded_lo: |simd|::Lanes<u32, 8> = max(input, lo);
     min(@bounded_lo, hi)
 }

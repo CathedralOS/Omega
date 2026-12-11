@@ -110,6 +110,7 @@ pub struct TerminalRuntimeRequest<'program> {
     pub native_services: TerminalNativeServiceDelegation,
     pub filesystem: TerminalFilesystemDelegation,
     pub x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
+    pub cpu_features: Option<target::CpuFeatureSet>,
     pub memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
     pub artifact: &'program terminal_codec::CanonicalTerminalArtifact,
     pub target: Option<&'program str>, // Exact deployment tag admitted by this invocation.
@@ -455,6 +456,7 @@ fn execute_installed_with_analysis_mode<'program>(
             component,
             provisions,
             request.x86_flags,
+            request.cpu_features,
             request.memory_ordering,
         )?;
         instance
@@ -527,13 +529,7 @@ pub fn execute_with_image_installation(
         .ok_or(TerminalRuntimeError::InvalidProvision(
             "published image supplied no checked linked code layouts",
         ))?;
-    let installation = host
-        .program()
-        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
-            native_code_layouts: Some(layouts),
-            ..host.supplies()
-        })
-        .map_err(TerminalRuntimeError::Requirements)?;
+    let installation = host.admit_runtime_supplies(Some(layouts))?;
     execute_installed(host, installation, quantum)
 }
 
@@ -789,6 +785,20 @@ impl<'program> HostedTerminalProgram<'program> {
         &self.program
     }
 
+    pub(crate) fn admit_runtime_supplies(
+        &self,
+        native_code_layouts: Option<&terminal_interpreter::TerminalNativeCodeLayoutEnvironment>,
+    ) -> Result<terminal_interpreter::TerminalRuntimeSupplies, TerminalRuntimeError> {
+        let supplies = self
+            .program
+            .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+                native_code_layouts,
+                ..self.supplies()
+            })
+            .map_err(TerminalRuntimeError::Requirements)?;
+        admit_cpu_feature_observations(supplies, self.request.cpu_features)
+    }
+
     pub fn supplies(&self) -> TerminalRuntimeSupplyRequest<'_> {
         let request = &self.request;
         TerminalRuntimeSupplyRequest {
@@ -807,6 +817,29 @@ impl<'program> HostedTerminalProgram<'program> {
             target_layouts: self.target_layouts.as_ref(),
         }
     }
+}
+
+fn admit_cpu_feature_observations(
+    supplies: TerminalRuntimeSupplies,
+    features: Option<target::CpuFeatureSet>,
+) -> Result<TerminalRuntimeSupplies, TerminalRuntimeError> {
+    let Some(features) = features else {
+        return Ok(supplies);
+    };
+    use terminal_interpreter::TerminalProcessorStateEnvironment;
+    let model = match features {
+        target::CpuFeatureSet::X86_64(_) => TerminalProcessorStateEnvironment::x86_64(),
+        target::CpuFeatureSet::Aarch64(_) => TerminalProcessorStateEnvironment::aarch64(),
+    };
+    model
+        .with_cpu_features(features)
+        .and_then(|model| supplies.with_processor_state(model))
+        .map_err(TerminalRuntimeError::Requirements)
+}
+
+pub fn capture_host_cpu_features(target: &str) -> Option<target::CpuFeatureSet> {
+    let profile = target::TargetProfile::from_canonical_target_name(target).ok()?;
+    runtime_abi::capture_host_cpu_features(profile)
 }
 
 pub fn capture_host_x86_flags(
@@ -881,6 +914,7 @@ mod containment_tests {
             native_services: TerminalNativeServiceDelegation::Unprovided,
             filesystem: TerminalFilesystemDelegation::Unprovided,
             x86_flags: None,
+            cpu_features: None,
             memory_ordering: None,
             artifact,
             target: None,

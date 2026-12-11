@@ -30,7 +30,10 @@ pub(crate) fn validate_canonical_proposition_with_scratch(
                         .validate()
                         .map_err(CodecError::MalformedProposition)?;
                 }
-                Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_) => {}
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_) => {}
                 Proposition::Equal(left, right) => {
                     let (left_writer, right_writer) = scratch.get_or_insert_with(|| {
                         (Writer::checking_identity(), Writer::checking_identity())

@@ -614,6 +614,7 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
         // An opaque proposition has no bindable scalar or storage name.
         // Its enclosing proposition scope owns its complete meaning; this
         // preserves that identity and introduces no premise or proof.
+        Proposition::CpuSupports(feature) => Proposition::CpuSupports(*feature),
         Proposition::Atom(atom) => Proposition::Atom(*atom),
         // Two Boolean literals compare by value: a byte predicate a literal's
         // octets decide is `true` or `false`, and its clause is then settled.

@@ -18,6 +18,7 @@ fn bare_request(
         native_services: TerminalNativeServiceDelegation::Unprovided,
         filesystem: TerminalFilesystemDelegation::Unprovided,
         x86_flags: None,
+        cpu_features: None,
         memory_ordering: None,
         artifact,
         target: None,

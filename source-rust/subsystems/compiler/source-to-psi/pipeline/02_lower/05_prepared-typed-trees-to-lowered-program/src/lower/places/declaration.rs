@@ -1072,6 +1072,7 @@ fn expression_homes<'b>(
         | ExpressionKind::MachineAddress { .. }
         | ExpressionKind::Zero
         | ExpressionKind::Boolean(_)
+        | ExpressionKind::CpuSupports(_)
         | ExpressionKind::Slot(_) => {}
         ExpressionKind::Borrow { place, home, .. }
         | ExpressionKind::StorageLocation { place, home, .. } => {

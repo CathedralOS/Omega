@@ -18,6 +18,7 @@ impl<'host> HostContext<'host> {
         component: &'artifact published_runtime_input::RuntimeComponent,
         provisions: &'artifact published_runtime_input::RuntimeExecutionProvisions,
         x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
+        cpu_features: Option<target::CpuFeatureSet>,
         memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
     ) -> Result<
         terminal_interpreter::TerminalComponentBinding<'host, 'artifact>,
@@ -28,6 +29,7 @@ impl<'host> HostContext<'host> {
             provisions,
             self,
             x86_flags,
+            cpu_features,
             memory_ordering,
         )
     }

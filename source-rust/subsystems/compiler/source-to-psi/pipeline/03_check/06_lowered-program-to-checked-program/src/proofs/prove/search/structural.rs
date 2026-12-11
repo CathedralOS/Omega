@@ -639,6 +639,7 @@ impl<'a> Prover<'a> {
                 })
                 .ok_or("mathematical strict order over open terms"),
             Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
             | Proposition::IeeeFloatComparison { .. }
             | Proposition::StructuralCaseMembership { .. }
             | Proposition::ContentConservation(_) => Err("goal form outside this prover"),

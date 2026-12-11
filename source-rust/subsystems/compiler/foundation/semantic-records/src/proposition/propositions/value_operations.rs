@@ -126,6 +126,7 @@ fn clone_atomic(proposition: &Proposition) -> Proposition {
     match proposition {
         Truth => Truth,
         Falsehood => Falsehood,
+        CpuSupports(feature) => CpuSupports(*feature),
         Atom(identity) => Atom(*identity),
         Equal(left, right) => Equal(left.clone(), right.clone()),
         LessThan(left, right) => LessThan(left.clone(), right.clone()),
@@ -344,6 +345,7 @@ fn eq_proposition_bounded(left: &Proposition, right: &Proposition, depth: u8) ->
     }
     match (left, right) {
         (Truth, Truth) | (Falsehood, Falsehood) => true,
+        (CpuSupports(a), CpuSupports(b)) => a == b,
         (Atom(a), Atom(b)) => a == b,
         (Equal(a, b), Equal(c, d))
         | (LessThan(a, b), LessThan(c, d))
@@ -470,6 +472,7 @@ fn eq_proposition_iterative(left: &Proposition, right: &Proposition) -> bool {
         let equal = match left {
             Truth => matches!(right, Truth),
             Falsehood => matches!(right, Falsehood),
+            CpuSupports(a) => matches!(right, CpuSupports(b) if a == b),
             Atom(a) => matches!(right, Atom(b) if a == b),
             Equal(a, b) => matches!(right, Equal(c, d) if a == c && b == d),
             LessThan(a, b) => matches!(right, LessThan(c, d) if a == c && b == d),
@@ -623,6 +626,7 @@ const fn proposition_rank(proposition: &Proposition) -> u8 {
     match proposition {
         Truth => 0,
         Falsehood => 1,
+        CpuSupports(_) => 26,
         Atom(_) => 2,
         Equal(_, _) => 3,
         LessThan(_, _) => 4,
@@ -680,6 +684,7 @@ impl Ord for Proposition {
             }
             let order = match (left, right) {
                 (Truth, Truth) | (Falsehood, Falsehood) => Ordering::Equal,
+                (CpuSupports(a), CpuSupports(b)) => a.cmp(b),
                 (Atom(a), Atom(b)) => a.cmp(b),
                 (Equal(a1, b1), Equal(a2, b2))
                 | (LessThan(a1, b1), LessThan(a2, b2))
@@ -836,6 +841,7 @@ impl std::hash::Hash for Proposition {
             std::mem::discriminant(current).hash(state);
             match current {
                 Truth | Falsehood => {}
+                CpuSupports(feature) => feature.hash(state),
                 Atom(identity) => identity.hash(state),
                 DeclarationIdentity(clause) => clause.hash(state),
                 IsMere(inner) | Squash(inner) | Boxed(inner) => pending.push(inner.as_ref()),

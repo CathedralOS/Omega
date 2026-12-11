@@ -66,6 +66,7 @@ fn keys() -> SelectedConstraintKeys {
             model_specific_write: Some(instruction(809)),
             processor_halt: Some(instruction(810)),
             swap_gs_base: Some(instruction(920)),
+            cpu_feature_probe: Some(instruction(2100)),
             time_stamp_counter_read: Some(instruction(1164)),
             software_interrupt: Some(instruction(923)),
             interrupt_control: Some(instruction(811)),
@@ -1133,7 +1134,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 630] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 631] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1147,6 +1148,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 630] = [
     (MachineAlternativeFamily::PrivilegeSystemReturn, 422),
     (MachineAlternativeFamily::SwapGsBase, 423),
     (MachineAlternativeFamily::SoftwareInterrupt, 426),
+    (MachineAlternativeFamily::CpuFeatureProbe, 1948),
     (MachineAlternativeFamily::TimeStampCounterRead, 507),
     (
         MachineAlternativeFamily::PrivilegeInterruptReturnFullContext,
