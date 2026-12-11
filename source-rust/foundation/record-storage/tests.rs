@@ -430,7 +430,7 @@ fn out_of_order_generation_remappings_lookup_canonically() {
     struct Domain;
     let mut input = crate::RecordReader::<()>::new(&[], RecordLimits::default()).unwrap();
     input.remap_generations::<Domain>();
-    for (original, restored, label) in [
+    for (original_generation, restored_generation, label) in [
         (30_u32, 300_u32, "thirty"),
         (10, 100, "ten"),
         (50, 500, "fifty"),
@@ -439,24 +439,31 @@ fn out_of_order_generation_remappings_lookup_canonically() {
     ] {
         assert_eq!(
             input
-                .define_generation::<Domain, _>(original, &label, || Ok(restored))
+                .define_generation::<Domain, _>(original_generation, &label, || Ok(
+                    restored_generation
+                ))
                 .unwrap(),
-            restored
+            restored_generation
         );
     }
-    for (original, restored, label) in [
+    for (original_generation, restored_generation, label) in [
         (10_u32, 100_u32, "ten"),
         (20, 200, "twenty"),
         (30, 300, "thirty"),
         (40, 400, "forty"),
         (50, 500, "fifty"),
     ] {
-        assert_eq!(input.generation::<Domain>(original).unwrap(), restored);
+        assert_eq!(
+            input.generation::<Domain>(original_generation).unwrap(),
+            restored_generation
+        );
         assert_eq!(
             input
-                .define_generation::<Domain, _>(original, &label, || panic!("already defined"))
+                .define_generation::<Domain, _>(original_generation, &label, || panic!(
+                    "already defined"
+                ))
                 .unwrap(),
-            restored
+            restored_generation
         );
     }
     assert!(
