@@ -1,0 +1,8 @@
+use boundary_application_wire_test.omg as bawtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_boundary_application_wire" };
+    _ = builder.tests.group::<|bawtest|::BoundaryApplicationWireTests::run>();
+}
