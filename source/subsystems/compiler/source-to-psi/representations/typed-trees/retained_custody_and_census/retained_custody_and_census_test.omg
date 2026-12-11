@@ -1,0 +1,91 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/retained_custody_and_census/`.
+
+use retained_custody_and_census.omg as rcc;
+
+public trait RetainedCustodyAndCensusTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_outbound_retained_custody()
+    satisfies RetainedCustodyAndCensusTests::run
+    crashes? Trap
+    terminates?
+{
+    // Borrowed @buffer -> owned PendingWrite (no owned input, no matching lifetime): REFUSED.
+    let borrowed_only: [|rcc|::CustodyInputRow; 1] = [|rcc|::CustodyInputRow { borrowed: true, lifetime_id: 1u32, has_content_domain: true, owned_domain_id: |rcc|::NO_DOMAIN }];
+    let owned_out: [|rcc|::CustodyOutputRow; 1] = [|rcc|::CustodyOutputRow { domain_id: 77u32, carrier_is_reference: false, carrier_lifetime_id: |rcc|::NO_LIFETIME }];
+    let res_refused: u8 = |rcc|::check_outbound_custody(true, @borrowed_only[..], @owned_out[..]);
+
+    // Same signature with result carrying borrowed lifetime `'a` (1): ACCEPTED.
+    let lt_tied_out: [|rcc|::CustodyOutputRow; 1] = [|rcc|::CustodyOutputRow { domain_id: 77u32, carrier_is_reference: false, carrier_lifetime_id: 1u32 }];
+    let res_lt_ok: u8 = |rcc|::check_outbound_custody(true, @borrowed_only[..], @lt_tied_out[..]);
+
+    // Consuming an owned input that carries domain 77 alongside a borrowed input: ACCEPTED.
+    let with_owned: [|rcc|::CustodyInputRow; 2] = [
+        |rcc|::CustodyInputRow {
+            borrowed: true,
+            lifetime_id: 1u32,
+            has_content_domain: true,
+            owned_domain_id: |rcc|::NO_DOMAIN
+        },
+        |rcc|::CustodyInputRow {
+            borrowed: false,
+            lifetime_id: |rcc|::NO_LIFETIME,
+            has_content_domain: true,
+            owned_domain_id: 77u32
+        }
+    ];
+    let res_owned_ok: u8 = |rcc|::check_outbound_custody(true, @with_owned[..], @owned_out[..]);
+
+    // Non-boundary trait ignores boundary custody restriction.
+    let res_non_boundary: u8 = |rcc|::check_outbound_custody(false, @borrowed_only[..], @owned_out[..]);
+
+    require_true(res_refused == |rcc|::CUSTODY_ERR_BORROWED_INTO_OWNED && res_lt_ok == |rcc|::CUSTODY_OK && res_owned_ok == |rcc|::CUSTODY_OK
+        && res_non_boundary == |rcc|::CUSTODY_OK);
+}
+
+machine test_multipage_expression_census()
+    satisfies RetainedCustodyAndCensusTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable heads: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let empty_node: |rcc|::VisitedChainNode = |rcc|::VisitedChainNode {
+        handle: |rcc|::ExprHandleKey { arena_index: 0u32, generation: 0u32 },
+        prev_link: 0u64
+    };
+    mutable visited: [|rcc|::VisitedChainNode; 4] = [empty_node, empty_node, empty_node, empty_node];
+
+    let h_page0: |rcc|::ExprHandleKey = |rcc|::ExprHandleKey { arena_index: 2u32, generation: 0u32 };
+    let h_page1: |rcc|::ExprHandleKey = |rcc|::ExprHandleKey { arena_index: 2u32, generation: 1u32 };
+
+    // First visit of (2, gen 0): new; repeat visit: duplicate; (2, gen 1) on another page: new!
+    let r1: |rcc|::CensusVisitResult = |rcc|::census_visit_expression(@mutable heads[..], @mutable visited[..], 0u64, h_page0);
+    let r2: |rcc|::CensusVisitResult = |rcc|::census_visit_expression(@mutable heads[..], @mutable visited[..], r1.visited_len, h_page0);
+    let r3: |rcc|::CensusVisitResult = |rcc|::census_visit_expression(@mutable heads[..], @mutable visited[..], r2.visited_len, h_page1);
+    let r4: |rcc|::CensusVisitResult = |rcc|::census_visit_expression(@mutable heads[..], @mutable visited[..], r3.visited_len, h_page1);
+
+    // Sparse reset clears touched heads so h_page0 is seen as new in the next state.
+    |rcc|::census_reset_visited(@mutable heads[..], @visited[..], r4.visited_len);
+    let r5: |rcc|::CensusVisitResult = |rcc|::census_visit_expression(@mutable heads[..], @mutable visited[..], 0u64, h_page0);
+
+    require_true(r1.is_new && r1.visited_len == 1u64 && !r2.is_new && r2.visited_len == 1u64 && r3.is_new && r3.visited_len == 2u64 && !r4.is_new
+        && r4.visited_len == 2u64 && r5.is_new && r5.visited_len == 1u64);
+}

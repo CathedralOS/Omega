@@ -53,7 +53,7 @@ pub fn visit_build_selection_occurrences<'a>(
     let mut census = Census {
         machine: SymbolHandle::invalid(),
         state: SymbolHandle::invalid(),
-        heads: vec![0; program.expression_table.expression_count()],
+        heads: Vec::new(),
         visited: Vec::new(),
         visit,
     };
@@ -63,6 +63,11 @@ pub fn visit_build_selection_occurrences<'a>(
             let statements = program.statement_table.statements(state.statement_nodes);
             if statements.is_empty() {
                 continue;
+            }
+            if census.heads.is_empty() {
+                census
+                    .heads
+                    .resize(program.expression_table.expression_count(), 0);
             }
             census.state = state.symbol;
             for (handle, _) in census.visited.drain(..) {
