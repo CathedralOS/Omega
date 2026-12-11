@@ -1,0 +1,216 @@
+// Decode the independently framed records a saved-program inspector needs before
+// closing the semantic module and attaching publication declarations and seals.
+use {wire}/cursor.omg;
+use {wire}/digest_encoder.omg as digest;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/reader.omg;
+use {omega_record_storage}/writer.omg;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use closed_module.omg as closed;
+use envelope.omg;
+
+// A caller must still close the semantic tables, validate debug rows and
+// declaration attachments, then read and attach every counted evidence seal.
+public data RecordLayout [copy] {
+    sections: |envelope|::EnvelopeSlices;
+    next_semantic_table: u64;
+    semantic_identity: |loading|::TerminalPsiIdentity;
+    seal_count: u64;
+    work: |loading|::LoadAccount;
+}
+
+public data InspectionRecords {
+    case PendingModuleValidation(layout: RecordLayout);
+    case InvalidEnvelope;
+    case InvalidSemanticPrefix;
+    case InvalidOptimization;
+    case InvalidDeclarations;
+    case InvalidEvidence;
+    case ResourceLimit;
+}
+
+public machine read(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8]
+) -> InspectionRecords
+    terminates?
+{
+    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
+    let at: |envelope|::EnvelopeSlices = envelope.slices;
+    transition {
+        |envelope|::envelope_is_resource_refusal(envelope.status) -> InspectionRecords::ResourceLimit,
+        envelope.status != |envelope|::ENV_OK -> InspectionRecords::InvalidEnvelope,
+        at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> InspectionRecords::InvalidEnvelope,
+        at.optimization_start > bytes.length || at.optimization_len > bytes.length - at.optimization_start -> InspectionRecords::InvalidEnvelope,
+        _ -> {
+            let semantic: @[u8] = @bytes[at.semantic_start..at.semantic_start + at.semantic_len];
+            let account: |loading|::LoadAccount = |loading|::LoadAccount { limit: envelope.account.limit, used: envelope.account.used };
+            let parsed: |loading|::LoadChargeResult = |loading|::load_account_charge(account, semantic.length);
+            mutable work: |loading|::LoadAccount = parsed.account;
+            transition parsed.status == |loading|::LOAD_OK {
+                false -> InspectionRecords::ResourceLimit,
+                true ->
+                    match |prefix|::decode_semantic_prefix(semantic, identities, @mutable work) {
+                        |prefix|::PrefixResult::ResourceLimit -> InspectionRecords::ResourceLimit,
+                        |prefix|::PrefixResult::Decoded { next, entry as _, identity_count as _ } -> {
+                            mutable enc: |digest|::DomainDigestEncoder;
+                            |digest|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
+                            |digest|::dde_bytes(@mutable enc, semantic);
+                            let fp: [u8; 32] = |digest|::dde_finish(@enc);
+                            let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: fp };
+                            let optimization: @[u8] = @bytes[at.optimization_start..at.optimization_start + at.optimization_len];
+                            let layout: RecordLayout = RecordLayout {
+                                sections: at,
+                                next_semantic_table: next,
+                                semantic_identity: module,
+                                seal_count: 0,
+                                work: work
+                            };
+                            transition {
+                                !optimization_matches(optimization, @mutable enc, module) -> InspectionRecords::InvalidOptimization,
+                                !at.has_publication -> InspectionRecords::PendingModuleValidation { layout: layout },
+                                _ -> read_publication(bytes, layout, declaration_scratch)
+                            }
+                        },
+                        _ -> InspectionRecords::InvalidSemanticPrefix
+                    }
+            }
+        }
+    }
+}
+
+machine optimization_matches(
+    bytes: @[u8],
+    enc: @mutable |digest|::DomainDigestEncoder,
+    module: |loading|::TerminalPsiIdentity
+) -> bool
+    terminates?
+{
+    let opt: |loading|::OptExecRecordResult = |loading|::opt_exec_record_decode(enc, bytes);
+    transition {
+        opt.status != |loading|::OPT_EXEC_OK -> false,
+        |loading|::opt_exec_record_validate_output(opt.record, module) != |loading|::OPT_EXEC_OK -> false,
+        _ -> {
+            let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt.record);
+            encoded.len <= encoded.bytes.length && same(bytes, @encoded.bytes[0..encoded.len], 0)
+        }
+    }
+}
+
+machine read_publication(
+    bytes: @[u8],
+    layout: RecordLayout,
+    scratch: @mutable [u8]
+) -> InspectionRecords
+    terminates?
+{
+    let at: |envelope|::EnvelopeSlices = layout.sections;
+    transition {
+        at.pub_metadata_start > bytes.length || at.pub_metadata_len > bytes.length - at.pub_metadata_start -> InspectionRecords::InvalidEnvelope,
+        at.pub_metadata_len > scratch.length -> InspectionRecords::ResourceLimit,
+        _ ->
+            match read_declarations(@bytes[at.pub_metadata_start..at.pub_metadata_start + at.pub_metadata_len], scratch) {
+                DeclarationResult::Invalid -> InspectionRecords::InvalidDeclarations,
+                DeclarationResult::ResourceLimit -> InspectionRecords::ResourceLimit,
+                DeclarationResult::Read -> {
+                    transition {
+                        !at.has_pub_evidence -> InspectionRecords::PendingModuleValidation { layout: layout },
+                        at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> InspectionRecords::InvalidEnvelope,
+                        _ -> evidence_header(@bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len], layout)
+                    }
+                }
+            }
+    }
+}
+
+data DeclarationResult {
+    case Read;
+    case Invalid;
+    case ResourceLimit;
+}
+
+machine declaration_error(
+    status: u8
+) -> DeclarationResult {
+    match status == |limits|::REC_ERR_BUFFER_CAP || status == |limits|::REC_ERR_BYTE_LIMIT || status == |limits|::REC_ERR_ALLOC_LIMIT || status == |limits|::REC_ERR_ELEM_LIMIT
+            || status == |limits|::REC_ERR_DEPTH_LIMIT {
+        true -> DeclarationResult::ResourceLimit,
+        _ -> DeclarationResult::Invalid
+    }
+}
+
+machine read_declarations(
+    bytes: @[u8],
+    scratch: @mutable [u8]
+) -> DeclarationResult
+    terminates?
+{
+    mutable r: |reader|::RecordReader;
+    mutable w: |writer|::RecordWriter;
+    mutable metadata: |publication|::PublishedEntryMetadata;
+    let limit: |limits|::RecordLimits = |limits|::record_limits_default();
+    let opened: |limits|::RecordStatus = |reader|::rr_init(@mutable r, bytes.length, limit);
+    transition opened.code == |limits|::REC_OK {
+        false -> declaration_error(opened.code),
+        true -> {
+            let decoded: |limits|::RecordStatus = |publication|::pub_read(@mutable r, bytes, @mutable metadata);
+            transition {
+                decoded.code != |limits|::REC_OK -> declaration_error(decoded.code),
+                |reader|::rr_finish(@r, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,
+                _ -> {
+                    |writer|::rw_init(@mutable w, limit);
+                    let encoded: |limits|::RecordStatus = |publication|::pub_write(@metadata, @mutable w, scratch);
+                    transition {
+                        encoded.code != |limits|::REC_OK -> declaration_error(encoded.code),
+                        w.pos <= scratch.length && same(bytes, @scratch[0..w.pos], 0) -> DeclarationResult::Read,
+                        _ -> DeclarationResult::Invalid
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine evidence_header(
+    bytes: @[u8],
+    layout: RecordLayout
+) -> InspectionRecords
+    terminates?
+{
+    mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
+    let magic: [u8; 8] = "PSIOEVD\0";
+    let markers: u32 = 1u32 | (143u32 << 16u32);
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable pos, @magic, markers);
+    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable pos, 32);
+    let count: |cursor|::ReadU64Result = |cursor|::cursor_counted(bytes, @mutable pos, 48);
+    transition {
+        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok -> InspectionRecords::InvalidEvidence,
+        fingerprint.end > bytes.length || fingerprint.start > fingerprint.end -> InspectionRecords::InvalidEvidence,
+        !same(@bytes[fingerprint.start..fingerprint.end], @layout.semantic_identity.program_fingerprint[..], 0) -> InspectionRecords::InvalidEvidence,
+        count.value == 0 && |cursor|::cursor_remaining(bytes, @pos) != 0 -> InspectionRecords::InvalidEvidence,
+        _ -> {
+            mutable read: RecordLayout = layout;
+            read.seal_count = count.value;
+            InspectionRecords::PendingModuleValidation { layout: read }
+        }
+    }
+}
+
+machine same(
+    a: @[u8],
+    b: @[u8],
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        a.length != b.length -> false,
+        i >= a.length || i >= b.length -> true,
+        a[i] != b[i] -> false,
+        _ -> same(a, b, i + 1)
+    }
+}
