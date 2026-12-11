@@ -1,0 +1,8 @@
+use structural_storage_and_activation_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "structural_storage_and_activation" };
+    _ = builder.tests.group::<|tests|::StructuralStorageAndActivationTests::run>();
+}

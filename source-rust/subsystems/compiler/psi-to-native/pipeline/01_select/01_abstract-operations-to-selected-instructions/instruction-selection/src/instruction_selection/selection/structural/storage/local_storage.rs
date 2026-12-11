@@ -206,15 +206,12 @@ pub(crate) fn address(
     byte_count: u32,
     settles_work: bool,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let register = transport_register(
-        builder,
-        storage_origin_place(row, slot).ok_or_else(|| invalid())?,
-        offset,
-    )?;
+    let place = storage_origin_place(row, slot).ok_or_else(invalid)?;
+    let register = transport_register(builder, place, offset)?;
     memory(
         builder,
         row,
-        storage_origin_place(row, slot).ok_or_else(|| invalid())?,
+        place,
         offset,
         byte_count,
         SelectedMemoryAccessRole::AddressLocal { slot },

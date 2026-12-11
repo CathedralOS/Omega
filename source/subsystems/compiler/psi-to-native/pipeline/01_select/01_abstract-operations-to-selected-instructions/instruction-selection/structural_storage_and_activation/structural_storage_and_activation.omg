@@ -1,0 +1,224 @@
+// 1:1 port of instruction-selection structural storage & activation lowering
+// (`selection/structural/storage/{activation_storage,local_storage,native_code_layout,structural_local}.rs`).
+
+public const PRESENT_INVALID: u64 = 0u64;
+public const PRESENT_WORDS: u64 = 1u64;
+public const PRESENT_ADDRESS: u64 = 2u64;
+
+public const LOCAL_INIT_DEFERRED: u64 = 0u64;
+public const LOCAL_INIT_COVERED: u64 = 1u64;
+public const LOCAL_INIT_FULL: u64 = 2u64;
+
+public data ActivationEstablishPlan [copy] {
+    valid: bool;
+    backing_offset: u64;
+    payload_offset: u64;
+    total_bytes: u64;
+    alignment: u64;
+    descriptor_len_offset: u64;
+}
+
+public data ActivationDivisionPlan [copy] {
+    valid: bool;
+    fields_populated: u64;
+    stores_emitted: u64;
+}
+
+public data FixedArrayPresentation [copy] {
+    kind: u64;
+    needs_local_slot: bool;
+    slot_byte_size: u64;
+}
+
+public data ByteFieldPresentation [copy] {
+    valid: bool;
+    length_offset: u64;
+    data_offset: u64;
+}
+
+public data NativeCodeLayoutPlan [copy] {
+    valid: bool;
+    slot_bytes: u64;
+    slot_align: u64;
+    word_copy_count: u64;
+}
+
+public machine plan_establish_activation_claim(
+    layout_bytes: u64,
+    layout_align: u64,
+    bound: u64,
+    case_count: u64,
+    established_pos: u64,
+    rejected_pos: u64,
+    est_field_count: u64,
+    rej_field_count: u64,
+    committed_is_u64: bool,
+    descriptor_offset: u64
+) -> ActivationEstablishPlan {
+    let invalid: ActivationEstablishPlan = ActivationEstablishPlan {
+        valid: false,
+        backing_offset: 0u64,
+        payload_offset: 0u64,
+        total_bytes: 0u64,
+        alignment: 0u64,
+        descriptor_len_offset: 0u64
+    };
+    match case_count != 2u64 || established_pos != 0u64 || rejected_pos != 1u64 || est_field_count != 1u64 || rej_field_count != 0u64 || !committed_is_u64
+            || layout_bytes > 2147483640u64 || bound > 2147483640u64 || descriptor_offset > 4294967287u64 {
+        true -> invalid,
+        false -> {
+            let backing_offset: u64 = ((layout_bytes + 7u64) / 8u64) * 8u64;
+            let payload_offset: u64 = backing_offset + 8u64;
+            let total_bytes: u64 = payload_offset + bound;
+            match total_bytes > 4294967295u64 {
+                true -> invalid,
+                false ->
+                    ActivationEstablishPlan {
+                        valid: true,
+                        backing_offset: backing_offset,
+                        payload_offset: payload_offset,
+                        total_bytes: total_bytes,
+                        alignment: match layout_align >= 8u64 {
+                            true -> layout_align,
+                            false -> 8u64
+                        },
+                        descriptor_len_offset: descriptor_offset + 8u64
+                    }
+            }
+        }
+    }
+}
+
+public machine plan_activation_division(
+    is_split: bool,
+    tag_byte_size: u64,
+    has_ordinal_tags: bool,
+    case_count: u64,
+    case0_field_count: u64
+) -> ActivationDivisionPlan {
+    match tag_byte_size != 4u64 || !has_ordinal_tags || case_count != 2u64 || case0_field_count == 0u64 || case0_field_count > 65536u64 {
+        true -> ActivationDivisionPlan { valid: false, fields_populated: 0u64, stores_emitted: 0u64 },
+        false -> {
+            let fields: u64 = match is_split {
+                true -> case0_field_count,
+                false -> 1u64
+            };
+            ActivationDivisionPlan {
+                valid: true,
+                fields_populated: fields,
+                stores_emitted: fields * 2u64
+            }
+        }
+    }
+}
+
+machine contains_op_loop(
+    existing_ops: @[u64],
+    op_len: u64,
+    idx: u64,
+    target_op: u64
+) -> bool
+    requires op_len <= existing_ops.length
+    requires idx <= op_len
+    terminates by op_len - idx
+{
+    match idx >= op_len {
+        true -> false,
+        false ->
+            match existing_ops[idx] == target_op {
+                true -> true,
+                false -> contains_op_loop(existing_ops, op_len, idx + 1u64, target_op)
+            }
+    }
+}
+
+public machine reserve_boundary_scratch(
+    existing_ops: @mutable [u64],
+    op_len: u64,
+    op_id: u64,
+    byte_size: u64
+) -> u64 {
+    match byte_size == 0u64 || op_len >= existing_ops.length {
+        true -> 0u64,
+        false ->
+            match contains_op_loop(existing_ops, op_len, 0u64, op_id) {
+                true -> 0u64,
+                false -> {
+                    existing_ops[op_len] = op_id;
+                    op_len + 1u64
+                }
+            }
+    }
+}
+
+public machine plan_fixed_array_presentation(
+    descriptor_byte_size: u64
+) -> FixedArrayPresentation {
+    match descriptor_byte_size == 16u64 {
+        true -> FixedArrayPresentation {
+                kind: PRESENT_WORDS,
+                needs_local_slot: false,
+                slot_byte_size: 0u64
+            },
+        false ->
+            match descriptor_byte_size == 8u64 {
+                true -> FixedArrayPresentation {
+                        kind: PRESENT_ADDRESS,
+                        needs_local_slot: true,
+                        slot_byte_size: 8u64
+                    },
+                false -> FixedArrayPresentation {
+                        kind: PRESENT_INVALID,
+                        needs_local_slot: false,
+                        slot_byte_size: 0u64
+                    }
+            }
+    }
+}
+
+public machine plan_byte_field_presentation(
+    field_offset: u64
+) -> ByteFieldPresentation {
+    match field_offset > 4294967287u64 {
+        true -> ByteFieldPresentation { valid: false, length_offset: 0u64, data_offset: 0u64 },
+        false -> ByteFieldPresentation {
+                valid: true,
+                length_offset: field_offset,
+                data_offset: field_offset + 8u64
+            }
+    }
+}
+
+public machine plan_native_code_layout_establish(
+    input_valid: bool,
+    has_scalar_result: bool
+) -> NativeCodeLayoutPlan {
+    match input_valid && !has_scalar_result {
+        true -> NativeCodeLayoutPlan {
+                valid: true,
+                slot_bytes: 24u64,
+                slot_align: 8u64,
+                word_copy_count: 3u64
+            },
+        false -> NativeCodeLayoutPlan {
+                valid: false,
+                slot_bytes: 0u64,
+                slot_align: 0u64,
+                word_copy_count: 0u64
+            }
+    }
+}
+
+public machine plan_structural_local_establish(
+    is_deferred: bool,
+    is_overwritten_before_read: bool
+) -> u64 {
+    match is_deferred {
+        true -> LOCAL_INIT_DEFERRED,
+        false ->
+            match is_overwritten_before_read {
+                true -> LOCAL_INIT_COVERED,
+                false -> LOCAL_INIT_FULL
+            }
+    }
+}
