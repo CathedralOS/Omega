@@ -24,7 +24,7 @@ pub(super) fn lower_roster_concrete_witnesses(
 ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
     Ok(lower_roster_closure_demanded(roster, &typed, None)?.finish(
         crate::compilation::MutableStubMode::Except(concrete_witnesses),
-        Vec::new(),
+        None,
     ))
 }
 
@@ -116,7 +116,7 @@ impl<'source> LoweredRosterClosure<'source> {
     /// result to its source and roster. This is the lowered program
     /// [`crate::RosterLowering`] produces for the same roster.
     pub fn complete(self) -> LoweredSourcePublication {
-        self.finish(crate::compilation::MutableStubMode::None, Vec::new())
+        self.finish(crate::compilation::MutableStubMode::None, None)
     }
 
     /// The Product driver can retry this roster with concrete mutable callees
@@ -130,17 +130,19 @@ impl<'source> LoweredRosterClosure<'source> {
     ) -> LoweredSourcePublication {
         self.finish(
             crate::compilation::MutableStubMode::All,
-            synchronization_providers,
+            Some(synchronization_providers),
         )
     }
 
     fn finish(
         self,
         mutable_stubs: crate::compilation::MutableStubMode<'_>,
-        synchronization_providers: Vec<(
-            semantic_vocabulary::BoundaryMachineId,
-            semantic_vocabulary::MachineId,
-        )>,
+        synchronization_providers: Option<
+            Vec<(
+                semantic_vocabulary::BoundaryMachineId,
+                semantic_vocabulary::MachineId,
+            )>,
+        >,
     ) -> LoweredSourcePublication {
         let publication = terminal_codec::TerminalPublication::Portable;
         let purpose = if self.roster.inspection_root.is_some() {
@@ -149,8 +151,9 @@ impl<'source> LoweredRosterClosure<'source> {
             terminal_check_tables::RootPurpose::Execution
         };
         let mut completed = self.prepared.complete(purpose, mutable_stubs);
-        if let terminal_check_tables::TerminalCompilation::Prepared(prepared) =
-            &mut completed.program
+        if let Some(synchronization_providers) = synchronization_providers
+            && let terminal_check_tables::TerminalCompilation::Prepared(prepared) =
+                &mut completed.program
         {
             prepared.synchronization_providers = synchronization_providers;
         }
