@@ -28,12 +28,17 @@ pub(super) fn validate(
     states.resize(packages.len(), 0);
     let mut stack = budget.reserve::<WalkFrame>(packages.len())?;
     let root_edges = selected_edge_range(edges, &packages[root]);
-    states[root] = 1;
-    stack.push(WalkFrame {
-        package: root as u32,
-        next_edge: root_edges.start as u32,
-        end_edge: root_edges.end as u32,
-    });
+    let mut visited = 1usize;
+    if root_edges.is_empty() {
+        states[root] = 2;
+    } else {
+        states[root] = 1;
+        stack.push(WalkFrame {
+            package: root as u32,
+            next_edge: root_edges.start as u32,
+            end_edge: root_edges.end as u32,
+        });
+    }
     while let Some(frame) = stack.last_mut() {
         if frame.next_edge < frame.end_edge {
             let edge = &edges[frame.next_edge as usize];
@@ -45,12 +50,17 @@ pub(super) fn validate(
                 2 => {}
                 _ => {
                     let target_edges = selected_edge_range(edges, &packages[target]);
-                    states[target] = 1;
-                    stack.push(WalkFrame {
-                        package: target as u32,
-                        next_edge: target_edges.start as u32,
-                        end_edge: target_edges.end as u32,
-                    });
+                    visited += 1;
+                    if target_edges.is_empty() {
+                        states[target] = 2;
+                    } else {
+                        states[target] = 1;
+                        stack.push(WalkFrame {
+                            package: target as u32,
+                            next_edge: target_edges.start as u32,
+                            end_edge: target_edges.end as u32,
+                        });
+                    }
                 }
             }
         } else {
@@ -58,7 +68,7 @@ pub(super) fn validate(
             stack.pop();
         }
     }
-    if states.contains(&0) {
+    if visited != packages.len() {
         return Err(invalid());
     }
     Ok(())

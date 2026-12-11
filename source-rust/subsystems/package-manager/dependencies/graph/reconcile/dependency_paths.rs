@@ -55,7 +55,15 @@ impl<'closure> DependencyRequestPaths<'closure> {
     ) -> Option<Self> {
         let graph = closure.graph();
         let root_position = graph.package_position(graph.root())?;
+        let stop_position = stop_at.and_then(|key| graph.package_position(key));
         let mut predecessors = vec![None; graph.packages().len()];
+        if stop_position == Some(root_position) {
+            return Some(Self {
+                closure,
+                root_position,
+                predecessors,
+            });
+        }
         let mut pending = Vec::with_capacity(graph.packages().len());
         pending.push(root_position);
         let mut next = 0;
@@ -69,10 +77,10 @@ impl<'closure> DependencyRequestPaths<'closure> {
                     continue;
                 }
                 predecessors[target_position] = Some((requester_position, edge_position));
-                pending.push(target_position);
-                if stop_at == Some(dependency.target()) {
+                if stop_position == Some(target_position) {
                     break 'traverse;
                 }
+                pending.push(target_position);
             }
         }
         Some(Self {

@@ -1,0 +1,426 @@
+// 1:1 Omega port of `dependencies/graph/subject/validation/{validation.rs, dependency.rs}`:
+// - `validate_dependency_selection_kind`: Bundled, Path (Bundled library
+//   containment, Workspace/ExternalLocal Root navigation, Git/GitHub/GitLab
+//   same-lineage + same-resolution + Member navigation), and Git selection
+//   compatibility rules.
+// - `validate_subject_order_and_aliases`: package/request limit checks,
+//   strict canonical package order, strict `(requester, purpose, index)`
+//   edge order, authored-count parity, and per-(requester, purpose) alias
+//   uniqueness (including empty-edges fast skip and 2-alias fast compare).
+
+public const REQ_BUNDLED: u64 = 0u64;
+public const REQ_PATH: u64 = 1u64;
+public const REQ_GIT: u64 = 2u64;
+
+public const LINEAGE_BUNDLED: u64 = 0u64;
+public const LINEAGE_WORKSPACE: u64 = 1u64;
+public const LINEAGE_EXTERNAL_LOCAL: u64 = 2u64;
+public const LINEAGE_GIT: u64 = 3u64;
+
+public const RES_BUNDLED: u64 = 0u64;
+public const RES_LOCAL: u64 = 1u64;
+public const RES_GIT: u64 = 2u64;
+
+public const NAV_ROOT: u64 = 0u64;
+public const NAV_MEMBER: u64 = 1u64;
+
+public const SEL_OK: u64 = 0u64;
+public const SEL_ERR_BUNDLED_MISMATCH: u64 = 1u64;
+public const SEL_ERR_BUNDLED_PATH_ESCAPED: u64 = 2u64;
+public const SEL_ERR_LOCAL_PATH_NAV: u64 = 3u64;
+public const SEL_ERR_GIT_MEMBER_ESCAPED: u64 = 4u64;
+public const SEL_ERR_GIT_SOURCE_MISMATCH: u64 = 5u64;
+public const SEL_ERR_GIT_SELECTION: u64 = 6u64;
+
+public const SUBJ_OK: u64 = 0u64;
+public const SUBJ_ERR_PKG_LIMIT: u64 = 1u64;
+public const SUBJ_ERR_REQ_LIMIT: u64 = 2u64;
+public const SUBJ_ERR_AUTHORED_MISMATCH: u64 = 3u64;
+public const SUBJ_ERR_PKG_ORDER: u64 = 4u64;
+public const SUBJ_ERR_EDGE_ORDER: u64 = 5u64;
+public const SUBJ_ERR_OCCURRENCE_MISMATCH: u64 = 6u64;
+public const SUBJ_ERR_DUPLICATE_ALIAS: u64 = 7u64;
+
+public data SelectionKindSpec [copy] {
+    request_kind: u64;
+    // For REQ_BUNDLED: requested package name id; for REQ_GIT: requested lineage id.
+    request_target_id: u64;
+    git_selection_valid: bool;
+    requester_lineage_kind: u64;
+    requester_lineage_id: u64;
+    requester_resolution_id: u64;
+    selected_name_id: u64;
+    selected_lineage_kind: u64;
+    selected_lineage_id: u64;
+    selected_resolution_kind: u64;
+    selected_resolution_id: u64;
+    selected_nav: u64;
+}
+
+public data SubjectPackageRow [copy] {
+    key_id: u64;
+    product_authored_count: u64;
+    build_authored_count: u64;
+}
+
+public data SubjectEdgeRow [copy] {
+    requester_key: u64;
+    // 0 = Product, 1 = Build
+    purpose: u64;
+    dependency_index: u64;
+    alias_id: u64;
+}
+
+public machine validate_dependency_selection_kind(
+    spec: SelectionKindSpec
+) -> u64 {
+    transition (spec.request_kind == REQ_BUNDLED) {
+        true -> {
+            let ok: bool = spec.selected_name_id == spec.request_target_id && spec.selected_lineage_kind == LINEAGE_BUNDLED && spec.selected_resolution_kind == RES_BUNDLED
+                && spec.selected_nav == NAV_ROOT;
+            transition (ok) {
+                true -> SEL_OK,
+                false -> SEL_ERR_BUNDLED_MISMATCH
+            }
+        },
+        false -> {
+            transition (spec.request_kind == REQ_PATH) {
+                true -> {
+                    transition (spec.selected_lineage_kind == LINEAGE_BUNDLED) {
+                        true -> {
+                            let ok: bool = spec.requester_lineage_kind == LINEAGE_BUNDLED && spec.requester_lineage_id == spec.selected_lineage_id
+                                && spec.selected_nav == NAV_ROOT;
+                            transition (ok) {
+                                true -> SEL_OK,
+                                false -> SEL_ERR_BUNDLED_PATH_ESCAPED
+                            }
+                        },
+                        false -> {
+                            transition (spec.selected_lineage_kind == LINEAGE_WORKSPACE || spec.selected_lineage_kind == LINEAGE_EXTERNAL_LOCAL) {
+                                true -> {
+                                    transition (spec.selected_nav == NAV_ROOT) {
+                                        true -> SEL_OK,
+                                        false -> SEL_ERR_LOCAL_PATH_NAV
+                                    }
+                                },
+                                false -> {
+                                    let ok: bool = spec.requester_lineage_kind == spec.selected_lineage_kind && spec.requester_lineage_id == spec.selected_lineage_id
+                                        && spec.requester_resolution_id == spec.selected_resolution_id && spec.selected_nav == NAV_MEMBER;
+                                    transition (ok) {
+                                        true -> SEL_OK,
+                                        false -> SEL_ERR_GIT_MEMBER_ESCAPED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let src_ok: bool = spec.selected_lineage_kind == LINEAGE_GIT && spec.selected_lineage_id == spec.request_target_id && spec.selected_resolution_kind == RES_GIT;
+                    transition (!src_ok) {
+                        true -> SEL_ERR_GIT_SOURCE_MISMATCH,
+                        false -> {
+                            transition (spec.git_selection_valid) {
+                                true -> SEL_OK,
+                                false -> SEL_ERR_GIT_SELECTION
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AuthoredCheck [copy] {
+    err: u64;
+    total_authored: u64;
+}
+
+machine check_pkgs_loop(
+    pkgs: @[SubjectPackageRow; 16],
+    pkg_len: u64,
+    max_reqs: u64,
+    idx: u64,
+    acc: u64,
+    fuel: u64
+) -> AuthoredCheck
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc }
+        },
+        false -> {
+            transition (idx < pkg_len && idx < 16u64) {
+                false -> {
+                    AuthoredCheck { err: SUBJ_OK, total_authored: acc }
+                },
+                true -> {
+                    let row: SubjectPackageRow = pkgs[idx];
+                    let pc: u64 = row.product_authored_count;
+                    let bc: u64 = row.build_authored_count;
+                    transition (max_reqs <= 1000000u64 && acc <= max_reqs && pc <= max_reqs && bc <= max_reqs) {
+                        false -> {
+                            AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc }
+                        },
+                        true -> {
+                            let next_acc: u64 = acc + pc + bc;
+                            transition (next_acc <= max_reqs) {
+                                false -> {
+                                    AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc }
+                                },
+                                true -> {
+                                    transition (idx > 0u64) {
+                                        true -> {
+                                            let prev_idx: u64 = idx - 1u64;
+                                            transition (pkgs[prev_idx].key_id >= row.key_id) {
+                                                true -> {
+                                                    AuthoredCheck { err: SUBJ_ERR_PKG_ORDER, total_authored: next_acc }
+                                                },
+                                                false -> {
+                                                    check_pkgs_loop(pkgs, pkg_len, max_reqs, idx + 1u64, next_acc, fuel - 1u64)
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            check_pkgs_loop(pkgs, pkg_len, max_reqs, idx + 1u64, next_acc, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine edge_strictly_before(
+    a: SubjectEdgeRow,
+    b: SubjectEdgeRow
+) -> bool {
+    a.requester_key < b.requester_key || (a.requester_key == b.requester_key && a.purpose < b.purpose) || (a.requester_key == b.requester_key
+        && a.purpose == b.purpose && a.dependency_index < b.dependency_index)
+}
+
+machine check_edges_order_loop(
+    edges: @[SubjectEdgeRow; 32],
+    edge_len: u64,
+    idx: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (idx < edge_len && idx < 32u64) {
+                false -> true,
+                true -> {
+                    transition (idx > 0u64) {
+                        false -> {
+                            check_edges_order_loop(edges, edge_len, idx + 1u64, fuel - 1u64)
+                        },
+                        true -> {
+                            let prev_idx: u64 = idx - 1u64;
+                            transition (edge_strictly_before(edges[prev_idx], edges[idx])) {
+                                false -> false,
+                                true -> {
+                                    check_edges_order_loop(edges, edge_len, idx + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_dup_alias_inner(
+    edges: @[SubjectEdgeRow; 32],
+    start: u64,
+    end: u64,
+    purpose: u64,
+    target_alias: u64,
+    pos: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (pos < end && pos < 32u64) {
+                false -> false,
+                true -> {
+                    let e: SubjectEdgeRow = edges[pos];
+                    transition (e.purpose == purpose && e.alias_id == target_alias) {
+                        true -> true,
+                        false -> {
+                            has_dup_alias_inner(edges, start, end, purpose, target_alias, pos + 1u64, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_purpose_slice_loop(
+    edges: @[SubjectEdgeRow; 32],
+    start: u64,
+    end: u64,
+    purpose: u64,
+    expected_total: u64,
+    pos: u64,
+    expected_idx: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> SUBJ_ERR_OCCURRENCE_MISMATCH,
+        false -> {
+            transition (pos < end && pos < 32u64) {
+                false -> {
+                    transition (expected_idx == expected_total) {
+                        true -> SUBJ_OK,
+                        false -> SUBJ_ERR_OCCURRENCE_MISMATCH
+                    }
+                },
+                true -> {
+                    let e: SubjectEdgeRow = edges[pos];
+                    transition (e.purpose != purpose) {
+                        true -> {
+                            check_purpose_slice_loop(edges, start, end, purpose, expected_total, pos + 1u64, expected_idx, fuel - 1u64)
+                        },
+                        false -> {
+                            transition (e.dependency_index != expected_idx || expected_idx >= 32u64) {
+                                true -> SUBJ_ERR_OCCURRENCE_MISMATCH,
+                                false -> {
+                                    transition (has_dup_alias_inner(edges, start, end, purpose, e.alias_id, pos + 1u64, 32u64)) {
+                                        true -> SUBJ_ERR_DUPLICATE_ALIAS,
+                                        false -> {
+                                            check_purpose_slice_loop(edges, start, end, purpose, expected_total, pos + 1u64, expected_idx + 1u64, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine advance_requester_cursor(
+    edges: @[SubjectEdgeRow; 32],
+    edge_len: u64,
+    requester_key: u64,
+    cursor: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> cursor,
+        false -> {
+            transition (cursor < edge_len && cursor < 32u64) {
+                false -> cursor,
+                true -> {
+                    transition (edges[cursor].requester_key == requester_key) {
+                        true -> {
+                            advance_requester_cursor(edges, edge_len, requester_key, cursor + 1u64, fuel - 1u64)
+                        },
+                        false -> cursor
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_all_requesters_loop(
+    pkgs: @[SubjectPackageRow; 16],
+    pkg_len: u64,
+    edges: @[SubjectEdgeRow; 32],
+    edge_len: u64,
+    pkg_idx: u64,
+    edge_cursor: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> SUBJ_ERR_OCCURRENCE_MISMATCH,
+        false -> {
+            transition (pkg_idx < pkg_len && pkg_idx < 16u64) {
+                false -> SUBJ_OK,
+                true -> {
+                    let pkg: SubjectPackageRow = pkgs[pkg_idx];
+                    let end: u64 = advance_requester_cursor(edges, edge_len, pkg.key_id, edge_cursor, 33u64);
+                    let r0: u64 = check_purpose_slice_loop(edges, edge_cursor, end, 0u64, pkg.product_authored_count, edge_cursor, 0u64, 33u64);
+                    transition (r0 != SUBJ_OK) {
+                        true -> r0,
+                        false -> {
+                            let r1: u64 = check_purpose_slice_loop(edges, edge_cursor, end, 1u64, pkg.build_authored_count, edge_cursor, 0u64, 33u64);
+                            transition (r1 != SUBJ_OK) {
+                                true -> r1,
+                                false -> {
+                                    check_all_requesters_loop(pkgs, pkg_len, edges, edge_len, pkg_idx + 1u64, end, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_subject_order_and_aliases(
+    pkgs: @[SubjectPackageRow; 16],
+    pkg_len: u64,
+    edges: @[SubjectEdgeRow; 32],
+    edge_len: u64,
+    max_pkgs: u64,
+    max_reqs: u64
+) -> u64 {
+    transition (pkg_len == 0u64 || pkg_len > max_pkgs || pkg_len > 16u64) {
+        true -> SUBJ_ERR_PKG_LIMIT,
+        false -> {
+            transition (edge_len > max_reqs || edge_len > 32u64) {
+                true -> SUBJ_ERR_REQ_LIMIT,
+                false -> {
+                    let ac: AuthoredCheck = check_pkgs_loop(pkgs, pkg_len, max_reqs, 0u64, 0u64, 17u64);
+                    transition (ac.err != SUBJ_OK) {
+                        true -> ac.err,
+                        false -> {
+                            transition (ac.total_authored != edge_len) {
+                                true -> SUBJ_ERR_AUTHORED_MISMATCH,
+                                false -> {
+                                    transition (!check_edges_order_loop(edges, edge_len, 0u64, 33u64)) {
+                                        true -> SUBJ_ERR_EDGE_ORDER,
+                                        false -> {
+                                            // Empty-edges fast path matching Rust backport.
+                                            transition (edge_len == 0u64) {
+                                                true -> SUBJ_OK,
+                                                false -> {
+                                                    check_all_requesters_loop(pkgs, pkg_len, edges, edge_len, 0u64, 0u64, 17u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -117,11 +117,11 @@ pub(super) fn validate_subject(
             ));
         }
         if previous.is_some_and(|previous| {
-            previous.requester > edge.requester
-                || (previous.requester == edge.requester && previous.purpose > edge.purpose)
-                || (previous.requester == edge.requester
-                    && previous.purpose == edge.purpose
-                    && previous.dependency_index >= edge.dependency_index)
+            (
+                &previous.requester,
+                previous.purpose,
+                previous.dependency_index,
+            ) >= (&edge.requester, edge.purpose, edge.dependency_index)
         }) {
             return Err(Error::new(
                 "dependency requests are not in strict canonical order",
@@ -137,37 +137,47 @@ pub(super) fn validate_subject(
         )?;
         previous = Some(edge);
     }
-    let mut aliases = budget.reserve::<&str>(edges.len())?;
-    let mut edge_cursor = 0usize;
-    for (source, projection) in packages.iter().zip(projections) {
-        let start = edge_cursor;
-        while edge_cursor < edges.len() && &edges[edge_cursor].requester == source.key() {
-            edge_cursor += 1;
-        }
-        let selected = &edges[start..edge_cursor];
-        for purpose in DependencyPurpose::ALL {
-            let authored_requests = projection.requests(purpose);
-            let mut expected_index = 0usize;
-            aliases.clear();
-            for edge in selected.iter().filter(|edge| edge.purpose == purpose) {
-                if edge.dependency_index != expected_index {
+    if !edges.is_empty() {
+        let mut aliases = budget.reserve::<&str>(edges.len())?;
+        let mut edge_cursor = 0usize;
+        for (source, projection) in packages.iter().zip(projections) {
+            let start = edge_cursor;
+            while edge_cursor < edges.len() && &edges[edge_cursor].requester == source.key() {
+                edge_cursor += 1;
+            }
+            let selected = &edges[start..edge_cursor];
+            for purpose in DependencyPurpose::ALL {
+                let authored_requests = projection.requests(purpose);
+                let mut expected_index = 0usize;
+                aliases.clear();
+                for edge in selected.iter().filter(|edge| edge.purpose == purpose) {
+                    if edge.dependency_index != expected_index {
+                        return Err(Error::new(
+                            "dependency selections do not match the authored dependency list",
+                        ));
+                    }
+                    expected_index += 1;
+                    aliases.push(edge.alias.as_str());
+                }
+                if expected_index != authored_requests.len() {
                     return Err(Error::new(
                         "dependency selections do not match the authored dependency list",
                     ));
                 }
-                expected_index += 1;
-                aliases.push(edge.alias.as_str());
-            }
-            if expected_index != authored_requests.len() {
-                return Err(Error::new(
-                    "dependency selections do not match the authored dependency list",
-                ));
-            }
-            aliases.sort_unstable();
-            if aliases.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(Error::new(
-                    "dependency aliases are not unique within their requester and purpose",
-                ));
+                if aliases.len() == 2 {
+                    if aliases[0] == aliases[1] {
+                        return Err(Error::new(
+                            "dependency aliases are not unique within their requester and purpose",
+                        ));
+                    }
+                } else if aliases.len() > 2 {
+                    aliases.sort_unstable();
+                    if aliases.windows(2).any(|pair| pair[0] == pair[1]) {
+                        return Err(Error::new(
+                            "dependency aliases are not unique within their requester and purpose",
+                        ));
+                    }
+                }
             }
         }
     }

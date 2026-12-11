@@ -1,0 +1,608 @@
+use subject_validation.omg as sv;
+use git_pin_policy.omg as gpp;
+
+public trait SubjectValidationAndPinsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_pkg(
+) -> |sv|::SubjectPackageRow {
+    |sv|::SubjectPackageRow {
+        key_id: 0u64,
+        product_authored_count: 0u64,
+        build_authored_count: 0u64
+    }
+}
+
+machine empty_edge(
+) -> |sv|::SubjectEdgeRow {
+    |sv|::SubjectEdgeRow {
+        requester_key: 0u64,
+        purpose: 0u64,
+        dependency_index: 0u64,
+        alias_id: 0u64
+    }
+}
+
+machine empty_git_entry(
+) -> |gpp|::AcceptedGitEntry {
+    |gpp|::AcceptedGitEntry {
+        is_git_request: false,
+        locator_id: 0u64,
+        revision_id: 0u64,
+        resolution_is_git: false,
+        commit_id: 0u64,
+        tree_id: 0u64
+    }
+}
+
+public machine test_dependency_selection_kind_rules()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Bundled request valid vs name mismatch
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_BUNDLED,
+        request_target_id: 10u64,
+        git_selection_valid: false,
+        requester_lineage_kind: |sv|::LINEAGE_WORKSPACE,
+        requester_lineage_id: 1u64,
+        requester_resolution_id: 1u64,
+        selected_name_id: 10u64,
+        selected_lineage_kind: |sv|::LINEAGE_BUNDLED,
+        selected_lineage_id: 5u64,
+        selected_resolution_kind: |sv|::RES_BUNDLED,
+        selected_resolution_id: 5u64,
+        selected_nav: |sv|::NAV_ROOT
+    }) == |sv|::SEL_OK);
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_BUNDLED,
+        request_target_id: 10u64,
+        git_selection_valid: false,
+        requester_lineage_kind: |sv|::LINEAGE_WORKSPACE,
+        requester_lineage_id: 1u64,
+        requester_resolution_id: 1u64,
+        selected_name_id: 11u64,
+        selected_lineage_kind: |sv|::LINEAGE_BUNDLED,
+        selected_lineage_id: 5u64,
+        selected_resolution_kind: |sv|::RES_BUNDLED,
+        selected_resolution_id: 5u64,
+        selected_nav: |sv|::NAV_ROOT
+    }) == |sv|::SEL_ERR_BUNDLED_MISMATCH);
+
+    // Path inside bundled library: same library ok, cross-library rejected
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_PATH,
+        request_target_id: 0u64,
+        git_selection_valid: false,
+        requester_lineage_kind: |sv|::LINEAGE_BUNDLED,
+        requester_lineage_id: 7u64,
+        requester_resolution_id: 1u64,
+        selected_name_id: 10u64,
+        selected_lineage_kind: |sv|::LINEAGE_BUNDLED,
+        selected_lineage_id: 7u64,
+        selected_resolution_kind: |sv|::RES_BUNDLED,
+        selected_resolution_id: 1u64,
+        selected_nav: |sv|::NAV_ROOT
+    }) == |sv|::SEL_OK);
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_PATH,
+        request_target_id: 0u64,
+        git_selection_valid: false,
+        requester_lineage_kind: |sv|::LINEAGE_BUNDLED,
+        requester_lineage_id: 7u64,
+        requester_resolution_id: 1u64,
+        selected_name_id: 10u64,
+        selected_lineage_kind: |sv|::LINEAGE_BUNDLED,
+        selected_lineage_id: 8u64,
+        selected_resolution_kind: |sv|::RES_BUNDLED,
+        selected_resolution_id: 1u64,
+        selected_nav: |sv|::NAV_ROOT
+    }) == |sv|::SEL_ERR_BUNDLED_PATH_ESCAPED);
+
+    // Path inside Git repository: same lineage + same resolution + Member nav ok; Root nav rejected
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_PATH,
+        request_target_id: 0u64,
+        git_selection_valid: false,
+        requester_lineage_kind: |sv|::LINEAGE_GIT,
+        requester_lineage_id: 42u64,
+        requester_resolution_id: 99u64,
+        selected_name_id: 10u64,
+        selected_lineage_kind: |sv|::LINEAGE_GIT,
+        selected_lineage_id: 42u64,
+        selected_resolution_kind: |sv|::RES_GIT,
+        selected_resolution_id: 99u64,
+        selected_nav: |sv|::NAV_MEMBER
+    }) == |sv|::SEL_OK);
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_PATH,
+        request_target_id: 0u64,
+        git_selection_valid: false,
+        requester_lineage_kind: |sv|::LINEAGE_GIT,
+        requester_lineage_id: 42u64,
+        requester_resolution_id: 99u64,
+        selected_name_id: 10u64,
+        selected_lineage_kind: |sv|::LINEAGE_GIT,
+        selected_lineage_id: 42u64,
+        selected_resolution_kind: |sv|::RES_GIT,
+        selected_resolution_id: 99u64,
+        selected_nav: |sv|::NAV_ROOT
+    }) == |sv|::SEL_ERR_GIT_MEMBER_ESCAPED);
+
+    // Git request: lineage & resolution check + git selection gate
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_GIT,
+        request_target_id: 42u64,
+        git_selection_valid: true,
+        requester_lineage_kind: |sv|::LINEAGE_WORKSPACE,
+        requester_lineage_id: 1u64,
+        requester_resolution_id: 1u64,
+        selected_name_id: 10u64,
+        selected_lineage_kind: |sv|::LINEAGE_GIT,
+        selected_lineage_id: 42u64,
+        selected_resolution_kind: |sv|::RES_GIT,
+        selected_resolution_id: 99u64,
+        selected_nav: |sv|::NAV_ROOT
+    }) == |sv|::SEL_OK);
+    assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
+        request_kind: |sv|::REQ_GIT,
+        request_target_id: 42u64,
+        git_selection_valid: false,
+        requester_lineage_kind: |sv|::LINEAGE_WORKSPACE,
+        requester_lineage_id: 1u64,
+        requester_resolution_id: 1u64,
+        selected_name_id: 10u64,
+        selected_lineage_kind: |sv|::LINEAGE_GIT,
+        selected_lineage_id: 42u64,
+        selected_resolution_kind: |sv|::RES_GIT,
+        selected_resolution_id: 99u64,
+        selected_nav: |sv|::NAV_ROOT
+    }) == |sv|::SEL_ERR_GIT_SELECTION);
+}
+
+public machine test_subject_order_and_alias_uniqueness()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+    terminates?
+{
+    let p0: |sv|::SubjectPackageRow = empty_pkg();
+    let e0: |sv|::SubjectEdgeRow = empty_edge();
+
+    // Valid 2-package closure: pkg 10 has 2 product deps (aliases 100, 101) + 1 build dep (alias 100 - allowed across purpose!)
+    let pkgs: [|sv|::SubjectPackageRow; 16] = [
+        |sv|::SubjectPackageRow {
+            key_id: 10u64,
+            product_authored_count: 2u64,
+            build_authored_count: 1u64
+        },
+        |sv|::SubjectPackageRow {
+            key_id: 20u64,
+            product_authored_count: 0u64,
+            build_authored_count: 0u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let edges_ok: [|sv|::SubjectEdgeRow; 32] = [
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dependency_index: 0u64,
+            alias_id: 100u64
+        },
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dependency_index: 1u64,
+            alias_id: 101u64
+        },
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 1u64,
+            dependency_index: 0u64,
+            alias_id: 100u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs, 2u64, @edges_ok, 3u64, 16u64, 32u64) == |sv|::SUBJ_OK);
+
+    // Duplicate alias within same (requester, purpose) rejected
+    let edges_dup: [|sv|::SubjectEdgeRow; 32] = [
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dependency_index: 0u64,
+            alias_id: 100u64
+        },
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dependency_index: 1u64,
+            alias_id: 100u64
+        },
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 1u64,
+            dependency_index: 0u64,
+            alias_id: 100u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs, 2u64, @edges_dup, 3u64, 16u64, 32u64) == |sv|::SUBJ_ERR_DUPLICATE_ALIAS);
+
+    // Empty-edges single-package closure succeeds via fast path
+    let pkgs_empty: [|sv|::SubjectPackageRow; 16] = [
+        |sv|::SubjectPackageRow {
+            key_id: 10u64,
+            product_authored_count: 0u64,
+            build_authored_count: 0u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs_empty, 1u64, @edges_ok, 0u64, 16u64, 32u64) == |sv|::SUBJ_OK);
+}
+
+public machine test_git_pin_updates_and_exact_revision_policy()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+    terminates?
+{
+    let accepted_pkgs: [u64; 16] = [
+        10u64,
+        20u64,
+        30u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let upd_ok: [u64; 16] = [
+        10u64,
+        30u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let upd_dup: [u64; 16] = [
+        10u64,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let upd_unk: [u64; 16] = [
+        10u64,
+        99u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|gpp|::validate_git_pin_updates(@accepted_pkgs, 3u64, @upd_ok, 2u64) == |gpp|::UPD_OK);
+    assert_true(|gpp|::validate_git_pin_updates(@accepted_pkgs, 3u64, @upd_dup, 2u64) == |gpp|::UPD_ERR_DUPLICATE_PACKAGE);
+    assert_true(|gpp|::validate_git_pin_updates(@accepted_pkgs, 3u64, @upd_unk, 2u64) == |gpp|::UPD_ERR_UNKNOWN_PACKAGE);
+
+    let g0: |gpp|::AcceptedGitEntry = empty_git_entry();
+    let upd_lins: [u64; 16] = [
+        77u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let entries_ok: [|gpp|::AcceptedGitEntry; 16] = [
+        |gpp|::AcceptedGitEntry {
+            is_git_request: true,
+            locator_id: 1u64,
+            revision_id: 2u64,
+            resolution_is_git: true,
+            commit_id: 500u64,
+            tree_id: 600u64
+        },
+        |gpp|::AcceptedGitEntry {
+            is_git_request: true,
+            locator_id: 1u64,
+            revision_id: 2u64,
+            resolution_is_git: true,
+            commit_id: 500u64,
+            tree_id: 600u64
+        },
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0
+    ];
+    let entries_conflict: [|gpp|::AcceptedGitEntry; 16] = [
+        |gpp|::AcceptedGitEntry {
+            is_git_request: true,
+            locator_id: 1u64,
+            revision_id: 2u64,
+            resolution_is_git: true,
+            commit_id: 500u64,
+            tree_id: 600u64
+        },
+        |gpp|::AcceptedGitEntry {
+            is_git_request: true,
+            locator_id: 1u64,
+            revision_id: 2u64,
+            resolution_is_git: true,
+            commit_id: 501u64,
+            tree_id: 600u64
+        },
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0
+    ];
+
+    // Pinned offline with consistent entries -> exact pinned commit + tree, Offline acquisition
+    let r_pin: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+        true,
+        true,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @upd_lins,
+        1u64,
+        @entries_ok,
+        2u64,
+        55u64,
+        1u64,
+        2u64,
+        false,
+        0u64
+    );
+    assert_true(r_pin.status == |gpp|::PIN_RES_EXACT_PINNED && r_pin.commit_id == 500u64 && r_pin.has_tree && r_pin.tree_id == 600u64 && r_pin.acquisition == |gpp|::ACQ_OFFLINE);
+
+    // Pinned lineage listed in updates -> bypassed online (NONE_FLOAT), rejected offline (OFFLINE_NEEDS_PIN)
+    let r_ref_on: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+        true,
+        false,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @upd_lins,
+        1u64,
+        @entries_ok,
+        2u64,
+        77u64,
+        1u64,
+        2u64,
+        false,
+        0u64
+    );
+    assert_true(r_ref_on.status == |gpp|::PIN_RES_NONE_FLOAT);
+    let r_ref_off: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+        true,
+        true,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @upd_lins,
+        1u64,
+        @entries_ok,
+        2u64,
+        77u64,
+        1u64,
+        2u64,
+        false,
+        0u64
+    );
+    assert_true(r_ref_off.status == |gpp|::PIN_RES_ERR_OFFLINE_NEEDS_PIN);
+
+    // Disagreeing accepted entries -> DISAGREEING_REV error
+    let r_conf: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+        true,
+        false,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @upd_lins,
+        0u64,
+        @entries_conflict,
+        2u64,
+        55u64,
+        1u64,
+        2u64,
+        false,
+        0u64
+    );
+    assert_true(r_conf.status == |gpp|::PIN_RES_ERR_DISAGREEING_REV);
+
+    // Unpinned offline: full hex commit accepted (Offline, no tree), floating ref rejected
+    let r_hex: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+        false,
+        true,
+        |gpp|::ACQ_ALLOW_FETCH,
+        @upd_lins,
+        0u64,
+        @entries_ok,
+        0u64,
+        55u64,
+        1u64,
+        2u64,
+        true,
+        900u64
+    );
+    assert_true(r_hex.status == |gpp|::PIN_RES_EXACT_UNPINNED_HEX && r_hex.commit_id == 900u64 && !r_hex.has_tree && r_hex.acquisition == |gpp|::ACQ_OFFLINE);
+    let r_flt: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+        false,
+        true,
+        |gpp|::ACQ_ALLOW_FETCH,
+        @upd_lins,
+        0u64,
+        @entries_ok,
+        0u64,
+        55u64,
+        1u64,
+        2u64,
+        false,
+        0u64
+    );
+    assert_true(r_flt.status == |gpp|::PIN_RES_ERR_OFFLINE_NEEDS_HEX);
+}

@@ -1,0 +1,338 @@
+// 1:1 Omega port of `dependencies/graph/git_pins.rs`:
+// - `validate_git_pin_updates`: enforces unknown-package before
+//   duplicate-package precedence over accepted closure packages.
+// - `resolve_git_exact_revision`: enforces update-lineage refresh bypass,
+//   consensus across accepted root & dependency Git requests (rejecting
+//   disagreeing revisions and non-Git resolutions), and offline/online
+//   pinned vs unpinned full-commit-ID acquisition rules.
+
+public const UPD_OK: u64 = 0u64;
+public const UPD_ERR_UNKNOWN_PACKAGE: u64 = 1u64;
+public const UPD_ERR_DUPLICATE_PACKAGE: u64 = 2u64;
+
+public const ACQ_OFFLINE: u64 = 0u64;
+public const ACQ_ALLOW_FETCH: u64 = 1u64;
+public const ACQ_PIN_DEFAULT: u64 = 2u64;
+
+public const PIN_RES_NONE_FLOAT: u64 = 0u64;
+public const PIN_RES_EXACT_PINNED: u64 = 1u64;
+public const PIN_RES_EXACT_UNPINNED_HEX: u64 = 2u64;
+public const PIN_RES_ERR_NON_GIT: u64 = 3u64;
+public const PIN_RES_ERR_DISAGREEING_REV: u64 = 4u64;
+public const PIN_RES_ERR_OFFLINE_NEEDS_HEX: u64 = 5u64;
+public const PIN_RES_ERR_OFFLINE_NEEDS_PIN: u64 = 6u64;
+
+public data AcceptedGitEntry [copy] {
+    is_git_request: bool;
+    locator_id: u64;
+    revision_id: u64;
+    resolution_is_git: bool;
+    commit_id: u64;
+    tree_id: u64;
+}
+
+public data GitPinOutcome [copy] {
+    status: u64;
+    commit_id: u64;
+    has_tree: bool;
+    tree_id: u64;
+    acquisition: u64;
+}
+
+machine array_contains_u64(
+    arr: @[u64; 16],
+    len: u64,
+    target: u64,
+    idx: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (idx < len && idx < 16u64) {
+                false -> false,
+                true -> {
+                    transition (arr[idx] == target) {
+                        true -> true,
+                        false -> {
+                            array_contains_u64(arr, len, target, idx + 1u64, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_updates_loop(
+    accepted_pkgs: @[u64; 16],
+    accepted_len: u64,
+    updates: @[u64; 16],
+    update_len: u64,
+    idx: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> UPD_OK,
+        false -> {
+            transition (idx < update_len && idx < 16u64) {
+                false -> UPD_OK,
+                true -> {
+                    let pkg: u64 = updates[idx];
+                    transition (!array_contains_u64(accepted_pkgs, accepted_len, pkg, 0u64, 17u64)) {
+                        true -> UPD_ERR_UNKNOWN_PACKAGE,
+                        false -> {
+                            transition (array_contains_u64(updates, idx, pkg, 0u64, 17u64)) {
+                                true -> UPD_ERR_DUPLICATE_PACKAGE,
+                                false -> {
+                                    validate_updates_loop(accepted_pkgs, accepted_len, updates, update_len, idx + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_git_pin_updates(
+    accepted_pkgs: @[u64; 16],
+    accepted_len: u64,
+    updates: @[u64; 16],
+    update_len: u64
+) -> u64 {
+    validate_updates_loop(accepted_pkgs, accepted_len, updates, update_len, 0u64, 17u64)
+}
+
+data Consensus [copy] {
+    disagreed: bool;
+    found: bool;
+    is_git: bool;
+    commit_id: u64;
+    tree_id: u64;
+}
+
+machine scan_accepted_git_loop(
+    entries: @[AcceptedGitEntry; 16],
+    entry_len: u64,
+    req_locator: u64,
+    req_revision: u64,
+    idx: u64,
+    acc: Consensus,
+    fuel: u64
+) -> Consensus
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> acc,
+        false -> {
+            transition (idx < entry_len && idx < 16u64) {
+                false -> acc,
+                true -> {
+                    let e: AcceptedGitEntry = entries[idx];
+                    let matches: bool = e.is_git_request && e.locator_id == req_locator && e.revision_id == req_revision;
+                    transition (!matches) {
+                        true -> {
+                            scan_accepted_git_loop(entries, entry_len, req_locator, req_revision, idx + 1u64, acc, fuel - 1u64)
+                        },
+                        false -> {
+                            transition (acc.found) {
+                                true -> {
+                                    let same_res: bool = acc.is_git == e.resolution_is_git && acc.commit_id == e.commit_id && acc.tree_id == e.tree_id;
+                                    transition (!same_res) {
+                                        true -> {
+                                            Consensus {
+                                                disagreed: true,
+                                                found: true,
+                                                is_git: acc.is_git,
+                                                commit_id: acc.commit_id,
+                                                tree_id: acc.tree_id
+                                            }
+                                        },
+                                        false -> {
+                                            scan_accepted_git_loop(entries, entry_len, req_locator, req_revision, idx + 1u64, acc, fuel - 1u64)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let next_acc: Consensus = Consensus {
+                                        disagreed: false,
+                                        found: true,
+                                        is_git: e.resolution_is_git,
+                                        commit_id: e.commit_id,
+                                        tree_id: e.tree_id
+                                    };
+                                    scan_accepted_git_loop(entries, entry_len, req_locator, req_revision, idx + 1u64, next_acc, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_acq(
+    offline: bool,
+    online_acq: u64
+) -> u64 {
+    transition (offline) {
+        true -> ACQ_OFFLINE,
+        false -> online_acq
+    }
+}
+
+public machine resolve_git_exact_revision(
+    has_pins: bool,
+    offline: bool,
+    pin_policy_acq: u64,
+    update_lineages: @[u64; 16],
+    update_lineage_len: u64,
+    accepted_entries: @[AcceptedGitEntry; 16],
+    accepted_entry_len: u64,
+    req_lineage: u64,
+    req_locator: u64,
+    req_revision: u64,
+    req_is_full_hex_commit: bool,
+    req_hex_commit_id: u64
+) -> GitPinOutcome {
+    transition (has_pins) {
+        true -> {
+            let refreshed: bool = array_contains_u64(update_lineages, update_lineage_len, req_lineage, 0u64, 17u64);
+            transition (refreshed) {
+                true -> {
+                    transition (offline) {
+                        true -> {
+                            GitPinOutcome {
+                                status: PIN_RES_ERR_OFFLINE_NEEDS_PIN,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_OFFLINE
+                            }
+                        },
+                        false -> {
+                            GitPinOutcome {
+                                status: PIN_RES_NONE_FLOAT,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_ALLOW_FETCH
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let init_c: Consensus = Consensus {
+                        disagreed: false,
+                        found: false,
+                        is_git: false,
+                        commit_id: 0u64,
+                        tree_id: 0u64
+                    };
+                    let c: Consensus = scan_accepted_git_loop(accepted_entries, accepted_entry_len, req_locator, req_revision, 0u64, init_c, 17u64);
+                    transition (c.disagreed) {
+                        true -> {
+                            GitPinOutcome {
+                                status: PIN_RES_ERR_DISAGREEING_REV,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_OFFLINE
+                            }
+                        },
+                        false -> {
+                            transition (c.found) {
+                                true -> {
+                                    transition (!c.is_git) {
+                                        true -> {
+                                            GitPinOutcome {
+                                                status: PIN_RES_ERR_NON_GIT,
+                                                commit_id: 0u64,
+                                                has_tree: false,
+                                                tree_id: 0u64,
+                                                acquisition: ACQ_OFFLINE
+                                            }
+                                        },
+                                        false -> {
+                                            GitPinOutcome {
+                                                status: PIN_RES_EXACT_PINNED,
+                                                commit_id: c.commit_id,
+                                                has_tree: true,
+                                                tree_id: c.tree_id,
+                                                acquisition: select_acq(offline, pin_policy_acq)
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (offline) {
+                                        true -> {
+                                            GitPinOutcome {
+                                                status: PIN_RES_ERR_OFFLINE_NEEDS_PIN,
+                                                commit_id: 0u64,
+                                                has_tree: false,
+                                                tree_id: 0u64,
+                                                acquisition: ACQ_OFFLINE
+                                            }
+                                        },
+                                        false -> {
+                                            GitPinOutcome {
+                                                status: PIN_RES_NONE_FLOAT,
+                                                commit_id: 0u64,
+                                                has_tree: false,
+                                                tree_id: 0u64,
+                                                acquisition: ACQ_ALLOW_FETCH
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (req_is_full_hex_commit) {
+                true -> {
+                    GitPinOutcome {
+                        status: PIN_RES_EXACT_UNPINNED_HEX,
+                        commit_id: req_hex_commit_id,
+                        has_tree: false,
+                        tree_id: 0u64,
+                        acquisition: select_acq(offline, ACQ_ALLOW_FETCH)
+                    }
+                },
+                false -> {
+                    transition (offline) {
+                        true -> {
+                            GitPinOutcome {
+                                status: PIN_RES_ERR_OFFLINE_NEEDS_HEX,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_OFFLINE
+                            }
+                        },
+                        false -> {
+                            GitPinOutcome {
+                                status: PIN_RES_NONE_FLOAT,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_ALLOW_FETCH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
