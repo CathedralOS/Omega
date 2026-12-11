@@ -544,14 +544,16 @@ fn check_only_subject(
 
 fn requires_provisional_subject_check(
     typed: &source_compiler::representations::source_state::TypedTrees,
-    build_sources: &std::collections::HashSet<source_text::SourceId>,
+    build_sources: &[source_text::SourceId],
     build_source: Option<package_compilation::source_assembly::BuildSourceSelection>,
 ) -> bool {
     let Some(sources) = typed.symbols.source_map() else {
         return true;
     };
     let is_user_build = |span: source_text::SourceSpan| {
-        build_sources.contains(&span.source_id)
+        build_sources
+            .binary_search_by_key(&span.source_id.0, |id| id.0)
+            .is_ok()
             && sources
                 .get(span.source_id)
                 .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)

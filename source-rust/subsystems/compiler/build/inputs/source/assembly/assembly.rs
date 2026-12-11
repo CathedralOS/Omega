@@ -22,7 +22,6 @@ use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use generated::admit_generated_files;
 use imports::{SourceRouting, load_imports, parse_admitted};
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use toolchain::{append_build_prelude, seed_core_vocabulary, sources_mention_floats};
@@ -72,10 +71,23 @@ pub struct AssembledSyntax {
         build_consent::build_output::PackageGeneratedSource,
     )>, // Admitted dependency-generated sources keyed by `SourceId`.
     pending_build_imports: Vec<source_compiler::PendingBuildImport>,
-    pub build_scope_sources: HashSet<source_text::SourceId>, // Sources owned by the `Build` execution scope.
-    /// Sources selected before seeding unimported validation-subject modules.
+    pub build_scope_sources: Vec<source_text::SourceId>, // Sorted `SourceId`s owned by the `Build` execution scope.
+    /// Sorted `SourceId`s selected before seeding unimported validation-subject modules.
     /// `None` when the subject itself was excluded (so every selected file belongs to the handoff).
-    pub handoff_sources: Option<HashSet<source_text::SourceId>>,
+    pub handoff_sources: Option<Vec<source_text::SourceId>>,
+}
+
+pub(super) fn collect_sorted_source_ids(
+    ids: impl Iterator<Item = source_text::SourceId>,
+) -> Vec<source_text::SourceId> {
+    let mut sorted: Vec<source_text::SourceId> = ids.collect();
+    if sorted.len() > 1 {
+        if !sorted.is_sorted_by_key(|source_id| source_id.0) {
+            sorted.sort_unstable_by_key(|source_id| source_id.0);
+        }
+        sorted.dedup();
+    }
+    sorted
 }
 
 impl AssembledSyntax {
@@ -83,9 +95,11 @@ impl AssembledSyntax {
     /// validation-subject modules. Matches `open_pending_for_handoff`.
     pub fn handoff_source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
         self.parsed.files.selected_files().filter(|file| {
-            self.handoff_sources
-                .as_ref()
-                .is_none_or(|sources| sources.contains(&file.source_id))
+            self.handoff_sources.as_ref().is_none_or(|sources| {
+                sources
+                    .binary_search_by_key(&file.source_id.0, |id| id.0)
+                    .is_ok()
+            })
         })
     }
 
@@ -178,7 +192,7 @@ pub struct BuildScopeStageInputs {
     files: Arc<source_compiler::representations::source_inputs::SourceMap>,
     roots: Vec<source_text::SourceId>,
     imports: Vec<source_compiler::representations::source_symbols::SourceScopedTopLevelBinding>,
-    build_sources: HashSet<source_text::SourceId>,
+    build_sources: Vec<source_text::SourceId>,
     pending_imports: Vec<source_compiler::PendingBuildImport>,
     entry: source_text::SourceSpan,
 }
@@ -413,11 +427,12 @@ impl ImmutableSourceParseCheckpoint {
         }
         load_phase!(PackageImportPhase::FrozenView)?;
         let mut handoff_sources = seed_product_subject.then(|| {
-            source_storage
-                .sources
-                .selected_files()
-                .map(|file| file.source_id)
-                .collect::<HashSet<_>>()
+            collect_sorted_source_ids(
+                source_storage
+                    .sources
+                    .selected_files()
+                    .map(|file| file.source_id),
+            )
         });
         if seed_product_subject {
             for path in source_storage.product_subject_sources(catalogue)? {
@@ -505,11 +520,12 @@ impl ImmutableSourceParseCheckpoint {
             })
             .transpose()?;
         let before_prelude = handoff_sources.as_ref().map(|_| {
-            source_storage
-                .sources
-                .selected_files()
-                .map(|file| file.source_id)
-                .collect::<HashSet<_>>()
+            collect_sorted_source_ids(
+                source_storage
+                    .sources
+                    .selected_files()
+                    .map(|file| file.source_id),
+            )
         });
         let mut source_scoped_top_level_bindings = append_build_prelude(
             &mut source_storage,
@@ -523,10 +539,21 @@ impl ImmutableSourceParseCheckpoint {
             catalogue,
         )?;
         if let (Some(handoff), Some(before)) = (&mut handoff_sources, before_prelude) {
+            let mut appended = false;
             for file in source_storage.sources.selected_files() {
-                if !before.contains(&file.source_id) {
-                    handoff.insert(file.source_id);
+                if before
+                    .binary_search_by_key(&file.source_id.0, |id| id.0)
+                    .is_err()
+                {
+                    handoff.push(file.source_id);
+                    appended = true;
                 }
+            }
+            if appended && handoff.len() > 1 {
+                if !handoff.is_sorted_by_key(|source_id| source_id.0) {
+                    handoff.sort_unstable_by_key(|source_id| source_id.0);
+                }
+                handoff.dedup();
             }
         }
         source_scoped_top_level_bindings.extend(
@@ -536,12 +563,13 @@ impl ImmutableSourceParseCheckpoint {
             crate::source::source_imports::pending_build_imports(&source_storage);
         let root_sources = source_storage.root_sources();
         let source_file_count = source_storage.file_count();
-        let build_scope_sources = source_storage
-            .sources
-            .selected_files()
-            .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
-            .map(|file| file.source_id)
-            .collect();
+        let build_scope_sources = collect_sorted_source_ids(
+            source_storage
+                .sources
+                .selected_files()
+                .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+                .map(|file| file.source_id),
+        );
         let capture = source_storage.retain_anonymous_owner(&generated_source_custody)?;
         let (sources, anonymous_owner) = match capture {
             Some(capture) => (capture.sources().clone(), Some(capture)),

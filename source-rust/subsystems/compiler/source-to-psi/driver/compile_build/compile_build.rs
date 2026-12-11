@@ -19,7 +19,6 @@ use prepared_source::ConstantRead;
 use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
 use source_text::{SourceId, Span};
-use std::collections::HashSet;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
@@ -35,7 +34,7 @@ pub struct PendingBuildImport {
 /// The parsed files selected by the package capture, including an explicit Build entry.
 pub struct BuildStageSource {
     pub parsed: ParsedStageSources,
-    pub build_sources: HashSet<SourceId>,
+    pub build_sources: Vec<SourceId>,
     pub pending_imports: Vec<PendingBuildImport>,
     pub entry: source_text::SourceSpan,
 }
@@ -100,9 +99,16 @@ impl ProductDeclarationSource {
                 )
             })
             .collect();
-        selected_files.sort_by_key(|(source_id, _, _, _)| source_id.0);
-        let mut build_sources: Vec<SourceId> = self.0.build_sources.iter().copied().collect();
-        build_sources.sort_by_key(|source_id| source_id.0);
+        if !selected_files.is_sorted_by_key(|(source_id, _, _, _)| source_id.0) {
+            selected_files.sort_by_key(|(source_id, _, _, _)| source_id.0);
+        }
+        let mut build_sources = self.0.build_sources.clone();
+        if build_sources.len() > 1 {
+            if !build_sources.is_sorted_by_key(|source_id| source_id.0) {
+                build_sources.sort_unstable_by_key(|source_id| source_id.0);
+            }
+            build_sources.dedup();
+        }
         ProductDeclarationFrontier {
             roots: self.0.parsed.roots.clone(),
             selected_files,
