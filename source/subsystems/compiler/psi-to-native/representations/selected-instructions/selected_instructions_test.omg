@@ -7,11 +7,10 @@ public data SiTestBufs {
     foreign_out: [|cc|::ForeignArgReg; 6];
 }
 
-public data SiTestFn = machine(bufs: @mutable SiTestBufs) crashes? Trap terminates?;
+public data SiTestFn = machine(bufs: @mutable SiTestBufs) crashes? Trap;
 
 public machine with_si_bufs<const Test: SiTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SiTestBufs;
     Test(@mutable bufs);
@@ -21,8 +20,7 @@ public trait SelectedInstructionsTests {
     machine run(
         bufs: @mutable SiTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -44,7 +42,6 @@ public machine test_vreg_and_local_slot_compaction(
 )
     satisfies SelectedInstructionsTests::run
     crashes? Trap
-    terminates?
 {
     // 5 vregs with sparse IDs:
     //   id=2: EntryParameter (always survives -> new id 0)
@@ -108,7 +105,6 @@ public machine test_effect_catalog_roster_validation(
 )
     satisfies SelectedInstructionsTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.ws.remap[0u64] <= 4294967295u32);
     let keys_ok: [u32; 3] = [10u32, 20u32, 30u32];
@@ -136,7 +132,6 @@ public machine test_foreign_argument_register_ordering(
 )
     satisfies SelectedInstructionsTests::run
     crashes? Trap
-    terminates?
 {
     // Operands:
     //   [0] Float reg 100

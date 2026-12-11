@@ -13,15 +13,13 @@ public trait IeeeFloatTests {
     machine run(
         bufs: @mutable IeeeFloatTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data IeeeFloatTestFn = machine(bufs: @mutable IeeeFloatTestBufs) crashes? Trap terminates?;
+public data IeeeFloatTestFn = machine(bufs: @mutable IeeeFloatTestBufs) crashes? Trap;
 
 public machine with_ieee_float_bufs<const Test: IeeeFloatTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IeeeFloatTestBufs;
     Test(@mutable bufs);
@@ -56,7 +54,7 @@ machine sweep_all_146_forms(
     requires idx <= 146u64
     requires trap_n <= idx && tern_n <= idx && bin_n <= idx && un_n <= idx
     crashes? Trap
-    terminates?
+    terminates by 146u64 - idx
 {
     transition idx < 146u64 {
         true -> {
@@ -103,7 +101,6 @@ public machine test_all_146_ieee_float_forms_and_bit_transfers(
 )
     satisfies IeeeFloatTests::run
     crashes? Trap
-    terminates?
 {
     sweep_all_146_forms(bufs, 0u64, 0u64, 0u64, 0u64, 0u64);
 

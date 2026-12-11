@@ -11,15 +11,13 @@ public trait ForeignCallsTests {
     machine run(
         bufs: @mutable ForeignCallTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ForeignCallTestFn = machine(bufs: @mutable ForeignCallTestBufs) crashes? Trap terminates?;
+public data ForeignCallTestFn = machine(bufs: @mutable ForeignCallTestBufs) crashes? Trap;
 
 public machine with_foreign_call_bufs<const Test: ForeignCallTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ForeignCallTestBufs;
     Test(@mutable bufs);
@@ -45,9 +43,7 @@ machine require_true(
 
 machine fill32(
     v: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable d: [u8; 32];
     go(@mutable d, v, 0u64);
     d
@@ -58,7 +54,7 @@ machine fill32(
         i: u64
     )
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -76,7 +72,6 @@ public machine test_admit_foreign_call_precedence_and_template(
 )
     satisfies ForeignCallsTests::run
     crashes? Trap
-    terminates?
 {
     let phys: [u8; 32] = fill32(11u8);
     let wrong_phys: [u8; 32] = fill32(12u8);

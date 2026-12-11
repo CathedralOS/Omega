@@ -8,15 +8,13 @@ public trait SelectionBodyTests {
     machine run(
         bufs: @mutable SelectionBodyTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SelectionBodyTestFn = machine(bufs: @mutable SelectionBodyTestBufs) crashes? Trap terminates?;
+public data SelectionBodyTestFn = machine(bufs: @mutable SelectionBodyTestBufs) crashes? Trap;
 
 public machine with_selection_body_bufs<const Test: SelectionBodyTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SelectionBodyTestBufs;
     Test(@mutable bufs);
@@ -41,7 +39,6 @@ public machine test_selected_instruction_body_handoff(
 )
     satisfies SelectionBodyTests::run
     crashes? Trap
-    terminates?
 {
     bufs.scratch[0u64] = 0u64;
     let parts: |sel|::SelectedInstructionParts = |sel|::SelectedInstructionParts {

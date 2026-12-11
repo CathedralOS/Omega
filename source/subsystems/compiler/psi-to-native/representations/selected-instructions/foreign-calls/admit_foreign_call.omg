@@ -87,9 +87,7 @@ public data AdmitResult [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(a, b, 0u64)
 
     machine scan(
@@ -98,7 +96,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -119,9 +117,7 @@ public machine template_init(
     effects_digest: [u8; 32],
     bytes: @[u8],
     fixup: @Fixup
-) -> bool
-    terminates?
-{
+) -> bool {
     match operand_views.length <= NFC_MAX_OPERANDS && bytes.length <= NFC_MAX_TEMPLATE_BYTES && fixup.callback_count <= NFC_MAX_CALLBACKS {
         true -> {
             t.kind = kind;
@@ -143,7 +139,7 @@ public machine template_init(
         i: u64
     )
         requires i <= src.length && src.length <= NFC_MAX_OPERANDS
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -161,7 +157,7 @@ public machine template_init(
         i: u64
     )
         requires i <= src.length && src.length <= NFC_MAX_TEMPLATE_BYTES
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -178,7 +174,6 @@ public machine template_init(
         src: @Fixup
     )
         requires src.callback_count <= NFC_MAX_CALLBACKS
-        terminates?
     {
         dst.kind = src.kind;
         dst.state = src.state;
@@ -197,7 +192,7 @@ public machine template_init(
             i: u64
         )
             requires i <= src.callback_count && src.callback_count <= NFC_MAX_CALLBACKS
-            terminates?
+            terminates by src.callback_count - i
         {
             transition i < src.callback_count {
                 true -> {
@@ -234,9 +229,7 @@ public machine admit_foreign_call(
     constraint_operands: @[OperandConstraint],
     has_declaration: bool,
     alternatives: @[MachineAlternative]
-) -> AdmitResult
-    terminates?
-{
+) -> AdmitResult {
     match !target_accepted {
         true -> err_result(NFC_ERR_UNSUPPORTED_TARGET),
         _ ->
@@ -292,7 +285,7 @@ public machine admit_foreign_call(
         i: u64
     ) -> bool
         requires i <= constraints.length && constraints.length == views.length && constraints.length == accesses.length
-        terminates?
+        terminates by constraints.length - i
     {
         transition i < constraints.length {
             true -> {

@@ -12,15 +12,13 @@ public trait SelectedAnalysisFactsTests {
     machine run(
         bufs: @mutable SelectedAnalysisFactsBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SelectedAnalysisFactsTestFn = machine(bufs: @mutable SelectedAnalysisFactsBufs) crashes? Trap terminates?;
+public data SelectedAnalysisFactsTestFn = machine(bufs: @mutable SelectedAnalysisFactsBufs) crashes? Trap;
 
 public machine with_selected_analysis_facts_bufs<const Test: SelectedAnalysisFactsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SelectedAnalysisFactsBufs;
     Test(@mutable bufs);
@@ -45,7 +43,6 @@ public machine test_receipts_and_history_followed_by(
 )
     satisfies SelectedAnalysisFactsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_rec: |hi|::SelectedOptimizationRecord = |hi|::empty_optimization_record();
     require_true(!|hi|::is_rewritten(empty_rec));

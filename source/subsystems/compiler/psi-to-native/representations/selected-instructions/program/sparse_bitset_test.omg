@@ -11,15 +11,13 @@ public trait SparseBitSetTests {
     machine run(
         bufs: @mutable SparseBitSetTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SparseBitSetTestFn = machine(bufs: @mutable SparseBitSetTestBufs) crashes? Trap terminates?;
+public data SparseBitSetTestFn = machine(bufs: @mutable SparseBitSetTestBufs) crashes? Trap;
 
 public machine with_sparse_bitset_bufs<const Test: SparseBitSetTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SparseBitSetTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_bitset_builder_sparse_lookup_rank_and_spans(
 )
     satisfies SparseBitSetTests::run
     crashes? Trap
-    terminates?
 {
     // Empty set queries
     |sb|::sparse_bitset_init(@mutable bufs.set);

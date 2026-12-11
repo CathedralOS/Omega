@@ -14,15 +14,13 @@ public trait ProgramStorageTests {
     machine run(
         bufs: @mutable ProgramStorageTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProgramStorageTestFn = machine(bufs: @mutable ProgramStorageTestBufs) crashes? Trap terminates?;
+public data ProgramStorageTestFn = machine(bufs: @mutable ProgramStorageTestBufs) crashes? Trap;
 
 public machine with_program_storage_bufs<const Test: ProgramStorageTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProgramStorageTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_structural_case_dispatch_and_payload_transport(
 )
     satisfies ProgramStorageTests::run
     crashes? Trap
-    terminates?
 {
     let local_with_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(3u32, true, 42u64);
     let local_no_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(4u32, false, 0u64);
@@ -91,7 +88,6 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
 )
     satisfies ProgramStorageTests::run
     crashes? Trap
-    terminates?
 {
     bufs.func.machine_id = 1u64;
     bufs.func.entry_block = 0u32;

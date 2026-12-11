@@ -46,7 +46,7 @@ machine copy_u32_iter(
     idx: u64
 )
     requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -64,9 +64,7 @@ public machine followed_by(
     recorded_transforms: @[u32],
     later_transforms: @[u32],
     out_transforms: @mutable [u32]
-) -> FollowedByOutcome
-    terminates?
-{
+) -> FollowedByOutcome {
     let r_start: u64 = record.transformations_start;
     let r_len: u64 = record.transformations_len;
     let l_len: u64 = later_transforms.length;

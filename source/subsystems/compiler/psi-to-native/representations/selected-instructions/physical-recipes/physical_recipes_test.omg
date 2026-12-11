@@ -11,8 +11,7 @@ public data Trap [copy] {}
 
 public trait PhysicalRecipesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -20,7 +19,6 @@ machine require_true(
 )
     ensures ok
     crashes? Trap
-    terminates?
 {
     match ok {
         true -> {
@@ -34,7 +32,6 @@ machine require_true(
 public machine test_fixed_control_layouts_across_targets()
     satisfies PhysicalRecipesTests::run
     crashes? Trap
-    terminates?
 {
     // SysV AMD64 (Linux x86-64): 64B context * 2 + 10 * 8B = 208B, fp=56, vec=0
     let sysv: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_LINUX);
@@ -60,7 +57,6 @@ public machine test_fixed_control_layouts_across_targets()
 public machine test_callable_entry_permutation_and_identity_transport()
     satisfies PhysicalRecipesTests::run
     crashes? Trap
-    terminates?
 {
     let codecs: [|be|::EntryScalarCodecOpt; 3] = [
         |be|::EntryScalarCodecOpt { present: true, codec: 0u64 },
@@ -109,7 +105,6 @@ public machine test_callable_entry_permutation_and_identity_transport()
 public machine test_stack_switch_validation_and_frame_recipes()
     satisfies PhysicalRecipesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32);
     require_true(|be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
