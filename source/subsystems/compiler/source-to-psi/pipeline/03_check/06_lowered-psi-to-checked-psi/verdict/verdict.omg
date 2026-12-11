@@ -1,0 +1,449 @@
+// Stage 06 checker verdict classification, restated-clause filtering,
+// affine reference-end refusal classification, and unsupported-machine collection.
+//
+// 1:1 port of `verdict/{verdict.rs, diagnostics.rs, affine.rs, witnesses.rs::Unsupported}`.
+
+public const REASON_UNSUPPORTED: u8 = 0u8;
+public const REASON_VIOLATION: u8 = 1u8;
+public const REASON_CONFLICT: u8 = 2u8;
+public const REASON_UNESTABLISHED: u8 = 3u8;
+public const REASON_FOREIGN_IDENTITY: u8 = 4u8;
+
+public const SITE_PROGRAM: u8 = 0u8;
+public const SITE_MACHINE: u8 = 1u8;
+
+public const VERDICT_ACCEPTED: u8 = 0u8;
+public const VERDICT_REJECTED: u8 = 1u8;
+public const VERDICT_INCOMPLETE: u8 = 2u8;
+public const VERDICT_FALLBACK: u8 = 3u8;
+public const VERDICT_DEFECT: u8 = 4u8;
+
+public const OBL_OTHER: u8 = 0u8;
+public const OBL_NORMAL_GUARANTEE: u8 = 1u8;
+public const OBL_PUBLISHED_GUARANTEE: u8 = 2u8;
+
+public const REF_END_CYCLIC_ANCESTRY: u8 = 0u8;
+public const REF_END_INFINITE_SLOTS: u8 = 1u8;
+public const REF_END_NO_LIVE_BACKING: u8 = 2u8;
+public const REF_END_MISSING_DECL: u8 = 3u8;
+public const REF_END_NON_DENSE_MACHINES: u8 = 4u8;
+public const REF_END_BROKEN_PATH: u8 = 5u8;
+
+public data Refusal [copy] {
+    reason: u8;
+    site_kind: u8;
+    machine: u64;
+    construct: u64;
+    detail_code: u64;
+}
+
+public data UnprovedObligation [copy] {
+    machine: u64;
+    kind: u8;
+    source_obligation: u64;
+    published_target: u64;
+    is_incomplete: bool;
+}
+
+public data VerdictSummary [copy] {
+    outcome: u8;
+    primary_reason: u8;
+    primary_machine: u64;
+    formations_count: u64;
+    violations_count: u64;
+    unproved_count: u64;
+    unestablished_count: u64;
+    conflicts_count: u64;
+    exceeded_count: u64;
+}
+
+public data UnsupportedEntry [copy] {
+    machine: u64;
+    refusal: Refusal;
+}
+
+public data UnsupportedVerdictResult [copy] {
+    has_verdict: bool;
+    first: Refusal;
+    further_count: u64;
+}
+
+// 1:1 port of `verdict/affine.rs::reference_end_refusal_reason`.
+public machine reference_end_refusal_reason(
+    error_kind: u8
+) -> u8 {
+    match error_kind == REF_END_CYCLIC_ANCESTRY || error_kind == REF_END_INFINITE_SLOTS || error_kind == REF_END_NO_LIVE_BACKING {
+        true -> REASON_UNSUPPORTED,
+        false -> REASON_FOREIGN_IDENTITY
+    }
+}
+
+// 1:1 port of `verdict/diagnostics.rs::fall_back_or_defect`.
+public machine fall_back_or_defect(
+    refused: Refusal
+) -> VerdictSummary {
+    match refused.reason == REASON_UNSUPPORTED {
+        true ->
+            VerdictSummary {
+                outcome: VERDICT_FALLBACK,
+                primary_reason: refused.reason,
+                primary_machine: refused.machine,
+                formations_count: 0u64,
+                violations_count: 0u64,
+                unproved_count: 0u64,
+                unestablished_count: 0u64,
+                conflicts_count: 0u64,
+                exceeded_count: 0u64
+            },
+        false ->
+            match refused.reason == REASON_VIOLATION {
+                true ->
+                    VerdictSummary {
+                        outcome: VERDICT_REJECTED,
+                        primary_reason: refused.reason,
+                        primary_machine: refused.machine,
+                        formations_count: 0u64,
+                        violations_count: 1u64,
+                        unproved_count: 0u64,
+                        unestablished_count: 0u64,
+                        conflicts_count: 0u64,
+                        exceeded_count: 0u64
+                    },
+                false ->
+                    match refused.reason == REASON_CONFLICT && refused.site_kind == SITE_MACHINE {
+                        true ->
+                            VerdictSummary {
+                                outcome: VERDICT_REJECTED,
+                                primary_reason: refused.reason,
+                                primary_machine: refused.machine,
+                                formations_count: 0u64,
+                                violations_count: 0u64,
+                                unproved_count: 0u64,
+                                unestablished_count: 0u64,
+                                conflicts_count: 1u64,
+                                exceeded_count: 0u64
+                            },
+                        false ->
+                            match refused.reason == REASON_UNESTABLISHED && refused.site_kind == SITE_MACHINE {
+                                true ->
+                                    VerdictSummary {
+                                        outcome: VERDICT_REJECTED,
+                                        primary_reason: refused.reason,
+                                        primary_machine: refused.machine,
+                                        formations_count: 0u64,
+                                        violations_count: 0u64,
+                                        unproved_count: 0u64,
+                                        unestablished_count: 1u64,
+                                        conflicts_count: 0u64,
+                                        exceeded_count: 0u64
+                                    },
+                                false ->
+                                    VerdictSummary {
+                                        outcome: VERDICT_DEFECT,
+                                        primary_reason: refused.reason,
+                                        primary_machine: refused.machine,
+                                        formations_count: 0u64,
+                                        violations_count: 0u64,
+                                        unproved_count: 0u64,
+                                        unestablished_count: 0u64,
+                                        conflicts_count: 0u64,
+                                        exceeded_count: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine is_restated_by_any(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    cand_machine: u64,
+    cand_source: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= unproved.length
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true -> {
+            let exit: UnprovedObligation = unproved[idx];
+            match exit.machine == cand_machine && exit.kind == OBL_NORMAL_GUARANTEE && exit.published_target == cand_source {
+                true -> true,
+                false -> is_restated_by_any(unproved, count, cand_machine, cand_source, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine filter_restated_step(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    idx: u64,
+    out: @mutable [UnprovedObligation],
+    written: u64
+) -> u64
+    requires idx <= count && count <= unproved.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match idx < count {
+        false -> written,
+        true -> {
+            let cand: UnprovedObligation = unproved[idx];
+            let drop_it: bool = cand.kind == OBL_PUBLISHED_GUARANTEE && is_restated_by_any(unproved, count, cand.machine, cand.source_obligation, 0u64);
+            match drop_it {
+                true -> filter_restated_step(unproved, count, idx + 1u64, out, written),
+                false ->
+                    match written < out.length {
+                        false -> written,
+                        true -> {
+                            out[written] = cand;
+                            filter_restated_step(unproved, count, idx + 1u64, out, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `verdict/diagnostics.rs::without_restated_clauses`.
+public machine without_restated_clauses(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    out: @mutable [UnprovedObligation]
+) -> u64
+    requires count <= unproved.length
+    ensures result <= out.length
+    terminates?
+{
+    filter_restated_step(unproved, count, 0u64, out, 0u64)
+}
+
+machine all_incomplete(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= unproved.length
+    terminates?
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match unproved[idx].is_incomplete {
+                false -> false,
+                true -> all_incomplete(unproved, count, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of Stage 06 verdict precedence (`verdict.rs` / `examination.rs::conclude`):
+// Unsupported/FallBack wins over unproved/structural rejections; any structural failure
+// (formations, violations, unestablished, conflicts, exceeded) wins over Incomplete;
+// Incomplete applies only when every remaining unproved obligation (after dropping
+// restated published guarantees) is incomplete.
+public machine conclude_verdict(
+    has_unsupported: bool,
+    unsupported_machine: u64,
+    formations_count: u64,
+    violations_count: u64,
+    unestablished_count: u64,
+    conflicts_count: u64,
+    exceeded_count: u64,
+    unproved: @[UnprovedObligation],
+    unproved_count: u64,
+    filtered_out: @mutable [UnprovedObligation]
+) -> VerdictSummary
+    requires unproved_count <= unproved.length
+    terminates?
+{
+    match has_unsupported {
+        true ->
+            VerdictSummary {
+                outcome: VERDICT_FALLBACK,
+                primary_reason: REASON_UNSUPPORTED,
+                primary_machine: unsupported_machine,
+                formations_count: 0u64,
+                violations_count: 0u64,
+                unproved_count: 0u64,
+                unestablished_count: 0u64,
+                conflicts_count: 0u64,
+                exceeded_count: 0u64
+            },
+        false -> {
+            let kept: u64 = without_restated_clauses(unproved, unproved_count, filtered_out);
+            let has_structural: bool = formations_count > 0u64 || violations_count > 0u64 || unestablished_count > 0u64 || conflicts_count > 0u64
+                || exceeded_count > 0u64;
+            match has_structural {
+                true ->
+                    VerdictSummary {
+                        outcome: VERDICT_REJECTED,
+                        primary_reason: REASON_VIOLATION,
+                        primary_machine: 0u64,
+                        formations_count: formations_count,
+                        violations_count: violations_count,
+                        unproved_count: kept,
+                        unestablished_count: unestablished_count,
+                        conflicts_count: conflicts_count,
+                        exceeded_count: exceeded_count
+                    },
+                false ->
+                    match kept == 0u64 {
+                        true ->
+                            VerdictSummary {
+                                outcome: VERDICT_ACCEPTED,
+                                primary_reason: 0u8,
+                                primary_machine: 0u64,
+                                formations_count: 0u64,
+                                violations_count: 0u64,
+                                unproved_count: 0u64,
+                                unestablished_count: 0u64,
+                                conflicts_count: 0u64,
+                                exceeded_count: 0u64
+                            },
+                        false ->
+                            match all_incomplete(filtered_out, kept, 0u64) {
+                                true ->
+                                    VerdictSummary {
+                                        outcome: VERDICT_INCOMPLETE,
+                                        primary_reason: 0u8,
+                                        primary_machine: filtered_out[0u64].machine,
+                                        formations_count: 0u64,
+                                        violations_count: 0u64,
+                                        unproved_count: kept,
+                                        unestablished_count: 0u64,
+                                        conflicts_count: 0u64,
+                                        exceeded_count: 0u64
+                                    },
+                                false ->
+                                    VerdictSummary {
+                                        outcome: VERDICT_REJECTED,
+                                        primary_reason: 0u8,
+                                        primary_machine: filtered_out[0u64].machine,
+                                        formations_count: 0u64,
+                                        violations_count: 0u64,
+                                        unproved_count: kept,
+                                        unestablished_count: 0u64,
+                                        conflicts_count: 0u64,
+                                        exceeded_count: 0u64
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine contains_unsupported_machine(
+    entries: @[UnsupportedEntry],
+    count: u64,
+    machine_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= entries.length
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match entries[idx].machine == machine_id {
+                true -> true,
+                false -> contains_unsupported_machine(entries, count, machine_id, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `witnesses::Unsupported::note`: keeps only the first refusal per machine in order.
+public machine note_unsupported(
+    entries: @mutable [UnsupportedEntry],
+    count: u64,
+    machine_id: u64,
+    refused: Refusal
+) -> u64
+    requires count <= entries.length
+    ensures result <= entries.length
+    terminates?
+{
+    match contains_unsupported_machine(entries, count, machine_id, 0u64) {
+        true -> count,
+        false ->
+            match count < entries.length {
+                false -> count,
+                true -> {
+                    entries[count] = UnsupportedEntry { machine: machine_id, refusal: refused };
+                    count + 1u64
+                }
+            }
+    }
+}
+
+machine upgrade_refusal_site(
+    entry: UnsupportedEntry
+) -> Refusal {
+    match entry.refusal.site_kind == SITE_PROGRAM {
+        true ->
+            Refusal {
+                reason: entry.refusal.reason,
+                site_kind: SITE_MACHINE,
+                machine: entry.machine,
+                construct: 0u64,
+                detail_code: entry.refusal.detail_code
+            },
+        false -> entry.refusal
+    }
+}
+
+machine copy_further_unsupported(
+    entries: @[UnsupportedEntry],
+    count: u64,
+    idx: u64,
+    further: @mutable [Refusal],
+    written: u64
+) -> u64
+    requires idx <= count && count <= entries.length
+    requires written <= further.length
+    ensures result <= further.length
+    terminates?
+{
+    match idx < count && written < further.length {
+        false -> written,
+        true -> {
+            further[written] = upgrade_refusal_site(entries[idx]);
+            copy_further_unsupported(entries, count, idx + 1u64, further, written + 1u64)
+        }
+    }
+}
+
+// 1:1 port of `witnesses::Unsupported::verdict`:
+// Returns the first refusal (upgrading Program site -> Machine site) and appends the rest to `further`.
+public machine unsupported_verdict(
+    entries: @[UnsupportedEntry],
+    count: u64,
+    further: @mutable [Refusal]
+) -> UnsupportedVerdictResult
+    requires count <= entries.length
+    terminates?
+{
+    match count == 0u64 {
+        true ->
+            UnsupportedVerdictResult {
+                has_verdict: false,
+                first: Refusal {
+                    reason: 0u8,
+                    site_kind: 0u8,
+                    machine: 0u64,
+                    construct: 0u64,
+                    detail_code: 0u64
+                },
+                further_count: 0u64
+            },
+        false -> {
+            let first: Refusal = upgrade_refusal_site(entries[0u64]);
+            let f_count: u64 = copy_further_unsupported(entries, count, 1u64, further, 0u64);
+            UnsupportedVerdictResult { has_verdict: true, first: first, further_count: f_count }
+        }
+    }
+}

@@ -1,0 +1,312 @@
+// Stage 06 generic form witness scheduling, selection matching, and carried-form mapping.
+//
+// 1:1 port of `verdict/witnesses.rs` (`schedule_witnesses` small/large block partitioning,
+// `witnesses` selection matching, and `carried_for_witness` template matching in flat CSR form).
+
+public const LARGE_WITNESS_BLOCKS: u64 = 500u64;
+
+public const FORM_EXAMINED: u8 = 0u8;
+public const FORM_DECIDED: u8 = 1u8;
+
+public data WitnessItem [copy] {
+    orig_index: u64;
+    blocks: u64;
+}
+
+public data SchedulePartition [copy] {
+    small_count: u64;
+    large_count: u64;
+}
+
+public data GenericFormRow [copy] {
+    kind: u8;
+    template_id: u64;
+    form_id: u64;
+}
+
+public data SelectionWitnessLink [copy] {
+    selection_idx: u64;
+    witness_idx: u64;
+}
+
+public data SelectionRow [copy] {
+    caller_machine: u64;
+}
+
+public data SpecEntry [copy] {
+    has_template: bool;
+    template_id: u64;
+}
+
+public data WitnessedRow [copy] {
+    selection_idx: u64;
+    witness_idx: u64;
+}
+
+machine insert_desc_blocks(
+    arr: @mutable [WitnessItem],
+    pos: u64,
+    val: WitnessItem
+)
+    requires pos < arr.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = val;
+        },
+        false -> {
+            let prev: WitnessItem = arr[pos - 1u64];
+            match val.blocks > prev.blocks {
+                true -> {
+                    arr[pos] = prev;
+                    insert_desc_blocks(arr, pos - 1u64, val)
+                },
+                false -> {
+                    arr[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_desc_blocks(
+    arr: @mutable [WitnessItem],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= arr.length
+    terminates?
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            let val: WitnessItem = arr[idx];
+            insert_desc_blocks(arr, idx, val);
+            sort_desc_blocks(arr, idx + 1u64, count)
+        }
+    }
+}
+
+machine partition_witnesses_step(
+    block_counts: @[u64],
+    idx: u64,
+    small: @mutable [WitnessItem],
+    s_len: u64,
+    large: @mutable [WitnessItem],
+    l_len: u64
+) -> SchedulePartition
+    requires idx <= block_counts.length
+    requires s_len <= small.length && l_len <= large.length
+    ensures result.small_count <= small.length && result.large_count <= large.length
+    terminates?
+{
+    match idx < block_counts.length {
+        false -> SchedulePartition { small_count: s_len, large_count: l_len },
+        true -> {
+            let blocks: u64 = block_counts[idx];
+            let item: WitnessItem = WitnessItem { orig_index: idx, blocks: blocks };
+            match blocks >= LARGE_WITNESS_BLOCKS {
+                true ->
+                    match l_len < large.length {
+                        false -> partition_witnesses_step(block_counts, idx + 1u64, small, s_len, large, l_len),
+                        true -> {
+                            large[l_len] = item;
+                            partition_witnesses_step(block_counts, idx + 1u64, small, s_len, large, l_len + 1u64)
+                        }
+                    },
+                false ->
+                    match s_len < small.length {
+                        false -> partition_witnesses_step(block_counts, idx + 1u64, small, s_len, large, l_len),
+                        true -> {
+                            small[s_len] = item;
+                            partition_witnesses_step(block_counts, idx + 1u64, small, s_len + 1u64, large, l_len)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `schedule_witnesses` bucketing & descending-block ordering:
+// Separates small (< 500 blocks, parallel-eligible) from large (>= 500 blocks, sequential
+// to cap peak checking memory) and sorts both descending by block count.
+public machine partition_witness_schedule(
+    block_counts: @[u64],
+    small: @mutable [WitnessItem],
+    large: @mutable [WitnessItem]
+) -> SchedulePartition
+    ensures result.small_count <= small.length && result.large_count <= large.length
+    terminates?
+{
+    let part: SchedulePartition = partition_witnesses_step(block_counts, 0u64, small, 0u64, large, 0u64);
+    match part.small_count > 1u64 {
+        true -> {
+            sort_desc_blocks(small, 1u64, part.small_count);
+        },
+        false -> {
+        }
+    };
+    match part.large_count > 1u64 {
+        true -> {
+            sort_desc_blocks(large, 1u64, part.large_count);
+        },
+        false -> {
+        }
+    };
+    part
+}
+
+public machine has_examined_form(
+    forms: @[GenericFormRow],
+    template_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= forms.length
+    terminates?
+{
+    match idx < forms.length {
+        false -> false,
+        true -> {
+            let f: GenericFormRow = forms[idx];
+            match f.kind == FORM_EXAMINED && f.template_id == template_id {
+                true -> true,
+                false -> has_examined_form(forms, template_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_witnessed_step(
+    selections: @[SelectionRow],
+    forms: @[GenericFormRow],
+    specializations: @[SpecEntry],
+    links: @[SelectionWitnessLink],
+    examined_ok: @[bool],
+    idx: u64,
+    out: @mutable [WitnessedRow],
+    written: u64
+) -> u64
+    requires idx <= links.length && written <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match idx < links.length {
+        false -> written,
+        true -> {
+            let link: SelectionWitnessLink = links[idx];
+            let valid: bool = match link.selection_idx < selections.length && link.witness_idx < examined_ok.length {
+                false -> false,
+                true -> {
+                    let caller: u64 = selections[link.selection_idx].caller_machine;
+                    match caller < specializations.length && examined_ok[link.witness_idx] {
+                        false -> false,
+                        true -> {
+                            let spec: SpecEntry = specializations[caller];
+                            spec.has_template && has_examined_form(forms, spec.template_id, 0u64)
+                        }
+                    }
+                }
+            };
+            match valid && written < out.length {
+                true -> {
+                    out[written] = WitnessedRow {
+                        selection_idx: link.selection_idx,
+                        witness_idx: link.witness_idx
+                    };
+                    collect_witnessed_step(selections, forms, specializations, links, examined_ok, idx + 1u64, out, written + 1u64)
+                },
+                false -> collect_witnessed_step(selections, forms, specializations, links, examined_ok, idx + 1u64, out, written)
+            }
+        }
+    }
+}
+
+// 1:1 port of `witnesses::witnesses`.
+public machine collect_witnessed_selections(
+    selections: @[SelectionRow],
+    forms: @[GenericFormRow],
+    specializations: @[SpecEntry],
+    links: @[SelectionWitnessLink],
+    examined_ok: @[bool],
+    out: @mutable [WitnessedRow]
+) -> u64
+    ensures result <= out.length
+    terminates?
+{
+    collect_witnessed_step(selections, forms, specializations, links, examined_ok, 0u64, out, 0u64)
+}
+
+machine append_matching_forms(
+    forms: @[GenericFormRow],
+    template_id: u64,
+    f_idx: u64,
+    out_forms: @mutable [u64],
+    written: u64
+) -> u64
+    requires f_idx <= forms.length && written <= out_forms.length
+    ensures result >= written && result <= out_forms.length
+    terminates?
+{
+    match f_idx < forms.length {
+        false -> written,
+        true -> {
+            let f: GenericFormRow = forms[f_idx];
+            match f.kind == FORM_EXAMINED && f.template_id == template_id && written < out_forms.length {
+                true -> {
+                    out_forms[written] = f.form_id;
+                    append_matching_forms(forms, template_id, f_idx + 1u64, out_forms, written + 1u64)
+                },
+                false -> append_matching_forms(forms, template_id, f_idx + 1u64, out_forms, written)
+            }
+        }
+    }
+}
+
+machine collect_carried_step(
+    machine_specs: @[SpecEntry],
+    forms: @[GenericFormRow],
+    m_idx: u64,
+    carried_offsets: @mutable [u64],
+    carried_forms: @mutable [u64],
+    written: u64
+) -> u64
+    requires m_idx <= machine_specs.length
+    requires machine_specs.length < carried_offsets.length
+    requires written <= carried_forms.length
+    ensures result <= carried_forms.length
+    terminates?
+{
+    match m_idx < machine_specs.length {
+        false -> {
+            carried_offsets[m_idx] = written;
+            written
+        },
+        true -> {
+            carried_offsets[m_idx] = written;
+            let spec: SpecEntry = machine_specs[m_idx];
+            let next_w: u64 = match spec.has_template {
+                false -> written,
+                true -> append_matching_forms(forms, spec.template_id, 0u64, carried_forms, written)
+            };
+            collect_carried_step(machine_specs, forms, m_idx + 1u64, carried_offsets, carried_forms, next_w)
+        }
+    }
+}
+
+// Flat CSR port of `witnesses::carried_for_witness`:
+// For each machine `m`, `carried_forms[carried_offsets[m]..carried_offsets[m+1]]`
+// holds every `Examined` generic form ID sharing `m`'s template identity.
+public machine collect_carried_forms(
+    machine_specs: @[SpecEntry],
+    forms: @[GenericFormRow],
+    carried_offsets: @mutable [u64],
+    carried_forms: @mutable [u64]
+) -> u64
+    requires machine_specs.length < carried_offsets.length
+    ensures result <= carried_forms.length
+    terminates?
+{
+    collect_carried_step(machine_specs, forms, 0u64, carried_offsets, carried_forms, 0u64)
+}

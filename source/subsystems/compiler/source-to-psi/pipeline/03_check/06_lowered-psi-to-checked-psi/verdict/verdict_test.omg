@@ -1,0 +1,266 @@
+// Verification suite for Stage 06 verdict precedence, restated-clause filtering,
+// unsupported collection, and witness scheduling/carried-form mapping.
+
+use verdict.omg as vd;
+use witnesses.omg as wt;
+
+public trait VerdictTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. fall_back_or_defect and reference_end_refusal_reason separate IR defects from Unsupported/Reject.
+public machine test_refusal_and_reference_end_classification()
+    satisfies VerdictTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_CYCLIC_ANCESTRY) == |vd|::REASON_UNSUPPORTED);
+    assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_INFINITE_SLOTS) == |vd|::REASON_UNSUPPORTED);
+    assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_NO_LIVE_BACKING) == |vd|::REASON_UNSUPPORTED);
+    assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_MISSING_DECL) == |vd|::REASON_FOREIGN_IDENTITY);
+    assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_NON_DENSE_MACHINES) == |vd|::REASON_FOREIGN_IDENTITY);
+    assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_BROKEN_PATH) == |vd|::REASON_FOREIGN_IDENTITY);
+
+    let r_unsup: |vd|::VerdictSummary = |vd|::fall_back_or_defect(|vd|::Refusal {
+        reason: |vd|::REASON_UNSUPPORTED,
+        site_kind: |vd|::SITE_MACHINE,
+        machine: 1u64,
+        construct: 2u64,
+        detail_code: 10u64
+    });
+    assert_true(r_unsup.outcome == |vd|::VERDICT_FALLBACK);
+
+    let r_viol: |vd|::VerdictSummary = |vd|::fall_back_or_defect(|vd|::Refusal {
+        reason: |vd|::REASON_VIOLATION,
+        site_kind: |vd|::SITE_PROGRAM,
+        machine: 0u64,
+        construct: 0u64,
+        detail_code: 11u64
+    });
+    assert_true(r_viol.outcome == |vd|::VERDICT_REJECTED && r_viol.violations_count == 1u64);
+
+    let r_conf: |vd|::VerdictSummary = |vd|::fall_back_or_defect(|vd|::Refusal {
+        reason: |vd|::REASON_CONFLICT,
+        site_kind: |vd|::SITE_MACHINE,
+        machine: 3u64,
+        construct: 7u64,
+        detail_code: 12u64
+    });
+    assert_true(r_conf.outcome == |vd|::VERDICT_REJECTED && r_conf.conflicts_count == 1u64);
+
+    // Program-level Conflict (missing machine site) is an IR defect!
+    let r_conf_prog: |vd|::VerdictSummary = |vd|::fall_back_or_defect(|vd|::Refusal {
+        reason: |vd|::REASON_CONFLICT,
+        site_kind: |vd|::SITE_PROGRAM,
+        machine: 0u64,
+        construct: 0u64,
+        detail_code: 13u64
+    });
+    assert_true(r_conf_prog.outcome == |vd|::VERDICT_DEFECT);
+
+    let r_unest: |vd|::VerdictSummary = |vd|::fall_back_or_defect(|vd|::Refusal {
+        reason: |vd|::REASON_UNESTABLISHED,
+        site_kind: |vd|::SITE_MACHINE,
+        machine: 4u64,
+        construct: 9u64,
+        detail_code: 14u64
+    });
+    assert_true(r_unest.outcome == |vd|::VERDICT_REJECTED && r_unest.unestablished_count == 1u64);
+
+    let r_foreign: |vd|::VerdictSummary = |vd|::fall_back_or_defect(|vd|::Refusal {
+        reason: |vd|::REASON_FOREIGN_IDENTITY,
+        site_kind: |vd|::SITE_MACHINE,
+        machine: 5u64,
+        construct: 1u64,
+        detail_code: 15u64
+    });
+    assert_true(r_foreign.outcome == |vd|::VERDICT_DEFECT);
+}
+
+// 2. Restated published-guarantee dropping preserves Incomplete, while structural failures force Rejected.
+public machine test_restated_clauses_and_verdict_precedence()
+    satisfies VerdictTests::run
+    crashes? Trap
+    terminates?
+{
+    // Obligation 0: NormalGuarantee(published_target = 100), is_incomplete = true
+    // Obligation 1: PublishedGuarantee(source_obligation = 100), is_incomplete = false (restated -> MUST drop!)
+    // Obligation 2: PublishedGuarantee(source_obligation = 200), is_incomplete = true (not restated -> keep!)
+    let unproved: [|vd|::UnprovedObligation; 3] = [
+        |vd|::UnprovedObligation {
+            machine: 1u64,
+            kind: |vd|::OBL_NORMAL_GUARANTEE,
+            source_obligation: 50u64,
+            published_target: 100u64,
+            is_incomplete: true
+        },
+        |vd|::UnprovedObligation {
+            machine: 1u64,
+            kind: |vd|::OBL_PUBLISHED_GUARANTEE,
+            source_obligation: 100u64,
+            published_target: 0u64,
+            is_incomplete: false
+        },
+        |vd|::UnprovedObligation {
+            machine: 1u64,
+            kind: |vd|::OBL_PUBLISHED_GUARANTEE,
+            source_obligation: 200u64,
+            published_target: 0u64,
+            is_incomplete: true
+        }
+    ];
+    mutable filtered: [|vd|::UnprovedObligation; 4];
+
+    // Without structural errors, dropping obligation 1 leaves only incomplete entries -> VERDICT_INCOMPLETE!
+    let v_inc: |vd|::VerdictSummary = |vd|::conclude_verdict(false, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, @unproved[..], 3u64, @mutable filtered[..]);
+    assert_true(v_inc.outcome == |vd|::VERDICT_INCOMPLETE);
+    assert_true(v_inc.unproved_count == 2u64);
+
+    // One unestablished use overrides Incomplete -> VERDICT_REJECTED!
+    let v_rej: |vd|::VerdictSummary = |vd|::conclude_verdict(false, 0u64, 0u64, 0u64, 1u64, 0u64, 0u64, @unproved[..], 3u64, @mutable filtered[..]);
+    assert_true(v_rej.outcome == |vd|::VERDICT_REJECTED);
+    assert_true(v_rej.unestablished_count == 1u64);
+
+    // Unsupported wins over everything -> VERDICT_FALLBACK!
+    let v_fb: |vd|::VerdictSummary = |vd|::conclude_verdict(true, 7u64, 1u64, 1u64, 1u64, 1u64, 1u64, @unproved[..], 3u64, @mutable filtered[..]);
+    assert_true(v_fb.outcome == |vd|::VERDICT_FALLBACK && v_fb.primary_machine == 7u64);
+
+    // Zero failures -> VERDICT_ACCEPTED!
+    let v_ok: |vd|::VerdictSummary = |vd|::conclude_verdict(false, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, @unproved[..], 0u64, @mutable filtered[..]);
+    assert_true(v_ok.outcome == |vd|::VERDICT_ACCEPTED);
+}
+
+// 3. Unsupported tracker keeps first refusal per machine and upgrades Program site to Machine site.
+public machine test_unsupported_dedup_and_site_upgrade()
+    satisfies VerdictTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|vd|::UnsupportedEntry; 4];
+    let c1: u64 = |vd|::note_unsupported(
+        @mutable entries[..],
+        0u64,
+        10u64,
+        |vd|::Refusal {
+            reason: |vd|::REASON_UNSUPPORTED,
+            site_kind: |vd|::SITE_PROGRAM,
+            machine: 0u64,
+            construct: 0u64,
+            detail_code: 101u64
+        }
+    );
+    // Duplicate machine 10 is ignored.
+    let c2: u64 = |vd|::note_unsupported(
+        @mutable entries[..],
+        c1,
+        10u64,
+        |vd|::Refusal {
+            reason: |vd|::REASON_UNSUPPORTED,
+            site_kind: |vd|::SITE_MACHINE,
+            machine: 10u64,
+            construct: 5u64,
+            detail_code: 102u64
+        }
+    );
+    let c3: u64 = |vd|::note_unsupported(
+        @mutable entries[..],
+        c2,
+        20u64,
+        |vd|::Refusal {
+            reason: |vd|::REASON_UNSUPPORTED,
+            site_kind: |vd|::SITE_MACHINE,
+            machine: 20u64,
+            construct: 9u64,
+            detail_code: 201u64
+        }
+    );
+    assert_true(c3 == 2u64);
+
+    mutable further: [|vd|::Refusal; 4];
+    let res: |vd|::UnsupportedVerdictResult = |vd|::unsupported_verdict(@entries[..], c3, @mutable further[..]);
+    assert_true(res.has_verdict);
+    assert_true(res.first.site_kind == |vd|::SITE_MACHINE && res.first.machine == 10u64 && res.first.detail_code == 101u64);
+    assert_true(res.further_count == 1u64);
+    assert_true(further[0u64].machine == 20u64 && further[0u64].construct == 9u64);
+}
+
+// 4. Witness scheduling partitions small/large (>= 500 blocks), sorts descending, and maps carried forms via CSR.
+public machine test_witness_scheduling_and_carried_forms()
+    satisfies VerdictTests::run
+    crashes? Trap
+    terminates?
+{
+    let block_counts: [u64; 5] = [120u64, 650u64, 499u64, 500u64, 30u64];
+    mutable small: [|wt|::WitnessItem; 5];
+    mutable large: [|wt|::WitnessItem; 5];
+    let part: |wt|::SchedulePartition = |wt|::partition_witness_schedule(@block_counts[..], @mutable small[..], @mutable large[..]);
+    assert_true(part.small_count == 3u64 && part.large_count == 2u64);
+    // Small sorted descending: 499 (idx 2), 120 (idx 0), 30 (idx 4).
+    assert_true(small[0u64].blocks == 499u64 && small[0u64].orig_index == 2u64);
+    assert_true(small[1u64].blocks == 120u64 && small[1u64].orig_index == 0u64);
+    assert_true(small[2u64].blocks == 30u64 && small[2u64].orig_index == 4u64);
+    // Large sorted descending: 650 (idx 1), 500 (idx 3).
+    assert_true(large[0u64].blocks == 650u64 && large[0u64].orig_index == 1u64);
+    assert_true(large[1u64].blocks == 500u64 && large[1u64].orig_index == 3u64);
+
+    // Witnessed selection matching and CSR carried-form mapping.
+    let forms: [|wt|::GenericFormRow; 3] = [
+        |wt|::GenericFormRow {
+            kind: |wt|::FORM_EXAMINED,
+            template_id: 7u64,
+            form_id: 100u64
+        },
+        |wt|::GenericFormRow { kind: |wt|::FORM_DECIDED, template_id: 8u64, form_id: 200u64 },
+        |wt|::GenericFormRow {
+            kind: |wt|::FORM_EXAMINED,
+            template_id: 7u64,
+            form_id: 300u64
+        }
+    ];
+    let specs: [|wt|::SpecEntry; 3] = [
+        |wt|::SpecEntry { has_template: false, template_id: 0u64 },
+        |wt|::SpecEntry { has_template: true, template_id: 7u64 },
+        |wt|::SpecEntry { has_template: true, template_id: 8u64 }
+    ];
+    let selections: [|wt|::SelectionRow; 3] = [
+        |wt|::SelectionRow { caller_machine: 1u64 },
+        |wt|::SelectionRow { caller_machine: 2u64 },
+        |wt|::SelectionRow { caller_machine: 1u64 }
+    ];
+    let links: [|wt|::SelectionWitnessLink; 3] = [
+        |wt|::SelectionWitnessLink { selection_idx: 0u64, witness_idx: 0u64 },
+        |wt|::SelectionWitnessLink { selection_idx: 1u64, witness_idx: 1u64 },
+        |wt|::SelectionWitnessLink { selection_idx: 2u64, witness_idx: 2u64 }
+    ];
+    let examined_ok: [bool; 3] = [true, true, false];
+    mutable witnessed: [|wt|::WitnessedRow; 4];
+    let w_count: u64 = |wt|::collect_witnessed_selections(@selections[..], @forms[..], @specs[..], @links[..], @examined_ok[..], @mutable witnessed[..]);
+    // Only link 0 passes: caller 1 has Examined template 7 and witness 0 succeeded.
+    // Link 1 fails because template 8 is FORM_DECIDED; link 2 fails because witness 2 failed.
+    assert_true(w_count == 1u64);
+    assert_true(witnessed[0u64].selection_idx == 0u64 && witnessed[0u64].witness_idx == 0u64);
+
+    mutable carried_offsets: [u64; 4];
+    mutable carried_forms: [u64; 4];
+    let cf_count: u64 = |wt|::collect_carried_forms(@specs[..], @forms[..], @mutable carried_offsets[..], @mutable carried_forms[..]);
+    assert_true(cf_count == 2u64);
+    assert_true(carried_offsets[0u64] == 0u64 && carried_offsets[1u64] == 0u64 && carried_offsets[2u64] == 2u64 && carried_offsets[3u64] == 2u64);
+    assert_true(carried_forms[0u64] == 100u64 && carried_forms[1u64] == 300u64);
+}
