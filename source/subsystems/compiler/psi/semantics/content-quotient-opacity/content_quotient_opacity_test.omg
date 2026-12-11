@@ -2,15 +2,13 @@ use content_quotient_opacity.omg as cqo;
 
 public trait ContentQuotientOpacityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_contains_quotient_storage_and_paths()
     satisfies ContentQuotientOpacityTests::run
     crashes? Trap
-    terminates?
 {
     // Graph:
     // 0: plain scalar leaf
@@ -150,7 +147,6 @@ public machine test_contains_quotient_storage_and_paths()
 public machine test_quotient_operation_and_case_validation()
     satisfies ContentQuotientOpacityTests::run
     crashes? Trap
-    terminates?
 {
     // Producing an opaque quotient from a non-transport operation fails.
     let bad_prod: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {

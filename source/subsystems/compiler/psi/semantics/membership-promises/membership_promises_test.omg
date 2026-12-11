@@ -2,8 +2,7 @@ use membership_promises.omg as mp;
 
 public trait MembershipPromisesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

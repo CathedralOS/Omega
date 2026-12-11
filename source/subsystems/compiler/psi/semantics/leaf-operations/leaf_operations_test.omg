@@ -2,8 +2,7 @@ use leaf_operations.omg as lo;
 
 public trait LeafOperationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

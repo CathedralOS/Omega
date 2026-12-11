@@ -3,8 +3,7 @@ use boundary_correspondence.omg as bc;
 
 public trait ContentDomainAndCorrespondenceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_domain_preservation_disjointness()
     satisfies ContentDomainAndCorrespondenceTests::run
     crashes? Trap
-    terminates?
 {
     // Natural literal validation: "0" valid, "42" valid, "07" invalid, empty invalid
     mutable z: [u64; 1];
@@ -62,7 +60,6 @@ public machine test_domain_preservation_disjointness()
 public machine test_reference_ancestor_qualifications()
     satisfies ContentDomainAndCorrespondenceTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|dp|::ProjectedQualRow; 2];
     // Ancestor [1] does not preserve write; sibling [2] does not overlap [1, 5]
@@ -87,7 +84,6 @@ public machine test_reference_ancestor_qualifications()
 public machine test_boundary_correspondence_substitutions_and_bijection()
     satisfies ContentDomainAndCorrespondenceTests::run
     crashes? Trap
-    terminates?
 {
     mutable srcs: [u64; 3];
     srcs[0u64] = 10u64;

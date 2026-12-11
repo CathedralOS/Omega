@@ -2,8 +2,7 @@ use boundary_results.omg as br;
 
 public trait BoundaryResultsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

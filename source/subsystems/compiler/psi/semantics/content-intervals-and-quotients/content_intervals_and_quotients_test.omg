@@ -3,8 +3,7 @@ use quotient_opacity_and_reps.omg as qor;
 
 public trait ContentIntervalsAndQuotientsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_interval_partition_conservation()
     satisfies ContentIntervalsAndQuotientsTests::run
     crashes? Trap
-    terminates?
 {
     // Single interval [0, 10) split into [0, 4), [4, 4) (empty), [4, 10) => conserved!
     mutable ins: [|ip|::HalfOpenInterval; 1];
@@ -54,7 +52,6 @@ public machine test_interval_partition_conservation()
 public machine test_quotient_opacity_and_storage_walk()
     satisfies ContentIntervalsAndQuotientsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|qor|::quotient_transport_producer_allowed(0u64));
     assert_true(|qor|::quotient_transport_producer_allowed(4u64));
@@ -107,7 +104,6 @@ public machine test_quotient_opacity_and_storage_walk()
 public machine test_quotient_representations_and_carriers()
     satisfies ContentIntervalsAndQuotientsTests::run
     crashes? Trap
-    terminates?
 {
     let good_rep: |qor|::QuotientRepCheck = |qor|::QuotientRepCheck {
         quotient_id: 10u64,

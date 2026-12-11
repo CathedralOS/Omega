@@ -2,15 +2,13 @@ use borrowed_call_frame.omg as bcf;
 
 public trait BorrowedCallFrameTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_numeric_storage_and_opened_callbacks()
     satisfies BorrowedCallFrameTests::run
     crashes? Trap
-    terminates?
 {
     let empty_fields: [|bcf|::RecordFieldScalarSpec; 0] = [];
     assert_true(|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_BOOL, @empty_fields[..]));
@@ -88,7 +85,6 @@ public machine test_numeric_storage_and_opened_callbacks()
 public machine test_borrowed_call_frame_argument_writes()
     satisfies BorrowedCallFrameTests::run
     crashes? Trap
-    terminates?
 {
     let direct_env: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec {
         service_reach_count: 0u64,

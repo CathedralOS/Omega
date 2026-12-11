@@ -2,15 +2,13 @@ use lock_order_execution.omg as loe;
 
 public trait LockOrderExecutionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_execution_order_and_worker_gating()
     satisfies LockOrderExecutionTests::run
     crashes? Trap
-    terminates?
 {
     // Unsummarized entry fails closed.
     assert_true(|loe|::gate_execution_order_entry(false, false, false, false, false, false, false, false, false, false, false) == |loe|::CHECK_UNPROVED);
@@ -43,7 +40,6 @@ public machine test_execution_order_and_worker_gating()
 public machine test_interrupt_wait_discharge()
     satisfies LockOrderExecutionTests::run
     crashes? Trap
-    terminates?
 {
     // Diverging handler can never discharge an interrupt wait.
     assert_true(!|loe|::handler_enables_interrupt_wait(true, false, true, true, true, true));
@@ -60,7 +56,6 @@ public machine test_interrupt_wait_discharge()
 public machine test_context_swap_and_preemption_checks()
     satisfies LockOrderExecutionTests::run
     crashes? Trap
-    terminates?
 {
     // Swapping parameter 2 <-> 0 preserves distinct non-zero parameters.
     assert_true(|loe|::swap_context_param(2u64, 2u64) == 0u64);

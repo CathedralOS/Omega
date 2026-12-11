@@ -2,8 +2,7 @@ use membership_contracts.omg as mc;
 
 public trait MembershipContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

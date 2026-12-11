@@ -2,8 +2,7 @@ use membership_state.omg as ms;
 
 public trait MembershipStateTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

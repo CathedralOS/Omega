@@ -2,8 +2,7 @@ use lock_order_transfer.omg as lot;
 
 public trait LockOrderTransferTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -2,15 +2,13 @@ use lock_order_calls_cleanup.omg as lcc;
 
 public trait LockOrderCallsCleanupTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_async_mutations_and_special_boundaries()
     satisfies LockOrderCallsCleanupTests::run
     crashes? Trap
-    terminates?
 {
     // Guaranteed writes promote even an empty blocked_on wait set to unconditional.
     assert_true(|lcc|::classify_async_callback_mutation(true, true, false) == |lcc|::MUTATION_ADMIT_UNCONDITIONAL);
@@ -48,7 +45,6 @@ public machine test_async_mutations_and_special_boundaries()
 public machine test_recursion_and_unresolved_boundaries()
     satisfies LockOrderCallsCleanupTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|lcc|::classify_recursive_call_fallback(true, true, true, false, false, false, false) == |lcc|::RECURSION_PURE_TERMINATING);
     assert_true(|lcc|::classify_recursive_call_fallback(true, true, false, true, true, true, true) == |lcc|::RECURSION_SHARED_FORMAL_WAIT);
@@ -66,7 +62,6 @@ public machine test_recursion_and_unresolved_boundaries()
 public machine test_cleanup_action_planning()
     satisfies LockOrderCallsCleanupTests::run
     crashes? Trap
-    terminates?
 {
     // Unbound place with summary that touches locks marks unresolved and unmasks held if enabling interrupts.
     let no_bind: |lcc|::CleanupStepOutcome = |lcc|::plan_cleanup_action(false, false, false, false, true, false, true, true, false, true);

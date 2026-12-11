@@ -2,15 +2,13 @@ use lock_order_analyzer_engine.omg as loae;
 
 public trait LockOrderAnalyzerEngineTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_mask_lattice_and_observed_targets()
     satisfies LockOrderAnalyzerEngineTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|loae|::join_mask_state(|loae|::MASK_MASKED, |loae|::MASK_MASKED) == |loae|::MASK_MASKED);
     assert_true(|loae|::join_mask_state(|loae|::MASK_MASKED, |loae|::MASK_MAY_UNMASKED) == |loae|::MASK_MAY_UNMASKED);
@@ -46,7 +43,6 @@ public machine test_mask_lattice_and_observed_targets()
 public machine test_rpo_writes_and_worker_finalization()
     satisfies LockOrderAnalyzerEngineTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|loae|::is_rpo_backedge(5u64, 5u64));
     assert_true(|loae|::is_rpo_backedge(5u64, 2u64));
@@ -67,7 +63,6 @@ public machine test_rpo_writes_and_worker_finalization()
 public machine test_interrupt_wait_subject_eligibility()
     satisfies LockOrderAnalyzerEngineTests::run
     crashes? Trap
-    terminates?
 {
     let own_ok: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: true, mask: 3u64 };
     let callee_ok: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: true, mask: 4u64 };

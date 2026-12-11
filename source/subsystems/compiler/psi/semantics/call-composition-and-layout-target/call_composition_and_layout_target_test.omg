@@ -2,15 +2,13 @@ use call_composition_and_layout_target.omg as cclt;
 
 public trait CallCompositionAndLayoutTargetTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_stored_view_field_presentation()
     satisfies CallCompositionAndLayoutTargetTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cclt|::allows_stored_view_field_presentation(|cclt|::ACCESS_SHARED, |cclt|::ACCESS_SHARED, false, false, true, |cclt|::CARRIER_BORROWED_SHARED));
     // Empty path or mutable carrier fails closed.
@@ -42,7 +39,6 @@ public machine test_stored_view_field_presentation()
 public machine test_inline_byte_field_capacity()
     satisfies CallCompositionAndLayoutTargetTests::run
     crashes? Trap
-    terminates?
 {
     // Shared borrow with empty path reads BoundedOwned root capacity directly.
     let shared_root: |cclt|::CapacityLookup = |cclt|::resolve_inline_byte_field_capacity(
@@ -114,7 +110,6 @@ public machine test_inline_byte_field_capacity()
 public machine test_layout_target_snapshot_validation()
     satisfies CallCompositionAndLayoutTargetTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cclt|::validate_layout_target_snapshot(true, true, true, true, true, true) == |cclt|::SNAPSHOT_OK);
     assert_true(|cclt|::validate_layout_target_snapshot(false, true, true, true, true, true) == |cclt|::SNAPSHOT_ERR_DECLARATION);

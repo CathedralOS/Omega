@@ -2,15 +2,13 @@ use descriptor_invocations.omg as di;
 
 public trait DescriptorInvocationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_machine_and_public_invocation_signatures()
     satisfies DescriptorInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let formals: [|di|::StructuralParamSpec; 2] = [
         |di|::StructuralParamSpec {
@@ -117,7 +114,6 @@ public machine test_machine_and_public_invocation_signatures()
 public machine test_public_result_slots_and_writable_slots()
     satisfies DescriptorInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let steps: [|di|::PathStepInfo; 4] = [
         |di|::PathStepInfo {

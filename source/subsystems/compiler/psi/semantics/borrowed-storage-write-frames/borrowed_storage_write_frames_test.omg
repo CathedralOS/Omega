@@ -4,8 +4,7 @@ use write_frames_validation.omg as wf;
 
 public trait BorrowedStorageWriteFramesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_vacant_structural_local_validation()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     mutable decls: [|slr|::TypeDeclRow; 4];
     // 1 = Record, 2 = Reference, 3 = FixedArray, 4 = ByteView
@@ -104,7 +102,6 @@ public machine test_vacant_structural_local_validation()
 public machine test_carried_writable_referents_and_sum_reachability()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     mutable decls: [|slr|::TypeDeclRow; 7];
     // 10 = Scalar
@@ -216,7 +213,6 @@ public machine test_carried_writable_referents_and_sum_reachability()
 public machine test_write_frames_translation_and_validation()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     mutable s_places: [u64; 2];
     s_places[0u64] = 10u64;
@@ -277,7 +273,6 @@ public machine test_write_frames_translation_and_validation()
 public machine test_catalogue_matcher_and_alias_expand_set()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap
-    terminates?
 {
     // Catalogue: paths 10 (unconditional), 30 (unconditional), 20 (conditional/case)
     mutable cm: |cat|::CatalogueMatcher;

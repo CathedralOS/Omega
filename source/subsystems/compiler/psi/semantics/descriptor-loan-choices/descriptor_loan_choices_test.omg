@@ -3,8 +3,7 @@ use flat_loan_choice_nodes.omg as flcn;
 
 public trait PsiSemanticsDescriptorLoanChoicesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

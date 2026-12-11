@@ -2,15 +2,13 @@ use callable_values_sources.omg as cvs;
 
 public trait CallableValuesSourcesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_scalar_dispatch_incoming_and_wildcard_redirection()
     satisfies CallableValuesSourcesTests::run
     crashes? Trap
-    terminates?
 {
     let d_ok: |cvs|::ScalarSourceDispatch = |cvs|::classify_scalar_source(true, |cvs|::DEF_CONSTRUCTED);
     assert_true(d_ok.status == |cvs|::ERR_OK && d_ok.source_kind == |cvs|::SRC_CONSTRUCTED);
@@ -84,7 +81,6 @@ public machine test_scalar_dispatch_incoming_and_wildcard_redirection()
 public machine test_predecessor_storage_transfer_and_result_queries()
     satisfies CallableValuesSourcesTests::run
     crashes? Trap
-    terminates?
 {
     // Exact scalar payload write resolves directly to SRC_SCALAR_VALUE.
     let exact_write: |cvs|::PredecessorTransferSpec = |cvs|::PredecessorTransferSpec {

@@ -2,8 +2,7 @@ use access_referent.omg as ar;
 
 public trait AccessReferentTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

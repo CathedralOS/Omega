@@ -2,15 +2,13 @@ use callable_values_terminal.omg as cvt;
 
 public trait CallableValuesTerminalTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_implementations_and_boundary_reach()
     satisfies CallableValuesTerminalTests::run
     crashes? Trap
-    terminates?
 {
     let ok_impls: [|cvt|::ImplBindingSpec; 2] = [
         |cvt|::ImplBindingSpec { boundary_present: true, machine_present: true },
@@ -73,7 +70,6 @@ public machine test_implementations_and_boundary_reach()
 public machine test_definitions_reads_cleanup_and_flow_lookup()
     satisfies CallableValuesTerminalTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cvt|::classify_invocation_op(|cvt|::OP_CALL) == |cvt|::TARGET_MACHINE);
     assert_true(|cvt|::classify_invocation_op(|cvt|::OP_CALL_MACHINE) == |cvt|::TARGET_VALUE);

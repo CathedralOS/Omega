@@ -2,15 +2,13 @@ use lock_order_analyzer_helpers.omg as loah;
 
 public trait LockOrderAnalyzerHelpersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_zero_scalar_and_write_effects()
     satisfies LockOrderAnalyzerHelpersTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|loah|::is_zero_scalar(|loah|::SCALAR_KIND_UINT, 0u64, true));
     assert_true(!|loah|::is_zero_scalar(|loah|::SCALAR_KIND_UINT, 1u64, false));
@@ -61,7 +58,6 @@ public machine test_zero_scalar_and_write_effects()
 public machine test_resource_and_async_backed_intersection()
     satisfies LockOrderAnalyzerHelpersTests::run
     crashes? Trap
-    terminates?
 {
     let existing: [u64; 8] = [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let same_inc: [u64; 8] = [30u64, 10u64, 20u64, 40u64, 0u64, 0u64, 0u64, 0u64];
@@ -96,7 +92,6 @@ public machine test_resource_and_async_backed_intersection()
 public machine test_insert_async_backed_and_cycle_wait_propagation()
     satisfies LockOrderAnalyzerHelpersTests::run
     crashes? Trap
-    terminates?
 {
     let ins_union: |loah|::AsyncBackedMerge = |loah|::insert_async_backed_blocked(true, 1u64, true, 4u64);
     assert_true(ins_union.has_blocked && ins_union.changed && ins_union.blocked_mask == 5u64);

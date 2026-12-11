@@ -2,15 +2,13 @@ use evidence_calls.omg as ec;
 
 public trait EvidenceCallsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_terminal_calls_rosters_and_roles()
     satisfies EvidenceCallsTests::run
     crashes? Trap
-    terminates?
 {
     // ExternalCompletion is forbidden for ordinary evidence calls.
     let ext_call: |ec|::TerminalProofCallSpec = |ec|::TerminalProofCallSpec {
@@ -84,7 +81,6 @@ public machine test_terminal_calls_rosters_and_roles()
 public machine test_output_roster_correspondence_and_scopes()
     satisfies EvidenceCallsTests::run
     crashes? Trap
-    terminates?
 {
     let req_lanes: [|ec|::OutputLaneSpec; 1] = [|ec|::OutputLaneSpec { position: 0u32, field_hash: 0u64, term_id: 10u32, proposition_id: 100u32, interface_id: 5u32, subjects_hash: 999u64 }];
     let ens_lanes: [|ec|::OutputLaneSpec; 2] = [

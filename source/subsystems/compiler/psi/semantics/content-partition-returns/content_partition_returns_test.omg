@@ -4,8 +4,7 @@ use partition_casts_and_bounds.omg as pcb;
 
 public trait ContentPartitionReturnsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_exchange_read_and_decomposition_laws()
     satisfies ContentPartitionReturnsTests::run
     crashes? Trap
-    terminates?
 {
     // Issuance-only access policy (no operation rules) permits conserved decomposition;
     // operation-governing policy (has_operation_rules == true) refuses it.
@@ -164,7 +162,6 @@ public machine test_exchange_read_and_decomposition_laws()
 public machine test_measurements_budget_and_conservation()
     satisfies ContentPartitionReturnsTests::run
     crashes? Trap
-    terminates?
 {
     let b0: |ret|::BudgetResult = |ret|::observe_interval_set_budget(5u64, 0u64);
     assert_true(b0.ok && b0.remaining == 5u64);
@@ -198,7 +195,6 @@ public machine test_measurements_budget_and_conservation()
 public machine test_opens_parameter_and_return_custody()
     satisfies ContentPartitionReturnsTests::run
     crashes? Trap
-    terminates?
 {
     // Machine 1 delegates via InvokeOwned cleanup to machine 2, which decomposes formal 20.
     // Machine 3 cycles to itself and exceeds disposal depth.
@@ -295,7 +291,6 @@ public machine test_opens_parameter_and_return_custody()
 public machine test_partition_casts_arrival_retention_and_interval_bounds()
     satisfies ContentPartitionReturnsTests::run
     crashes? Trap
-    terminates?
 {
     mutable retained: |pcb|::FlatCasts;
     mutable lost: |pcb|::FlatLostArrivals;

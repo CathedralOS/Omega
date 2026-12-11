@@ -3,8 +3,7 @@ use entry_claims_and_boundary_calls.omg as ec;
 
 public trait ContentTransformationsCoreTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_forwarding_subjects_and_ops()
     satisfies ContentTransformationsCoreTests::run
     crashes? Trap
-    terminates?
 {
     let entry_p: |fd|::ProjectionEnd = |fd|::ProjectionEnd {
         is_projection: true,
@@ -66,7 +64,6 @@ public machine test_forwarding_subjects_and_ops()
 public machine test_declarations_result_domains()
     satisfies ContentTransformationsCoreTests::run
     crashes? Trap
-    terminates?
 {
     mutable facts: [|fd|::MembershipFact; 2];
     facts[0u64] = |fd|::MembershipFact { root: 5u64, version: 0u64, domain: 42u64, path_hash: 111u64 };
@@ -88,7 +85,6 @@ public machine test_declarations_result_domains()
 public machine test_entry_claims_and_boundary_calls()
     satisfies ContentTransformationsCoreTests::run
     crashes? Trap
-    terminates?
 {
     let good_owner: |ec|::OwnerProjectionSpec = |ec|::OwnerProjectionSpec {
         owner_domain: 3u64,

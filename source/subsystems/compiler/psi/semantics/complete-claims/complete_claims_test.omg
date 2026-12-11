@@ -2,15 +2,13 @@ use complete_claims.omg as cc;
 
 public trait CompleteClaimsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_claim_roster_reachability_and_cycles()
     satisfies CompleteClaimsTests::run
     crashes? Trap
-    terminates?
 {
     // Type 1 (Record) -> child Type 2 (Record) -> child Type 3 (owns linear claim); Type 4 (scalar, no claim).
     let decls: [|cc|::ClaimTypeDecl; 4] = [
@@ -138,7 +135,6 @@ public machine test_claim_roster_reachability_and_cycles()
 public machine test_sorted_claim_frontier_validation()
     satisfies CompleteClaimsTests::run
     crashes? Trap
-    terminates?
 {
     let held_ok: [u64; 3] = [10u64, 20u64, 30u64];
     let expected_ok: [u64; 3] = [20u64, 10u64, 30u64];

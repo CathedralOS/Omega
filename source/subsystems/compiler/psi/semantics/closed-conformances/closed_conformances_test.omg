@@ -2,15 +2,13 @@ use closed_conformances.omg as cc;
 
 public trait ClosedConformancesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_schema_classification_args_and_coverage()
     satisfies ClosedConformancesTests::run
     crashes? Trap
-    terminates?
 {
     let no_kinds: [u8; 0] = [];
     let finite_kinds: [u8; 2] = [2u8, 3u8];
@@ -102,7 +99,6 @@ public machine test_schema_classification_args_and_coverage()
 public machine test_dispatch_clause_ops_and_effects()
     satisfies ClosedConformancesTests::run
     crashes? Trap
-    terminates?
 {
     let apps: [|cc|::DispatchAppEntry; 3] = [
         |cc|::DispatchAppEntry {
