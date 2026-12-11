@@ -17,12 +17,13 @@ use aarch64_decode::{DecodedInsn, REG_FLAGS, read_u32_le};
 use aarch64_ldpstp::optimize_aarch64_region;
 use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
-    FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan,
+    FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
 };
 use scheduler::{MAX_SCHED_REGION, schedule_region_into};
+use selected_instructions::SelectedBlockId;
 use target::Architecture;
 use x86_decode::decode_x86_64;
-use x86_peephole::optimize_x86_64_region;
+use x86_peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write, optimize_x86_64_region};
 
 /// Optimize a framed `FunctionFragment` in place (AArch64 `ldp`/`stp` pairing +
 /// post-index addressing, or x86-64 peepholes, fallthrough jump elision, short
@@ -33,15 +34,23 @@ pub(crate) fn optimize_function_fragment(
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
     controls: Option<&crate::pgo_layout::ResolvedControls>,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
         return Ok(());
     }
 
     let mut changed = false;
-    changed |= spill_reload::eliminate_redundant_spill_reloads(fragment, architecture);
-    for block in &mut fragment.blocks {
-        changed |= optimize_block(&mut block.instructions, architecture);
+    changed |=
+        spill_reload::eliminate_redundant_spill_reloads(fragment, architecture, frame_layout);
+    let live_out_gprs = if architecture == Architecture::X86_64 {
+        compute_x86_64_live_out_gprs(fragment)
+    } else {
+        Vec::new()
+    };
+    for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
+        let block_live_out = live_out_gprs.get(block_idx).copied().unwrap_or(0xffff);
+        changed |= optimize_block(&mut block.instructions, architecture, block_live_out);
     }
     if architecture == Architecture::X86_64 {
         changed |= elide_x86_64_fallthrough_jumps(fragment);
@@ -62,10 +71,155 @@ pub(crate) fn replay_optimized_source(
     source: &FunctionFragment,
     architecture: Architecture,
     controls: Option<&crate::pgo_layout::ResolvedControls>,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<FunctionFragment, FunctionFragmentFrameApplicationError> {
     let mut optimized = source.clone();
-    optimize_function_fragment(&mut optimized, &mut [], architecture, controls)?;
+    optimize_function_fragment(
+        &mut optimized,
+        &mut [],
+        architecture,
+        controls,
+        frame_layout,
+    )?;
     Ok(optimized)
+}
+
+/// Backward dataflow analysis computing conservative live-out GPR bitmasks (`u16`)
+/// for each block in an x86-64 `FunctionFragment`.
+fn compute_x86_64_live_out_gprs(fragment: &FunctionFragment) -> Vec<u16> {
+    let n = fragment.blocks.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut id_to_idx: Vec<(SelectedBlockId, usize)> = fragment
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(idx, block)| (block.block, idx))
+        .collect();
+    id_to_idx.sort_unstable_by_key(|&(id, _)| id);
+    let index_of = |id: SelectedBlockId| -> Option<usize> {
+        id_to_idx
+            .binary_search_by_key(&id, |&(bid, _)| bid)
+            .ok()
+            .map(|pos| id_to_idx[pos].1)
+    };
+
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut exit_live: Vec<u16> = vec![0; n];
+    for (src, block) in fragment.blocks.iter().enumerate() {
+        let mut terminated = false;
+        for row in &block.instructions {
+            if let Some(branch) = row.branch.as_deref() {
+                match branch {
+                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                        if let Some(dst) = index_of(jump.target_block) {
+                            if !succs[src].contains(&dst) {
+                                succs[src].push(dst);
+                            }
+                        } else {
+                            exit_live[src] = 0xffff;
+                        }
+                        terminated = true;
+                    }
+                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                        if let Some(t) = index_of(cond.when_taken_block) {
+                            if !succs[src].contains(&t) {
+                                succs[src].push(t);
+                            }
+                        } else {
+                            exit_live[src] = 0xffff;
+                        }
+                        if let Some(f) = index_of(cond.when_fallthrough_block) {
+                            if !succs[src].contains(&f) {
+                                succs[src].push(f);
+                            }
+                        } else {
+                            exit_live[src] = 0xffff;
+                        }
+                        terminated = true;
+                    }
+                }
+            }
+            if matches!(
+                row.control,
+                FunctionFragmentControlProvenance::Return { .. }
+                    | FunctionFragmentControlProvenance::TailCall { .. }
+                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                    | FunctionFragmentControlProvenance::OperationTrap { .. }
+                    | FunctionFragmentControlProvenance::Crash { .. }
+                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                    | FunctionFragmentControlProvenance::InternalCall {
+                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                        ..
+                    }
+            ) {
+                exit_live[src] = 0xffff;
+                terminated = true;
+            }
+        }
+        if !terminated {
+            if src + 1 < n {
+                if !succs[src].contains(&(src + 1)) {
+                    succs[src].push(src + 1);
+                }
+            } else {
+                exit_live[src] = 0xffff;
+            }
+        }
+    }
+
+    let mut live_in = vec![0u16; n];
+    let mut live_out = vec![0u16; n];
+    loop {
+        let mut changed = false;
+        for b in (0..n).rev() {
+            let mut out = exit_live[b];
+            for &s in &succs[b] {
+                out |= live_in[s];
+            }
+            live_out[b] = out;
+            let mut live = out;
+            for row in fragment.blocks[b].instructions.iter().rev() {
+                step_backward_x86_64_gpr_liveness(row, &mut live);
+            }
+            if live != live_in[b] {
+                live_in[b] = live;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    live_out
+}
+
+fn step_backward_x86_64_gpr_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u16) {
+    if row.bytes.is_empty() || row.branch.is_some() {
+        return;
+    }
+    if !matches!(row.control, FunctionFragmentControlProvenance::None) {
+        *live = 0xffff;
+        return;
+    }
+    let d = decode_x86_64(&row.bytes);
+    if !d.is_barrier {
+        let writes = if is_partial_gpr_write(&row.bytes) {
+            0
+        } else {
+            (d.writes as u16) & !(1u16 << 4)
+        };
+        let reads = d.reads as u16;
+        *live = (*live & !writes) | reads;
+        return;
+    }
+    if let Some(gpr_reads) = decode_vex_simd_gpr_reads(&row.bytes) {
+        *live |= gpr_reads;
+        return;
+    }
+    *live = 0xffff;
 }
 
 /// Elide trailing unconditional `jmp` instructions whose destination is the
@@ -163,6 +317,7 @@ fn is_region_eligible(
 fn optimize_block(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
+    block_live_out_gprs: u16,
 ) -> bool {
     let mut foreign_sites = Vec::new();
     for row in rows.iter() {
@@ -171,6 +326,15 @@ fn optimize_block(
         } = row.control
         {
             foreign_sites.push(invocation_site);
+        }
+    }
+    let mut live_after_row = Vec::new();
+    if architecture == Architecture::X86_64 && !rows.is_empty() {
+        live_after_row.resize(rows.len(), 0xffffu16);
+        let mut live = block_live_out_gprs;
+        for idx in (0..rows.len()).rev() {
+            live_after_row[idx] = live;
+            step_backward_x86_64_gpr_liveness(&rows[idx], &mut live);
         }
     }
     let mut changed = false;
@@ -194,7 +358,13 @@ fn optimize_block(
                     | FunctionFragmentControlProvenance::InternalCall { .. }
                     | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
             );
-        changed |= optimize_region(&mut rows[start..end], architecture, flags_dead_at_end);
+        let live_gpr_at_end = live_after_row.get(end - 1).copied().unwrap_or(0xffff);
+        changed |= optimize_region(
+            &mut rows[start..end],
+            architecture,
+            flags_dead_at_end,
+            live_gpr_at_end,
+        );
         start = end;
     }
 
@@ -205,6 +375,7 @@ fn optimize_region(
     region: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
     flags_dead_at_end: bool,
+    live_gpr_at_end: u16,
 ) -> bool {
     let mut changed = false;
 
@@ -238,8 +409,8 @@ fn optimize_region(
     }
 
     // Pass 1 (x86-64): redundant `test` elision, `mov r32, 0 -> xor r32, r32`,
-    // and double-`sete` collapse.
-    if optimize_x86_64_region(region, flags_dead_at_end) {
+    // double-`sete` collapse, and memory-operand folding.
+    if optimize_x86_64_region(region, flags_dead_at_end, live_gpr_at_end) {
         changed = true;
     }
 
