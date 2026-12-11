@@ -1,0 +1,397 @@
+use body_cpu.omg as cpu;
+use callable_entry.omg as entry;
+
+public trait BodyCpuTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_body_cpu_worklist_calls_and_alternative_families()
+    satisfies BodyCpuTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machine 1 directly calls Machine 2 (cycle back to 1) and Machine 2 executes FxStateRestore.
+    let positions: [|cpu|::FunctionPosRow; 2] = [
+        |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 },
+        |cpu|::FunctionPosRow { machine_id: 2u64, roster_index: 1u64 }
+    ];
+    let functions: [|cpu|::FunctionCpuRow; 2] = [
+        |cpu|::FunctionCpuRow {
+            machine_id: 1u64,
+            frame_floating_control: false,
+            forbids_masked_op: false,
+            frame_effects: |cpu|::empty_effects(),
+            instr_start: 0u64,
+            instr_count: 1u64
+        },
+        |cpu|::FunctionCpuRow {
+            machine_id: 2u64,
+            frame_floating_control: true,
+            forbids_masked_op: false,
+            frame_effects: |cpu|::empty_effects(),
+            instr_start: 1u64,
+            instr_count: 2u64
+        }
+    ];
+    let instrs: [|cpu|::PhysicalInstrRow; 3] = [
+        |cpu|::PhysicalInstrRow {
+            row_kind: |cpu|::ROW_DIRECT_CALL,
+            direct_callee: 2u64,
+            callable_target_start: 0u64,
+            callable_target_count: 0u64,
+            foreign_callback_count: 0u64,
+            foreign_preemption: |cpu|::PREEMPTION_UNMASKED,
+            foreign_ceiling_mask: 0u64,
+            alternative_family: |cpu|::FAM_ORDINARY,
+            decoded_effects: |cpu|::empty_effects(),
+            msr_state_mask: 0u64,
+            msr_clobber_mask: 0u64
+        },
+        |cpu|::PhysicalInstrRow {
+            row_kind: |cpu|::ROW_DIRECT_CALL,
+            direct_callee: 1u64,
+            callable_target_start: 0u64,
+            callable_target_count: 0u64,
+            foreign_callback_count: 0u64,
+            foreign_preemption: |cpu|::PREEMPTION_UNMASKED,
+            foreign_ceiling_mask: 0u64,
+            alternative_family: |cpu|::FAM_ORDINARY,
+            decoded_effects: |cpu|::empty_effects(),
+            msr_state_mask: 0u64,
+            msr_clobber_mask: 0u64
+        },
+        |cpu|::PhysicalInstrRow {
+            row_kind: |cpu|::ROW_NORMAL,
+            direct_callee: 0u64,
+            callable_target_start: 0u64,
+            callable_target_count: 0u64,
+            foreign_callback_count: 0u64,
+            foreign_preemption: |cpu|::PREEMPTION_UNMASKED,
+            foreign_ceiling_mask: 0u64,
+            alternative_family: |cpu|::FAM_FX_STATE_RESTORE,
+            decoded_effects: |cpu|::empty_effects(),
+            msr_state_mask: 0u64,
+            msr_clobber_mask: 0u64
+        }
+    ];
+    let roots: [u64; 0] = [];
+    let targets: [u64; 0] = [];
+    mutable worklist: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let res: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_MASKED,
+        111u64,
+        222u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        16u64
+    );
+    assert_eq_u64(res.status, |cpu|::CPU_STATUS_OK);
+    assert_eq_u64(res.visited_machines, 2u64);
+    assert_true(res.state.frame_floating_control);
+    assert_true(!res.state.opaque_control);
+    assert_eq_u64(res.state.generated_effects.reg_reads, |cpu|::REG_X86_RSP);
+    assert_eq_u64(res.state.effects.state_writes, |cpu|::STATE_SP | |cpu|::STATE_IP | |cpu|::STATE_VECTOR | |cpu|::STATE_EXTENDED | |cpu|::STATE_CONTROL);
+
+    // require_body accepts exact match and rejects changed physical hash.
+    assert_eq_u64(|cpu|::require_body(res.state, 111u64, 222u64, 1u64, |cpu|::PREEMPTION_MASKED), |cpu|::CPU_STATUS_OK);
+    assert_eq_u64(|cpu|::require_body(res.state, 999u64, 222u64, 1u64, |cpu|::PREEMPTION_MASKED), |cpu|::CPU_STATUS_BODY_MISMATCH);
+}
+
+public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
+    satisfies BodyCpuTests::run
+    crashes? Trap
+    terminates?
+{
+    let positions: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }];
+    let functions: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 1u64 }];
+    let roots: [u64; 0] = [];
+    let targets: [u64; 0] = [];
+    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Masked entry calling unmasked foreign provider refuses.
+    let unmasked_foreign: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_FOREIGN_CALL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: |cpu|::STATE_CONTROL, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
+    let bad_preempt: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_MASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @unmasked_foreign[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_preempt.status, |cpu|::CPU_STATUS_UNMASKED_FOREIGN_CALLEE);
+
+    // Masked foreign call with ControlState ceiling sets opaque_control = true.
+    let masked_foreign: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_FOREIGN_CALL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_MASKED, foreign_ceiling_mask: |cpu|::STATE_CONTROL, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
+    let ok_foreign: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_MASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @masked_foreign[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(ok_foreign.status, |cpu|::CPU_STATUS_OK);
+    assert_true(ok_foreign.state.opaque_control);
+
+    // MSR instruction on AArch64 refuses with CPU_STATUS_MSR_REQUIRES_X86_64.
+    let msr_instr: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_NORMAL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: |cpu|::FAM_MSR_READ, decoded_effects: |cpu|::empty_effects(), msr_state_mask: |cpu|::STATE_CONTROL, msr_clobber_mask: 0u64 }];
+    let bad_msr: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_AARCH64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @msr_instr[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_msr.status, |cpu|::CPU_STATUS_MSR_REQUIRES_X86_64);
+}
+
+public machine test_callable_entry_transport_selection_and_domain_guards()
+    satisfies BodyCpuTests::run
+    crashes? Trap
+    terminates?
+{
+    let positions: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }];
+    let functions: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 0u64 }];
+    let instrs: [|cpu|::PhysicalInstrRow; 0] = [];
+    let roots: [u64; 0] = [];
+    let targets: [u64; 0] = [];
+    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let no_handler: |entry|::InstalledHandlerDomain = |entry|::empty_handler_domain();
+    let handler: |entry|::InstalledHandlerDomain = |entry|::InstalledHandlerDomain {
+        present: true,
+        function_hash: 777u64,
+        inbound_hash: 888u64,
+        inbound_param_count: 2u64
+    };
+    let bridge_eff: |cpu|::StateEffectsMask = |cpu|::StateEffectsMask {
+        reg_reads: 0u64,
+        reg_writes: 0u64,
+        state_reads: |cpu|::STATE_FLAGS,
+        state_writes: |cpu|::STATE_FLAGS
+    };
+
+    // Identity transport with no handler produces uses_bridge = false.
+    let id_req: |entry|::EntryTransportRequest = |entry|::EntryTransportRequest {
+        has_abi: true,
+        machine_id: 1u64,
+        inbound_hash: 888u64,
+        inbound_preemption: |cpu|::PREEMPTION_UNMASKED,
+        inbound_param_count: 2u64,
+        is_identity_transport: true,
+        has_installed_plan: false,
+        installed_function_hash: 0u64,
+        bridge_added_effects: bridge_eff
+    };
+    let id_res: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
+        |cpu|::ARCH_X86_64,
+        10u64,
+        20u64,
+        id_req,
+        no_handler,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(id_res.status, |entry|::ENTRY_STATUS_OK);
+    assert_true(!id_res.uses_bridge);
+    assert_true(!id_res.is_installed_interrupt);
+
+    // Ordinary entry with an active installed handler domain refuses.
+    let priv_as_ord: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
+        |cpu|::ARCH_X86_64,
+        10u64,
+        20u64,
+        id_req,
+        handler,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(priv_as_ord.status, |entry|::ENTRY_STATUS_PRIVILEGED_AS_ORDINARY);
+
+    // Installed interrupt entry matching handler domain succeeds with bridge effects composed.
+    let inst_req: |entry|::EntryTransportRequest = |entry|::EntryTransportRequest {
+        has_abi: true,
+        machine_id: 1u64,
+        inbound_hash: 888u64,
+        inbound_preemption: |cpu|::PREEMPTION_MASKED,
+        inbound_param_count: 2u64,
+        is_identity_transport: false,
+        has_installed_plan: true,
+        installed_function_hash: 777u64,
+        bridge_added_effects: bridge_eff
+    };
+    let inst_res: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
+        |cpu|::ARCH_X86_64,
+        10u64,
+        20u64,
+        inst_req,
+        handler,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(inst_res.status, |entry|::ENTRY_STATUS_OK);
+    assert_true(inst_res.uses_bridge);
+    assert_true(inst_res.is_installed_interrupt);
+    assert_eq_u64(inst_res.complete_effects.state_writes, |cpu|::STATE_FLAGS);
+}
+
+public machine test_fixed_worker_ordinals_and_callable_targets()
+    satisfies BodyCpuTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable ordinals: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let filled: |entry|::FillOrdinalsResult = |entry|::fill_fixed_worker_ordinals(3u64, @mutable ordinals[..]);
+    assert_eq_u64(filled.status, |entry|::ENTRY_STATUS_OK);
+    assert_eq_u64(filled.count, 3u64);
+    assert_eq_u64(ordinals[0u64] as u64, 0u64);
+    assert_eq_u64(ordinals[1u64] as u64, 1u64);
+    assert_eq_u64(ordinals[2u64] as u64, 2u64);
+
+    let overflow: |entry|::FillOrdinalsResult = |entry|::fill_fixed_worker_ordinals(5u64, @mutable ordinals[..]);
+    assert_eq_u64(overflow.status, |entry|::ENTRY_STATUS_ORDINAL_OVERFLOW);
+
+    // Callable call pushes dynamic target machine 2 onto worklist and collects its effects.
+    let positions: [|cpu|::FunctionPosRow; 2] = [
+        |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 },
+        |cpu|::FunctionPosRow { machine_id: 2u64, roster_index: 1u64 }
+    ];
+    let functions: [|cpu|::FunctionCpuRow; 2] = [
+        |cpu|::FunctionCpuRow {
+            machine_id: 1u64,
+            frame_floating_control: false,
+            forbids_masked_op: false,
+            frame_effects: |cpu|::empty_effects(),
+            instr_start: 0u64,
+            instr_count: 1u64
+        },
+        |cpu|::FunctionCpuRow {
+            machine_id: 2u64,
+            frame_floating_control: false,
+            forbids_masked_op: false,
+            frame_effects: |cpu|::empty_effects(),
+            instr_start: 1u64,
+            instr_count: 1u64
+        }
+    ];
+    let instrs: [|cpu|::PhysicalInstrRow; 2] = [
+        |cpu|::PhysicalInstrRow {
+            row_kind: |cpu|::ROW_CALLABLE_CALL,
+            direct_callee: 0u64,
+            callable_target_start: 0u64,
+            callable_target_count: 1u64,
+            foreign_callback_count: 0u64,
+            foreign_preemption: |cpu|::PREEMPTION_UNMASKED,
+            foreign_ceiling_mask: 0u64,
+            alternative_family: |cpu|::FAM_ORDINARY,
+            decoded_effects: |cpu|::empty_effects(),
+            msr_state_mask: 0u64,
+            msr_clobber_mask: 0u64
+        },
+        |cpu|::PhysicalInstrRow {
+            row_kind: |cpu|::ROW_NORMAL,
+            direct_callee: 0u64,
+            callable_target_start: 0u64,
+            callable_target_count: 0u64,
+            foreign_callback_count: 0u64,
+            foreign_preemption: |cpu|::PREEMPTION_UNMASKED,
+            foreign_ceiling_mask: 0u64,
+            alternative_family: |cpu|::FAM_PRIVILEGE_RETURN,
+            decoded_effects: |cpu|::empty_effects(),
+            msr_state_mask: 0u64,
+            msr_clobber_mask: 0u64
+        }
+    ];
+    let roots: [u64; 0] = [];
+    let targets: [u64; 1] = [2u64];
+    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let res: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_AARCH64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(res.status, |cpu|::CPU_STATUS_OK);
+    assert_eq_u64(res.visited_machines, 2u64);
+    assert_eq_u64(res.state.effects.state_writes, |cpu|::STATE_CONTROL | |cpu|::STATE_SEGMENT | |cpu|::STATE_FLAGS | |cpu|::STATE_IP | |cpu|::STATE_SP);
+}

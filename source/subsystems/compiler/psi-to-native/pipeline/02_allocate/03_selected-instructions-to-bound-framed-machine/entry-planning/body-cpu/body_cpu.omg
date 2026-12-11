@@ -1,0 +1,936 @@
+// Stage 03 closed selected instruction and frame CPU-state footprint planning.
+// 1:1 port of source-rust/.../entry-planning/src/body_cpu.rs with stack-inline
+// 256-bit machine visited bitset and caller-owned flat worklist/instruction tables.
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+public const ARCH_WASM64: u64 = 3u64;
+
+public const PREEMPTION_UNMASKED: u64 = 0u64;
+public const PREEMPTION_MASKED: u64 = 1u64;
+
+// MachineState bit flags.
+public const STATE_CONTROL: u64 = 1u64;
+public const STATE_SEGMENT: u64 = 2u64;
+public const STATE_FLAGS: u64 = 4u64;
+public const STATE_IP: u64 = 8u64;
+public const STATE_SP: u64 = 16u64;
+public const STATE_VECTOR: u64 = 32u64;
+public const STATE_EXTENDED: u64 = 64u64;
+
+// Register bit flags used by planned_call_effects.
+public const REG_X86_RSP: u64 = 1u64;
+public const REG_AARCH64_X30: u64 = 2u64;
+
+// Physical instruction row kind tags.
+public const ROW_NORMAL: u64 = 0u64;
+public const ROW_DIRECT_CALL: u64 = 1u64;
+public const ROW_CALLABLE_CALL: u64 = 2u64;
+public const ROW_FOREIGN_CALL: u64 = 3u64;
+
+// MachineAlternativeFamily architectural footprint tags.
+public const FAM_ORDINARY: u64 = 0u64;
+public const FAM_SEGMENT_RELOAD: u64 = 1u64;
+public const FAM_FX_STATE_SAVE: u64 = 2u64;
+public const FAM_FX_STATE_RESTORE: u64 = 3u64;
+public const FAM_PRIVILEGE_RETURN: u64 = 4u64;
+public const FAM_SEGMENT_SELECTOR_READ: u64 = 5u64;
+public const FAM_CONTROL_REG_READ: u64 = 6u64;
+public const FAM_CONTROL_REG_WRITE: u64 = 7u64;
+public const FAM_MSR_READ: u64 = 8u64;
+public const FAM_MSR_WRITE: u64 = 9u64;
+
+// Status / error codes.
+public const CPU_STATUS_OK: u64 = 0u64;
+public const CPU_STATUS_BODY_MISMATCH: u64 = 1u64;
+public const CPU_STATUS_MISSING_CALLEE: u64 = 2u64;
+public const CPU_STATUS_FORBIDDEN_MASK_OP: u64 = 3u64;
+public const CPU_STATUS_CALLBACK_CLOSURE_UNSUPPORTED: u64 = 4u64;
+public const CPU_STATUS_UNMASKED_FOREIGN_CALLEE: u64 = 5u64;
+public const CPU_STATUS_MSR_REQUIRES_X86_64: u64 = 6u64;
+public const CPU_STATUS_WORKLIST_OVERFLOW: u64 = 7u64;
+
+public data StateEffectsMask [copy] {
+    reg_reads: u64;
+    reg_writes: u64;
+    state_reads: u64;
+    state_writes: u64;
+}
+
+public data PlannedBodyCpuState [copy] {
+    effects: StateEffectsMask;
+    generated_effects: StateEffectsMask;
+    frame_floating_control: bool;
+    opaque_control: bool;
+    physical_hash: u64;
+    frame_plan_hash: u64;
+    entry_machine: u64;
+    preemption: u64;
+}
+
+public data FunctionPosRow [copy] {
+    machine_id: u64;
+    roster_index: u64;
+}
+
+public data FunctionCpuRow [copy] {
+    machine_id: u64;
+    frame_floating_control: bool;
+    forbids_masked_op: bool;
+    frame_effects: StateEffectsMask;
+    instr_start: u64;
+    instr_count: u64;
+}
+
+public data PhysicalInstrRow [copy] {
+    row_kind: u64;
+    direct_callee: u64;
+    callable_target_start: u64;
+    callable_target_count: u64;
+    foreign_callback_count: u64;
+    foreign_preemption: u64;
+    foreign_ceiling_mask: u64;
+    alternative_family: u64;
+    decoded_effects: StateEffectsMask;
+    msr_state_mask: u64;
+    msr_clobber_mask: u64;
+}
+
+public data PlanBodyCpuResult [copy] {
+    status: u64;
+    state: PlannedBodyCpuState;
+    visited_machines: u64;
+}
+
+public data MachineBitset [copy] {
+    words: [u64; 4];
+}
+
+public data BitsetMarkResult [copy] {
+    inserted: bool;
+    bitset: MachineBitset;
+}
+
+public data PosLookupResult [copy] {
+    found: bool;
+    roster_index: u64;
+}
+
+public machine empty_effects(
+) -> StateEffectsMask {
+    StateEffectsMask {
+        reg_reads: 0u64,
+        reg_writes: 0u64,
+        state_reads: 0u64,
+        state_writes: 0u64
+    }
+}
+
+public machine compose_effects(
+    lhs: StateEffectsMask,
+    rhs: StateEffectsMask
+) -> StateEffectsMask {
+    StateEffectsMask {
+        reg_reads: lhs.reg_reads | rhs.reg_reads,
+        reg_writes: lhs.reg_writes | rhs.reg_writes,
+        state_reads: lhs.state_reads | rhs.state_reads,
+        state_writes: lhs.state_writes | rhs.state_writes
+    }
+}
+
+public machine add_state_footprint(
+    base: StateEffectsMask,
+    state_read_mask: u64,
+    state_write_mask: u64
+) -> StateEffectsMask {
+    StateEffectsMask {
+        reg_reads: base.reg_reads,
+        reg_writes: base.reg_writes,
+        state_reads: base.state_reads | state_read_mask,
+        state_writes: base.state_writes | state_write_mask
+    }
+}
+
+public machine empty_planned_state(
+) -> PlannedBodyCpuState {
+    PlannedBodyCpuState {
+        effects: empty_effects(),
+        generated_effects: empty_effects(),
+        frame_floating_control: false,
+        opaque_control: false,
+        physical_hash: 0u64,
+        frame_plan_hash: 0u64,
+        entry_machine: 0u64,
+        preemption: PREEMPTION_UNMASKED
+    }
+}
+
+public machine empty_instr_row(
+) -> PhysicalInstrRow {
+    PhysicalInstrRow {
+        row_kind: ROW_NORMAL,
+        direct_callee: 0u64,
+        callable_target_start: 0u64,
+        callable_target_count: 0u64,
+        foreign_callback_count: 0u64,
+        foreign_preemption: PREEMPTION_UNMASKED,
+        foreign_ceiling_mask: 0u64,
+        alternative_family: FAM_ORDINARY,
+        decoded_effects: empty_effects(),
+        msr_state_mask: 0u64,
+        msr_clobber_mask: 0u64
+    }
+}
+
+public machine planned_call_effects(
+    arch: u64
+) -> StateEffectsMask {
+    match arch {
+        0u64 -> StateEffectsMask {
+                reg_reads: REG_X86_RSP,
+                reg_writes: REG_X86_RSP,
+                state_reads: STATE_SP,
+                state_writes: STATE_SP | STATE_IP
+            },
+        1u64 -> StateEffectsMask {
+                reg_reads: 0u64,
+                reg_writes: REG_AARCH64_X30,
+                state_reads: 0u64,
+                state_writes: STATE_IP
+            },
+        _ -> empty_effects()
+    }
+}
+
+public machine require_body(
+    planned: PlannedBodyCpuState,
+    physical_hash: u64,
+    frame_plan_hash: u64,
+    entry_machine: u64,
+    preemption: u64
+) -> u64 {
+    match planned.physical_hash == physical_hash && planned.frame_plan_hash == frame_plan_hash && planned.entry_machine == entry_machine && planned.preemption == preemption {
+        true -> CPU_STATUS_OK,
+        false -> CPU_STATUS_BODY_MISMATCH
+    }
+}
+
+machine empty_machine_bitset(
+) -> MachineBitset {
+    MachineBitset { words: [0u64, 0u64, 0u64, 0u64] }
+}
+
+machine mark_machine_visited(
+    bitset: MachineBitset,
+    machine_id: u64
+) -> BitsetMarkResult {
+    match machine_id < 256u64 {
+        false -> BitsetMarkResult { inserted: true, bitset: bitset },
+        true -> {
+            let word_idx: u64 = machine_id / 64u64;
+            let bit_idx: u64 = machine_id % 64u64;
+            let mask: u64 = 1u64 << bit_idx;
+            let w: [u64; 4] = bitset.words;
+            match word_idx {
+                0u64 -> {
+                    match (w[0u64] & mask) != 0u64 {
+                        true -> BitsetMarkResult { inserted: false, bitset: bitset },
+                        false -> BitsetMarkResult {
+                                inserted: true,
+                                bitset: MachineBitset { words: [w[0u64] | mask, w[1u64], w[2u64], w[3u64]] }
+                            }
+                    }
+                },
+                1u64 -> {
+                    match (w[1u64] & mask) != 0u64 {
+                        true -> BitsetMarkResult { inserted: false, bitset: bitset },
+                        false -> BitsetMarkResult {
+                                inserted: true,
+                                bitset: MachineBitset { words: [w[0u64], w[1u64] | mask, w[2u64], w[3u64]] }
+                            }
+                    }
+                },
+                2u64 -> {
+                    match (w[2u64] & mask) != 0u64 {
+                        true -> BitsetMarkResult { inserted: false, bitset: bitset },
+                        false -> BitsetMarkResult {
+                                inserted: true,
+                                bitset: MachineBitset { words: [w[0u64], w[1u64], w[2u64] | mask, w[3u64]] }
+                            }
+                    }
+                },
+                _ -> {
+                    match (w[3u64] & mask) != 0u64 {
+                        true -> BitsetMarkResult { inserted: false, bitset: bitset },
+                        false -> BitsetMarkResult {
+                                inserted: true,
+                                bitset: MachineBitset { words: [w[0u64], w[1u64], w[2u64], w[3u64] | mask] }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_function_pos_step(
+    positions: @[FunctionPosRow],
+    lo: u64,
+    span: u64,
+    target_machine: u64
+) -> PosLookupResult
+    requires lo <= positions.length
+    requires span <= positions.length - lo
+    terminates by span
+{
+    match span > 0u64 {
+        false -> PosLookupResult { found: false, roster_index: 0u64 },
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> PosLookupResult { found: false, roster_index: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match rem >= 1u64 {
+                        false -> PosLookupResult { found: false, roster_index: 0u64 },
+                        true -> {
+                            match half <= positions.length - lo {
+                                false -> PosLookupResult { found: false, roster_index: 0u64 },
+                                true -> {
+                                    let row: FunctionPosRow = positions[mid];
+                                    match row.machine_id == target_machine {
+                                        true -> PosLookupResult { found: true, roster_index: row.roster_index },
+                                        false -> {
+                                            match row.machine_id < target_machine {
+                                                true -> find_function_pos_step(positions, mid + 1u64, rem - 1u64, target_machine),
+                                                false -> find_function_pos_step(positions, lo, half, target_machine)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PushTargetsResult [copy] {
+    ok: bool;
+    new_len: u64;
+}
+
+machine push_u64_slice_step(
+    src: @[u64],
+    cursor: u64,
+    end: u64,
+    dst: @mutable [u64],
+    dst_len: u64
+) -> PushTargetsResult
+    requires end <= src.length
+    requires cursor <= end
+    requires dst_len <= dst.length
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> PushTargetsResult { ok: true, new_len: dst_len },
+        true -> {
+            match dst_len < dst.length {
+                false -> PushTargetsResult { ok: false, new_len: dst_len },
+                true -> {
+                    dst[dst_len] = src[cursor];
+                    push_u64_slice_step(src, cursor + 1u64, end, dst, dst_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data FamilyEffectResult [copy] {
+    status: u64;
+    footprint: StateEffectsMask;
+}
+
+machine apply_alternative_family_footprint(
+    arch: u64,
+    family: u64,
+    msr_state_mask: u64,
+    msr_clobber_mask: u64,
+    footprint: StateEffectsMask
+) -> FamilyEffectResult {
+    match family {
+        1u64 -> FamilyEffectResult {
+                status: CPU_STATUS_OK,
+                footprint: add_state_footprint(footprint, STATE_CONTROL | STATE_SEGMENT, STATE_SEGMENT)
+            },
+        2u64 -> FamilyEffectResult {
+                status: CPU_STATUS_OK,
+                footprint: add_state_footprint(footprint, STATE_VECTOR | STATE_EXTENDED | STATE_CONTROL, 0u64)
+            },
+        3u64 ->
+            FamilyEffectResult {
+                status: CPU_STATUS_OK,
+                footprint: add_state_footprint(footprint, STATE_VECTOR | STATE_EXTENDED | STATE_CONTROL, STATE_VECTOR | STATE_EXTENDED | STATE_CONTROL)
+            },
+        4u64 ->
+            FamilyEffectResult {
+                status: CPU_STATUS_OK,
+                footprint: add_state_footprint(
+                    footprint,
+                    STATE_CONTROL | STATE_SEGMENT | STATE_FLAGS | STATE_IP | STATE_SP,
+                    STATE_CONTROL | STATE_SEGMENT | STATE_FLAGS | STATE_IP | STATE_SP
+                )
+            },
+        5u64 -> FamilyEffectResult {
+                status: CPU_STATUS_OK,
+                footprint: add_state_footprint(footprint, STATE_SEGMENT, 0u64)
+            },
+        6u64 -> FamilyEffectResult {
+                status: CPU_STATUS_OK,
+                footprint: add_state_footprint(footprint, STATE_CONTROL, 0u64)
+            },
+        7u64 -> FamilyEffectResult {
+                status: CPU_STATUS_OK,
+                footprint: add_state_footprint(footprint, STATE_CONTROL, STATE_CONTROL)
+            },
+        8u64 -> {
+            match arch == ARCH_X86_64 {
+                false -> FamilyEffectResult { status: CPU_STATUS_MSR_REQUIRES_X86_64, footprint: footprint },
+                true -> FamilyEffectResult {
+                        status: CPU_STATUS_OK,
+                        footprint: add_state_footprint(footprint, msr_state_mask, msr_clobber_mask)
+                    }
+            }
+        },
+        9u64 -> {
+            match arch == ARCH_X86_64 {
+                false -> FamilyEffectResult { status: CPU_STATUS_MSR_REQUIRES_X86_64, footprint: footprint },
+                true -> FamilyEffectResult {
+                        status: CPU_STATUS_OK,
+                        footprint: add_state_footprint(footprint, msr_state_mask, msr_clobber_mask)
+                    }
+            }
+        },
+        _ -> FamilyEffectResult { status: CPU_STATUS_OK, footprint: footprint }
+    }
+}
+
+data ScanInstrsResult [copy] {
+    status: u64;
+    footprint: StateEffectsMask;
+    generated: StateEffectsMask;
+    opaque_control: bool;
+    worklist_len: u64;
+}
+
+machine scan_function_instrs_step(
+    arch: u64,
+    preemption: u64,
+    call_effects: StateEffectsMask,
+    instrs: @[PhysicalInstrRow],
+    callable_targets: @[u64],
+    cursor: u64,
+    end: u64,
+    footprint: StateEffectsMask,
+    generated: StateEffectsMask,
+    opaque_control: bool,
+    worklist: @mutable [u64],
+    worklist_len: u64
+) -> ScanInstrsResult
+    requires end <= instrs.length
+    requires cursor <= end
+    requires worklist_len <= worklist.length
+    terminates by end - cursor
+{
+    match cursor < end {
+        false ->
+            ScanInstrsResult {
+                status: CPU_STATUS_OK,
+                footprint: footprint,
+                generated: generated,
+                opaque_control: opaque_control,
+                worklist_len: worklist_len
+            },
+        true -> {
+            let row: PhysicalInstrRow = instrs[cursor];
+            match row.row_kind {
+                1u64 -> {
+                    match worklist_len < worklist.length {
+                        false ->
+                            ScanInstrsResult {
+                                status: CPU_STATUS_WORKLIST_OVERFLOW,
+                                footprint: footprint,
+                                generated: generated,
+                                opaque_control: opaque_control,
+                                worklist_len: worklist_len
+                            },
+                        true -> {
+                            worklist[worklist_len] = row.direct_callee;
+                            scan_function_instrs_step(
+                                arch,
+                                preemption,
+                                call_effects,
+                                instrs,
+                                callable_targets,
+                                cursor + 1u64,
+                                end,
+                                footprint,
+                                compose_effects(generated, call_effects),
+                                opaque_control,
+                                worklist,
+                                worklist_len + 1u64
+                            )
+                        }
+                    }
+                },
+                2u64 -> {
+                    match row.callable_target_start <= callable_targets.length {
+                        false ->
+                            ScanInstrsResult {
+                                status: CPU_STATUS_MISSING_CALLEE,
+                                footprint: footprint,
+                                generated: generated,
+                                opaque_control: opaque_control,
+                                worklist_len: worklist_len
+                            },
+                        true -> {
+                            match row.callable_target_count <= callable_targets.length - row.callable_target_start {
+                                false ->
+                                    ScanInstrsResult {
+                                        status: CPU_STATUS_MISSING_CALLEE,
+                                        footprint: footprint,
+                                        generated: generated,
+                                        opaque_control: opaque_control,
+                                        worklist_len: worklist_len
+                                    },
+                                true -> {
+                                    let target_end: u64 = row.callable_target_start + row.callable_target_count;
+                                    let pushed: PushTargetsResult = push_u64_slice_step(
+                                        callable_targets,
+                                        row.callable_target_start,
+                                        target_end,
+                                        worklist,
+                                        worklist_len
+                                    );
+                                    match pushed.ok {
+                                        false ->
+                                            ScanInstrsResult {
+                                                status: CPU_STATUS_WORKLIST_OVERFLOW,
+                                                footprint: footprint,
+                                                generated: generated,
+                                                opaque_control: opaque_control,
+                                                worklist_len: pushed.new_len
+                                            },
+                                        true -> {
+                                            match pushed.new_len <= worklist.length {
+                                                false ->
+                                                    ScanInstrsResult {
+                                                        status: CPU_STATUS_WORKLIST_OVERFLOW,
+                                                        footprint: footprint,
+                                                        generated: generated,
+                                                        opaque_control: opaque_control,
+                                                        worklist_len: worklist_len
+                                                    },
+                                                true ->
+                                                    scan_function_instrs_step(
+                                                        arch,
+                                                        preemption,
+                                                        call_effects,
+                                                        instrs,
+                                                        callable_targets,
+                                                        cursor + 1u64,
+                                                        end,
+                                                        compose_effects(footprint, row.decoded_effects),
+                                                        generated,
+                                                        opaque_control,
+                                                        worklist,
+                                                        pushed.new_len
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                3u64 -> {
+                    match row.foreign_callback_count != 0u64 {
+                        true ->
+                            ScanInstrsResult {
+                                status: CPU_STATUS_CALLBACK_CLOSURE_UNSUPPORTED,
+                                footprint: footprint,
+                                generated: generated,
+                                opaque_control: opaque_control,
+                                worklist_len: worklist_len
+                            },
+                        false -> {
+                            match preemption == PREEMPTION_MASKED && row.foreign_preemption != PREEMPTION_MASKED {
+                                true ->
+                                    ScanInstrsResult {
+                                        status: CPU_STATUS_UNMASKED_FOREIGN_CALLEE,
+                                        footprint: footprint,
+                                        generated: generated,
+                                        opaque_control: opaque_control,
+                                        worklist_len: worklist_len
+                                    },
+                                false -> {
+                                    let foreign_fp: StateEffectsMask = add_state_footprint(
+                                        compose_effects(footprint, row.decoded_effects),
+                                        row.foreign_ceiling_mask,
+                                        row.foreign_ceiling_mask
+                                    );
+                                    let fam_res: FamilyEffectResult = apply_alternative_family_footprint(
+                                        arch,
+                                        row.alternative_family,
+                                        row.msr_state_mask,
+                                        row.msr_clobber_mask,
+                                        foreign_fp
+                                    );
+                                    match fam_res.status == CPU_STATUS_OK {
+                                        false ->
+                                            ScanInstrsResult {
+                                                status: fam_res.status,
+                                                footprint: fam_res.footprint,
+                                                generated: generated,
+                                                opaque_control: opaque_control,
+                                                worklist_len: worklist_len
+                                            },
+                                        true -> {
+                                            let next_opaque: bool = opaque_control || ((row.foreign_ceiling_mask & (STATE_CONTROL | STATE_EXTENDED)) != 0u64);
+                                            scan_function_instrs_step(
+                                                arch,
+                                                preemption,
+                                                call_effects,
+                                                instrs,
+                                                callable_targets,
+                                                cursor + 1u64,
+                                                end,
+                                                fam_res.footprint,
+                                                generated,
+                                                next_opaque,
+                                                worklist,
+                                                worklist_len
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let next_fp: StateEffectsMask = compose_effects(footprint, row.decoded_effects);
+                    let fam_res: FamilyEffectResult = apply_alternative_family_footprint(
+                        arch,
+                        row.alternative_family,
+                        row.msr_state_mask,
+                        row.msr_clobber_mask,
+                        next_fp
+                    );
+                    match fam_res.status == CPU_STATUS_OK {
+                        false ->
+                            ScanInstrsResult {
+                                status: fam_res.status,
+                                footprint: fam_res.footprint,
+                                generated: generated,
+                                opaque_control: opaque_control,
+                                worklist_len: worklist_len
+                            },
+                        true ->
+                            scan_function_instrs_step(
+                                arch,
+                                preemption,
+                                call_effects,
+                                instrs,
+                                callable_targets,
+                                cursor + 1u64,
+                                end,
+                                fam_res.footprint,
+                                generated,
+                                opaque_control,
+                                worklist,
+                                worklist_len
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_worklist_step(
+    arch: u64,
+    preemption: u64,
+    physical_hash: u64,
+    frame_plan_hash: u64,
+    entry_machine: u64,
+    call_effects: StateEffectsMask,
+    positions: @[FunctionPosRow],
+    functions: @[FunctionCpuRow],
+    instrs: @[PhysicalInstrRow],
+    callable_targets: @[u64],
+    worklist: @mutable [u64],
+    worklist_len: u64,
+    visited: MachineBitset,
+    visited_count: u64,
+    budget: u64,
+    footprint: StateEffectsMask,
+    generated: StateEffectsMask,
+    frame_floating_control: bool,
+    opaque_control: bool
+) -> PlanBodyCpuResult
+    requires worklist_len <= worklist.length
+    terminates by budget
+{
+    match worklist_len == 0u64 {
+        true ->
+            PlanBodyCpuResult {
+                status: CPU_STATUS_OK,
+                state: PlannedBodyCpuState {
+                    effects: compose_effects(footprint, generated),
+                    generated_effects: generated,
+                    frame_floating_control: frame_floating_control,
+                    opaque_control: opaque_control,
+                    physical_hash: physical_hash,
+                    frame_plan_hash: frame_plan_hash,
+                    entry_machine: entry_machine,
+                    preemption: preemption
+                },
+                visited_machines: visited_count
+            },
+        false -> {
+            match budget == 0u64 {
+                true -> PlanBodyCpuResult {
+                        status: CPU_STATUS_WORKLIST_OVERFLOW,
+                        state: empty_planned_state(),
+                        visited_machines: visited_count
+                    },
+                false -> {
+                    let popped_len: u64 = worklist_len - 1u64;
+                    let machine_id: u64 = worklist[popped_len];
+                    let mark: BitsetMarkResult = mark_machine_visited(visited, machine_id);
+                    match mark.inserted {
+                        false ->
+                            plan_worklist_step(
+                                arch,
+                                preemption,
+                                physical_hash,
+                                frame_plan_hash,
+                                entry_machine,
+                                call_effects,
+                                positions,
+                                functions,
+                                instrs,
+                                callable_targets,
+                                worklist,
+                                popped_len,
+                                mark.bitset,
+                                visited_count,
+                                budget - 1u64,
+                                footprint,
+                                generated,
+                                frame_floating_control,
+                                opaque_control
+                            ),
+                        true -> {
+                            let pos: PosLookupResult = find_function_pos_step(positions, 0u64, positions.length, machine_id);
+                            match pos.found {
+                                false -> PlanBodyCpuResult {
+                                        status: CPU_STATUS_MISSING_CALLEE,
+                                        state: empty_planned_state(),
+                                        visited_machines: visited_count
+                                    },
+                                true -> {
+                                    match pos.roster_index < functions.length {
+                                        false ->
+                                            PlanBodyCpuResult {
+                                                status: CPU_STATUS_MISSING_CALLEE,
+                                                state: empty_planned_state(),
+                                                visited_machines: visited_count
+                                            },
+                                        true -> {
+                                            let func: FunctionCpuRow = functions[pos.roster_index];
+                                            match func.machine_id == machine_id {
+                                                false ->
+                                                    PlanBodyCpuResult {
+                                                        status: CPU_STATUS_MISSING_CALLEE,
+                                                        state: empty_planned_state(),
+                                                        visited_machines: visited_count
+                                                    },
+                                                true -> {
+                                                    match preemption == PREEMPTION_MASKED && func.forbids_masked_op {
+                                                        true ->
+                                                            PlanBodyCpuResult {
+                                                                status: CPU_STATUS_FORBIDDEN_MASK_OP,
+                                                                state: empty_planned_state(),
+                                                                visited_machines: visited_count
+                                                            },
+                                                        false -> {
+                                                            match func.instr_start <= instrs.length {
+                                                                false ->
+                                                                    PlanBodyCpuResult {
+                                                                        status: CPU_STATUS_MISSING_CALLEE,
+                                                                        state: empty_planned_state(),
+                                                                        visited_machines: visited_count
+                                                                    },
+                                                                true -> {
+                                                                    match func.instr_count <= instrs.length - func.instr_start {
+                                                                        false ->
+                                                                            PlanBodyCpuResult {
+                                                                                status: CPU_STATUS_MISSING_CALLEE,
+                                                                                state: empty_planned_state(),
+                                                                                visited_machines: visited_count
+                                                                            },
+                                                                        true -> {
+                                                                            let instr_end: u64 = func.instr_start + func.instr_count;
+                                                                            let next_gen: StateEffectsMask = compose_effects(generated, func.frame_effects);
+                                                                            let scanned: ScanInstrsResult = scan_function_instrs_step(
+                                                                                arch,
+                                                                                preemption,
+                                                                                call_effects,
+                                                                                instrs,
+                                                                                callable_targets,
+                                                                                func.instr_start,
+                                                                                instr_end,
+                                                                                footprint,
+                                                                                next_gen,
+                                                                                opaque_control,
+                                                                                worklist,
+                                                                                popped_len
+                                                                            );
+                                                                            match scanned.status == CPU_STATUS_OK {
+                                                                                false ->
+                                                                                    PlanBodyCpuResult {
+                                                                                        status: scanned.status,
+                                                                                        state: empty_planned_state(),
+                                                                                        visited_machines: visited_count
+                                                                                    },
+                                                                                true -> {
+                                                                                    match scanned.worklist_len <= worklist.length {
+                                                                                        false ->
+                                                                                            PlanBodyCpuResult {
+                                                                                                status: CPU_STATUS_WORKLIST_OVERFLOW,
+                                                                                                state: empty_planned_state(),
+                                                                                                visited_machines: visited_count
+                                                                                            },
+                                                                                        true -> {
+                                                                                            let next_visited: u64 = match visited_count < 18446744073709551615u64 {
+                                                                                                true -> visited_count + 1u64,
+                                                                                                false -> visited_count
+                                                                                            };
+                                                                                            plan_worklist_step(
+                                                                                                arch,
+                                                                                                preemption,
+                                                                                                physical_hash,
+                                                                                                frame_plan_hash,
+                                                                                                entry_machine,
+                                                                                                call_effects,
+                                                                                                positions,
+                                                                                                functions,
+                                                                                                instrs,
+                                                                                                callable_targets,
+                                                                                                worklist,
+                                                                                                scanned.worklist_len,
+                                                                                                mark.bitset,
+                                                                                                next_visited,
+                                                                                                budget - 1u64,
+                                                                                                scanned.footprint,
+                                                                                                scanned.generated,
+                                                                                                frame_floating_control || func.frame_floating_control,
+                                                                                                scanned.opaque_control
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Plans the closed CPU-state footprint across all reachable machines from entry
+// and callable invocation roots using sorted position lookup and stack-inline bitset.
+public machine plan_body_cpu(
+    arch: u64,
+    preemption: u64,
+    physical_hash: u64,
+    frame_plan_hash: u64,
+    entry_machine: u64,
+    callable_roots: @[u64],
+    positions: @[FunctionPosRow],
+    functions: @[FunctionCpuRow],
+    instrs: @[PhysicalInstrRow],
+    callable_targets: @[u64],
+    worklist: @mutable [u64],
+    step_budget: u64
+) -> PlanBodyCpuResult {
+    match 0u64 < worklist.length {
+        false -> PlanBodyCpuResult {
+                status: CPU_STATUS_WORKLIST_OVERFLOW,
+                state: empty_planned_state(),
+                visited_machines: 0u64
+            },
+        true -> {
+            worklist[0u64] = entry_machine;
+            let seeded: PushTargetsResult = push_u64_slice_step(callable_roots, 0u64, callable_roots.length, worklist, 1u64);
+            match seeded.ok {
+                false -> PlanBodyCpuResult {
+                        status: CPU_STATUS_WORKLIST_OVERFLOW,
+                        state: empty_planned_state(),
+                        visited_machines: 0u64
+                    },
+                true -> {
+                    match seeded.new_len <= worklist.length {
+                        false -> PlanBodyCpuResult {
+                                status: CPU_STATUS_WORKLIST_OVERFLOW,
+                                state: empty_planned_state(),
+                                visited_machines: 0u64
+                            },
+                        true ->
+                            plan_worklist_step(
+                                arch,
+                                preemption,
+                                physical_hash,
+                                frame_plan_hash,
+                                entry_machine,
+                                planned_call_effects(arch),
+                                positions,
+                                functions,
+                                instrs,
+                                callable_targets,
+                                worklist,
+                                seeded.new_len,
+                                empty_machine_bitset(),
+                                0u64,
+                                step_budget,
+                                empty_effects(),
+                                empty_effects(),
+                                false,
+                                false
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
