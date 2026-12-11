@@ -1,0 +1,323 @@
+// Stage 05 source operator completion: vacuous-disjunct `||` tree walking,
+// structural operand correspondence checks, qualified indexed operator checks,
+// and short-circuited `complete_operator` selection admission
+// (ported 1:1 from `read/invocations/source_operators.rs`).
+
+public const OP_OK: u64 = 0u64;
+public const OP_REJECT: u64 = 1u64;
+public const OP_FOREIGN: u64 = 2u64;
+
+public const OP_NODE_OTHER: u64 = 0u64;
+public const OP_NODE_BINARY_SPELLED: u64 = 1u64;
+public const OP_NODE_BINARY_UNSPELLED: u64 = 2u64;
+public const OP_NODE_UNARY_BITNOT: u64 = 3u64;
+public const OP_NODE_UNARY_OTHER: u64 = 4u64;
+public const OP_NODE_INDEX: u64 = 5u64;
+public const OP_NODE_RANGE: u64 = 6u64;
+
+public const SEL_KIND_OTHER: u64 = 0u64;
+public const SEL_KIND_OPERATOR: u64 = 1u64;
+
+public const TGT_LATE_BOUND: u64 = 0u64;
+public const TGT_BUILTIN: u64 = 1u64;
+public const TGT_CORE_INT: u64 = 2u64;
+public const TGT_CONFLICT: u64 = 3u64;
+
+public data DisjExprNode [copy] {
+    is_or: bool;
+    left_valid: bool;
+    left: u64;
+    right_valid: bool;
+    right: u64;
+}
+
+public data AuthoredSelectionRow [copy] {
+    kind: u64;
+    target: u64;
+    core_int_valid: bool;
+}
+
+public data CompleteOpDecision [copy] {
+    status: u64;
+    record_builtin: bool;
+    checked_policy_fallback: bool;
+}
+
+public data OperandAgreementInput [copy] {
+    ref_valid: bool;
+    erased_equal: bool;
+    referent_erased_equal: bool;
+    byte_carrier_matches: bool;
+    element_view_matches: bool;
+    accessor_array_matches: bool;
+}
+
+// Fast-path non-`Or` root without touching `work_stack`; iteratively walks
+// nested `||` trees to record every completed builtin `||` node.
+machine collect_or_loop(
+    nodes: @[DisjExprNode],
+    work: @mutable [u64],
+    sp: u64,
+    out_ors: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires sp <= work.length
+    requires out_len <= out_ors.length
+    ensures result <= out_ors.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> out_len,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let nid: u64 = work[top];
+            match nid < nodes.length {
+                false -> collect_or_loop(nodes, work, top, out_ors, out_len),
+                true -> {
+                    let n: DisjExprNode = nodes[nid];
+                    match !n.is_or {
+                        true -> collect_or_loop(nodes, work, top, out_ors, out_len),
+                        false -> {
+                            let next_out: u64 = match out_len < out_ors.length {
+                                true -> {
+                                    out_ors[out_len] = nid;
+                                    out_len + 1u64
+                                },
+                                false -> out_len
+                            };
+                            let sp1: u64 = match n.left_valid && top < work.length {
+                                true -> {
+                                    work[top] = n.left;
+                                    top + 1u64
+                                },
+                                false -> top
+                            };
+                            let sp2: u64 = match n.right_valid && sp1 < work.length {
+                                true -> {
+                                    work[sp1] = n.right;
+                                    sp1 + 1u64
+                                },
+                                false -> sp1
+                            };
+                            collect_or_loop(nodes, work, sp2, out_ors, next_out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_vacuous_or_nodes(
+    nodes: @[DisjExprNode],
+    root: u64,
+    work: @mutable [u64],
+    out_ors: @mutable [u64]
+) -> u64
+    ensures result <= out_ors.length
+    terminates?
+{
+    match root < nodes.length {
+        false -> 0u64,
+        true -> {
+            let r: DisjExprNode = nodes[root];
+            match !r.is_or {
+                true -> 0u64,
+                false ->
+                    match work.length == 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            work[0u64] = root;
+                            collect_or_loop(nodes, work, 1u64, out_ors, 0u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_structural_operand_agreement(
+    input: OperandAgreementInput
+) -> u64 {
+    match !input.ref_valid {
+        true -> OP_FOREIGN,
+        false ->
+            match input.erased_equal || input.referent_erased_equal || input.byte_carrier_matches || input.element_view_matches || input.accessor_array_matches {
+                true -> OP_OK,
+                false -> OP_FOREIGN
+            }
+    }
+}
+
+public machine check_qualified_indexed_operator(
+    is_indexed: bool,
+    known_intrinsic: bool,
+    has_collection_operand: bool,
+    resolved_count: u64,
+    any_operand_qualified: bool,
+    has_scoped_meaning: bool
+) -> CompleteOpDecision {
+    match known_intrinsic || !is_indexed {
+        true -> CompleteOpDecision {
+                status: OP_OK,
+                record_builtin: true,
+                checked_policy_fallback: false
+            },
+        false ->
+            match !has_collection_operand || resolved_count > 0u64 {
+                true -> CompleteOpDecision {
+                        status: OP_OK,
+                        record_builtin: false,
+                        checked_policy_fallback: false
+                    },
+                false ->
+                    match any_operand_qualified && !has_scoped_meaning {
+                        true -> CompleteOpDecision {
+                                status: OP_REJECT,
+                                record_builtin: false,
+                                checked_policy_fallback: false
+                            },
+                        false -> CompleteOpDecision {
+                                status: OP_OK,
+                                record_builtin: true,
+                                checked_policy_fallback: false
+                            }
+                    }
+            }
+    }
+}
+
+data SelectionScanResult [copy] {
+    status: u64;
+    saw_operator: bool;
+    pending: bool;
+}
+
+machine scan_selections_loop(
+    selections: @[AuthoredSelectionRow],
+    idx: u64,
+    saw_operator: bool,
+    pending: bool
+) -> SelectionScanResult
+    requires idx <= selections.length
+    terminates?
+{
+    match idx < selections.length {
+        false -> SelectionScanResult { status: OP_OK, saw_operator: saw_operator, pending: pending },
+        true -> {
+            let sel: AuthoredSelectionRow = selections[idx];
+            match sel.kind != SEL_KIND_OPERATOR {
+                true -> scan_selections_loop(selections, idx + 1u64, saw_operator, pending),
+                false ->
+                    match sel.target == TGT_LATE_BOUND {
+                        true -> scan_selections_loop(selections, idx + 1u64, true, true),
+                        false ->
+                            match sel.target == TGT_BUILTIN {
+                                true -> scan_selections_loop(selections, idx + 1u64, true, pending),
+                                false ->
+                                    match sel.target == TGT_CORE_INT && sel.core_int_valid {
+                                        true -> scan_selections_loop(selections, idx + 1u64, true, pending),
+                                        false -> SelectionScanResult { status: OP_FOREIGN, saw_operator: true, pending: pending }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine complete_operator_decision(
+    expr_valid: bool,
+    node_kind: u64,
+    owner_valid: bool,
+    suffixed: bool,
+    known_intrinsic: bool,
+    core_int_policy_builtin: bool,
+    has_builtin_spelled_meaning: bool,
+    selections: @[AuthoredSelectionRow]
+) -> CompleteOpDecision
+    terminates?
+{
+    match !expr_valid {
+        true -> CompleteOpDecision {
+                status: OP_FOREIGN,
+                record_builtin: false,
+                checked_policy_fallback: false
+            },
+        false ->
+            match node_kind == OP_NODE_OTHER {
+                true -> CompleteOpDecision {
+                        status: OP_OK,
+                        record_builtin: false,
+                        checked_policy_fallback: false
+                    },
+                false -> {
+                    let has_spelling: bool = node_kind == OP_NODE_BINARY_SPELLED || node_kind == OP_NODE_UNARY_BITNOT || node_kind == OP_NODE_INDEX
+                        || node_kind == OP_NODE_RANGE;
+                    let scan: SelectionScanResult = scan_selections_loop(selections, 0u64, false, false);
+                    match scan.status != OP_OK {
+                        true -> CompleteOpDecision {
+                                status: scan.status,
+                                record_builtin: false,
+                                checked_policy_fallback: false
+                            },
+                        false ->
+                            match !scan.saw_operator {
+                                true ->
+                                    match !known_intrinsic && has_spelling {
+                                        true -> CompleteOpDecision {
+                                                status: OP_FOREIGN,
+                                                record_builtin: false,
+                                                checked_policy_fallback: false
+                                            },
+                                        false -> CompleteOpDecision {
+                                                status: OP_OK,
+                                                record_builtin: false,
+                                                checked_policy_fallback: false
+                                            }
+                                    },
+                                false ->
+                                    match !scan.pending {
+                                        true -> CompleteOpDecision {
+                                                status: OP_OK,
+                                                record_builtin: false,
+                                                checked_policy_fallback: false
+                                            },
+                                        false ->
+                                            match !owner_valid {
+                                                true -> CompleteOpDecision {
+                                                        status: OP_FOREIGN,
+                                                        record_builtin: false,
+                                                        checked_policy_fallback: false
+                                                    },
+                                                false ->
+                                                    match suffixed || known_intrinsic {
+                                                        true -> CompleteOpDecision {
+                                                                status: OP_OK,
+                                                                record_builtin: true,
+                                                                checked_policy_fallback: false
+                                                            },
+                                                        false ->
+                                                            match !core_int_policy_builtin && has_spelling && !has_builtin_spelled_meaning {
+                                                                true ->
+                                                                    CompleteOpDecision {
+                                                                        status: OP_OK,
+                                                                        record_builtin: false,
+                                                                        checked_policy_fallback: true
+                                                                    },
+                                                                false ->
+                                                                    CompleteOpDecision {
+                                                                        status: OP_OK,
+                                                                        record_builtin: true,
+                                                                        checked_policy_fallback: true
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
