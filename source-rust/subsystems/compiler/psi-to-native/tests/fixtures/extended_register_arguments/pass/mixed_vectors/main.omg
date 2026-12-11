@@ -10,11 +10,13 @@ machine sum(
     i: u64,
     j: u64,
     left: [u64; 2],
-    right: [u64; 2]
+    right: [u64; 2],
+    bytes: @[u8]
 ) -> u64
     crashes? Trap
+    requires bytes.length > 0u64
 {
-    let result: u64 = a +% b +% c +% d +% e +% f +% g +% h +% i +% j +% left[0] +% left[1] +% right[0] +% right[1];
+    let result: u64 = a +% b +% c +% d +% e +% f +% g +% h +% i +% j +% left[0] +% left[1] +% right[0] +% right[1] +% (bytes[0] as u64) +% bytes.length;
     transition a == 0u64 {
         true -> bad(),
         false -> result
@@ -32,8 +34,10 @@ machine main()
 {
     let left: [u64; 2] = [11, 12];
     let right: [u64; 2] = [13, 14];
-    let value: u64 = sum(1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, left, right);
-    transition value == 105u64 {
+    mutable bytes: [u8; 1];
+    bytes[0] = 15;
+    let value: u64 = sum(1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, left, right, @bytes[..]);
+    transition value == 121u64 {
         true -> {
         },
         false -> bad()

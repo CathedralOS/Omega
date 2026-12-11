@@ -18,7 +18,6 @@ pub(crate) enum ParameterLane {
 pub(crate) struct StructuralCallSignature {
     signature: CallSignature,
     scalar_parameter_count: usize,
-    slice_parameters: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +74,6 @@ impl StructuralCallSignature {
         policy: CallingPolicy,
     ) -> Result<Self, LoweringError> {
         let mut shapes = scalar_shapes.to_vec();
-        let mut slice_parameters = Vec::new();
         for (structural_type, access) in formals {
             let referent = declarations
                 .formal_storage_shape(structural_type, access)
@@ -92,15 +90,6 @@ impl StructuralCallSignature {
             } else {
                 shape
             };
-            if policy.is_aapcs64()
-                && declarations.get(structural_type).is_some_and(|ty| {
-                    calling_conventions::terminal_layout::private_input_shape(
-                        shape, &ty.shape, access,
-                    ) != shape
-                })
-            {
-                slice_parameters.push(shapes.len());
-            }
             shapes.push(shape);
         }
         Ok(Self {
@@ -109,7 +98,6 @@ impl StructuralCallSignature {
                 result,
             },
             scalar_parameter_count: scalar_shapes.len(),
-            slice_parameters,
         })
     }
 
@@ -139,25 +127,12 @@ impl StructuralCallSignature {
         direct_only: bool,
     ) -> Result<StructuralCallPlan, LoweringError> {
         let policy = CallingPolicy::native_for_target(target);
-        if direct_only && self.slice_parameters.is_empty() {
-            return calling_conventions::evaluate_direct_only_call_plan(policy, &self.signature)
-                .map(StructuralCallPlan)
-                .map_err(LoweringError::AbiPlan);
-        }
-        if direct_only {
-            let mut private = self.signature.clone();
-            for &index in &self.slice_parameters {
-                // A view borrows its backing. Its pointer/count descriptor may
-                // travel by value without changing the identity of that backing.
-                private.parameters[index] = ValueShape::integer(16, 8);
-            }
-            let plan = calling_conventions::evaluate_direct_only_call_plan(policy, &private)
-                .map_err(LoweringError::AbiPlan)?;
-            if plan.uses_extended_aarch64_inputs() {
-                return Ok(StructuralCallPlan(plan));
-            }
-        }
-        evaluate_call_plan(policy, &self.signature)
+        let evaluate = if direct_only {
+            calling_conventions::evaluate_direct_only_call_plan
+        } else {
+            evaluate_call_plan
+        };
+        evaluate(policy, &self.signature)
             .map(StructuralCallPlan)
             .map_err(LoweringError::AbiPlan)
     }

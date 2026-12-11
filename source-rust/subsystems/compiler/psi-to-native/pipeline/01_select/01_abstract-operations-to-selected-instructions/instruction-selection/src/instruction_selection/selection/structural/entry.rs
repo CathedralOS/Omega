@@ -84,19 +84,7 @@ pub(crate) fn entry(
         {
             return Err(invalid());
         }
-        let descriptor = matches!(
-            parameter.semantic.access,
-            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-        ) && parameter.target.placement.shape
-            == calling_conventions::ValueShape::integer(16, 8)
-            && source
-                .geometry()
-                .declaration(parameter.semantic.structural_type)
-                .is_ok_and(|ty| ty.shape.is_borrowed_view_byte_sequence());
-        if descriptor {
-            builder.transport.parameter_homes[parameter_index] = true;
-        }
-        if (parameter.semantic.access == StructuralAccess::Owned || descriptor)
+        if parameter.semantic.access == StructuralAccess::Owned
             && inline_argument_fragments(&parameter.target.placement)
         {
             if let Some(ValueLocation::Stack {
@@ -199,14 +187,8 @@ pub(crate) fn entry(
                 let fixed = environment
                     .fixed_register_view(*register)
                     .ok_or_else(|| invalid())?;
+                let input = fixed_input_register(builder, place, parameter_index, fixed)?;
                 let offset = *value_byte_offset;
-                let input = if descriptor {
-                    let input = transport_register(builder, place, offset)?;
-                    builder.registers[input.0 as usize].entry_fixed_view = Some(fixed);
-                    input
-                } else {
-                    fixed_input_register(builder, place, parameter_index, fixed)?
-                };
                 let output = transport_register(builder, place, offset)?;
                 builder.emit_copy_i64(input, output, SelectedInstructionProvenance::default())?;
                 builder.transport.fragments.push(super::TransportFragment {
