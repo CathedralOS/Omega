@@ -245,14 +245,27 @@ pub(crate) fn expand_domain_reference(
         &mut Vec::new(),
         &mut Vec::new(),
     )?;
-    let mut seen = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
-    members.retain(|member| {
-        !member.symbol.is_valid()
-            || seen.insert((
-                member.symbol,
+    if members.len() > 1 {
+        let mut seen = Vec::with_capacity(members.len());
+        members.retain(|member| {
+            if !member.symbol.is_valid() {
+                return true;
+            }
+            let key = (
+                (member.symbol.arena_index(), member.symbol.generation()),
                 member.application.as_ref().map(|(identity, _)| *identity),
-                member.carrier,
-            ))
-    });
+                member
+                    .carrier
+                    .map(|carrier| (carrier.arena_index(), carrier.generation())),
+            );
+            match seen.binary_search(&key) {
+                Ok(_) => false,
+                Err(index) => {
+                    seen.insert(index, key);
+                    true
+                }
+            }
+        });
+    }
     Ok(members)
 }
