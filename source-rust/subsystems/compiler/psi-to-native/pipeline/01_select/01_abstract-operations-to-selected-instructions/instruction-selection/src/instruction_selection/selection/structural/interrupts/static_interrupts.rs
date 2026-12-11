@@ -175,16 +175,18 @@ pub(crate) fn emit(
             shape,
         )?;
     if *operation == StaticInterruptOperation::Context {
-        if !declarations.iter().any(|declaration| {
-            declaration.id == result.structural_type
-                && matches!(
+        if !declarations
+            .declaration(result.structural_type)
+            .is_ok_and(|declaration| {
+                matches!(
                     declaration.shape,
                     terminal_psi::StructuralTypeShape::Reference {
                         access: terminal_psi::StructuralAccess::SharedBorrow,
                         ..
                     }
                 )
-        }) {
+            })
+        {
             return Err(failure());
         }
         let context = root_word(builder, root::CONTEXT)?;
@@ -201,7 +203,7 @@ pub(crate) fn emit(
             context,
         )?;
     } else if *operation == StaticInterruptOperation::ArrivalFrame {
-        if !is_shared_arrival_frame_reference(declarations, result.structural_type) {
+        if !is_shared_arrival_frame_reference(source, result.structural_type) {
             return Err(failure());
         }
         let arrival_frame = root_word(builder, root::ARRIVAL_FRAME)?;
@@ -241,20 +243,24 @@ pub(crate) fn emit(
 }
 
 fn is_shared_arrival_frame_reference(
-    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     ty: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
+    let declarations = source.geometry();
     let Some(terminal_psi::StructuralTypeShape::Reference {
         referent,
         access: terminal_psi::StructuralAccess::SharedBorrow,
-    }) = terminal_psi::find_structural_type(declarations, ty).map(|row| &row.shape)
+    }) = declarations.declaration(ty).ok().map(|row| &row.shape)
     else {
         return false;
     };
     let Some(terminal_psi::StructuralTypeShape::FixedArray {
         element,
         length: terminal_psi::ArrayExtent::Literal(21),
-    }) = terminal_psi::find_structural_type(declarations, *referent).map(|row| &row.shape)
+    }) = declarations
+        .declaration(*referent)
+        .ok()
+        .map(|row| &row.shape)
     else {
         return false;
     };
@@ -265,7 +271,7 @@ fn is_shared_arrival_frame_reference(
         return false;
     };
     matches!(
-        terminal_psi::find_structural_type(declarations, *element).map(|row| &row.shape),
+        declarations.declaration(*element).ok().map(|row| &row.shape),
         Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(
             semantic_vocabulary::ScalarType::Integer(actual)
         )) if *actual == expected_u64

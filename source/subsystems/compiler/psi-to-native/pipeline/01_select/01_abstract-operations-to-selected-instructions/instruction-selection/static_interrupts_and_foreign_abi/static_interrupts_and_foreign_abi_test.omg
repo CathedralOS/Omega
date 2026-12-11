@@ -1,0 +1,123 @@
+use static_interrupts_and_foreign_abi.omg as sifa;
+
+public trait StaticInterruptsAndForeignAbiTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_static_interrupts_and_installation_calls()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    let ctx: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
+        |sifa|::StaticInterruptOpKind::Context,
+        true,
+        false,
+        true,
+        40u64,
+        8u64,
+        true,
+        8u64,
+        8u64
+    );
+    assert_true(ctx.valid && ctx.word_checks == 5u64 && !ctx.clears_debt_and_frame);
+
+    let fin: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
+        |sifa|::StaticInterruptOpKind::FinishCompletion,
+        true,
+        false,
+        true,
+        24u64,
+        8u64,
+        false,
+        0u64,
+        0u64
+    );
+    assert_true(fin.valid && fin.word_checks == 3u64 && fin.clears_debt_and_frame);
+
+    let inst_rej: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
+        |sifa|::StaticInterruptOpKind::Install,
+        true,
+        false,
+        true,
+        40u64,
+        8u64,
+        false,
+        0u64,
+        0u64
+    );
+    assert_true(!inst_rej.valid);
+
+    let arm_rej: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
+        |sifa|::StaticInterruptOpKind::BeginCompletion,
+        false,
+        false,
+        true,
+        40u64,
+        8u64,
+        true,
+        24u64,
+        8u64
+    );
+    assert_true(!arm_rej.valid);
+
+    assert_true(|sifa|::is_shared_arrival_frame_reference(true, true, 21u64, true));
+    assert_true(!|sifa|::is_shared_arrival_frame_reference(true, true, 20u64, true));
+    assert_true(!|sifa|::is_shared_arrival_frame_reference(false, true, 21u64, true));
+
+    let v_call: |sifa|::InstallationCallPlan = |sifa|::plan_installation_call(|sifa|::InstallationCallRoleKind::Validate);
+    assert_true(v_call.appends_boolean_output && !v_call.finishes_installation_work && !v_call.is_no_normal);
+    let w_call: |sifa|::InstallationCallPlan = |sifa|::plan_installation_call(|sifa|::InstallationCallRoleKind::Work);
+    assert_true(!w_call.appends_boolean_output && w_call.finishes_installation_work && w_call.is_no_normal);
+}
+
+public machine test_normalized_foreign_abi_and_argument_order()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    let f_sys: |sifa|::ConstraintFamilyKind = |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::SystemCall);
+    match f_sys {
+        |sifa|::ConstraintFamilyKind::SystemCall -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let f_imp: |sifa|::ConstraintFamilyKind = |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::Import);
+    match f_imp {
+        |sifa|::ConstraintFamilyKind::Call -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(|sifa|::validate_foreign_call_arity(true, false, true, 5u64, 2u64, 2u64, 1u64, 1u64));
+    assert_true(!|sifa|::validate_foreign_call_arity(true, false, true, 6u64, 2u64, 2u64, 1u64, 1u64));
+    assert_true(|sifa|::validate_foreign_call_arity(false, true, false, 2u64, 2u64, 0u64, 0u64, 0u64));
+    assert_true(!|sifa|::validate_foreign_call_arity(false, true, false, 3u64, 2u64, 1u64, 0u64, 0u64));
+
+    let scalars_ok: [u64; 3] = [0u64, 2u64, 4u64];
+    let priv_cb: [u64; 2] = [1u64, 3u64];
+    assert_true(|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_cb[..], 5u64));
+
+    let scalars_collision: [u64; 2] = [0u64, 3u64];
+    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_collision[..], @priv_cb[..], 5u64));
+
+    let scalars_unsorted: [u64; 2] = [2u64, 2u64];
+    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_unsorted[..], @priv_cb[..], 5u64));
+}

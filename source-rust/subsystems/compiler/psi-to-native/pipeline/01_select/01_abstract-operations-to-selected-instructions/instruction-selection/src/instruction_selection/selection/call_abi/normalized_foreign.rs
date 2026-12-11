@@ -26,6 +26,9 @@ fn entry_family(call: &LegalizedNormalizedForeignCall) -> register_model::Regist
 }
 
 fn private_callback_ordinals(call: &LegalizedNormalizedForeignCall) -> Vec<usize> {
+    if call.callbacks.is_empty() {
+        return Vec::new();
+    }
     let mut ordinals: Vec<usize> = call
         .callbacks
         .iter()
@@ -49,7 +52,7 @@ pub(crate) fn structural_parameter_positions(
 ) -> impl Iterator<Item = usize> + '_ {
     let private_ordinals = private_callback_ordinals(call);
     (0..call.binding.operand_placements().len()).filter(move |position| {
-        !private_ordinals.contains(position)
+        private_ordinals.binary_search(position).is_err()
             && !call
                 .scalar_arguments
                 .iter()
@@ -237,11 +240,9 @@ pub(crate) fn validate(
         return Err(invalid!());
     }
     for (index, argument) in call.scalar_arguments.iter().enumerate() {
-        if scalar_shape(argument.source.scalar_type()).is_none()
-            || index.checked_sub(1).is_some_and(|previous| {
-                call.scalar_arguments[previous].parameter_index >= argument.parameter_index
-            })
-            || private_ordinals.contains(&(argument.parameter_index as usize))
+        if index.checked_sub(1).is_some_and(|previous| {
+            call.scalar_arguments[previous].parameter_index >= argument.parameter_index
+        }) || private_ordinals.contains(&(argument.parameter_index as usize))
             || operands.get(argument.parameter_index as usize) != Some(&argument.placement)
             || scalar_shape(argument.source.scalar_type()) != Some(argument.placement.shape)
             || match &argument.source {
