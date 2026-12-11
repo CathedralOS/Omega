@@ -54,7 +54,9 @@ pub(crate) fn transferred_call_sources(
         }
     }
     if sources.len() > 1 {
-        sources.sort_unstable();
+        if !sources.is_sorted() {
+            sources.sort_unstable();
+        }
         sources.dedup();
     }
     for place in &sources {

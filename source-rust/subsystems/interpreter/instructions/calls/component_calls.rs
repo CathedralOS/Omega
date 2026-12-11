@@ -212,15 +212,16 @@ impl<'artifact> TerminalExecution<'artifact> {
                         reject("component returned an unmapped membership".to_owned())
                     })?;
                 }
-                if value.qualifications.len() > 1 {
-                    value.qualifications.sort();
+                if value.qualifications.len() > 1 && !value.qualifications.is_sorted() {
+                    value.qualifications.sort_unstable();
                 }
                 let domains = &self.program.catalogs.types.structural_domains;
                 let entails = |actual: &[StructuralDomainId], required: &[StructuralDomainId]| {
                     required.iter().all(|identity| {
                         domains
-                            .iter()
-                            .find(|domain| domain.id == *identity)
+                            .binary_search_by_key(identity, |domain| domain.id)
+                            .ok()
+                            .map(|domain_index| &domains[domain_index])
                             .is_some_and(|domain| {
                                 domain.carrier == left.structural_type
                                     && domain
@@ -229,9 +230,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                             })
                     })
                 };
-                if !entails(&value.qualifications, &left.qualifications)
-                    || !entails(&left.qualifications, &value.qualifications)
-                {
+                let closures_match = if value.qualifications == left.qualifications {
+                    entails(&value.qualifications, &left.qualifications)
+                } else {
+                    entails(&value.qualifications, &left.qualifications)
+                        && entails(&left.qualifications, &value.qualifications)
+                };
+                if !closures_match {
                     return Err(reject(format!(
                         "component result membership closures differ: returned={:?}, receiving={:?}",
                         value.qualifications, left.qualifications,

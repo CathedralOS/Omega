@@ -448,18 +448,16 @@ impl<'artifact> TerminalExecution<'artifact> {
             } else if lent {
                 opaque_arguments.push(argument_index);
             }
-            value.qualifications = value
-                .qualifications
-                .iter()
-                .map(|domain| {
-                    selected
-                        .input_membership(argument_index, *domain)
-                        .ok_or_else(|| {
-                            reject("component input membership has no admitted destination theory")
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            value.qualifications.sort();
+            for domain in &mut value.qualifications {
+                *domain = selected
+                    .input_membership(argument_index, *domain)
+                    .ok_or_else(|| {
+                        reject("component input membership has no admitted destination theory")
+                    })?;
+            }
+            if value.qualifications.len() > 1 && !value.qualifications.is_sorted() {
+                value.qualifications.sort_unstable();
+            }
             value.structural_type = supplied.structural_type;
             if owned && required.multiplicity == StructuralMultiplicity::Affine {
                 self.consume_affine_call_argument(&mut remaining_affine, argument)?;

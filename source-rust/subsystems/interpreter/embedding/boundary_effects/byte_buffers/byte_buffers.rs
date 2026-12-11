@@ -403,14 +403,27 @@ impl TerminalExecution<'_> {
             resolved.primitive_loans.insert(argument_index, None);
             resolved.element_views.insert(argument_index, None);
         }
-        let mut requested = Vec::with_capacity(storage_arguments.len());
+        let mut requested_mask: u64 = 0;
+        let mut requested_flags: Vec<bool> = if parameters.len() > 64 {
+            vec![false; parameters.len()]
+        } else {
+            Vec::new()
+        };
         for &argument_index in storage_arguments {
-            match requested.binary_search(&argument_index) {
-                Ok(_) => return Err(malformed()),
-                Err(index) => requested.insert(index, argument_index),
-            }
             let parameter = parameters.get(argument_index).ok_or(malformed())?;
             let argument = arguments.get(argument_index).ok_or(malformed())?;
+            if parameters.len() <= 64 {
+                let bit = 1u64 << argument_index;
+                if requested_mask & bit != 0 {
+                    return Err(malformed());
+                }
+                requested_mask |= bit;
+            } else {
+                if requested_flags[argument_index] {
+                    return Err(malformed());
+                }
+                requested_flags[argument_index] = true;
+            }
             if original
                 && matches!(
                     self.structural_declaration(parameter.structural_type)?
