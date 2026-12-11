@@ -704,7 +704,9 @@ impl SelectedInstructionKind {
                 rematerialization: RematerializationClass::None,
             },
             Self::ImageAddress {
-                reference: crate::SelectedImageAddressReference::ByteLiteral { .. },
+                reference:
+                    crate::SelectedImageAddressReference::ByteLiteral { .. }
+                    | crate::SelectedImageAddressReference::InlinedByteLiteral { .. },
             } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,

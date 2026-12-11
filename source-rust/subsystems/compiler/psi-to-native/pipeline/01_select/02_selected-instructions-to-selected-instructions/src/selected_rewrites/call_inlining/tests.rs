@@ -5116,3 +5116,168 @@ fn merge_single_predecessor_blocks_refuses_fallthrough_self_loop_and_cycle() {
             if when_zero.block == SelectedBlockId(3)
     ));
 }
+
+#[test]
+fn inlining_rewrites_byte_literal_image_address_and_preserves_original_owner() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let img_addr_key = keys.byte_literal_image_address.unwrap();
+    let img_addr_row = environment.constraint(img_addr_key).unwrap();
+    let gp_class = img_addr_row.operands[0].class;
+
+    let lit_op = OperationId::new(77).unwrap();
+    let lit_place = semantic_vocabulary::PlaceId::new(3).unwrap();
+
+    // Case 1: ByteLiteral in callee is rewritten to InlinedByteLiteral { owner: callee.machine }.
+    let CallerAndCallee {
+        caller, mut callee, ..
+    } = caller_and_callee(&environment);
+    let callee_machine = callee.machine;
+    let addr_vreg = VirtualRegisterId(callee.virtual_registers.len() as u32);
+    let addr_inst_id = SelectedInstructionId(90);
+    callee.virtual_registers.push(VirtualRegister {
+        id: addr_vreg,
+        scalar_type: i64_type(),
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: addr_inst_id,
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    callee.blocks[0].instructions.insert(
+        0,
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            addr_inst_id,
+            SelectedInstructionKind::ImageAddress {
+                reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
+                    operation: lit_op,
+                    place: lit_place,
+                },
+            },
+            &[addr_vreg],
+            SelectedInstructionProvenance::default(),
+            img_addr_row,
+        )
+        .unwrap(),
+    );
+
+    let mut functions = vec![caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert!(
+        functions[0].calls.is_empty(),
+        "small leaf callee with ByteLiteral ImageAddress must inline"
+    );
+    assert!(
+        functions[0].instructions().any(|inst| matches!(
+            inst.kind,
+            SelectedInstructionKind::ImageAddress {
+                reference: selected_instructions::SelectedImageAddressReference::InlinedByteLiteral {
+                    owner,
+                    operation,
+                    place,
+                },
+            } if owner == callee_machine && operation == lit_op && place == lit_place
+        )),
+        "inlined ByteLiteral must carry callee.machine as its owner"
+    );
+
+    // Case 2: Already-inlined InlinedByteLiteral preserves its original owner across further inlining.
+    let CallerAndCallee {
+        caller: caller2,
+        callee: mut callee2,
+        ..
+    } = caller_and_callee(&environment);
+    let original_owner = MachineId::new(999).unwrap();
+    let addr_vreg2 = VirtualRegisterId(callee2.virtual_registers.len() as u32);
+    callee2.virtual_registers.push(VirtualRegister {
+        id: addr_vreg2,
+        scalar_type: i64_type(),
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: addr_inst_id,
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    callee2.blocks[0].instructions.insert(
+        0,
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            addr_inst_id,
+            SelectedInstructionKind::ImageAddress {
+                reference:
+                    selected_instructions::SelectedImageAddressReference::InlinedByteLiteral {
+                        owner: original_owner,
+                        operation: lit_op,
+                        place: lit_place,
+                    },
+            },
+            &[addr_vreg2],
+            SelectedInstructionProvenance::default(),
+            img_addr_row,
+        )
+        .unwrap(),
+    );
+
+    let mut functions2 = vec![caller2, callee2];
+    inline_and_simplify(&mut functions2, &environment, |_| false).unwrap();
+    assert!(functions2[0].calls.is_empty());
+    assert!(
+        functions2[0].instructions().any(|inst| matches!(
+            inst.kind,
+            SelectedInstructionKind::ImageAddress {
+                reference: selected_instructions::SelectedImageAddressReference::InlinedByteLiteral {
+                    owner,
+                    operation,
+                    place,
+                },
+            } if owner == original_owner && operation == lit_op && place == lit_place
+        )),
+        "nested inlining must preserve original ByteLiteral owner"
+    );
+
+    // Case 3: Non-ByteLiteral ImageAddress (e.g. RetainedEntryStorageStart) remains un-inlined.
+    let CallerAndCallee {
+        caller: caller3,
+        callee: mut callee3,
+        ..
+    } = caller_and_callee(&environment);
+    let addr_vreg3 = VirtualRegisterId(callee3.virtual_registers.len() as u32);
+    callee3.virtual_registers.push(VirtualRegister {
+        id: addr_vreg3,
+        scalar_type: i64_type(),
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: addr_inst_id,
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    callee3.blocks[0].instructions.insert(
+        0,
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            addr_inst_id,
+            SelectedInstructionKind::ImageAddress {
+                reference:
+                    selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
+            },
+            &[addr_vreg3],
+            SelectedInstructionProvenance::default(),
+            img_addr_row,
+        )
+        .unwrap(),
+    );
+
+    let mut functions3 = vec![caller3, callee3];
+    inline_and_simplify(&mut functions3, &environment, |_| false).unwrap();
+    assert_eq!(
+        functions3[0].calls.len(),
+        1,
+        "non-ByteLiteral ImageAddress must stay un-inlined"
+    );
+}

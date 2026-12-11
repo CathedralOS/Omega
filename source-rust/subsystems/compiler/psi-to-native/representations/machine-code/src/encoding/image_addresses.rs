@@ -100,9 +100,31 @@ impl PlacedImageAddress {
             selected_instructions::SelectedImageAddressReference::ByteLiteral {
                 operation,
                 place,
+            }
+            | selected_instructions::SelectedImageAddressReference::InlinedByteLiteral {
+                operation,
+                place,
+                ..
             } => Some(ByteLiteralReference { operation, place }),
             _ => None,
         }
+    }
+
+    pub fn byte_literal_owner(&self) -> MachineId {
+        match self.reference {
+            selected_instructions::SelectedImageAddressReference::InlinedByteLiteral {
+                owner,
+                ..
+            } => owner,
+            _ => self.machine,
+        }
+    }
+
+    pub fn is_inlined_byte_literal(&self) -> bool {
+        matches!(
+            self.reference,
+            selected_instructions::SelectedImageAddressReference::InlinedByteLiteral { .. }
+        )
     }
 
     pub fn machine_descriptor(&self) -> Option<semantic_vocabulary::MachineDescriptorId> {

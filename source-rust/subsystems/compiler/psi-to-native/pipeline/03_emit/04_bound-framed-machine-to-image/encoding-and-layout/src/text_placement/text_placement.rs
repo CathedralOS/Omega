@@ -209,6 +209,10 @@ fn image_address_operation(
         selected_instructions::SelectedImageAddressReference::ByteLiteral { operation, .. } => {
             operations.contains(&operation).then_some(operation)
         }
+        selected_instructions::SelectedImageAddressReference::InlinedByteLiteral {
+            operation,
+            ..
+        } => operations.last().copied().or(Some(operation)),
         _ => operations.last().copied(),
     }
 }
