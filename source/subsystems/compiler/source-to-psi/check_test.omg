@@ -1857,11 +1857,14 @@ machine test_check_m10_increasing_to_and_callees(
 ) -> bool
     terminates?
 {
-    let pos: [u8; 296] = "use {omega}/language/core/math/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}} public machine helper(x:u64)->u64{x} machine priv(x:u64)->u64{x} machine outer()->u64{let a:u64=helper(5);priv(a)}";
+    let pos: [u8; 280] = "use {omega}/language/core/math/nat.omg; machine scan(i:u64,lim:u64)->u64 terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}} public machine helper(x:u64)->u64{x} machine priv(x:u64)->u64{x} machine outer()->u64{let a:u64=helper(5);priv(a)}";
     let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
 
     let t5_n: [u8; 158] = "use {omega}/language/core/math/nat.omg; machine scan_bad(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){scan_bad(i,lim)}";
     let ok5n: bool = !compile_and_check(@t5_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+
+    let stalled: [u8; 175] = "use {omega}/language/core/math/nat.omg; machine scan(cursor:u64)->u64 terminates by cursor -> |nat|::Nat::IncreasingTo(8){transition cursor==8{true->scan(cursor+1),_->cursor}}";
+    let ok_stalled: bool = !compile_and_check(@stalled[..], ts, prog, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
 
     let inc_alias: [u8; 192] = "use {omega}/language/core/math/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |order|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
     let ok_inc_alias: bool = compile_and_check_mono(@inc_alias[..], ts, prog, mono, ir, cs);
@@ -1892,8 +1895,8 @@ machine test_check_m10_increasing_to_and_callees(
     let t6_p2: [u8; 82] = "public machine spin()->u64 terminates?{0} machine outer()->u64 terminates?{spin()}";
     let ok6p2: bool = compile_and_check_mono(@t6_p2[..], ts, prog, mono, ir, cs);
 
-    ok_p && ok5n && ok_inc_alias && ok_inc_other && ok_inc_local && ok_bd_alias && ok_bd_other && ok_bd_local && ok_len && ok_len_other && ok_len_local
-        && ok_len_shadow && ok6n && ok6p2 && test_core_relative_natural_rank(ts, prog)
+    ok_p && ok5n && ok_stalled && ok_inc_alias && ok_inc_other && ok_inc_local && ok_bd_alias && ok_bd_other && ok_bd_local && ok_len && ok_len_other
+        && ok_len_local && ok_len_shadow && ok6n && ok6p2 && test_core_relative_natural_rank(ts, prog)
 }
 
 // M10 Group 43: Cyclic `terminates` without `by` + `ProcessExit` / `crash` + `terminates` (T7, T8).

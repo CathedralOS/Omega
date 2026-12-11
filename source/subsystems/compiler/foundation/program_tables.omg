@@ -253,7 +253,9 @@ public const CHK_MODULE_HEADER_RETIRED: u8 = 188;
 public const CHK_UNESTABLISHED: u8 = 233;
 
 public const PKG_ROOT: u16 = 0;
-public const PKG_OMEGA: u16 = 16;
+// Reserve the built-in package identity outside the loader's dense root slots.
+public const PKG_OMEGA: u16 = 65534;
+public const MAX_PACKAGE_EDGES: u64 = 64;
 public const PKG_INVALID: u16 = 65535;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
@@ -849,7 +851,7 @@ public data StructPredTable {
 public data ModuleTable {
     dirty: u8;
     active_fid: u64; // Owning SourceFile id during Pass 1/1.5/2 resolution (0 = single-file default)
-    file_pkg_id: [u16; 256]; // Owning package id per SourceFile (1..=file_count; 0 = PKG_ROOT, 16 = PKG_OMEGA)
+    file_pkg_id: [u16; 256]; // Owning package id per SourceFile (PKG_ROOT, a loaded package, or PKG_OMEGA)
     file_is_gen: [u8; 256]; // 1 if admitted generated file in package frozen source view
     imp_root_start: [u64; 512]; // `{ROOT}` span in `use {ROOT}/path.omg` (0 = local package)
     imp_root_len: [u64; 512];
@@ -857,11 +859,11 @@ public data ModuleTable {
     imp_rel_len: [u64; 512];
     imp_eff_alias_start: [u64; 512]; // Effective file-local alias (explicit `as` or filename stem)
     imp_eff_alias_len: [u64; 512];
-    dep_from_pkg: [u16; 32]; // Direct package dependency edges (1..=dep_count)
-    dep_to_pkg: [u16; 32];
-    dep_name_start: [u64; 32];
-    dep_name_len: [u64; 32];
-    dep_count: u64; // Always <= 31
+    dep_from_pkg: [u16; 64]; // Direct package dependency edges (1..=dep_count)
+    dep_to_pkg: [u16; 64];
+    dep_name_start: [u64; 64];
+    dep_name_len: [u64; 64];
+    dep_count: u64; // Slot zero is reserved.
 }
 
 // Lock orders accumulate across machines and reset with the program.
@@ -2321,7 +2323,7 @@ public data StreamDeclSummary [copy] {
     file_path_hash: u32; // Low 32 bits of FNV-1a of canonical relative file path.
     first_sub: u16; // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
     sub_count: u16; // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).
-    pkg_id: u16; // Owning package ID (PKG_ROOT=0, ..., PKG_OMEGA=16).
+    pkg_id: u16; // Owning package ID.
     ret_ty: u16; // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).
     kind: u8; // DECL_* kind.
     flags: u8; // FLAG_* bitmask.

@@ -2254,7 +2254,7 @@ public machine load_project_from_disk_for_target(
         requires write > 0, write <= read
         terminates?
     {
-        transition read <= prog.mods.dep_count && read < 32 {
+        transition read <= prog.mods.dep_count && read < |ptab|::MAX_PACKAGE_EDGES {
             true -> {
                 transition prog.mods.dep_from_pkg[read] != |arena|::PKG_ROOT {
                     true -> {
