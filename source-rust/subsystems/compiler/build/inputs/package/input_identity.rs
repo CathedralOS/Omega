@@ -85,7 +85,7 @@ impl PackageCompilationInputs {
         for binding in self.accepted_semantic_bindings() {
             hash_accepted_binding(&mut digest, binding);
         }
-        for description in self.independent_component_descriptions().values() {
+        for description in self.independent_component_descriptions() {
             hash_component_description(&mut digest, description);
         }
         digest.finish()

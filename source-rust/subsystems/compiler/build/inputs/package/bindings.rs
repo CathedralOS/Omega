@@ -10,8 +10,8 @@ use super::canonical_source_root;
 use crate::build_declarations::DependencyPurpose;
 use crate::source::source_snapshot;
 use build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex;
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use terminal_psi::TerminalPsiIdentity;
@@ -215,22 +215,70 @@ impl PackageDependencyBinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndependentComponentDescription {
     package: PackageKeyIdentity,
     expected_subject: TerminalPsiIdentity,
-    /// Independent selections of this package's checked Product for the same target.
-    independent_suppliers: BTreeSet<PackageKeyIdentity>,
+    /// Independent selections of this package's checked Product for the same target (sorted, unique).
+    independent_suppliers: Vec<PackageKeyIdentity>,
     description: Arc<[u8]>,
+}
+
+impl Record for IndependentComponentDescription {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.record(|output| {
+            self.package.write(output)?;
+            self.expected_subject.write(output)?;
+            output.sequence(self.independent_suppliers.len())?;
+            for supplier in &self.independent_suppliers {
+                supplier.write(output)?;
+            }
+            self.description.write(output)
+        })
+    }
+
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        input.record(|input| {
+            let package = PackageKeyIdentity::read(input)?;
+            let expected_subject = TerminalPsiIdentity::read(input)?;
+            let length = input.sequence::<PackageKeyIdentity>()?;
+            let mut independent_suppliers: Vec<PackageKeyIdentity> = Vec::with_capacity(length);
+            for _ in 0..length {
+                let supplier = PackageKeyIdentity::read(input)?;
+                if independent_suppliers
+                    .last()
+                    .is_none_or(|last| *last < supplier)
+                {
+                    independent_suppliers.push(supplier);
+                } else {
+                    match independent_suppliers.binary_search(&supplier) {
+                        Ok(_) => return Err(input.error("duplicate set entry")),
+                        Err(index) => independent_suppliers.insert(index, supplier),
+                    }
+                }
+            }
+            let description = Arc::<[u8]>::read(input)?;
+            Ok(Self {
+                package,
+                expected_subject,
+                independent_suppliers,
+                description,
+            })
+        })
+    }
 }
 
 impl IndependentComponentDescription {
     pub fn new(
         package: PackageKeyIdentity,
         expected_subject: TerminalPsiIdentity,
-        independent_suppliers: BTreeSet<PackageKeyIdentity>,
+        independent_suppliers: impl IntoIterator<Item = PackageKeyIdentity>,
         description: Vec<u8>,
     ) -> Self {
+        let mut independent_suppliers: Vec<PackageKeyIdentity> =
+            independent_suppliers.into_iter().collect();
+        independent_suppliers.sort_unstable();
+        independent_suppliers.dedup();
         Self {
             package,
             expected_subject,
@@ -247,7 +295,7 @@ impl IndependentComponentDescription {
         self.expected_subject
     }
 
-    pub fn independent_suppliers(&self) -> &BTreeSet<PackageKeyIdentity> {
+    pub fn independent_suppliers(&self) -> &[PackageKeyIdentity] {
         &self.independent_suppliers
     }
 

@@ -28,7 +28,7 @@ use source_declarations::declaration_selection::{
     product_operands::ProductStaticOperandGraph,
 };
 use source_symbol_table::source_inputs::SourceMap;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use symbols::SymbolKind;
 use target::{ApplicationIdentifier, HostedApplicationIntent, TargetProfile};
@@ -576,10 +576,12 @@ pub fn write_compilation_inputs(
             role.write(output)?;
             binding.write(output)?;
         }
-        inputs
-            .target
-            .independent_component_descriptions
-            .write(output)
+        output.sequence(inputs.target.independent_component_descriptions.len())?;
+        for (package, description) in &inputs.target.independent_component_descriptions {
+            package.write(output)?;
+            description.write(output)?;
+        }
+        Ok(())
     })
 }
 
@@ -645,7 +647,28 @@ pub fn read_compilation_inputs<Context>(
                 }
             }
         }
-        let independent_component_descriptions = BTreeMap::read(input)?;
+        let description_count =
+            input.sequence::<(PackageKeyIdentity, crate::IndependentComponentDescription)>()?;
+        let mut independent_component_descriptions = Vec::with_capacity(description_count);
+        for _ in 0..description_count {
+            let package = PackageKeyIdentity::read(input)?;
+            let description = crate::IndependentComponentDescription::read(input)?;
+            if independent_component_descriptions
+                .last()
+                .is_none_or(|(last, _)| *last < package)
+            {
+                independent_component_descriptions.push((package, description));
+            } else {
+                match independent_component_descriptions
+                    .binary_search_by_key(&package, |(existing, _)| *existing)
+                {
+                    Ok(_) => return Err(input.error("duplicate map key")),
+                    Err(index) => {
+                        independent_component_descriptions.insert(index, (package, description));
+                    }
+                }
+            }
+        }
         let target = PackageCompilationTargetInputs {
             purpose,
             dependency_build_handoffs,
