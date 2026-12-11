@@ -1,0 +1,377 @@
+public data DescriptorTableOpKind {
+    case ActivateTaskRegister;
+    case ReloadCodeSegment;
+    case ReloadDataSegment;
+    case ReadSegmentSelector;
+    case ReadTaskRegister;
+}
+
+public data DescriptorTablePlan {
+    valid: bool;
+    gdt_byte_count: u64;
+    tss_byte_count: u64;
+    snapshot_byte_count: u64;
+    input_operand_count: u64;
+    total_operand_count: u64;
+    memory_access_count: u64;
+}
+
+public data IndexExtensionKind {
+    case Identity64;
+    case ZeroExtendU8;
+    case ZeroExtendU16;
+    case ZeroExtendU32;
+    case SignExtendI8;
+    case SignExtendI16;
+    case SignExtendI32;
+    case Invalid;
+}
+
+public data AddressOriginKind {
+    case RootViewConsumeSlot;
+    case RootViewNoSlot;
+    case StoragePointerWithSlots;
+    case BaseDirect;
+    case InvalidFirstSlot;
+}
+
+public data PointerChaseSlot {
+    byte_offset: u64;
+    index_start: u64;
+    index_end: u64;
+    scalar_descriptor: bool;
+}
+
+public data PointerChaseResult {
+    valid: bool;
+    leaf_index_start: u64;
+    load_count: u64;
+}
+
+public data FootprintWriteKind {
+    case None;
+    case Scalar;
+    case Structural;
+}
+
+public data MemoryAccessRoleKind {
+    case ReadStorage;
+    case WriteStorage;
+    case ReadIndexedPrimitive;
+    case WriteIndexedPrimitive;
+    case WriteIndexedStructural;
+}
+
+public data DescriptorBackingKind {
+    case CompletedViewFastPath;
+    case LoadDescriptorPointer;
+    case OwnedSequenceOffset;
+    case BoundedOwnedOffset8;
+    case FixedByteArrayOffset0;
+    case Invalid;
+}
+
+public data DescriptorBackingPlan {
+    kind: DescriptorBackingKind;
+    address_width: u64;
+    effective_offset: u64;
+}
+
+public data DescriptorWriteLayout {
+    byte_size: u64;
+    alignment: u64;
+    store_count: u64;
+}
+
+public machine plan_descriptor_table_op(
+    op_kind: DescriptorTableOpKind,
+    entries: u64,
+    has_x86_target: bool
+) -> DescriptorTablePlan
+    requires entries <= 8192u64
+{
+    match has_x86_target {
+        false ->
+            DescriptorTablePlan {
+                valid: false,
+                gdt_byte_count: 0u64,
+                tss_byte_count: 0u64,
+                snapshot_byte_count: 0u64,
+                input_operand_count: 0u64,
+                total_operand_count: 0u64,
+                memory_access_count: 0u64
+            },
+        true ->
+            match op_kind {
+                DescriptorTableOpKind::ActivateTaskRegister ->
+                    DescriptorTablePlan {
+                        valid: true,
+                        gdt_byte_count: entries * 8u64,
+                        tss_byte_count: 104u64,
+                        snapshot_byte_count: 10u64,
+                        input_operand_count: 5u64,
+                        total_operand_count: 6u64,
+                        memory_access_count: 4u64
+                    },
+                DescriptorTableOpKind::ReloadCodeSegment ->
+                    DescriptorTablePlan {
+                        valid: true,
+                        gdt_byte_count: entries * 8u64,
+                        tss_byte_count: 0u64,
+                        snapshot_byte_count: 10u64,
+                        input_operand_count: 4u64,
+                        total_operand_count: 5u64,
+                        memory_access_count: 3u64
+                    },
+                DescriptorTableOpKind::ReloadDataSegment ->
+                    DescriptorTablePlan {
+                        valid: true,
+                        gdt_byte_count: entries * 8u64,
+                        tss_byte_count: 0u64,
+                        snapshot_byte_count: 10u64,
+                        input_operand_count: 4u64,
+                        total_operand_count: 5u64,
+                        memory_access_count: 3u64
+                    },
+                DescriptorTableOpKind::ReadSegmentSelector ->
+                    DescriptorTablePlan {
+                        valid: true,
+                        gdt_byte_count: 0u64,
+                        tss_byte_count: 0u64,
+                        snapshot_byte_count: 0u64,
+                        input_operand_count: 0u64,
+                        total_operand_count: 1u64,
+                        memory_access_count: 0u64
+                    },
+                DescriptorTableOpKind::ReadTaskRegister ->
+                    DescriptorTablePlan {
+                        valid: true,
+                        gdt_byte_count: 0u64,
+                        tss_byte_count: 0u64,
+                        snapshot_byte_count: 0u64,
+                        input_operand_count: 0u64,
+                        total_operand_count: 1u64,
+                        memory_access_count: 0u64
+                    }
+            }
+    }
+}
+
+public machine classify_index_extension(
+    is_signed: bool,
+    bits: u64,
+    type_matches_operand: bool
+) -> IndexExtensionKind {
+    match !type_matches_operand || bits > 64u64 {
+        true -> IndexExtensionKind::Invalid,
+        false ->
+            match bits == 64u64 {
+                true -> IndexExtensionKind::Identity64,
+                false ->
+                    match is_signed {
+                        false ->
+                            match bits {
+                                8u64 -> IndexExtensionKind::ZeroExtendU8,
+                                16u64 -> IndexExtensionKind::ZeroExtendU16,
+                                32u64 -> IndexExtensionKind::ZeroExtendU32,
+                                _ -> IndexExtensionKind::Invalid
+                            },
+                        true ->
+                            match bits {
+                                8u64 -> IndexExtensionKind::SignExtendI8,
+                                16u64 -> IndexExtensionKind::SignExtendI16,
+                                32u64 -> IndexExtensionKind::SignExtendI32,
+                                _ -> IndexExtensionKind::Invalid
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_address_origin(
+    is_byte_view: bool,
+    is_element_view: bool,
+    slot_count: u64,
+    first_byte_offset: u64,
+    first_index_start: u64,
+    first_index_end: u64,
+    first_scalar_descriptor: bool
+) -> AddressOriginKind {
+    let root_view: bool = is_byte_view || is_element_view;
+    match root_view {
+        true ->
+            match slot_count == 0u64 {
+                true -> AddressOriginKind::RootViewNoSlot,
+                false ->
+                    match first_byte_offset != 0u64 || first_index_start != 0u64 || first_index_end != 0u64 || first_scalar_descriptor {
+                        true -> AddressOriginKind::InvalidFirstSlot,
+                        false -> AddressOriginKind::RootViewConsumeSlot
+                    }
+            },
+        false ->
+            match slot_count > 0u64 {
+                true -> AddressOriginKind::StoragePointerWithSlots,
+                false -> AddressOriginKind::BaseDirect
+            }
+    }
+}
+
+machine validate_pointer_chase_loop(
+    slots: @[PointerChaseSlot],
+    idx: u64,
+    total_indices: u64,
+    leaf_index: u64
+) -> PointerChaseResult
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    match idx >= slots.length {
+        true -> PointerChaseResult {
+                valid: true,
+                leaf_index_start: leaf_index,
+                load_count: slots.length
+            },
+        false ->
+            match slots[idx].scalar_descriptor || slots[idx].index_start > slots[idx].index_end || slots[idx].index_end > total_indices {
+                true -> PointerChaseResult { valid: false, leaf_index_start: 0u64, load_count: 0u64 },
+                false -> validate_pointer_chase_loop(slots, idx + 1u64, total_indices, slots[idx].index_end)
+            }
+    }
+}
+
+public machine validate_pointer_chase_slots(
+    slots: @[PointerChaseSlot],
+    total_indices: u64
+) -> PointerChaseResult {
+    validate_pointer_chase_loop(slots, 0u64, total_indices, 0u64)
+}
+
+public machine classify_footprint_role(
+    index_count: u64,
+    written: FootprintWriteKind
+) -> MemoryAccessRoleKind {
+    match index_count == 0u64 {
+        true ->
+            match written {
+                FootprintWriteKind::None -> MemoryAccessRoleKind::ReadStorage,
+                FootprintWriteKind::Scalar -> MemoryAccessRoleKind::WriteStorage,
+                FootprintWriteKind::Structural -> MemoryAccessRoleKind::WriteStorage
+            },
+        false ->
+            match written {
+                FootprintWriteKind::None -> MemoryAccessRoleKind::ReadIndexedPrimitive,
+                FootprintWriteKind::Scalar -> MemoryAccessRoleKind::WriteIndexedPrimitive,
+                FootprintWriteKind::Structural -> MemoryAccessRoleKind::WriteIndexedStructural
+            }
+    }
+}
+
+public machine plan_descriptor_backing(
+    path_empty: bool,
+    has_completed_view: bool,
+    is_element_descriptor: bool,
+    is_borrowed_byte_carrier: bool,
+    is_owned_element_view: bool,
+    owned_elements_offset: u64,
+    is_bounded_owned_bytes: bool,
+    is_fixed_byte_array: bool,
+    displacement: u64
+) -> DescriptorBackingPlan
+    requires owned_elements_offset <= 65536u64
+    requires displacement <= 65536u64
+{
+    match path_empty && has_completed_view {
+        true -> DescriptorBackingPlan {
+                kind: DescriptorBackingKind::CompletedViewFastPath,
+                address_width: 0u64,
+                effective_offset: 0u64
+            },
+        false -> {
+            let address_width: u64 = match !is_element_descriptor && (is_fixed_byte_array || is_owned_element_view) {
+                true -> 0u64,
+                false -> 8u64
+            };
+            match is_element_descriptor || is_borrowed_byte_carrier {
+                true ->
+                    DescriptorBackingPlan {
+                        kind: DescriptorBackingKind::LoadDescriptorPointer,
+                        address_width: address_width,
+                        effective_offset: displacement
+                    },
+                false ->
+                    match is_owned_element_view {
+                        true ->
+                            DescriptorBackingPlan {
+                                kind: DescriptorBackingKind::OwnedSequenceOffset,
+                                address_width: address_width,
+                                effective_offset: displacement + owned_elements_offset
+                            },
+                        false ->
+                            match is_bounded_owned_bytes {
+                                true ->
+                                    DescriptorBackingPlan {
+                                        kind: DescriptorBackingKind::BoundedOwnedOffset8,
+                                        address_width: address_width,
+                                        effective_offset: displacement + 8u64
+                                    },
+                                false ->
+                                    match is_fixed_byte_array {
+                                        true ->
+                                            DescriptorBackingPlan {
+                                                kind: DescriptorBackingKind::FixedByteArrayOffset0,
+                                                address_width: address_width,
+                                                effective_offset: displacement
+                                            },
+                                        false -> DescriptorBackingPlan {
+                                                kind: DescriptorBackingKind::Invalid,
+                                                address_width: 0u64,
+                                                effective_offset: 0u64
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine plan_descriptor_write(
+    has_second_word: bool
+) -> DescriptorWriteLayout {
+    match has_second_word {
+        true -> DescriptorWriteLayout { byte_size: 16u64, alignment: 8u64, store_count: 2u64 },
+        false -> DescriptorWriteLayout { byte_size: 8u64, alignment: 8u64, store_count: 1u64 }
+    }
+}
+
+public machine select_opened_package_argument(
+    descriptor_addr: u64,
+    backing_addr: u64,
+    codec_word: u64
+) -> u64 {
+    let direct_mask: u64 = match codec_word == 0u64 {
+        true -> 18446744073709551615u64,
+        false -> 0u64
+    };
+    let changed: u64 = (descriptor_addr ^ backing_addr) & direct_mask;
+    descriptor_addr ^ changed
+}
+
+public machine validate_borrow_at_operands(
+    has_element_count: bool,
+    addr_is_address: bool,
+    addr_is_unsigned: bool,
+    addr_bits: u64,
+    count_is_address: bool,
+    count_is_unsigned: bool,
+    count_bits: u64
+) -> bool {
+    match has_element_count {
+        true -> {
+            let addr_ok: bool = !addr_is_address && addr_is_unsigned && addr_bits == 64u64;
+            let count_ok: bool = !count_is_address && count_is_unsigned && count_bits == 64u64;
+            addr_ok && count_ok
+        },
+        false -> addr_is_address && addr_bits == 64u64
+    }
+}

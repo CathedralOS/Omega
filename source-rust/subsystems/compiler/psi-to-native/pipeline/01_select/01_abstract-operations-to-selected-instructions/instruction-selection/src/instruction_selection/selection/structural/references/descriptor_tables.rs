@@ -1,7 +1,7 @@
 use super::super::primitive_locals::borrowed_storage_address;
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedMemoryAccessRole, invalid, memory, provenance, transport_register,
+    SelectedMemoryAccessRole, VirtualRegisterId, invalid, memory, provenance, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
 
@@ -10,7 +10,9 @@ pub(crate) fn emit(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Result<bool, SelectedInstructionError> {
-    let (operation, key, mut operands) = match &row.kind {
+    let placeholder = VirtualRegisterId(0);
+    let mut operands = [placeholder; 6];
+    let (operation, key, operand_count) = match &row.kind {
         LegalizedScalarInstructionKind::ActivateTaskRegister {
             entries,
             gdt,
@@ -75,10 +77,15 @@ pub(crate) fn emit(
                 10,
                 SelectedMemoryAccessRole::WritePlace,
             )?;
+            operands[0] = table;
+            operands[1] = task;
+            operands[2] = selector;
+            operands[3] = snapshot;
+            operands[4] = extent;
             (
                 terminal_psi::RegisterOperation::TaskRegisterActivate,
                 key,
-                vec![table, task, selector, snapshot, extent],
+                5usize,
             )
         }
         LegalizedScalarInstructionKind::ReloadSegmentDescriptors {
@@ -135,10 +142,14 @@ pub(crate) fn emit(
                 10,
                 SelectedMemoryAccessRole::WritePlace,
             )?;
+            operands[0] = table;
+            operands[1] = selector;
+            operands[2] = snapshot;
+            operands[3] = extent;
             (
                 terminal_psi::RegisterOperation::SegmentReload(*kind),
                 key,
-                vec![table, selector, snapshot, extent],
+                4usize,
             )
         }
         LegalizedScalarInstructionKind::ReadSegmentSelector { register, .. } => {
@@ -154,7 +165,7 @@ pub(crate) fn emit(
             (
                 terminal_psi::RegisterOperation::SegmentRead(*register),
                 key,
-                Vec::new(),
+                0usize,
             )
         }
         LegalizedScalarInstructionKind::ReadTaskRegister { .. } => {
@@ -166,18 +177,18 @@ pub(crate) fn emit(
             (
                 terminal_psi::RegisterOperation::TaskRegisterRead,
                 key,
-                Vec::new(),
+                0usize,
             )
         }
         _ => return Ok(false),
     };
     let result = row.result.ok_or_else(invalid)?;
     let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
-    operands.push(output);
+    operands[operand_count] = output;
     builder.emit(
         SelectedInstructionKind::RegisterAccess { operation },
         key,
-        &operands,
+        &operands[..operand_count + 1],
         provenance(row),
     )?;
     builder.definitions.push((

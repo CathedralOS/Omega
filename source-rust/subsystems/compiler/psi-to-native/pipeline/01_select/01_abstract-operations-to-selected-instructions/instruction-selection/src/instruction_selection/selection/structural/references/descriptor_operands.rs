@@ -13,10 +13,10 @@ use legalized_operations::LegalizedRuntimeIndexOperand;
 use semantic_vocabulary::PlaceId;
 use terminal_psi::{StructuralArgument, StructuralPathSegment, StructuralTypeShape};
 
-pub(crate) fn source_geometry(
-    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+fn source_geometry_ref<'a>(
+    function: &'a crate::instruction_selection::native_geometry::NativeFunction<'a>,
     source: &StructuralArgument,
-) -> Option<(ReferenceSourceGeometry, StructuralTypeShape)> {
+) -> Option<(ReferenceSourceGeometry, &'a StructuralTypeShape)> {
     function.structural.as_ref()?;
     let root = crate::instruction_selection::selection::reference_input::root_type(
         function,
@@ -34,13 +34,20 @@ pub(crate) fn source_geometry(
     if !geometry.readable || source.access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
         return None;
     }
-    let shape = function
+    let shape = &function
         .geometry()
         .declaration(geometry.selected)
         .ok()?
-        .shape
-        .clone();
+        .shape;
     Some((geometry, shape))
+}
+
+pub(crate) fn source_geometry(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    source: &StructuralArgument,
+) -> Option<(ReferenceSourceGeometry, StructuralTypeShape)> {
+    let (geometry, shape) = source_geometry_ref(function, source)?;
+    Some((geometry, shape.clone()))
 }
 
 fn element_descriptor(
@@ -58,6 +65,36 @@ fn element_descriptor(
     calling_conventions::terminal_layout::element_view_length_at(shape, formal_access) == Some(8)
 }
 
+fn completed_view_words_for_shape(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    source: &StructuralArgument,
+    shape: &StructuralTypeShape,
+) -> Result<Option<[VirtualRegisterId; 2]>, SelectedInstructionError> {
+    if !source.path.is_empty() {
+        return Ok(None);
+    }
+    let length = if element_descriptor(function, source, shape) {
+        builder
+            .transport
+            .element_view(source.place)
+            .map(|view| view.element_length)
+    } else if shape.is_borrowed_byte_carrier() {
+        builder
+            .transport
+            .view(source.place)
+            .map(|view| view.byte_length)
+    } else {
+        None
+    };
+    let Some(length) = length else {
+        return Ok(None);
+    };
+    let backing = projection_base(function, builder, row, source.place, 0)?.ok_or_else(invalid)?;
+    Ok(Some([backing, length]))
+}
+
 pub(crate) fn completed_view_words(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
@@ -68,26 +105,11 @@ pub(crate) fn completed_view_words(
     if !source.path.is_empty() {
         return Ok(None);
     }
-    let (geometry, shape) = source_geometry(function, source).ok_or_else(invalid)?;
+    let (geometry, shape) = source_geometry_ref(function, source).ok_or_else(invalid)?;
     if !geometry::runtime_indices_match(indices, &geometry.elements) {
         return Err(invalid());
     }
-    let length = match shape {
-        ref shape if element_descriptor(function, source, shape) => builder
-            .transport
-            .element_view(source.place)
-            .map(|view| view.element_length),
-        shape if shape.is_borrowed_byte_carrier() => builder
-            .transport
-            .view(source.place)
-            .map(|view| view.byte_length),
-        _ => None,
-    };
-    let Some(length) = length else {
-        return Ok(None);
-    };
-    let backing = projection_base(function, builder, row, source.place, 0)?.ok_or_else(invalid)?;
-    Ok(Some([backing, length]))
+    completed_view_words_for_shape(function, builder, row, source, shape)
 }
 
 /// Preserve the current start and extent. A dynamically sized slice carries
@@ -106,7 +128,7 @@ pub(crate) fn upgrade(
     else {
         return Err(invalid());
     };
-    let (selected, from) = source_geometry(function, source).ok_or_else(invalid)?;
+    let (selected, from) = source_geometry_ref(function, source).ok_or_else(invalid)?;
     let geometry = function.geometry();
     let to = &geometry
         .declaration(result.structural_type)
@@ -140,9 +162,9 @@ pub(crate) fn upgrade(
         || result.multiplicity != terminal_psi::StructuralMultiplicity::Affine
         || !result.claims.is_empty()
         || !result.qualification_establishments.is_empty()
-        || !calling_conventions::terminal_layout::is_native_view_descriptor_at(&from, formal_access)
+        || !calling_conventions::terminal_layout::is_native_view_descriptor_at(from, formal_access)
         || !calling_conventions::terminal_layout::is_native_view_descriptor(to)
-        || !terminal_semantics::mutability_upgrade_shapes_match(&from, occurrence, to)
+        || !terminal_semantics::mutability_upgrade_shapes_match(from, occurrence, to)
         || crate::instruction_selection::structural_inputs::shape(result.structural_type, geometry)
             != Some(*shape)
         || crate::instruction_selection::selection::aggregate_result_input::home(
@@ -171,11 +193,13 @@ pub(crate) fn backing(
     source: &StructuralArgument,
     indices: &[LegalizedRuntimeIndexOperand],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let (geometry, shape) = source_geometry(function, source).ok_or(invalid())?;
+    let (geometry, shape) = source_geometry_ref(function, source).ok_or(invalid())?;
     if !geometry::runtime_indices_match(indices, &geometry.elements) {
         return Err(invalid());
     }
-    if let Some([backing, _]) = completed_view_words(function, builder, row, source, indices)? {
+    if let Some([backing, _]) =
+        completed_view_words_for_shape(function, builder, row, source, shape)?
+    {
         return Ok(backing);
     }
     let (pointer, leaf_index) = stored_address(
@@ -188,7 +212,7 @@ pub(crate) fn backing(
         &geometry,
     )?;
     let leaf_indices = &indices[leaf_index..];
-    let descriptor = element_descriptor(function, source, &shape);
+    let descriptor = element_descriptor(function, source, shape);
     let address_width = if !descriptor
         && matches!(
             shape,
@@ -208,7 +232,7 @@ pub(crate) fn backing(
     )?;
     let output = transport_register(builder, source.place, geometry.byte_offset)?;
     match shape {
-        ref shape if descriptor || shape.is_borrowed_byte_carrier() => {
+        shape if descriptor || shape.is_borrowed_byte_carrier() => {
             footprint(
                 builder,
                 row,
@@ -268,12 +292,13 @@ pub(crate) fn element_stride(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     source: &StructuralArgument,
 ) -> Option<u32> {
-    let (_, StructuralTypeShape::ElementView { element, .. }) = source_geometry(function, source)?
+    let (_, StructuralTypeShape::ElementView { element, .. }) =
+        source_geometry_ref(function, source)?
     else {
         return None;
     };
     function.structural.as_ref()?;
-    let shape = geometry::shape(element, function.geometry())?;
+    let shape = geometry::shape(*element, function.geometry())?;
     geometry::align(shape.byte_size, shape.alignment).filter(|stride| *stride != 0)
 }
 
@@ -330,19 +355,20 @@ pub(crate) fn view_words(
     source: &StructuralArgument,
     indices: &[LegalizedRuntimeIndexOperand],
 ) -> Result<[VirtualRegisterId; 2], SelectedInstructionError> {
-    if let Some(words) = completed_view_words(function, builder, row, source, indices)? {
+    let (geometry, shape) = source_geometry_ref(function, source).ok_or_else(invalid)?;
+    if !geometry::runtime_indices_match(indices, &geometry.elements) {
+        return Err(invalid());
+    }
+    if let Some(words) = completed_view_words_for_shape(function, builder, row, source, shape)? {
         return Ok(words);
     }
-    let (geometry, shape) = source_geometry(function, source).ok_or_else(invalid)?;
-    if !geometry::runtime_indices_match(indices, &geometry.elements)
-        || !matches!(
-            shape,
-            StructuralTypeShape::ElementView { .. }
-                | StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-                )
-        )
-    {
+    if !matches!(
+        shape,
+        StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+            )
+    ) {
         return Err(invalid());
     }
     let (pointer, leaf) = stored_address(
