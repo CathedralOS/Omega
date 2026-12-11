@@ -1131,9 +1131,19 @@ machine g10_foreign_fill_retains_guest_borrow(
         let marshalled: bool = source_home.status == |phost|::CHK_HOST_OK && source_home.guest_address == |pw_cod|::add_addr(backing_address, 8)
             && oversized_home.status == |phost|::CHK_HOST_DENIED && scalar.status == |phost|::CHK_HOST_OK && scalar.guest_address == 0 && staged[0] == 204
             && staged[1] == 0 && staged[2] == 0 && staged[3] == 0;
+        let request_step: u64 = st.steps;
+        let retained: |phost|::ProviderArgument = |phost|::retain_native_provider_argument(m, st, request, request_step, 0, 8, 17, 4);
+        let overlapping: |phost|::ProviderArgument = |phost|::retain_native_provider_argument(m, st, request, request_step, 0, 8, 18, 4);
+        let duplicate: |phost|::ProviderArgument = |phost|::retain_native_provider_argument(m, st, request, request_step, 0, 8, 17, 4);
+        let foreign_release: bool = |phost|::release_native_provider_home(st, 19, 4, source_home.guest_address);
+        let released_first: bool = |phost|::release_native_provider_home(st, 17, 4, source_home.guest_address);
+        let still_retained: bool = |pw_cod|::frame_retained_by_provider(st, 0);
+        let released_second: bool = |phost|::release_native_provider_home(st, 18, 4, source_home.guest_address);
+        let retention_checked: bool = retained.status == |phost|::CHK_HOST_OK && overlapping.status == |phost|::CHK_HOST_OK && duplicate.status == |phost|::CHK_HOST_DENIED
+            && !foreign_release && released_first && still_retained && released_second && !|pw_cod|::frame_retained_by_provider(st, 0);
         |pw_cod|::reset_psi_module(m);
         let admission_cleared: bool = !m.has_native_provider_calls && m.op_native_provider_import[call] == 0;
-        require_true(marshalled && waiting_for_worker && admission_cleared && neighbor_unchanged && oversized.outcome == |pw_cod|::PSI_OUTCOME_FAULTED
+        require_true(retention_checked && marshalled && waiting_for_worker && admission_cleared && neighbor_unchanged && oversized.outcome == |pw_cod|::PSI_OUTCOME_FAULTED
             && oversized.host_err == |phost|::CHK_HOST_DENIED && denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED
             && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && filled.exit_code == 43724 && returned_guest_borrow);
     }

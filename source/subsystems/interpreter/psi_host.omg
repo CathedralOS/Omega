@@ -1584,6 +1584,125 @@ public machine read_native_provider_argument(
     }
 }
 
+// The worker supplies its invocation identity and the checked registration
+// occurrence. Validate the argument again before reserving a retained home.
+public machine retain_native_provider_argument(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64,
+    argument_index: u64,
+    byte_count: u64,
+    provider_instance: u64,
+    occurrence: u64
+) -> ProviderArgument
+    terminates?
+{
+    mutable unused_staging: [u8; 1];
+    let argument: ProviderArgument = read_native_provider_argument(
+        module,
+        state,
+        request,
+        request_step,
+        argument_index,
+        PROVIDER_ARGUMENT_BORROW,
+        byte_count,
+        @mutable unused_staging[..]
+    );
+    let home_count: u64 = state.retained_provider_home_count;
+    transition {
+        argument.status != CHK_HOST_OK -> argument,
+        provider_instance == 0 || occurrence == 0 || find_retained_provider_home(state, provider_instance, occurrence, argument.guest_address, 0) < |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES ->
+            ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 },
+        home_count >= |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES -> ProviderArgument { status: CHK_HOST_LIMIT, guest_address: 0 },
+        _ -> {
+            let owner_frame: u64 = find_borrow_owner(state, argument.guest_address, byte_count, 0);
+            transition owner_frame < |pw_cod|::PSI_MAX_FRAMES {
+                true -> {
+                    state.retained_provider_homes[home_count] = |pw_cod|::RetainedProviderHome {
+                        provider_instance: provider_instance,
+                        occurrence: occurrence,
+                        guest_address: argument.guest_address,
+                        byte_count: byte_count,
+                        owner_frame: owner_frame
+                    };
+                    state.retained_provider_home_count = home_count + 1;
+                    argument
+                },
+                _ -> ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 }
+            }
+        }
+    }
+}
+
+// Call after the worker confirms release for this exact provider occurrence.
+public machine release_native_provider_home(
+    state: @mutable |pw_cod|::PsiExecState,
+    provider_instance: u64,
+    occurrence: u64,
+    guest_address: u64
+) -> bool
+    terminates?
+{
+    let home_index: u64 = find_retained_provider_home(state, provider_instance, occurrence, guest_address, 0);
+    let home_count: u64 = state.retained_provider_home_count;
+    transition home_count > 0 && home_count <= |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES && home_index < home_count {
+        true -> {
+            state.retained_provider_homes[home_index] = state.retained_provider_homes[home_count - 1];
+            state.retained_provider_home_count = home_count - 1;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine find_retained_provider_home(
+    state: @|pw_cod|::PsiExecState,
+    provider_instance: u64,
+    occurrence: u64,
+    guest_address: u64,
+    home_index: u64
+) -> u64
+    terminates?
+{
+    transition home_index < state.retained_provider_home_count && home_index < |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES {
+        true -> {
+            let home: |pw_cod|::RetainedProviderHome = state.retained_provider_homes[home_index];
+            match home.provider_instance == provider_instance && home.occurrence == occurrence && home.guest_address == guest_address {
+                true -> home_index,
+                _ -> find_retained_provider_home(state, provider_instance, occurrence, guest_address, home_index + 1)
+            }
+        },
+        _ -> |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES
+    }
+}
+
+machine find_borrow_owner(
+    state: @|pw_cod|::PsiExecState,
+    guest_address: u64,
+    byte_count: u64,
+    frame_index: u64
+) -> u64
+    terminates?
+{
+    transition frame_index < state.frame_depth && frame_index < |pw_cod|::PSI_MAX_FRAMES {
+        true -> {
+            let places: |pw_cod|::FrameWindow = state.frame_places[frame_index];
+            match places.base < |pw_cod|::PSI_MAX_SLOTS && places.count <= |pw_cod|::PSI_MAX_SLOTS - places.base && has_live_borrow_extent(
+                    state,
+                    guest_address,
+                    byte_count,
+                    places.base,
+                    places.base + places.count
+                ) {
+                true -> frame_index,
+                _ -> find_borrow_owner(state, guest_address, byte_count, frame_index + 1)
+            }
+        },
+        _ -> |pw_cod|::PSI_MAX_FRAMES
+    }
+}
+
 machine read_provider_value(
     state: @|pw_cod|::PsiExecState,
     frame_index: u64,

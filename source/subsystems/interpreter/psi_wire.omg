@@ -1245,15 +1245,8 @@ machine exec_one_step(
             true -> st.frame_mem_end[f - 1] as u64,
             _ -> 64
         };
-        let can_tail: bool = is_tail_pos && cnt <= 64 && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES && tail_args_safe(
-            m,
-            st,
-            f,
-            first_ca,
-            cnt,
-            my_mem_base,
-            0
-        );
+        let can_tail: bool = is_tail_pos && !|pw_cod|::frame_retained_by_provider(st, f) && cnt <= 64 && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES
+            && tail_args_safe(m, st, f, first_ca, cnt, my_mem_base, 0);
         transition {
             can_tail -> tail_reuse_frame(m, st, f, cslot, first_ca, cnt),
             st.frame_depth < |pw_cod|::PSI_MAX_FRAMES && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES -> push_frame(m, st, f, cslot, first_ca, cnt, dst),
@@ -1471,6 +1464,7 @@ machine exec_one_step(
         terminates?
     {
         transition {
+            |pw_cod|::frame_retained_by_provider(st, f) -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
             f == 0 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_RETURNED, exit_code: value },
             vid > 0 && st.frame_ret_dst[f] > 0 -> return_value(st, f, vid),
             _ -> cont_pop(st, f - 1)
@@ -1655,6 +1649,7 @@ public machine run_psi_module(
     st.work_budget = budget;
     st.steps = 0;
     st.pending_native_provider_step = 0;
+    st.retained_provider_home_count = 0;
     transition m.ok && !m.build_invocation && m.entry_machine_id > 0 {
         true -> start_entry(m, budget, st),
         _ -> |pw_cod|::PsiExecResult {
@@ -2213,6 +2208,7 @@ public machine run_psi_build_module(
     st.work_budget = budget;
     st.steps = 0;
     st.pending_native_provider_step = 0;
+    st.retained_provider_home_count = 0;
     transition m.ok && !m.build_invocation && m.entry_machine_id > 0 && ticket != 0 {
         true -> start_entry(m, budget, ticket, st, host),
         _ -> fail_start(host)
