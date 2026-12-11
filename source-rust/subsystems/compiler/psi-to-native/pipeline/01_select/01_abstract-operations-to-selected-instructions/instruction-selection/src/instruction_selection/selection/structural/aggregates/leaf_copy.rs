@@ -224,6 +224,22 @@ fn owned_parameter_copy(
         })
 }
 
+fn unique_pointer(
+    pointers: &[(semantic_vocabulary::PlaceId, VirtualRegisterId)],
+    target: semantic_vocabulary::PlaceId,
+) -> Option<VirtualRegisterId> {
+    let mut found: Option<VirtualRegisterId> = None;
+    for &(place, pointer) in pointers {
+        if place == target {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(pointer);
+        }
+    }
+    found
+}
+
 /// A whole copy of a shared-borrow parameter's descriptor reuses the
 /// parameter's storage instead of copying 16 bytes into a new slot.
 ///
@@ -281,13 +297,7 @@ fn shared_parameter_alias(
     {
         return None;
     }
-    let mut pointers = builder
-        .transport
-        .pointers
-        .iter()
-        .filter(|(place, _)| *place == *source);
-    let (_, pointer) = pointers.next()?;
-    pointers.next().is_none().then_some(*pointer)
+    unique_pointer(&builder.transport.pointers, *source)
 }
 
 /// A whole-place or constant-offset sub-field copy of an immutable plain
@@ -380,18 +390,9 @@ fn immutable_copy_alias(
             return Ok(None);
         }
     }
-    let mut pointers = builder
-        .transport
-        .pointers
-        .iter()
-        .filter(|(place, _)| *place == *source);
-    let Some((_, pointer)) = pointers.next() else {
+    let Some(pointer) = unique_pointer(&builder.transport.pointers, *source) else {
         return Ok(None);
     };
-    if pointers.next().is_some() {
-        return Ok(None);
-    }
-    let pointer = *pointer;
     if *byte_offset == 0 {
         return Ok(Some((pointer, false)));
     }
@@ -522,18 +523,10 @@ fn same_block_leaf_copy_alias(
     let (input, pointer_slots) = if geometry.is_some() {
         projection_origin(function, builder, row, *source, *byte_offset, pointer_slots)?
     } else {
-        let mut pointers = builder
-            .transport
-            .pointers
-            .iter()
-            .filter(|(place, _)| *place == *source);
-        let Some((_, pointer)) = pointers.next() else {
+        let Some(pointer) = unique_pointer(&builder.transport.pointers, *source) else {
             return Ok(None);
         };
-        if pointers.next().is_some() {
-            return Ok(None);
-        }
-        (Some(*pointer), pointer_slots)
+        (Some(pointer), pointer_slots)
     };
     let Some(input) = input else {
         return Ok(None);
@@ -611,23 +604,41 @@ fn fragment_copy_alias(
     {
         return false;
     }
-    let mut fragments: Vec<super::super::TransportFragment> = builder
-        .transport
-        .fragments
-        .iter()
-        .copied()
-        .filter(|fragment| fragment.place == *source && fragment.byte_size > 0)
-        .collect();
-    if fragments.is_empty()
-        || fragments
-            .iter()
-            .any(|fragment| builder.registers[fragment.register.0 as usize].class != builder.class)
-    {
-        return false;
+    let mut stack = [super::super::TransportFragment {
+        place: *source,
+        byte_offset: 0,
+        byte_size: 0,
+        register: VirtualRegisterId(0),
+    }; 8];
+    let mut stack_len = 0usize;
+    let mut spill: Vec<super::super::TransportFragment> = Vec::new();
+    for &fragment in &builder.transport.fragments {
+        if fragment.place != *source || fragment.byte_size == 0 {
+            continue;
+        }
+        if builder.registers[fragment.register.0 as usize].class != builder.class {
+            return false;
+        }
+        if spill.is_empty() && stack_len < stack.len() {
+            stack[stack_len] = fragment;
+            stack_len += 1;
+        } else {
+            if spill.is_empty() {
+                spill.extend_from_slice(&stack[..stack_len]);
+            }
+            spill.push(fragment);
+        }
     }
+    let fragments: &mut [super::super::TransportFragment] = if !spill.is_empty() {
+        spill.as_mut_slice()
+    } else if stack_len > 0 {
+        &mut stack[..stack_len]
+    } else {
+        return false;
+    };
     fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);
     let mut cursor = 0u32;
-    for fragment in &fragments {
+    for fragment in fragments.iter() {
         let Some(end) = fragment.byte_offset.checked_add(fragment.byte_size) else {
             return false;
         };
@@ -639,7 +650,7 @@ fn fragment_copy_alias(
     if cursor != shape.byte_size {
         return false;
     }
-    for fragment in fragments {
+    for &fragment in fragments.iter() {
         builder
             .transport
             .fragments
@@ -709,16 +720,16 @@ pub(crate) fn reseat(
         destination.place(),
         *value,
     ) {
-        let mut pointers = builder
-            .transport
-            .pointers
-            .iter()
-            .filter(|(place, _)| *place == *value);
-        if let Some((_, pointer)) = pointers.next() {
-            if pointers.next().is_some() {
-                return Err(invalid());
+        let mut matched_pointer: Option<VirtualRegisterId> = None;
+        for &(place, pointer) in &builder.transport.pointers {
+            if place == *value {
+                if matched_pointer.is_some() {
+                    return Err(invalid());
+                }
+                matched_pointer = Some(pointer);
             }
-            let pointer = *pointer;
+        }
+        if let Some(pointer) = matched_pointer {
             builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
@@ -730,23 +741,22 @@ pub(crate) fn reseat(
                 .push((destination.place(), pointer));
             return Ok(());
         }
-        let forwarded: Vec<_> = builder
-            .transport
-            .fragments
-            .iter()
-            .filter(|fragment| fragment.place == *value)
-            .copied()
-            .collect();
-        if !forwarded.is_empty() {
+        let existing_len = builder.transport.fragments.len();
+        let mut forwarded_any = false;
+        for idx in 0..existing_len {
+            let mut fragment = builder.transport.fragments[idx];
+            if fragment.place == *value {
+                fragment.place = destination.place();
+                builder.transport.fragments.push(fragment);
+                forwarded_any = true;
+            }
+        }
+        if forwarded_any {
             builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
                 .work
                 .extend(row.work.iter().cloned());
-            for mut fragment in forwarded {
-                fragment.place = destination.place();
-                builder.transport.fragments.push(fragment);
-            }
             return Ok(());
         }
         if let Some((_, vreg, byte_size)) = builder
