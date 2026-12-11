@@ -397,3 +397,295 @@ public machine recover_package_policy_review(
         }
     }
 }
+
+// ---- Streaming zero-template recovery verifier (1:1 mirror of `document.rs::RecoveryVerifier`) ----
+
+public data StreamingRecoveryVerifier [copy] {
+    actual_cursor: u64;
+    generated_bytes: u64;
+    maximum_bytes: u64;
+    status: u8;
+    decision_error: u8;
+    decisions: [|dec|::PackagePolicyDecision; 32];
+    decisions_len: u64;
+    has_unresolved: bool;
+    unresolved: |dec|::PackagePolicyDecisionSubject;
+}
+
+public machine begin_streaming_recovery(
+    actual_text: @[u8],
+    maximum_bytes: u64
+) -> StreamingRecoveryVerifier
+    reaches none
+{
+    mutable empty_decisions: [|dec|::PackagePolicyDecision; 32];
+    let zero_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
+    let initial_status: u8 = match actual_text.length > maximum_bytes {
+        true -> DOC_ERR_BYTE_LIMIT,
+        false ->
+            match actual_text.length == 0u64 || actual_text[actual_text.length - 1u64] != 10u8 || has_cr(actual_text, 0u64) {
+                true -> DOC_ERR_CHANGED_FINDINGS,
+                false -> DOC_OK
+            }
+    };
+    StreamingRecoveryVerifier {
+        actual_cursor: 0u64,
+        generated_bytes: 0u64,
+        maximum_bytes: maximum_bytes,
+        status: initial_status,
+        decision_error: |dec|::DECISION_OK,
+        decisions: empty_decisions,
+        decisions_len: 0u64,
+        has_unresolved: false,
+        unresolved: zero_subj
+    }
+}
+
+public machine verify_streaming_line(
+    verifier: @mutable StreamingRecoveryVerifier,
+    actual_text: @[u8],
+    expected_line: @[u8]
+)
+    reaches none
+{
+    transition verifier.status != DOC_OK {
+        true -> {
+        },
+        false -> {
+            let valid_len: bool = expected_line.length < 1073741824u64 && verifier.maximum_bytes <= 1073741824u64;
+            transition !valid_len {
+                true -> {
+                    verifier.status = DOC_ERR_BYTE_LIMIT;
+                },
+                false -> {
+                    let line_bytes: u64 = expected_line.length + 1u64;
+                    transition line_bytes > verifier.maximum_bytes || verifier.generated_bytes > verifier.maximum_bytes - line_bytes {
+                        true -> {
+                            verifier.status = DOC_ERR_BYTE_LIMIT;
+                        },
+                        false -> {
+                            verifier.generated_bytes = verifier.generated_bytes + line_bytes;
+                            let cursor: u64 = verifier.actual_cursor;
+                            transition cursor >= actual_text.length {
+                                true -> {
+                                    verifier.status = DOC_ERR_CHANGED_FINDINGS;
+                                },
+                                false -> {
+                                    let newline_pos: u64 = find_newline(actual_text, cursor);
+                                    transition newline_pos >= actual_text.length {
+                                        true -> {
+                                            verifier.status = DOC_ERR_CHANGED_FINDINGS;
+                                        },
+                                        false -> {
+                                            verifier.actual_cursor = newline_pos + 1u64;
+                                            let actual_line: @[u8] = actual_text[cursor..newline_pos];
+                                            transition bytes_eq(actual_line, expected_line) {
+                                                true -> {
+                                                },
+                                                false -> {
+                                                    transition starts_with_bytes(expected_line, "comparison ") {
+                                                        true -> {
+                                                            verifier.status = DOC_ERR_DECISION_FAILED;
+                                                            verifier.decision_error = |dec|::DECISION_ERR_WRONG_COMPARISON;
+                                                        },
+                                                        false -> {
+                                                            verifier.status = DOC_ERR_CHANGED_FINDINGS;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_streaming_choice(
+    verifier: @mutable StreamingRecoveryVerifier,
+    actual_text: @[u8],
+    choice_prefix: @[u8],
+    subject: |dec|::PackagePolicyDecisionSubject
+)
+    reaches none
+{
+    transition verifier.status != DOC_OK {
+        true -> {
+        },
+        false -> {
+            let valid_len: bool = choice_prefix.length < 1073741824u64 && verifier.maximum_bytes <= 1073741824u64;
+            transition !valid_len {
+                true -> {
+                    verifier.status = DOC_ERR_BYTE_LIMIT;
+                },
+                false -> {
+                    // Canonical template line is `{choice_prefix}pending\n` (+8 bytes).
+                    let template_line_bytes: u64 = choice_prefix.length + 8u64;
+                    transition template_line_bytes > verifier.maximum_bytes || verifier.generated_bytes > verifier.maximum_bytes - template_line_bytes {
+                        true -> {
+                            verifier.status = DOC_ERR_BYTE_LIMIT;
+                        },
+                        false -> {
+                            verifier.generated_bytes = verifier.generated_bytes + template_line_bytes;
+                            let cursor: u64 = verifier.actual_cursor;
+                            transition cursor >= actual_text.length {
+                                true -> {
+                                    verifier.status = DOC_ERR_CHANGED_FINDINGS;
+                                },
+                                false -> {
+                                    let newline_pos: u64 = find_newline(actual_text, cursor);
+                                    transition newline_pos >= actual_text.length {
+                                        true -> {
+                                            verifier.status = DOC_ERR_CHANGED_FINDINGS;
+                                        },
+                                        false -> {
+                                            verifier.actual_cursor = newline_pos + 1u64;
+                                            let actual_line: @[u8] = actual_text[cursor..newline_pos];
+                                            transition !starts_with_bytes(actual_line, choice_prefix) || actual_line.length < choice_prefix.length {
+                                                true -> {
+                                                    verifier.status = DOC_ERR_CHANGED_FINDINGS;
+                                                },
+                                                false -> {
+                                                    let token_kind: u8 = parse_disposition_token(actual_line[choice_prefix.length..actual_line.length]);
+                                                    transition token_kind == 2u8 {
+                                                        true -> {
+                                                            transition !verifier.has_unresolved {
+                                                                true -> {
+                                                                    verifier.has_unresolved = true;
+                                                                    verifier.unresolved = subject;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition token_kind == 3u8 {
+                                                                true -> {
+                                                                    verifier.status = DOC_ERR_INVALID_DECISION;
+                                                                },
+                                                                false -> {
+                                                                    let current_len: u64 = verifier.decisions_len;
+                                                                    transition current_len >= |dec|::MAX_DECISION_SUBJECTS {
+                                                                        true -> {
+                                                                            verifier.status = DOC_ERR_ALLOCATION_FAILED;
+                                                                        },
+                                                                        false -> {
+                                                                            let disposition: u8 = match token_kind == 0u8 {
+                                                                                true -> |dec|::DISPOSITION_ACCEPT,
+                                                                                false -> |dec|::DISPOSITION_REJECT
+                                                                            };
+                                                                            verifier.decisions[current_len] = |dec|::PackagePolicyDecision {
+                                                                                subject: subject,
+                                                                                disposition: disposition
+                                                                            };
+                                                                            verifier.decisions_len = current_len + 1u64;
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finish_streaming_recovery(
+    verifier: @StreamingRecoveryVerifier,
+    actual_text: @[u8],
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec]
+) -> DocumentRecoveryResult
+    reaches none
+{
+    mutable empty_decisions: [|dec|::PackagePolicyDecision; 32];
+    let zero_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
+    let empty_resolution: |dec|::PackagePolicyResolution = |dec|::PackagePolicyResolution {
+        comparison: changes_fingerprint,
+        decisions: empty_decisions,
+        decisions_len: 0u64,
+        error: |dec|::DECISION_OK,
+        error_subject: zero_subj
+    };
+    transition verifier.status != DOC_OK {
+        true ->
+            DocumentRecoveryResult {
+                status: verifier.status,
+                decision_error: verifier.decision_error,
+                unresolved_subject: zero_subj,
+                resolution: empty_resolution
+            },
+        false -> {
+            transition verifier.actual_cursor != actual_text.length {
+                true ->
+                    DocumentRecoveryResult {
+                        status: DOC_ERR_CHANGED_FINDINGS,
+                        decision_error: |dec|::DECISION_OK,
+                        unresolved_subject: zero_subj,
+                        resolution: empty_resolution
+                    },
+                false -> {
+                    transition verifier.has_unresolved {
+                        true ->
+                            DocumentRecoveryResult {
+                                status: DOC_ERR_UNRESOLVED_DECISION,
+                                decision_error: |dec|::DECISION_OK,
+                                unresolved_subject: verifier.unresolved,
+                                resolution: empty_resolution
+                            },
+                        false -> {
+                            let decision_count: u64 = verifier.decisions_len;
+                            transition decision_count > |dec|::MAX_DECISION_SUBJECTS {
+                                true ->
+                                    DocumentRecoveryResult {
+                                        status: DOC_ERR_ALLOCATION_FAILED,
+                                        decision_error: |dec|::DECISION_OK,
+                                        unresolved_subject: zero_subj,
+                                        resolution: empty_resolution
+                                    },
+                                false -> {
+                                    let resolved: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(
+                                        changes_fingerprint,
+                                        subjects_in,
+                                        changes_fingerprint,
+                                        @verifier.decisions[0u64..decision_count]
+                                    );
+                                    transition resolved.error != |dec|::DECISION_OK {
+                                        true ->
+                                            DocumentRecoveryResult {
+                                                status: DOC_ERR_DECISION_FAILED,
+                                                decision_error: resolved.error,
+                                                unresolved_subject: resolved.error_subject,
+                                                resolution: resolved
+                                            },
+                                        false ->
+                                            DocumentRecoveryResult {
+                                                status: DOC_OK,
+                                                decision_error: |dec|::DECISION_OK,
+                                                unresolved_subject: zero_subj,
+                                                resolution: resolved
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -61,7 +61,9 @@ pub(crate) fn render_package_policy_review(
     maximum_bytes: usize,
 ) -> Result<String, PackagePolicyReviewError> {
     let _stage = timings::stage("review_document_rendering");
-    Ok(template(changes, maximum_bytes)?.text)
+    let mut output = Output::new(maximum_bytes);
+    let result = render(&mut output, changes);
+    Ok(output.finish(result)?.text)
 }
 
 pub(crate) fn recover_package_policy_review(
@@ -74,57 +76,20 @@ pub(crate) fn recover_package_policy_review(
     if text.len() > maximum_bytes {
         return Err(Error::ByteLimit);
     }
-    if !text.ends_with('\n') || text.contains('\r') {
+    if !text.ends_with('\n') || text.as_bytes().contains(&b'\r') {
         return Err(Error::ChangedFindings);
     }
-    let template = template(changes, maximum_bytes)?;
-    let mut actual = text.lines();
-    let mut subjects = template.subjects.iter();
-    let mut decisions = Vec::new();
-    let mut unresolved = None;
-    crate::reserve!(decisions, template.subjects.len(), Error);
-    for expected in template.text.lines() {
-        let line = actual.next().ok_or(Error::ChangedFindings)?;
-        if expected.starts_with("comparison ") && line != expected {
-            return Err(Error::Decisions(
-                PackagePolicyDecisionError::WrongComparison,
-            ));
-        }
-        if expected.starts_with("decision ") {
-            let prefix = expected
-                .strip_suffix("pending")
-                .expect("generated pending choice");
-            let subject = *subjects.next().expect("generated choice subject");
-            let disposition = match line.strip_prefix(prefix).ok_or(Error::ChangedFindings)? {
-                "accept" => ReviewOnlyRootPolicyDisposition::AcceptCandidateChange,
-                "reject" => ReviewOnlyRootPolicyDisposition::RejectCandidateChange,
-                "pending" => {
-                    unresolved.get_or_insert(subject);
-                    continue;
-                }
-                _ => return Err(Error::InvalidDecision),
-            };
-            decisions.push(PackagePolicyDecision {
-                subject,
-                disposition,
-            });
-        } else if line != expected {
-            return Err(Error::ChangedFindings);
-        }
-    }
-    if actual.next().is_some() {
-        return Err(Error::ChangedFindings);
-    }
-    if let Some(subject) = unresolved {
-        return Err(Error::UnresolvedDecision(subject));
-    }
-    resolve_package_policy_decisions(changes, changes.fingerprint().digest(), &decisions)
-        .map_err(Error::Decisions)
+    let mut verifier = RecoveryVerifier::new(text, maximum_bytes);
+    let result = render(&mut verifier, changes);
+    verifier.finish(result, changes)
+}
+
+trait ReviewSink: Write {
+    fn choice(&mut self, subject: PackagePolicyDecisionSubject) -> fmt::Result;
 }
 
 struct Output {
     text: String,
-    subjects: Vec<PackagePolicyDecisionSubject>,
     maximum_bytes: usize,
     error: Option<PackagePolicyReviewError>,
 }
@@ -133,7 +98,6 @@ impl Output {
     fn new(maximum_bytes: usize) -> Self {
         Self {
             text: String::new(),
-            subjects: Vec::new(),
             maximum_bytes,
             error: None,
         }
@@ -146,22 +110,18 @@ impl Output {
         })?;
         Ok(self)
     }
+}
 
+impl ReviewSink for Output {
     fn choice(&mut self, subject: PackagePolicyDecisionSubject) -> fmt::Result {
         use PackagePolicyDecisionSubject as Subject;
         match subject {
-            Subject::RootRole => self.write_str("decision root-role pending\n")?,
+            Subject::RootRole => self.write_str("decision root-role pending\n"),
             Subject::SourceReplacement(digest) => {
-                writeln!(self, "decision source-replacement {} pending", Hex(&digest))?
+                writeln!(self, "decision source-replacement {} pending", Hex(&digest))
             }
-            Subject::Row(digest) => writeln!(self, "decision row {} pending", Hex(&digest))?,
+            Subject::Row(digest) => writeln!(self, "decision row {} pending", Hex(&digest)),
         }
-        self.subjects.try_reserve(1).map_err(|_| {
-            self.error = Some(PackagePolicyReviewError::AllocationFailed);
-            fmt::Error
-        })?;
-        self.subjects.push(subject);
-        Ok(())
     }
 }
 
@@ -180,16 +140,192 @@ impl Write for Output {
     }
 }
 
-fn template(
-    changes: &PackagePolicyChangeSet,
+/// Streams rendered review lines directly against the user-edited document
+/// without allocating the canonical template string or a separate subject list.
+struct RecoveryVerifier<'a> {
+    remaining: &'a str,
+    current_line: String,
+    generated_bytes: usize,
     maximum_bytes: usize,
-) -> Result<Output, PackagePolicyReviewError> {
-    let mut output = Output::new(maximum_bytes);
-    let result = render(&mut output, changes);
-    output.finish(result)
+    decisions: Vec<PackagePolicyDecision>,
+    unresolved: Option<PackagePolicyDecisionSubject>,
+    error: Option<PackagePolicyReviewError>,
 }
 
-fn render(output: &mut Output, changes: &PackagePolicyChangeSet) -> fmt::Result {
+impl<'a> RecoveryVerifier<'a> {
+    fn new(text: &'a str, maximum_bytes: usize) -> Self {
+        Self {
+            remaining: text,
+            current_line: String::new(),
+            generated_bytes: 0,
+            maximum_bytes,
+            decisions: Vec::new(),
+            unresolved: None,
+            error: None,
+        }
+    }
+
+    fn charge_generated(&mut self, length: usize) -> fmt::Result {
+        if length > self.maximum_bytes.saturating_sub(self.generated_bytes) {
+            self.error = Some(PackagePolicyReviewError::ByteLimit);
+            return Err(fmt::Error);
+        }
+        self.generated_bytes += length;
+        Ok(())
+    }
+
+    fn next_actual_line(&mut self) -> Result<&'a str, fmt::Error> {
+        let Some((line, rest)) = self.remaining.split_once('\n') else {
+            self.error = Some(PackagePolicyReviewError::ChangedFindings);
+            return Err(fmt::Error);
+        };
+        self.remaining = rest;
+        Ok(line)
+    }
+
+    fn verify_expected_line(&mut self, expected: &str) -> fmt::Result {
+        let actual_line = self.next_actual_line()?;
+        if expected.starts_with("comparison ") && actual_line != expected {
+            self.error = Some(PackagePolicyReviewError::Decisions(
+                PackagePolicyDecisionError::WrongComparison,
+            ));
+            return Err(fmt::Error);
+        }
+        if actual_line != expected {
+            self.error = Some(PackagePolicyReviewError::ChangedFindings);
+            return Err(fmt::Error);
+        }
+        Ok(())
+    }
+
+    fn push_fragment(&mut self, fragment: &str) -> fmt::Result {
+        self.current_line.try_reserve(fragment.len()).map_err(|_| {
+            self.error = Some(PackagePolicyReviewError::AllocationFailed);
+            fmt::Error
+        })?;
+        self.current_line.push_str(fragment);
+        Ok(())
+    }
+
+    fn finish(
+        self,
+        result: fmt::Result,
+        changes: &PackagePolicyChangeSet,
+    ) -> Result<PackagePolicyResolution, PackagePolicyReviewError> {
+        use PackagePolicyReviewError as Error;
+        result.map_err(|_| self.error.unwrap_or(Error::AllocationFailed))?;
+        debug_assert!(self.current_line.is_empty());
+        if !self.remaining.is_empty() {
+            return Err(Error::ChangedFindings);
+        }
+        if let Some(subject) = self.unresolved {
+            return Err(Error::UnresolvedDecision(subject));
+        }
+        resolve_package_policy_decisions(changes, changes.fingerprint().digest(), &self.decisions)
+            .map_err(Error::Decisions)
+    }
+}
+
+impl Write for RecoveryVerifier<'_> {
+    fn write_str(&mut self, mut value: &str) -> fmt::Result {
+        self.charge_generated(value.len())?;
+        while let Some((line_part, rest)) = value.split_once('\n') {
+            if self.current_line.is_empty() {
+                self.verify_expected_line(line_part)?;
+            } else {
+                self.push_fragment(line_part)?;
+                let actual_line = self.next_actual_line()?;
+                let expected = self.current_line.as_str();
+                if expected.starts_with("comparison ") && actual_line != expected {
+                    self.error = Some(PackagePolicyReviewError::Decisions(
+                        PackagePolicyDecisionError::WrongComparison,
+                    ));
+                    return Err(fmt::Error);
+                }
+                if actual_line != expected {
+                    self.error = Some(PackagePolicyReviewError::ChangedFindings);
+                    return Err(fmt::Error);
+                }
+                self.current_line.clear();
+            }
+            value = rest;
+        }
+        if !value.is_empty() {
+            self.push_fragment(value)?;
+        }
+        Ok(())
+    }
+}
+
+impl ReviewSink for RecoveryVerifier<'_> {
+    fn choice(&mut self, subject: PackagePolicyDecisionSubject) -> fmt::Result {
+        use PackagePolicyDecisionSubject as Subject;
+        debug_assert!(self.current_line.is_empty());
+        let (kind_prefix, digest_bytes, template_len) = match subject {
+            Subject::RootRole => (
+                "decision root-role ",
+                None,
+                "decision root-role pending\n".len(),
+            ),
+            Subject::SourceReplacement(digest) => (
+                "decision source-replacement ",
+                Some(digest),
+                "decision source-replacement ".len() + 64 + " pending\n".len(),
+            ),
+            Subject::Row(digest) => (
+                "decision row ",
+                Some(digest),
+                "decision row ".len() + 64 + " pending\n".len(),
+            ),
+        };
+        self.charge_generated(template_len)?;
+        let actual_line = self.next_actual_line()?;
+        let Some(after_kind) = actual_line.strip_prefix(kind_prefix) else {
+            self.error = Some(PackagePolicyReviewError::ChangedFindings);
+            return Err(fmt::Error);
+        };
+        let token = if let Some(digest) = digest_bytes {
+            let encoded = crate::lock::hex::encode_hex_digest(&digest);
+            let Some(after_digest) = after_kind.as_bytes().strip_prefix(&encoded) else {
+                self.error = Some(PackagePolicyReviewError::ChangedFindings);
+                return Err(fmt::Error);
+            };
+            let Some(after_space) = after_digest.strip_prefix(b" ") else {
+                self.error = Some(PackagePolicyReviewError::ChangedFindings);
+                return Err(fmt::Error);
+            };
+            std::str::from_utf8(after_space).map_err(|_| {
+                self.error = Some(PackagePolicyReviewError::InvalidDecision);
+                fmt::Error
+            })?
+        } else {
+            after_kind
+        };
+        let disposition = match token {
+            "accept" => ReviewOnlyRootPolicyDisposition::AcceptCandidateChange,
+            "reject" => ReviewOnlyRootPolicyDisposition::RejectCandidateChange,
+            "pending" => {
+                self.unresolved.get_or_insert(subject);
+                return Ok(());
+            }
+            _ => {
+                self.error = Some(PackagePolicyReviewError::InvalidDecision);
+                return Err(fmt::Error);
+            }
+        };
+        self.decisions.try_reserve(1).map_err(|_| {
+            self.error = Some(PackagePolicyReviewError::AllocationFailed);
+            fmt::Error
+        })?;
+        self.decisions.push(PackagePolicyDecision {
+            subject,
+            disposition,
+        });
+        Ok(())
+    }
+}
+
+fn render<S: ReviewSink>(output: &mut S, changes: &PackagePolicyChangeSet) -> fmt::Result {
     writeln!(
         output,
         "omega-package-review 1\ncomparison {}",
@@ -322,7 +458,11 @@ fn render(output: &mut Output, changes: &PackagePolicyChangeSet) -> fmt::Result 
     writeln!(output, "end-review")
 }
 
-fn purposes(output: &mut Output, prefix: &str, values: &[PackageCheckedContext]) -> fmt::Result {
+fn purposes<W: Write>(
+    output: &mut W,
+    prefix: &str,
+    values: &[PackageCheckedContext],
+) -> fmt::Result {
     write!(output, "{prefix} purposes")?;
     if values.is_empty() {
         write!(output, " none")?;
@@ -343,7 +483,7 @@ pub(crate) fn render_build_request(
     Ok(output.finish(result)?.text)
 }
 
-fn build_request(output: &mut Output, request: &RestrictedBuildRequest) -> fmt::Result {
+fn build_request<W: Write>(output: &mut W, request: &RestrictedBuildRequest) -> fmt::Result {
     use package_compilation::build_execution::{
         RestrictedBuildGrant, RestrictedBuildGrantRoot, RestrictedBuildOperation,
     };
@@ -387,7 +527,7 @@ fn build_request(output: &mut Output, request: &RestrictedBuildRequest) -> fmt::
             }
         }
     }
-    let grant = |output: &mut Output, access: &str, grant: &RestrictedBuildGrant| {
+    let grant = |output: &mut W, access: &str, grant: &RestrictedBuildGrant| {
         write!(output, "{access} ")?;
         match grant.root() {
             RestrictedBuildGrantRoot::SourceInventory => write!(output, "source-inventory")?,
@@ -473,7 +613,11 @@ fn role(role: crate::declarations::BuildDeclarationKind) -> &'static str {
     }
 }
 
-fn policy(output: &mut Output, prefix: &str, row: Option<&PackageAcceptanceRow>) -> fmt::Result {
+fn policy<W: Write>(
+    output: &mut W,
+    prefix: &str,
+    row: Option<&PackageAcceptanceRow>,
+) -> fmt::Result {
     match row {
         Some(row) => {
             for line in row.canonical_text().lines() {
@@ -494,8 +638,8 @@ pub(crate) fn render_build_lineage(
     Ok(output.finish(result)?.text)
 }
 
-fn path(
-    output: &mut Output,
+fn path<W: Write>(
+    output: &mut W,
     prefix: &str,
     path: Option<&PackagePolicyDependencyPath>,
 ) -> fmt::Result {
@@ -515,14 +659,67 @@ fn path(
 }
 
 // An absent value renders as `{prefix} none`.
-fn optional<T>(
-    output: &mut Output,
+fn optional<W: Write, T>(
+    output: &mut W,
     prefix: &str,
     value: Option<T>,
-    render: impl FnOnce(&mut Output, T) -> fmt::Result,
+    render: impl FnOnce(&mut W, T) -> fmt::Result,
 ) -> fmt::Result {
     match value {
         Some(value) => render(output, value),
         None => writeln!(output, "{prefix} none"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_recovery_verifier_matches_split_writes_and_refusals() {
+        let row_subject = PackagePolicyDecisionSubject::Row([0x2a; 32]);
+        let hex_row = "2a".repeat(32);
+        let edited = format!(
+            "omega-package-review 1\ncomparison 07\nfinding part-a part-b\ndecision root-role accept\ndecision row {hex_row} reject\n"
+        );
+        let mut verifier = RecoveryVerifier::new(&edited, 4096);
+        writeln!(verifier, "omega-package-review 1").unwrap();
+        writeln!(verifier, "comparison 07").unwrap();
+        write!(verifier, "finding part-a ").unwrap();
+        writeln!(verifier, "part-b").unwrap();
+        verifier
+            .choice(PackagePolicyDecisionSubject::RootRole)
+            .unwrap();
+        verifier.choice(row_subject).unwrap();
+        assert!(verifier.remaining.is_empty());
+        assert!(verifier.unresolved.is_none());
+        assert_eq!(verifier.decisions.len(), 2);
+        assert_eq!(
+            verifier.decisions[0].disposition,
+            ReviewOnlyRootPolicyDisposition::AcceptCandidateChange
+        );
+        assert_eq!(
+            verifier.decisions[1].disposition,
+            ReviewOnlyRootPolicyDisposition::RejectCandidateChange
+        );
+
+        let wrong_comparison = "omega-package-review 1\ncomparison 99\n";
+        let mut bad = RecoveryVerifier::new(wrong_comparison, 4096);
+        writeln!(bad, "omega-package-review 1").unwrap();
+        assert!(writeln!(bad, "comparison 07").is_err());
+        assert_eq!(
+            bad.error,
+            Some(PackagePolicyReviewError::Decisions(
+                PackagePolicyDecisionError::WrongComparison
+            ))
+        );
+
+        let invalid_token = format!("decision row {hex_row} maybe\n");
+        let mut bad_tok = RecoveryVerifier::new(&invalid_token, 4096);
+        assert!(bad_tok.choice(row_subject).is_err());
+        assert_eq!(
+            bad_tok.error,
+            Some(PackagePolicyReviewError::InvalidDecision)
+        );
     }
 }
