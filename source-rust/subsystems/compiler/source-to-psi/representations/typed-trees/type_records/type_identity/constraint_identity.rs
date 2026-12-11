@@ -15,24 +15,29 @@ use arena::HandleSpan;
 
 pub(crate) fn normalize_constrained_base(
     program: &TypedTrees,
-    type_reference: TypeReferenceHandle,
+    mut type_reference: TypeReferenceHandle,
     context: &TypeIdentityContext<'_>,
 ) -> (String, Vec<NormalizedConstraint>) {
-    match program.type_reference_table.type_reference(type_reference) {
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => {
-            let (base, mut all_constraints) =
-                normalize_constrained_base(program, *base_type, context);
-            all_constraints.extend(normalized_constraints(program, *constraints, context));
-            (base, all_constraints)
-        }
-        _ => (
-            normalize_type_reference(program, type_reference, context),
-            Vec::new(),
-        ),
+    let mut layers = Vec::new();
+    let mut total_constraints = 0usize;
+    while let TypeReferenceNode::Constrained {
+        base_type,
+        constraints,
+    } = program.type_reference_table.type_reference(type_reference)
+    {
+        layers.push(*constraints);
+        total_constraints += constraints.len();
+        type_reference = *base_type;
     }
+    let base = normalize_type_reference(program, type_reference, context);
+    if layers.is_empty() {
+        return (base, Vec::new());
+    }
+    let mut all_constraints = Vec::with_capacity(total_constraints);
+    for constraints in layers.into_iter().rev() {
+        extend_normalized_constraints(program, constraints, context, &mut all_constraints);
+    }
+    (base, all_constraints)
 }
 
 pub(crate) fn normalized_constraints(
@@ -40,15 +45,22 @@ pub(crate) fn normalized_constraints(
     constraints: HandleSpan<TypeConstraintNode>,
     context: &TypeIdentityContext<'_>,
 ) -> Vec<NormalizedConstraint> {
-    program
-        .type_reference_table
-        .constraints(constraints)
-        .iter()
-        .map(|constraint| match constraint {
+    let mut out = Vec::with_capacity(constraints.len());
+    extend_normalized_constraints(program, constraints, context, &mut out);
+    out
+}
+
+fn extend_normalized_constraints(
+    program: &TypedTrees,
+    constraints: HandleSpan<TypeConstraintNode>,
+    context: &TypeIdentityContext<'_>,
+    out: &mut Vec<NormalizedConstraint>,
+) {
+    for constraint in program.type_reference_table.constraints(constraints) {
+        let normalized = match constraint {
             TypeConstraintNode::Named(name) => {
                 NormalizedConstraint::Named(name.as_str().to_owned())
             }
-
             TypeConstraintNode::ArithmeticDomain(domain) => {
                 NormalizedConstraint::Arithmetic(domain.name().to_owned())
             }
@@ -62,8 +74,9 @@ pub(crate) fn normalized_constraints(
                     ))
                 }
             },
-        })
-        .collect()
+        };
+        out.push(normalized);
+    }
 }
 
 pub(crate) fn normalized_declared_domain_identity(

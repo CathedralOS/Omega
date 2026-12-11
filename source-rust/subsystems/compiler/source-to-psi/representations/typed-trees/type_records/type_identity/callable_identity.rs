@@ -230,7 +230,6 @@ impl CallableIdentityTable {
     }
 
     fn intern(&mut self, parts: CallableIdentityParts) -> CallableIdentityId {
-        let dispatch_text = parts.result_dispatch.identity();
         let path = self.intern_path(&parts.path);
         let parameters = self.intern_parameters(&parts.parameters);
         let result_dispatch = self.intern_result_dispatch(parts.result_dispatch);
@@ -238,6 +237,11 @@ impl CallableIdentityTable {
         if let Some(interned) = self.record_slots.get(&slot) {
             return *interned;
         }
+        let dispatch_text = result_dispatch
+            .slot()
+            .and_then(|index| self.result_dispatches.get(index))
+            .map(NormalizedResultDispatchSet::identity)
+            .unwrap_or_default();
         let text: Box<str> = compound(
             CoordinateTag::NamedCallable,
             [
@@ -389,13 +393,7 @@ impl TypedTrees {
         length(&mut bytes, requirement.lifetime_parameters.len())?;
         length(&mut bytes, parameters.len())?;
         let mut kinds = Vec::with_capacity(parameters.len());
-        let binders: Vec<(symbols::SymbolHandle, String)> = self
-            .trait_type_parameters(owner)
-            .iter()
-            .chain(parameters.iter())
-            .enumerate()
-            .map(|(ordinal, parameter)| (parameter.symbol, format!("$T{ordinal}")))
-            .collect();
+        let mut binders: Option<Vec<(symbols::SymbolHandle, String)>> = None;
         for parameter in parameters {
             let (kind, contract) = match &parameter.kind {
                 TypeParameterKind::Type => (1, String::new()),
@@ -422,13 +420,24 @@ impl TypedTrees {
                     use crate::source_state::type_identity::identity_context::{
                         TypeIdentityContext, TypeIdentityQualification,
                     };
+                    let binders = binders.get_or_insert_with(|| {
+                        let owner_parameters = self.trait_type_parameters(owner);
+                        let mut list =
+                            Vec::with_capacity(owner_parameters.len() + parameters.len());
+                        for (ordinal, parameter) in
+                            owner_parameters.iter().chain(parameters.iter()).enumerate()
+                        {
+                            list.push((parameter.symbol, format!("$T{ordinal}")));
+                        }
+                        list
+                    });
                     let invalid = std::cell::Cell::new(false);
                     let context = TypeIdentityContext {
                         application_owner: requirement.symbol,
                         application_argument_owner: requirement.symbol,
                         invalid_application: Some(&invalid),
                         qualification: TypeIdentityQualification::PackageQualified,
-                        binders: &binders,
+                        binders,
                         ..Default::default()
                     };
                     let identity = crate::source_state::runtime_callable_identity::machine_contract(
@@ -519,17 +528,17 @@ impl TypedTrees {
         missing_owner: Option<&std::cell::Cell<bool>>,
     ) -> Option<(Vec<String>, String, usize)> {
         let owner = scope.declaration;
-        let mut type_parameters = self.trait_type_parameters(owner).to_vec();
-        type_parameters.extend(
-            self.state_signature_type_parameters(requirement)
-                .iter()
-                .cloned(),
-        );
+        let owner_type_parameters = self.trait_type_parameters(owner);
+        let requirement_type_parameters = self.state_signature_type_parameters(requirement);
+        let mut type_parameters =
+            Vec::with_capacity(owner_type_parameters.len() + requirement_type_parameters.len());
+        type_parameters.extend(owner_type_parameters.iter().cloned());
+        type_parameters.extend(requirement_type_parameters.iter().cloned());
         let requirement_lifetime_owner = self.lifetime_declaration_owner(requirement.symbol);
         let declared = super::declaration_lifetime_parameters(self, requirement_lifetime_owner)
             .map_or(requirement.lifetime_parameters.len(), <[_]>::len);
         let formals = self.executable_lifetime_parameters(requirement.symbol);
-        let mut regions = Vec::new();
+        let mut regions = Vec::with_capacity(formals.len().saturating_sub(declared));
         for formal in formals.iter().skip(declared) {
             regions.push((
                 *formal,
@@ -603,16 +612,27 @@ impl TypedTrees {
         let lifetime_owner = self.lifetime_declaration_owner(machine.symbol);
         let declared = super::declaration_lifetime_parameters(self, lifetime_owner)?.len();
         let formals = self.executable_lifetime_parameters(machine.symbol);
-        let mut regions = application.resolved_lifetimes.to_vec();
-        for formal in formals.iter().skip(declared) {
-            regions.push((
-                *formal,
-                super::LifetimeParameterIdentity {
-                    declaration: lifetime_owner,
-                    ordinal: formal.ordinal,
-                },
-            ));
-        }
+        let extra_regions = if declared < formals.len() {
+            let mut regions = Vec::with_capacity(
+                application.resolved_lifetimes.len() + (formals.len() - declared),
+            );
+            regions.extend_from_slice(application.resolved_lifetimes);
+            for formal in formals.iter().skip(declared) {
+                regions.push((
+                    *formal,
+                    super::LifetimeParameterIdentity {
+                        declaration: lifetime_owner,
+                        ordinal: formal.ordinal,
+                    },
+                ));
+            }
+            Some(regions)
+        } else {
+            None
+        };
+        let resolved_lifetimes = extra_regions
+            .as_deref()
+            .unwrap_or(application.resolved_lifetimes);
         self.signature_definition_types(
             super::callable_type_binders(machine.symbol, self.machine_type_parameters(machine)),
             (machine.symbol, entry.symbol),
@@ -621,7 +641,7 @@ impl TypedTrees {
             entry.return_type,
             &super::identity_context::TypeIdentityContext {
                 application_argument_owner: machine.symbol,
-                resolved_lifetimes: &regions,
+                resolved_lifetimes,
                 ..application
             },
         )
@@ -743,28 +763,29 @@ impl TypedTrees {
         if let Some(requirement) = self.machine(operator.symbol) {
             return self.machine_callable_identity(requirement);
         }
-        let parts = self.boundary_operator_identity_parts(operator);
-        self.callable_identities.with_mut(|table| {
-            parts
-                .map(|parts| table.intern_boundary_operator(parts))
-                .unwrap_or_default()
-        })
+        let Some(parts) = self.boundary_operator_identity_parts(operator) else {
+            return Default::default();
+        };
+        self.callable_identities
+            .with_mut(|table| table.intern_boundary_operator(parts))
     }
 
     fn boundary_operator_identity_parts(
         &self,
         operator: &OperatorDefinition,
     ) -> Option<BoundaryOperatorIdentityParts> {
-        let parameter_types = self
-            .operator_parameters(operator)
-            .iter()
-            .map(|parameter| self.normalized_type_identity(parameter.type_reference))
-            .collect::<Vec<_>>();
-        let parameters = parameter_types
-            .iter()
-            .map(|identity| self.type_identity_text(*identity))
-            .collect::<Option<Vec<_>>>()?
-            .join(",");
+        let operator_parameters = self.operator_parameters(operator);
+        let mut parameter_types = Vec::with_capacity(operator_parameters.len());
+        let mut parameters = String::new();
+        for (index, parameter) in operator_parameters.iter().enumerate() {
+            let identity = self.normalized_type_identity(parameter.type_reference);
+            let text = self.type_identity_text(identity)?;
+            if index > 0 {
+                parameters.push(',');
+            }
+            parameters.push_str(&text);
+            parameter_types.push(identity);
+        }
         let result_type = if operator.return_type.is_valid() {
             let identity = self.normalized_type_identity(operator.return_type);
             identity.is_valid().then_some(identity)?
@@ -784,8 +805,11 @@ impl TypedTrees {
     }
 
     fn intern_callable_identity(&self, parts: Option<CallableIdentityParts>) -> CallableIdentityId {
+        let Some(parts) = parts else {
+            return CallableIdentityId::default();
+        };
         self.callable_identities
-            .with_mut(|table| parts.map(|parts| table.intern(parts)).unwrap_or_default())
+            .with_mut(|table| table.intern(parts))
     }
 
     pub fn callable_identity_parameters(
