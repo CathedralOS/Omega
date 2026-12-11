@@ -13,9 +13,7 @@ public machine domain_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     domain: @[u8],
     canonical: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, domain);
     |dde|::dde_u64(enc, canonical.length);
     |dde|::dde_raw(enc, canonical);
@@ -26,9 +24,7 @@ public machine encode_string(
     out: @mutable [u8],
     pos: u64,
     value: @[u8]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, value.length);
     transition !w1.ok {
         true -> w1,
@@ -41,9 +37,7 @@ public machine encode_string_range(
     pos: u64,
     r: |rv|::SliceRange,
     pool: @[u8]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     transition r.start <= r.end && r.end <= pool.length {
         true -> encode_string(out, pos, pool[r.start..r.end]),
         _ -> encode_string(out, pos, "")
@@ -54,9 +48,7 @@ public machine encode_u16_list(
     out: @mutable [u8],
     pos: u64,
     values: @[u16]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, values.length);
     transition !w1.ok {
         true -> w1,
@@ -67,17 +59,17 @@ public machine encode_u16_list(
         out: @mutable [u8],
         pos: u64,
         values: @[u16],
-        i: u64
+        element_index: u64
     ) -> |cb|::WriteResult
-        requires i <= values.length
-        terminates?
+        requires element_index <= values.length
+        terminates by values.length - element_index
     {
-        transition i < values.length {
+        transition element_index < values.length {
             true -> {
-                let w: |cb|::WriteResult = |cb|::write_u16(out, pos, values[i]);
+                let w: |cb|::WriteResult = |cb|::write_u16(out, pos, values[element_index]);
                 transition !w.ok {
                     true -> w,
-                    _ -> walk(out, w.next_pos, values, i + 1u64)
+                    _ -> walk(out, w.next_pos, values, element_index + 1u64)
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
@@ -90,9 +82,7 @@ public machine encode_u16_range(
     pos: u64,
     r: |rv|::SliceRange,
     pool: @[u16]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     transition r.start <= r.end && r.end <= pool.length {
         true -> encode_u16_list(out, pos, pool[r.start..r.end]),
         _ -> |cb|::write_u64(out, pos, 0u64)
@@ -104,9 +94,7 @@ public machine encode_optional_u16(
     pos: u64,
     is_some: bool,
     value: u16
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     transition is_some {
         true -> {
             let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
@@ -123,9 +111,7 @@ public machine encode_native_target(
     out: @mutable [u8],
     pos: u64,
     target: |tp|::NativeTarget
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, target.architecture);
     transition !w1.ok {
         true -> w1,
