@@ -1458,6 +1458,8 @@ public machine check_deref_field_write_inst(
         let p: |fir|::Place = ir.places[pid];
         let lid: u64 = cs.place_loan_id[pid] as u64;
         let mask: u64 = |cown|::field_span_mask(prog, ins.type_id, f_idx);
+        let root: u64 = restoration_root(ir, cs, pid, lid);
+        let root_mask: u64 = restoration_root_mask(prog, cs, lid, ins.type_id, f_idx, root);
         let vlo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
         let vhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let tbase: u16 = |fir|::strip_domains(prog, ins.type_id);
@@ -1483,10 +1485,10 @@ public machine check_deref_field_write_inst(
             (|fir|::strip_domains(prog, p.type_id) != |fir|::TY_BORROW_MUT && |fir|::strip_domains(prog, p.type_id) != |fir|::TY_BORROW_WRITE) || p.mutable_flag != 1 ->
                 |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             dfw_conflict -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            (cs.place_rest_mask[pid] & mask) == 0 && |cown|::type_is_linear(prog, ins.type_id) ->
+            !field_refill(cs, pid, mask, root, root_mask) && |cown|::type_is_linear(prog, ins.type_id) ->
                 |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
             !val_ok -> |cint|::reject(cs, |cst|::CHK_CONST_RANGE, idx, ins.src_tok),
-            true -> commit_dfw(prog, ir, ins, idx, pid, vid, lid, f_idx, mask, is_agg, cs)
+            true -> commit_dfw(prog, ir, ins, idx, pid, vid, lid, f_idx, mask, root, root_mask, is_agg, cs)
         }
     }
     machine commit_dfw(
@@ -1499,6 +1501,8 @@ public machine check_deref_field_write_inst(
         lid: u64,
         f_idx: u64,
         mask: u64,
+        root: u64,
+        root_mask: u64,
         is_agg: bool,
         cs: @mutable |cst|::CheckState
     ) -> bool
@@ -1506,6 +1510,13 @@ public machine check_deref_field_write_inst(
         terminates?
     {
         |cown|::mark_param_written(ir, pid, lid, cs);
+        match root > 0 && root < |fir|::MAX_PLACES && root_mask != 0 {
+            true -> {
+                cs.place_rest_mask[root] = cs.place_rest_mask[root] & (~root_mask);
+            },
+            _ -> {
+            }
+        };
         |crel|::invalidate_rel_place_field(ir, pid, f_idx, cs);
         cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
         match pid < 128 && cs.place_ver[pid] < 65535 {
@@ -1574,6 +1585,65 @@ public machine check_deref_field_write_inst(
                 }
         };
         true
+    }
+    // A take through a projected loan records the restoration on its root.
+    // Rebase the written span to that same root and leave other fields open.
+    machine restoration_root(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        pid: u64,
+        lid: u64
+    ) -> u64
+        terminates?
+    {
+        let root: u64 = match lid > 0 && lid < 32 && cs.loan_root_is_recast[lid] == 0 {
+            true -> cs.loan_root[lid] as u64,
+            _ -> 0
+        };
+        match root > 0 && root < |fir|::MAX_PLACES && root <= ir.place_count && root != pid {
+            true -> root,
+            _ -> 0
+        }
+    }
+    machine restoration_root_mask(
+        prog: @|pops|::ProgramArena,
+        cs: @|cst|::CheckState,
+        lid: u64,
+        ty: u16,
+        f_idx: u64,
+        root: u64
+    ) -> u64
+        terminates?
+    {
+        let base: u64 = match root > 0 && lid > 0 && lid < 32 {
+            true ->
+                match cs.loan_root_fidx[lid] == 65535 {
+                    true -> 0,
+                    _ -> cs.loan_root_fidx[lid] as u64
+                },
+            _ -> 65535
+        };
+        let mask: u64 = match base < 63 && f_idx < 63 - base {
+            true -> |cown|::field_span_mask(prog, ty, base + f_idx),
+            _ -> 0
+        };
+        // High fields share one summary bit, which cannot identify a refill.
+        match (mask & (1u64 << 63)) == 0 {
+            true -> mask,
+            _ -> 0
+        }
+    }
+    machine field_refill(
+        cs: @|cst|::CheckState,
+        pid: u64,
+        mask: u64,
+        root: u64,
+        root_mask: u64
+    ) -> bool
+        requires pid < |fir|::MAX_PLACES
+        terminates?
+    {
+        (cs.place_rest_mask[pid] & mask) != 0 || (root_mask != 0 && root > 0 && root < |fir|::MAX_PLACES && (cs.place_rest_mask[root] & root_mask) == root_mask)
     }
     machine update_local_root_slot(
         ir: @|fir|::FlatIR,
@@ -4996,6 +5066,15 @@ machine is_data_field_erased(
     }
 }
 
+machine erased_place(
+    ir: @|fir|::FlatIR,
+    pid: u64
+) -> bool
+    terminates?
+{
+    pid > 0 && pid < |fir|::MAX_PLACES && (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0
+}
+
 // Enforce the strict one-way erasure boundary on non-INST_ERASED instructions (acyclic).
 public machine check_runtime_erased_flow(
     prog: @|pops|::ProgramArena,
@@ -5011,7 +5090,18 @@ public machine check_runtime_erased_flow(
     transition {
         cs.blk_dead != 0 || (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0 -> true,
         cs.any_erased == 0 && op != 3 && op != 64 && op != 70 -> true,
+        reads_place(op) && erased_place(ir, ins.arg0) -> |cint|::reject(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
         _ -> chk_rt(prog, ir, ins, idx, cs)
+    }
+    machine reads_place(
+        op: u8
+    ) -> bool
+        terminates?
+    {
+        op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_INDEX_READ || op == |fir|::OP_DEREF_READ || op == |fir|::OP_DEREF_FIELD_READ
+            || op == |fir|::OP_SLICE_LEN || op == |fir|::OP_SLICE_READ || op == |fir|::OP_BORROW || op == |fir|::OP_REBORROW || op == |fir|::OP_MAKE_SLICE
+            || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_MOVE || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_DEREF_MOVE_FIELD || op == |fir|::OP_GET_TAG
+            || op == |fir|::OP_CASE_PAYLOAD
     }
     machine chk_rt(
         prog: @|pops|::ProgramArena,
@@ -5295,7 +5385,10 @@ public machine propagate_val_erased(
         };
         match op == |fir|::OP_FIELD_READ && dst > 0 && dst < |fir|::MAX_VALS {
             true ->
-                match is_data_field_erased(prog, ir, ins.arg0, ins.arg1) || (ins.type_id > 18 && |fir|::is_erased_type(prog, ins.type_id)) {
+                match erased_place(ir, ins.arg0) || is_data_field_erased(prog, ir, ins.arg0, ins.arg1) || (ins.type_id > 18 && |fir|::is_erased_type(
+                        prog,
+                        ins.type_id
+                    )) {
                     true -> {
                         cs.val_erased[dst] = 1;
                         cs.any_erased = 1;
@@ -5313,14 +5406,6 @@ public machine propagate_val_erased(
             _ -> {
             }
         };
-    }
-    machine is_place_er(
-        ir: @|fir|::FlatIR,
-        pid: u64
-    ) -> bool
-        terminates?
-    {
-        pid > 0 && pid < |fir|::MAX_PLACES && (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0
     }
     // Propagate erased-value taint only from operands that are actually ValIds
     // (or PLACE_ERASED on PlaceId operands) so a PlaceId or DeclId never aliases
@@ -5365,18 +5450,18 @@ public machine propagate_val_erased(
             70 -> is_val_er(cs, ins.arg0),
             177 -> is_val_er(cs, ins.arg0),
             179 -> is_val_er(cs, ins.arg0),
-            16 -> is_place_er(ir, ins.arg0) || is_val_er(cs, ins.arg1),
-            36 -> is_place_er(ir, ins.arg0) || is_val_er(cs, ins.arg1),
-            18 -> is_place_er(ir, ins.arg0),
-            31 -> is_place_er(ir, ins.arg0),
-            35 -> is_place_er(ir, ins.arg0),
-            45 -> is_place_er(ir, ins.arg0),
-            46 -> is_place_er(ir, ins.arg0),
-            51 -> is_place_er(ir, ins.arg0),
-            52 -> is_place_er(ir, ins.arg0),
-            53 -> is_place_er(ir, ins.arg0),
-            54 -> is_place_er(ir, ins.arg0),
-            56 -> is_place_er(ir, ins.arg0),
+            16 -> erased_place(ir, ins.arg0) || is_val_er(cs, ins.arg1),
+            36 -> erased_place(ir, ins.arg0) || is_val_er(cs, ins.arg1),
+            18 -> erased_place(ir, ins.arg0),
+            31 -> erased_place(ir, ins.arg0),
+            35 -> erased_place(ir, ins.arg0),
+            45 -> erased_place(ir, ins.arg0),
+            46 -> erased_place(ir, ins.arg0),
+            51 -> erased_place(ir, ins.arg0),
+            52 -> erased_place(ir, ins.arg0),
+            53 -> erased_place(ir, ins.arg0),
+            54 -> erased_place(ir, ins.arg0),
+            56 -> erased_place(ir, ins.arg0),
             _ -> false
         }
     }
