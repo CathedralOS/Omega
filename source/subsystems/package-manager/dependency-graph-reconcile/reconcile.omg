@@ -252,6 +252,41 @@ machine binary_search_package_order_loop(
     }
 }
 
+machine lookup_package_order(
+    nodes: @[AcceptedNode],
+    package_order: @[u64; 16],
+    count: u64,
+    target_key_id: u32
+) -> PackageOrderSearch
+    requires count <= MAX_PACKAGES
+{
+    match count == 0u64 {
+        true -> PackageOrderSearch { found: false, slot_index: 0u64, node_index: NONE_IDX },
+        false -> {
+            let last_slot: u64 = count - 1u64;
+            let last_node_index: u64 = package_order[last_slot];
+            match last_node_index < nodes.length {
+                true -> {
+                    let last_key_id: u32 = nodes[last_node_index].key_id;
+                    match last_key_id < target_key_id {
+                        true -> PackageOrderSearch { found: false, slot_index: count, node_index: NONE_IDX },
+                        false ->
+                            match last_key_id == target_key_id {
+                                true -> PackageOrderSearch {
+                                        found: true,
+                                        slot_index: last_slot,
+                                        node_index: last_node_index
+                                    },
+                                false -> binary_search_package_order_loop(nodes, package_order, target_key_id, 0u64, last_slot, 17u64)
+                            }
+                    }
+                },
+                false -> binary_search_package_order_loop(nodes, package_order, target_key_id, 0u64, count, 17u64)
+            }
+        }
+    }
+}
+
 machine insert_package_order_shift_loop(
     package_order: @mutable [u64; 16],
     insert_index: u64,
@@ -693,14 +728,7 @@ machine process_requester_edges_loop(
                                                         second_dup_occ: 0u64
                                                     },
                                                 false -> {
-                                                    let lookup: PackageOrderSearch = binary_search_package_order_loop(
-                                                        @nodes[..],
-                                                        package_order,
-                                                        child.key_id,
-                                                        0u64,
-                                                        st.pkg_count,
-                                                        17u64
-                                                    );
+                                                    let lookup: PackageOrderSearch = lookup_package_order(@nodes[..], package_order, st.pkg_count, child.key_id);
                                                     match lookup.found && lookup.node_index < st.pkg_count && lookup.node_index < MAX_PACKAGES {
                                                         true -> {
                                                             out_edges[st.edge_count] = ResolvedEdge {
