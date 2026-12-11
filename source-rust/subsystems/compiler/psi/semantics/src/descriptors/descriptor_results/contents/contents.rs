@@ -868,9 +868,9 @@ impl DescriptorContentsQuery {
             .or_else(|| projection.window_presentation_input_path(index, &mut position_exists))
         {
             self.projected(index, root_type, &Projection::new(input), through_contents)?
-        } else if let Some(origin_path) =
-            projection.captured_window_element_bound_path(&mut position_exists)
-        {
+        } else {
+            let origin_path =
+                projection.captured_window_element_bound_path(&mut position_exists)?;
             let mut query = self.clone();
             let mut selected = self.selected_type_indexed(index, root_type)??;
             if through_contents
@@ -890,8 +890,6 @@ impl DescriptorContentsQuery {
             query.steps.extend(suffix.steps);
             query.validate_indexed(index, root_type)?;
             query
-        } else {
-            return None;
         };
         let ty = array.selected_type_indexed(index, root_type)??;
         match index.find(ty)?.shape {
