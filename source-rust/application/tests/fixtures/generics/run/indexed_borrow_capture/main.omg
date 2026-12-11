@@ -1,13 +1,23 @@
-// Expected exit: 0. Reading an indexed borrow keeps its original array address.
+// Expected exit: 0. Indexed borrows read and write the selected array element.
 machine read(value: @u8) -> u8 { $value }
+
+machine update(values: @mutable [u16], base: u64, index: u64, delta: u16)
+requires base <= values.length && index < values.length - base {
+    let entry: @mutable u16 = @mutable values[base + index];
+    $entry = $entry +% delta;
+}
+
 machine main() crashes? Trap {
     let bytes: [u8; 3] = [17u8, 37u8, 91u8];
     let view: @[u8] = @bytes[..];
     let first: u8 = read(@view[0u64]);
     let middle: u8 = read(@view[1u64]);
     let last: u8 = read(@view[2u64]);
+    mutable values: [u16; 3] = [31u16, 1000u16, 7u16];
+    update(@mutable values[..], 1u64, 0u64, 42u16);
     transition first == 17u8 && middle == 37u8 && last == 91u8
-        && bytes[0u64] == 17u8 && bytes[1u64] == 37u8 && bytes[2u64] == 91u8 {
+        && bytes[0u64] == 17u8 && bytes[1u64] == 37u8 && bytes[2u64] == 91u8
+        && values[0u64] == 31u16 && values[1u64] == 1042u16 && values[2u64] == 7u16 {
         true -> done(),
         false -> wrong()
     }
