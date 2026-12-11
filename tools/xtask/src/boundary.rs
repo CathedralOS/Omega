@@ -1727,10 +1727,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
 
 fn parse_omega_use_package(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
-    let rest = trimmed.strip_prefix("use ")?.trim_start();
-    let rest = rest.strip_prefix('{')?;
-    let end = rest.find('}')?;
-    Some(&rest[..end])
+    let package_text = trimmed.strip_prefix("use ")?.trim_start();
+    let package_text = package_text.strip_prefix('{')?;
+    let closing_brace_offset = package_text.find('}')?;
+    Some(&package_text[..closing_brace_offset])
 }
 
 fn line_has_parent_relative_use(line: &str) -> bool {
@@ -1743,11 +1743,11 @@ fn line_has_parent_relative_use(line: &str) -> bool {
 
 fn parse_build_path_location(line: &str) -> Option<&str> {
     let code = line.split("//").next().unwrap_or(line);
-    let idx = code.find("location:")?;
-    let rest = code[idx + "location:".len()..].trim_start();
-    let rest = rest.strip_prefix('"')?;
+    let location_field_offset = code.find("location:")?;
+    let location_text = code[location_field_offset + "location:".len()..].trim_start();
+    let location_text = location_text.strip_prefix('"')?;
     let end = rest.find('"')?;
-    Some(&rest[..end])
+    Some(&location_text[..closing_quote_offset])
 }
 
 fn normalize_lexical(path: &Path) -> String {

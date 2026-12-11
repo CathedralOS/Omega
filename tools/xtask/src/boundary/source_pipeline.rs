@@ -80,24 +80,26 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
     },
 ];
 
-fn stage_index_of(rel: &str, spec: &CompilerHalfSpec) -> Option<usize> {
+fn stage_index_of(relative_path: &str, spec: &CompilerHalfSpec) -> Option<usize> {
     let prefix = format!("{}/pipeline/", spec.root);
-    let rest = rel.strip_prefix(&prefix)?;
-    let mut parts = rest.split('/');
-    let phase = parts.next()?;
-    let stage = parts.next()?;
+    let pipeline_path = relative_path.strip_prefix(&prefix)?;
+    let mut path_components = pipeline_path.split('/');
+    let phase = path_components.next()?;
+    let stage = path_components.next()?;
     spec.stages
         .iter()
-        .position(|&(p, s)| p == phase && s == stage)
+        .position(|&(expected_phase, expected_stage)| {
+            expected_phase == phase && expected_stage == stage
+        })
 }
 
 fn parse_use_target(line: &str) -> Option<&str> {
     let code = line.split("//").next().unwrap_or(line).trim_start();
-    let rest = code.strip_prefix("use ")?.trim_start();
-    let end = rest
-        .find(|ch: char| ch.is_whitespace() || ch == ';')
-        .unwrap_or(rest.len());
-    let target = &rest[..end];
+    let import_text = code.strip_prefix("use ")?.trim_start();
+    let target_end_offset = import_text
+        .find(|character: char| character.is_whitespace() || character == ';')
+        .unwrap_or(import_text.len());
+    let target = &import_text[..target_end_offset];
     if target.is_empty() {
         None
     } else {
@@ -229,37 +231,39 @@ fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut
     let mut files = Vec::new();
     collect_files_with_ext(&pipeline_dir, "omg", &mut files, violations);
     for path in files {
-        let rel = path
+        let relative_path = path
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        let Some(owner_idx) = stage_index_of(&rel, spec) else {
+        let Some(owner_stage_index) = stage_index_of(&relative_path, spec) else {
             continue;
         };
-        let (owner_phase, owner_stage) = spec.stages[owner_idx];
-        let Some(text) = read_audited_source(&path, &rel, violations) else {
+        let (owner_phase, owner_stage) = spec.stages[owner_stage_index];
+        let Some(text) = read_audited_source(&path, &relative_path, violations) else {
             continue;
         };
         let is_build_file = path.file_name().is_some_and(|name| name == "build.omg");
-        let parent_rel = Path::new(&rel).parent().unwrap_or_else(|| Path::new(""));
+        let relative_parent = Path::new(&relative_path)
+            .parent()
+            .unwrap_or_else(|| Path::new(""));
 
         for (index, line) in text.lines().enumerate() {
             let line_no = index + 1;
-            if let Some(pkg) = parse_omega_use_package(line)
+            if let Some(package_name) = parse_omega_use_package(line)
                 && spec.source_free_phase == Some(owner_phase)
-                && pkg == "omega_source"
+                && package_name == "omega_source"
             {
                 violations.push(format!(
-                    "{rel}:{line_no}: source-free phase `{owner_phase}` must not import `{{omega_source}}`"
+                    "{relative_path}:{line_no}: source-free phase `{owner_phase}` must not import `{{omega_source}}`"
                 ));
             }
             if let Some(target) = parse_use_target(line) {
-                check_use_targets(target, parent_rel, spec, |resolved| {
+                check_use_targets(target, relative_parent, spec, |resolved| {
                     check_stage_target(
-                        &rel,
+                        &relative_path,
                         line_no,
-                        owner_idx,
+                        owner_stage_index,
                         owner_phase,
                         owner_stage,
                         resolved,
@@ -269,18 +273,18 @@ fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut
                 });
             }
             if is_build_file && let Some(location) = parse_build_path_location(line) {
-                let resolved = normalize_lexical(&parent_rel.join(location));
+                let resolved = normalize_lexical(&relative_parent.join(location));
                 if spec.source_free_phase == Some(owner_phase)
                     && resolved == "source/subsystems/source"
                 {
                     violations.push(format!(
-                        "{rel}:{line_no}: source-free phase `{owner_phase}` must not depend on `source/subsystems/source`"
+                        "{relative_path}:{line_no}: source-free phase `{owner_phase}` must not depend on `source/subsystems/source`"
                     ));
                 }
                 check_stage_target(
-                    &rel,
+                    &relative_path,
                     line_no,
-                    owner_idx,
+                    owner_stage_index,
                     owner_phase,
                     owner_stage,
                     &resolved,
@@ -304,27 +308,35 @@ fn check_half_representation_edges(
     let mut files = Vec::new();
     collect_files_with_ext(&reps_dir, "omg", &mut files, violations);
     for path in files {
-        let rel = path
+        let relative_path = path
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        let Some(text) = read_audited_source(&path, &rel, violations) else {
+        let Some(text) = read_audited_source(&path, &relative_path, violations) else {
             continue;
         };
         let is_build_file = path.file_name().is_some_and(|name| name == "build.omg");
-        let parent_rel = Path::new(&rel).parent().unwrap_or_else(|| Path::new(""));
+        let relative_parent = Path::new(&relative_path)
+            .parent()
+            .unwrap_or_else(|| Path::new(""));
 
         for (index, line) in text.lines().enumerate() {
             let line_no = index + 1;
             if let Some(target) = parse_use_target(line) {
-                check_use_targets(target, parent_rel, spec, |resolved| {
-                    check_representation_target(&rel, line_no, resolved, spec, violations);
+                check_use_targets(target, relative_parent, spec, |resolved| {
+                    check_representation_target(
+                        &relative_path,
+                        line_no,
+                        resolved,
+                        spec,
+                        violations,
+                    );
                 });
             }
             if is_build_file && let Some(location) = parse_build_path_location(line) {
-                let resolved = normalize_lexical(&parent_rel.join(location));
-                check_representation_target(&rel, line_no, &resolved, spec, violations);
+                let resolved = normalize_lexical(&relative_parent.join(location));
+                check_representation_target(&relative_path, line_no, &resolved, spec, violations);
             }
         }
     }
