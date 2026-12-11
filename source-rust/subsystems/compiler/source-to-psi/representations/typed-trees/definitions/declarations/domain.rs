@@ -1232,14 +1232,17 @@ pub struct AppliedDomainApplication {
     pub theory: Option<Result<DomainDefinition, String>>,
 }
 
+type DomainApplicationIndex = crate::declaration_tables_and_index::flat_handle_index::FlatKeyMap<
+    (SymbolHandle, semantic_vocabulary::SemanticDomainId),
+    usize,
+>;
+
 /// Keeps rows in preparation order; the lookup map is rebuilt on load and
 /// never serialized as a second source of truth.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppliedDomainApplications {
     rows: arena::RetainedRows<AppliedDomainApplication>,
-    by_application: std::sync::Arc<
-        arena::HandleKeyMap<(SymbolHandle, semantic_vocabulary::SemanticDomainId), usize>,
-    >,
+    by_application: Option<std::sync::Arc<DomainApplicationIndex>>,
 }
 
 impl AppliedDomainApplications {
@@ -1257,16 +1260,24 @@ impl AppliedDomainApplications {
         identity: semantic_vocabulary::SemanticDomainId,
     ) -> Option<&AppliedDomainApplication> {
         self.by_application
+            .as_ref()?
             .get(&(declaration, identity))
             .and_then(|position| self.rows.get(*position))
     }
 
     pub(crate) fn insert(&mut self, application: AppliedDomainApplication) -> bool {
         let key = (application.declaration, application.identity);
-        if self.by_application.contains_key(&key) {
+        if self
+            .by_application
+            .as_ref()
+            .is_some_and(|index| index.get(&key).is_some())
+        {
             return false;
         }
-        std::sync::Arc::make_mut(&mut self.by_application).insert(key, self.rows.len());
+        let index = self
+            .by_application
+            .get_or_insert_with(|| std::sync::Arc::new(DomainApplicationIndex::new()));
+        std::sync::Arc::make_mut(index).insert(key, self.rows.len());
         self.rows.push(application);
         true
     }
@@ -1288,24 +1299,40 @@ impl record_storage::Record for AppliedDomainApplications {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         let rows = arena::RetainedRows::<AppliedDomainApplication>::read(input)?;
-        let allocation = rows
+        if rows.is_empty() {
+            return Ok(Self {
+                rows,
+                by_application: None,
+            });
+        }
+        let entry_allocation = rows
             .len()
             .checked_mul(std::mem::size_of::<(
                 (SymbolHandle, semantic_vocabulary::SemanticDomainId),
                 usize,
             )>())
             .ok_or_else(|| input.error("domain application index allocation overflow"))?;
+        let bucket_capacity = rows
+            .len()
+            .saturating_mul(10)
+            .div_ceil(7)
+            .max(8)
+            .next_power_of_two();
+        let bucket_allocation = bucket_capacity
+            .checked_mul(std::mem::size_of::<u32>())
+            .ok_or_else(|| input.error("domain application bucket allocation overflow"))?;
         let owner = record_storage::shared_allocation_bytes(std::alloc::Layout::new::<
-            arena::HandleKeyMap<(SymbolHandle, semantic_vocabulary::SemanticDomainId), usize>,
+            DomainApplicationIndex,
         >())
         .ok_or_else(|| input.error("domain application index owner allocation overflow"))?;
         input.allocate(
-            allocation
-                .checked_add(owner)
+            entry_allocation
+                .checked_add(bucket_allocation)
+                .and_then(|bytes| bytes.checked_add(owner))
                 .ok_or_else(|| input.error("domain application index allocation overflow"))?,
         )?;
-        let mut by_application =
-            arena::HandleKeyMap::with_capacity_and_hasher(rows.len(), arena::BuildIndexHasher);
+        let mut by_application = DomainApplicationIndex::new();
+        by_application.reserve(rows.len());
         for (position, row) in rows.iter().enumerate() {
             if by_application
                 .insert((row.declaration, row.identity), position)
@@ -1316,7 +1343,7 @@ impl record_storage::Record for AppliedDomainApplications {
         }
         Ok(Self {
             rows,
-            by_application: std::sync::Arc::new(by_application),
+            by_application: Some(std::sync::Arc::new(by_application)),
         })
     }
 }

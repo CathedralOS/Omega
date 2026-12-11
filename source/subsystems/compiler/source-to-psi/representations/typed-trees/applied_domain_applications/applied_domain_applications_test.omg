@@ -1,0 +1,256 @@
+use applied_domain_applications.omg as domain_apps;
+
+public data AppliedDomainWorkspace [copy] {
+    rows: [|domain_apps|::AppliedDomainApplicationRow; 16];
+    buckets: [u32; 32];
+}
+
+public trait AppliedDomainApplicationsTests {
+    machine run(
+        workspace: @mutable AppliedDomainWorkspace
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data AppliedDomainTestFunction = machine(workspace: @mutable AppliedDomainWorkspace) crashes? Trap terminates?;
+
+public machine with_applied_domain_workspace<const Test: AppliedDomainTestFunction>()
+    crashes? Trap
+    terminates?
+{
+    mutable workspace: AppliedDomainWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_application_row(
+    arena_index: u32,
+    generation: u32,
+    semantic_domain_id: u64,
+    argument_start: u64,
+    argument_count: u64
+) -> |domain_apps|::AppliedDomainApplicationRow
+    reaches none
+{
+    |domain_apps|::AppliedDomainApplicationRow {
+        key: |domain_apps|::DomainApplicationKey {
+            declaration: |domain_apps|::SymbolHandle { arena_index: arena_index, generation: generation },
+            semantic_domain_id: semantic_domain_id
+        },
+        argument_start: argument_start,
+        argument_count: argument_count,
+        is_closed: true,
+        theory_state: |domain_apps|::THEORY_PENDING,
+        theory_definition_index: 0u32
+    }
+}
+
+public machine test_insert_lookup_dedup_and_rebuild_rejects_duplicates(
+    workspace: @mutable AppliedDomainWorkspace
+)
+    satisfies AppliedDomainApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_count: u64 = |domain_apps|::applied_domain_applications_clear(@mutable workspace.buckets[..]);
+
+    // Distinct keys differing only in generation or semantic_domain_id all insert.
+    let row_zero: |domain_apps|::AppliedDomainApplicationRow = make_application_row(7u32, 2u32, 42u64, 0u64, 1u64);
+    let row_one: |domain_apps|::AppliedDomainApplicationRow = make_application_row(7u32, 3u32, 42u64, 1u64, 1u64);
+    let row_two: |domain_apps|::AppliedDomainApplicationRow = make_application_row(7u32, 2u32, 41u64, 2u64, 2u64);
+
+    let step_zero: |domain_apps|::ApplicationInsertOutcome = |domain_apps|::applied_domain_applications_insert(
+        @mutable workspace.rows[..],
+        empty_count,
+        @mutable workspace.buckets[..],
+        row_zero
+    );
+    require_true(step_zero.inserted && !step_zero.duplicate_found && step_zero.row_count == 1u64);
+
+    let step_one: |domain_apps|::ApplicationInsertOutcome = |domain_apps|::applied_domain_applications_insert(
+        @mutable workspace.rows[..],
+        step_zero.row_count,
+        @mutable workspace.buckets[..],
+        row_one
+    );
+    require_true(step_one.inserted && step_one.row_count == 2u64);
+
+    let step_two: |domain_apps|::ApplicationInsertOutcome = |domain_apps|::applied_domain_applications_insert(
+        @mutable workspace.rows[..],
+        step_one.row_count,
+        @mutable workspace.buckets[..],
+        row_two
+    );
+    require_true(step_two.inserted && step_two.row_count == 3u64);
+
+    // Duplicate exact key is refused without mutating row_count.
+    let duplicate_step: |domain_apps|::ApplicationInsertOutcome = |domain_apps|::applied_domain_applications_insert(
+        @mutable workspace.rows[..],
+        step_two.row_count,
+        @mutable workspace.buckets[..],
+        row_zero
+    );
+    require_true(!duplicate_step.inserted && duplicate_step.duplicate_found && duplicate_step.row_count == 3u64);
+
+    // Rebuild index from stored rows reproduces exact positions.
+    let rebuilt: bool = |domain_apps|::applied_domain_applications_rebuild_index(@workspace.rows[..], duplicate_step.row_count, @mutable workspace.buckets[..]);
+    require_true(rebuilt);
+
+    let found_zero: |domain_apps|::ApplicationRowLookup = |domain_apps|::applied_domain_applications_find(
+        @workspace.rows[..],
+        duplicate_step.row_count,
+        @workspace.buckets[..],
+        row_zero.key
+    );
+    let found_one: |domain_apps|::ApplicationRowLookup = |domain_apps|::applied_domain_applications_find(
+        @workspace.rows[..],
+        duplicate_step.row_count,
+        @workspace.buckets[..],
+        row_one.key
+    );
+    let found_two: |domain_apps|::ApplicationRowLookup = |domain_apps|::applied_domain_applications_find(
+        @workspace.rows[..],
+        duplicate_step.row_count,
+        @workspace.buckets[..],
+        row_two.key
+    );
+    let missing_lookup: |domain_apps|::ApplicationRowLookup = |domain_apps|::applied_domain_applications_find(
+        @workspace.rows[..],
+        duplicate_step.row_count,
+        @workspace.buckets[..],
+        |domain_apps|::DomainApplicationKey {
+            declaration: |domain_apps|::SymbolHandle { arena_index: 7u32, generation: 2u32 },
+            semantic_domain_id: 40u64
+        }
+    );
+    require_true(found_zero.found && found_zero.row_position == 0u64);
+    require_true(found_one.found && found_one.row_position == 1u64);
+    require_true(found_two.found && found_two.row_position == 2u64);
+    require_true(!missing_lookup.found);
+
+    // Corrupted stored rows containing a duplicate exact key are rejected on rebuild.
+    workspace.rows[3u64] = row_zero;
+    let malformed_rebuilt: bool = |domain_apps|::applied_domain_applications_rebuild_index(@workspace.rows[..], 4u64, @mutable workspace.buckets[..]);
+    require_true(!malformed_rebuilt);
+}
+
+public machine test_domain_instance_resolution_and_projection_extension(
+    workspace: @mutable AppliedDomainWorkspace
+)
+    satisfies AppliedDomainApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_count: u64 = |domain_apps|::applied_domain_applications_clear(@mutable workspace.buckets[..]);
+    let row_generic: |domain_apps|::AppliedDomainApplicationRow = make_application_row(12u32, 1u32, 99u64, 0u64, 1u64);
+    let step_insert: |domain_apps|::ApplicationInsertOutcome = |domain_apps|::applied_domain_applications_insert(
+        @mutable workspace.rows[..],
+        empty_count,
+        @mutable workspace.buckets[..],
+        row_generic
+    );
+    require_true(step_insert.inserted);
+
+    // Non-generic domain with matching semantic_domain_id resolves directly to declared definition.
+    let direct_resolution: |domain_apps|::DomainInstanceResolution = |domain_apps|::resolve_domain_instance_definition(
+        0u64,
+        55u64,
+        17u32,
+        @workspace.rows[..],
+        step_insert.row_count,
+        @workspace.buckets[..],
+        |domain_apps|::DomainApplicationKey {
+            declaration: |domain_apps|::SymbolHandle { arena_index: 12u32, generation: 1u32 },
+            semantic_domain_id: 55u64
+        }
+    );
+    require_true(direct_resolution.found && direct_resolution.use_declared_definition && direct_resolution.definition_index == 17u32);
+
+    // Pending applied theory does not resolve yet.
+    let pending_resolution: |domain_apps|::DomainInstanceResolution = |domain_apps|::resolve_domain_instance_definition(
+        1u64,
+        55u64,
+        17u32,
+        @workspace.rows[..],
+        step_insert.row_count,
+        @workspace.buckets[..],
+        row_generic.key
+    );
+    require_true(!pending_resolution.found);
+
+    // Failed theory also does not resolve; ready theory resolves to its prepared definition index.
+    require_true(|domain_apps|::applied_domain_applications_set_theory(
+        @mutable workspace.rows[..],
+        step_insert.row_count,
+        0u64,
+        |domain_apps|::THEORY_FAILED,
+        88u32
+    ));
+    let failed_resolution: |domain_apps|::DomainInstanceResolution = |domain_apps|::resolve_domain_instance_definition(
+        1u64,
+        55u64,
+        17u32,
+        @workspace.rows[..],
+        step_insert.row_count,
+        @workspace.buckets[..],
+        row_generic.key
+    );
+    require_true(!failed_resolution.found);
+
+    require_true(|domain_apps|::applied_domain_applications_set_theory(
+        @mutable workspace.rows[..],
+        step_insert.row_count,
+        0u64,
+        |domain_apps|::THEORY_READY,
+        88u32
+    ));
+    let ready_resolution: |domain_apps|::DomainInstanceResolution = |domain_apps|::resolve_domain_instance_definition(
+        1u64,
+        55u64,
+        17u32,
+        @workspace.rows[..],
+        step_insert.row_count,
+        @workspace.buckets[..],
+        row_generic.key
+    );
+    require_true(ready_resolution.found && !ready_resolution.use_declared_definition && ready_resolution.definition_index == 88u32);
+
+    // Retained projection extension: unchanged, appended, and mismatched prefix.
+    let previous: [|domain_apps|::SymbolHandle; 2] = [
+        |domain_apps|::SymbolHandle { arena_index: 1u32, generation: 1u32 },
+        |domain_apps|::SymbolHandle { arena_index: 2u32, generation: 1u32 }
+    ];
+    let same: [|domain_apps|::SymbolHandle; 2] = [
+        |domain_apps|::SymbolHandle { arena_index: 1u32, generation: 1u32 },
+        |domain_apps|::SymbolHandle { arena_index: 2u32, generation: 1u32 }
+    ];
+    let extended: [|domain_apps|::SymbolHandle; 3] = [
+        |domain_apps|::SymbolHandle { arena_index: 1u32, generation: 1u32 },
+        |domain_apps|::SymbolHandle { arena_index: 2u32, generation: 1u32 },
+        |domain_apps|::SymbolHandle { arena_index: 3u32, generation: 1u32 }
+    ];
+    let altered: [|domain_apps|::SymbolHandle; 3] = [
+        |domain_apps|::SymbolHandle { arena_index: 1u32, generation: 1u32 },
+        |domain_apps|::SymbolHandle { arena_index: 9u32, generation: 1u32 },
+        |domain_apps|::SymbolHandle { arena_index: 3u32, generation: 1u32 }
+    ];
+
+    require_true(|domain_apps|::check_retained_domain_projections_extension(@previous[..], @same[..]) == |domain_apps|::PROJECTION_EXTENSION_UNCHANGED);
+    require_true(|domain_apps|::check_retained_domain_projections_extension(@previous[..], @extended[..]) == |domain_apps|::PROJECTION_EXTENSION_APPENDED);
+    require_true(|domain_apps|::check_retained_domain_projections_extension(@previous[..], @altered[..]) == |domain_apps|::PROJECTION_EXTENSION_PREFIX_MISMATCH);
+}

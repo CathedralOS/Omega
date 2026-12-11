@@ -1,0 +1,8 @@
+use applied_domain_applications_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_applied_domain_applications" };
+    _ = builder.tests.group::<|applied_domain_applications_test|::AppliedDomainApplicationsTests::run, |applied_domain_applications_test|::with_applied_domain_workspace>();
+}

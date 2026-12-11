@@ -1,0 +1,508 @@
+/*
+typed-trees/applied_domain_applications/applied_domain_applications.omg:
+1:1 Omega port of `AppliedDomainApplications`, `domain_definition_for_instance`,
+`domain_arguments_for_instance`, and `extend_retained_domain_projections` from
+`source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/domain.rs`.
+
+Maintains applied domain rows in preparation order alongside a flat open-addressed
+`(declaration_index, declaration_generation, semantic_domain_id) -> row_position`
+index with 4-byte bucket slots and exact duplicate rejection on insert and rebuild.
+*/
+
+public const EMPTY_APPLICATION_BUCKET: u32 = 4294967295u32;
+public const MAX_APPLICATION_ROWS: u64 = 4294967294u64;
+
+public const THEORY_PENDING: u8 = 0u8;
+public const THEORY_READY: u8 = 1u8;
+public const THEORY_FAILED: u8 = 2u8;
+
+public const PROJECTION_EXTENSION_UNCHANGED: u8 = 0u8;
+public const PROJECTION_EXTENSION_APPENDED: u8 = 1u8;
+public const PROJECTION_EXTENSION_PREFIX_MISMATCH: u8 = 2u8;
+
+public data SymbolHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data DomainApplicationKey [copy] {
+    declaration: SymbolHandle;
+    semantic_domain_id: u64;
+}
+
+public data AppliedDomainApplicationRow [copy] {
+    key: DomainApplicationKey;
+    argument_start: u64;
+    argument_count: u64;
+    is_closed: bool;
+    theory_state: u8;
+    theory_definition_index: u32;
+}
+
+public data ApplicationRowLookup [copy] {
+    found: bool;
+    row_position: u64;
+}
+
+public data ApplicationInsertOutcome [copy] {
+    inserted: bool;
+    duplicate_found: bool;
+    row_count: u64;
+}
+
+public data DomainInstanceResolution [copy] {
+    found: bool;
+    use_declared_definition: bool;
+    definition_index: u32;
+}
+
+public machine symbol_handles_equal(
+    left_symbol: SymbolHandle,
+    right_symbol: SymbolHandle
+) -> bool
+    reaches none
+{
+    left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
+}
+
+public machine application_keys_equal(
+    left_key: DomainApplicationKey,
+    right_key: DomainApplicationKey
+) -> bool
+    reaches none
+{
+    symbol_handles_equal(left_key.declaration, right_key.declaration) && left_key.semantic_domain_id == right_key.semantic_domain_id
+}
+
+public machine hash_application_key(
+    key: DomainApplicationKey
+) -> u64
+    reaches none
+{
+    let packed_symbol: u64 = (key.declaration.arena_index as u64) | ((key.declaration.generation as u64) << 32u64);
+    let combined: u64 = (packed_symbol *% 11400714819323198485u64) ^ (key.semantic_domain_id *% 14029467366897019727u64);
+    combined ^ (combined >> 32u64)
+}
+
+machine clear_application_buckets_loop(
+    buckets: @mutable [u32],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    reaches none
+    terminates by buckets.length - bucket_index
+{
+    match bucket_index < buckets.length {
+        true -> {
+            buckets[bucket_index] = EMPTY_APPLICATION_BUCKET;
+            clear_application_buckets_loop(buckets, bucket_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine applied_domain_applications_clear(
+    buckets: @mutable [u32]
+) -> u64
+    ensures result == 0u64
+    reaches none
+{
+    clear_application_buckets_loop(buckets, 0u64);
+    0u64
+}
+
+machine find_application_probe_loop(
+    rows: @[AppliedDomainApplicationRow],
+    row_count: u64,
+    buckets: @[u32],
+    bucket_mask: u64,
+    target_key: DomainApplicationKey,
+    bucket_index: u64,
+    remaining_probes: u64
+) -> ApplicationRowLookup
+    requires row_count <= rows.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes > 0u64 {
+        true -> {
+            let bucket_entry: u32 = buckets[bucket_index];
+            match bucket_entry == EMPTY_APPLICATION_BUCKET {
+                true -> ApplicationRowLookup { found: false, row_position: 0u64 },
+                _ -> {
+                    let row_position: u64 = bucket_entry as u64;
+                    match row_position < row_count && row_position < rows.length {
+                        true -> {
+                            match application_keys_equal(rows[row_position].key, target_key) {
+                                true -> ApplicationRowLookup { found: true, row_position: row_position },
+                                _ -> {
+                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    find_application_probe_loop(rows, row_count, buckets, bucket_mask, target_key, next_bucket_index, remaining_probes - 1u64)
+                                }
+                            }
+                        },
+                        _ -> ApplicationRowLookup { found: false, row_position: 0u64 }
+                    }
+                }
+            }
+        },
+        _ -> ApplicationRowLookup { found: false, row_position: 0u64 }
+    }
+}
+
+public machine applied_domain_applications_find(
+    rows: @[AppliedDomainApplicationRow],
+    row_count: u64,
+    buckets: @[u32],
+    target_key: DomainApplicationKey
+) -> ApplicationRowLookup
+    requires row_count <= rows.length
+    reaches none
+{
+    let bucket_capacity: u64 = buckets.length;
+    match row_count == 0u64 || bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+        true -> ApplicationRowLookup { found: false, row_position: 0u64 },
+        _ -> {
+            let bucket_mask: u64 = bucket_capacity - 1u64;
+            let start_bucket_index: u64 = hash_application_key(target_key) & bucket_mask;
+            find_application_probe_loop(rows, row_count, buckets, bucket_mask, target_key, start_bucket_index, bucket_capacity)
+        }
+    }
+}
+
+machine insert_existing_row_into_buckets_loop(
+    rows: @[AppliedDomainApplicationRow],
+    row_position: u64,
+    buckets: @mutable [u32],
+    bucket_mask: u64,
+    target_key: DomainApplicationKey,
+    bucket_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires row_position < rows.length
+        && row_position < MAX_APPLICATION_ROWS
+        && buckets.length > 0u64
+        && bucket_mask == buckets.length - 1u64
+        && bucket_index < buckets.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes > 0u64 {
+        true -> {
+            let bucket_entry: u32 = buckets[bucket_index];
+            match bucket_entry == EMPTY_APPLICATION_BUCKET {
+                true -> {
+                    buckets[bucket_index] = row_position as u32;
+                    true
+                },
+                _ -> {
+                    let existing_position: u64 = bucket_entry as u64;
+                    match existing_position < rows.length {
+                        true -> {
+                            match application_keys_equal(rows[existing_position].key, target_key) {
+                                true -> false,
+                                _ -> {
+                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    insert_existing_row_into_buckets_loop(
+                                        rows,
+                                        row_position,
+                                        buckets,
+                                        bucket_mask,
+                                        target_key,
+                                        next_bucket_index,
+                                        remaining_probes - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine insert_new_application_probe_loop(
+    rows: @mutable [AppliedDomainApplicationRow],
+    row_count: u64,
+    buckets: @mutable [u32],
+    bucket_mask: u64,
+    application: AppliedDomainApplicationRow,
+    bucket_index: u64,
+    remaining_probes: u64
+) -> ApplicationInsertOutcome
+    requires row_count <= rows.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    ensures result.row_count <= rows.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes > 0u64 {
+        true -> {
+            let bucket_entry: u32 = buckets[bucket_index];
+            match bucket_entry == EMPTY_APPLICATION_BUCKET {
+                true -> {
+                    match row_count < rows.length && row_count < MAX_APPLICATION_ROWS {
+                        true -> {
+                            rows[row_count] = application;
+                            buckets[bucket_index] = row_count as u32;
+                            ApplicationInsertOutcome {
+                                inserted: true,
+                                duplicate_found: false,
+                                row_count: row_count + 1u64
+                            }
+                        },
+                        _ -> ApplicationInsertOutcome {
+                                inserted: false,
+                                duplicate_found: false,
+                                row_count: row_count
+                            }
+                    }
+                },
+                _ -> {
+                    let existing_position: u64 = bucket_entry as u64;
+                    match existing_position < row_count && existing_position < rows.length {
+                        true -> {
+                            match application_keys_equal(rows[existing_position].key, application.key) {
+                                true -> ApplicationInsertOutcome { inserted: false, duplicate_found: true, row_count: row_count },
+                                _ -> {
+                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    insert_new_application_probe_loop(
+                                        rows,
+                                        row_count,
+                                        buckets,
+                                        bucket_mask,
+                                        application,
+                                        next_bucket_index,
+                                        remaining_probes - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> ApplicationInsertOutcome {
+                                inserted: false,
+                                duplicate_found: false,
+                                row_count: row_count
+                            }
+                    }
+                }
+            }
+        },
+        _ -> ApplicationInsertOutcome {
+                inserted: false,
+                duplicate_found: false,
+                row_count: row_count
+            }
+    }
+}
+
+// Insert an applied domain row in preparation order if its exact `(declaration,
+// semantic_domain_id)` key is absent (1:1 port of `AppliedDomainApplications::insert`).
+public machine applied_domain_applications_insert(
+    rows: @mutable [AppliedDomainApplicationRow],
+    row_count: u64,
+    buckets: @mutable [u32],
+    application: AppliedDomainApplicationRow
+) -> ApplicationInsertOutcome
+    requires row_count <= rows.length
+    ensures result.row_count <= rows.length
+    reaches none
+{
+    let bucket_capacity: u64 = buckets.length;
+    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+        true -> ApplicationInsertOutcome {
+                inserted: false,
+                duplicate_found: false,
+                row_count: row_count
+            },
+        _ -> {
+            let bucket_mask: u64 = bucket_capacity - 1u64;
+            let start_bucket_index: u64 = hash_application_key(application.key) & bucket_mask;
+            insert_new_application_probe_loop(rows, row_count, buckets, bucket_mask, application, start_bucket_index, bucket_capacity)
+        }
+    }
+}
+
+// Update the prepared theory outcome on an existing row by preparation position
+// (1:1 port of `AppliedDomainApplications::set_theory`).
+public machine applied_domain_applications_set_theory(
+    rows: @mutable [AppliedDomainApplicationRow],
+    row_count: u64,
+    row_position: u64,
+    theory_state: u8,
+    theory_definition_index: u32
+) -> bool
+    requires row_count <= rows.length
+    reaches none
+{
+    match row_position < row_count && row_position < rows.length {
+        true -> {
+            rows[row_position].theory_state = theory_state;
+            rows[row_position].theory_definition_index = theory_definition_index;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine rebuild_index_loop(
+    rows: @[AppliedDomainApplicationRow],
+    row_count: u64,
+    row_position: u64,
+    buckets: @mutable [u32],
+    bucket_mask: u64
+) -> bool
+    requires row_count <= rows.length && row_position <= row_count && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64
+    reaches none
+    terminates by row_count - row_position
+{
+    match row_position < row_count {
+        true -> {
+            match row_position < rows.length && row_position < MAX_APPLICATION_ROWS {
+                true -> {
+                    let key: DomainApplicationKey = rows[row_position].key;
+                    let start_bucket_index: u64 = hash_application_key(key) & bucket_mask;
+                    let bucket_capacity: u64 = buckets.length;
+                    let inserted: bool = insert_existing_row_into_buckets_loop(
+                        rows,
+                        row_position,
+                        buckets,
+                        bucket_mask,
+                        key,
+                        start_bucket_index,
+                        bucket_capacity
+                    );
+                    match inserted {
+                        true -> rebuild_index_loop(rows, row_count, row_position + 1u64, buckets, bucket_mask),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Rebuild the lookup index from stored rows in preparation order, rejecting any
+// duplicate exact `(declaration, semantic_domain_id)` key (1:1 port of
+// `AppliedDomainApplications::read` index reconstruction).
+public machine applied_domain_applications_rebuild_index(
+    rows: @[AppliedDomainApplicationRow],
+    row_count: u64,
+    buckets: @mutable [u32]
+) -> bool
+    requires row_count <= rows.length
+    reaches none
+{
+    clear_application_buckets_loop(buckets, 0u64);
+    match row_count == 0u64 {
+        true -> true,
+        _ -> {
+            let bucket_capacity: u64 = buckets.length;
+            match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+                true -> false,
+                _ -> {
+                    let bucket_mask: u64 = bucket_capacity - 1u64;
+                    rebuild_index_loop(rows, row_count, 0u64, buckets, bucket_mask)
+                }
+            }
+        }
+    }
+}
+
+// Resolve a domain instance's prepared definition: returns the declared domain
+// directly when non-generic with matching semantic identity, otherwise looks up
+// the applied row and succeeds only when its theory is `THEORY_READY`
+// (1:1 port of `TypedTrees::domain_definition_for_instance`).
+public machine resolve_domain_instance_definition(
+    declared_type_parameter_count: u64,
+    declared_semantic_domain_id: u64,
+    declared_definition_index: u32,
+    rows: @[AppliedDomainApplicationRow],
+    row_count: u64,
+    buckets: @[u32],
+    target_key: DomainApplicationKey
+) -> DomainInstanceResolution
+    requires row_count <= rows.length
+    reaches none
+{
+    match declared_type_parameter_count == 0u64 && declared_semantic_domain_id == target_key.semantic_domain_id {
+        true -> DomainInstanceResolution {
+                found: true,
+                use_declared_definition: true,
+                definition_index: declared_definition_index
+            },
+        _ -> {
+            let lookup: ApplicationRowLookup = applied_domain_applications_find(rows, row_count, buckets, target_key);
+            match lookup.found && lookup.row_position < row_count && lookup.row_position < rows.length {
+                true -> {
+                    let row: AppliedDomainApplicationRow = rows[lookup.row_position];
+                    match row.theory_state == THEORY_READY {
+                        true -> DomainInstanceResolution {
+                                found: true,
+                                use_declared_definition: false,
+                                definition_index: row.theory_definition_index
+                            },
+                        _ -> DomainInstanceResolution {
+                                found: false,
+                                use_declared_definition: false,
+                                definition_index: 0u32
+                            }
+                    }
+                },
+                _ -> DomainInstanceResolution {
+                        found: false,
+                        use_declared_definition: false,
+                        definition_index: 0u32
+                    }
+            }
+        }
+    }
+}
+
+machine projections_prefix_matches_loop(
+    previous_projections: @[SymbolHandle],
+    next_projections: @[SymbolHandle],
+    projection_index: u64
+) -> bool
+    requires previous_projections.length <= next_projections.length && projection_index <= previous_projections.length
+    reaches none
+    terminates by previous_projections.length - projection_index
+{
+    match projection_index < previous_projections.length {
+        true -> {
+            match symbol_handles_equal(previous_projections[projection_index], next_projections[projection_index]) {
+                true -> projections_prefix_matches_loop(previous_projections, next_projections, projection_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Validate a cohort's retained domain content projections against previously
+// retained publications (1:1 port of `TypedTrees::extend_retained_domain_projections`).
+public machine check_retained_domain_projections_extension(
+    previous_projections: @[SymbolHandle],
+    next_projections: @[SymbolHandle]
+) -> u8
+    reaches none
+{
+    match previous_projections.length <= next_projections.length {
+        true -> {
+            match projections_prefix_matches_loop(previous_projections, next_projections, 0u64) {
+                true -> {
+                    match previous_projections.length == next_projections.length {
+                        true -> PROJECTION_EXTENSION_UNCHANGED,
+                        _ -> PROJECTION_EXTENSION_APPENDED
+                    }
+                },
+                _ -> PROJECTION_EXTENSION_PREFIX_MISMATCH
+            }
+        },
+        _ -> PROJECTION_EXTENSION_PREFIX_MISMATCH
+    }
+}
