@@ -335,42 +335,42 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 .flatten()
         }
 
-        fn set_row(&mut self, handle: TermHandle, index: u32) {
-            let slot = handle.arena_index() as usize;
-            if self.by_handle.len() <= slot {
-                self.by_handle.resize(slot + 1, None);
+        fn set_row(&mut self, handle: TermHandle, encoded_row_index: u32) {
+            let arena_slot_index = handle.arena_index() as usize;
+            if self.by_handle.len() <= arena_slot_index {
+                self.by_handle.resize(arena_slot_index + 1, None);
             }
-            self.by_handle[slot] = Some(index);
+            self.by_handle[arena_slot_index] = Some(encoded_row_index);
         }
 
         fn grow_buckets(&mut self) {
-            let new_len = (self.buckets.len() * 2).max(64);
-            let mask = new_len - 1;
+            let new_bucket_count = (self.buckets.len() * 2).max(64);
+            let mask = new_bucket_count - 1;
             self.buckets.clear();
-            self.buckets.resize(new_len, u32::MAX);
-            for (index, &hash) in self.row_hashes.iter().enumerate() {
-                let bucket = (hash as usize) & mask;
-                self.previous[index] = self.buckets[bucket];
-                self.buckets[bucket] = index as u32;
+            self.buckets.resize(new_bucket_count, u32::MAX);
+            for (encoded_row_index, &hash) in self.row_hashes.iter().enumerate() {
+                let bucket_index = (hash as usize) & mask;
+                self.previous[encoded_row_index] = self.buckets[bucket_index];
+                self.buckets[bucket_index] = encoded_row_index as u32;
             }
         }
 
-        fn find_row(&self, hash: u64, bytes: &[u8]) -> Option<u32> {
+        fn find_row(&self, candidate_hash: u64, encoded_term_bytes: &[u8]) -> Option<u32> {
             if self.buckets.is_empty() {
                 return None;
             }
             let mask = self.buckets.len() - 1;
-            let mut cursor = self.buckets[(hash as usize) & mask];
-            while cursor != u32::MAX {
-                let idx = cursor as usize;
-                if self.row_hashes[idx] == hash {
-                    let start = self.row_offsets[idx] as usize;
-                    let end = self.row_offsets[idx + 1] as usize;
-                    if &self.row_bytes[start..end] == bytes {
-                        return Some(cursor);
+            let mut candidate_row = self.buckets[(candidate_hash as usize) & mask];
+            while candidate_row != u32::MAX {
+                let candidate_row_index = candidate_row as usize;
+                if self.row_hashes[candidate_row_index] == candidate_hash {
+                    let row_start_offset = self.row_offsets[candidate_row_index] as usize;
+                    let row_end_offset = self.row_offsets[candidate_row_index + 1] as usize;
+                    if &self.row_bytes[row_start_offset..row_end_offset] == encoded_term_bytes {
+                        return Some(candidate_row);
                     }
                 }
-                cursor = self.previous[idx];
+                candidate_row = self.previous[candidate_row_index];
             }
             None
         }

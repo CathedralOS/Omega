@@ -74,23 +74,26 @@ impl Field<usize> for Count {
 
 struct Identities;
 impl Field<ProviderIdentityTable> for Identities {
-    fn write(writer: &mut Writer, value: &ProviderIdentityTable) -> Result<(), CodecError> {
-        writer.len("service identities", value.texts().count())?;
-        for text in value.texts() {
-            writer.string("service identity", text)?;
+    fn write(
+        writer: &mut Writer,
+        identity_table: &ProviderIdentityTable,
+    ) -> Result<(), CodecError> {
+        writer.len("service identities", identity_table.texts().count())?;
+        for identity_text in identity_table.texts() {
+            writer.string("service identity", identity_text)?;
         }
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<ProviderIdentityTable, CodecError> {
-        let texts = decode_counted(reader, |reader| reader.string("service identity"))?;
-        let mut table = ProviderIdentityTable::default();
-        for text in texts {
-            if table.id_at(&text).is_some() {
+        let identity_texts = decode_counted(reader, |reader| reader.string("service identity"))?;
+        let mut decoded_identities = ProviderIdentityTable::default();
+        for identity_text in identity_texts {
+            if decoded_identities.id_at(&identity_text).is_some() {
                 return Err(CodecError::NonCanonicalOrder("repeated service identity"));
             }
-            table.intern(&text);
+            decoded_identities.intern(&identity_text);
         }
-        Ok(table)
+        Ok(decoded_identities)
     }
 }
 
