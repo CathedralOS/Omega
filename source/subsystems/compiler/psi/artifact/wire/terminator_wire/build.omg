@@ -1,0 +1,8 @@
+use terminator_wire_test.omg as twtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_terminator_wire" };
+    _ = builder.tests.group::<|twtest|::TerminatorWireTests::run>();
+}
