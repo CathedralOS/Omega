@@ -1,0 +1,331 @@
+// Stage 06 publication advisories, rejection deduplication, and mathematical
+// carrier table publication.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// publication/{advisories.rs, mathematics.rs} and the diagnostic deduplication
+// pass in `publication.rs`, using caller-owned slice buffers (zero heap alloc).
+
+public const SEV_ERROR: u64 = 0u64;
+public const SEV_WARNING: u64 = 1u64;
+public const SEV_NOTE: u64 = 2u64;
+
+public const MATH_OK: u64 = 0u64;
+public const MATH_CONFLICT: u64 = 1u64;
+public const MATH_CAPACITY: u64 = 2u64;
+
+public data DiagnosticSummary [copy] {
+    severity: u64;
+    has_span: bool;
+    span_id: u64;
+    message_id: u64;
+    refusal_kind: u64;
+    has_exceeded_provision: bool;
+}
+
+public data MathCarrierRow [copy] {
+    type_identity: u64;
+    carrier_key: u64;
+}
+
+public data MathPublishResult [copy] {
+    status: u64;
+    total_len: u64;
+}
+
+machine diag_equal(
+    a: DiagnosticSummary,
+    b: DiagnosticSummary
+) -> bool {
+    a.severity == b.severity && a.has_span == b.has_span && a.span_id == b.span_id && a.message_id == b.message_id && a.refusal_kind == b.refusal_kind
+        && a.has_exceeded_provision == b.has_exceeded_provision
+}
+
+machine count_trailing_notes(
+    part: @[DiagnosticSummary],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= part.length && acc <= idx
+    terminates?
+{
+    match idx < part.length {
+        false -> acc,
+        true ->
+            match part[idx].severity == SEV_NOTE {
+                false -> acc,
+                true -> count_trailing_notes(part, idx + 1u64, acc + 1u64)
+            }
+    }
+}
+
+machine window_matches_group(
+    out: @[DiagnosticSummary],
+    out_start: u64,
+    part: @[DiagnosticSummary],
+    part_start: u64,
+    group_len: u64,
+    offset: u64
+) -> bool
+    requires out_start <= out.length && group_len <= out.length - out_start
+    requires part_start <= part.length && group_len <= part.length - part_start
+    requires offset <= group_len
+    terminates?
+{
+    match offset < group_len {
+        false -> true,
+        true ->
+            match diag_equal(out[out_start + offset], part[part_start + offset]) {
+                false -> false,
+                true -> window_matches_group(out, out_start, part, part_start, group_len, offset + 1u64)
+            }
+    }
+}
+
+machine group_already_listed(
+    out: @[DiagnosticSummary],
+    out_len: u64,
+    part: @[DiagnosticSummary],
+    part_start: u64,
+    group_len: u64,
+    scan_pos: u64
+) -> bool
+    requires out_len <= out.length
+    requires part_start <= part.length && group_len <= part.length - part_start
+    terminates?
+{
+    match group_len <= out_len && scan_pos <= out_len - group_len && group_len <= out.length - scan_pos {
+        false -> false,
+        true ->
+            match window_matches_group(out, scan_pos, part, part_start, group_len, 0u64) {
+                true -> true,
+                false ->
+                    match scan_pos < out_len - group_len {
+                        true -> group_already_listed(out, out_len, part, part_start, group_len, scan_pos + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine copy_group_into_out(
+    part: @[DiagnosticSummary],
+    part_start: u64,
+    group_len: u64,
+    out: @mutable [DiagnosticSummary],
+    out_start: u64,
+    offset: u64
+) -> u64
+    requires part_start <= part.length && group_len <= part.length - part_start
+    requires out_start <= out.length && group_len <= out.length - out_start
+    requires offset <= group_len
+    terminates?
+{
+    match offset < group_len {
+        false -> out_start + group_len,
+        true -> {
+            out[out_start + offset] = part[part_start + offset];
+            copy_group_into_out(part, part_start, group_len, out, out_start, offset + 1u64)
+        }
+    }
+}
+
+// Mirrors `advisories.rs::aggregate` for one part appended into `out[0..out_len]`.
+// Each warning and its immediately following `SEV_NOTE` entries form one atomic
+// advisory group; groups already present in `out` are skipped.
+public machine append_part_advisories(
+    part: @[DiagnosticSummary],
+    out: @mutable [DiagnosticSummary],
+    out_len: u64
+) -> u64
+    terminates?
+{
+    match out_len <= out.length {
+        false -> out_len,
+        true -> append_part_advisories_step(part, 0u64, out, out_len)
+    }
+}
+
+machine append_part_advisories_step(
+    part: @[DiagnosticSummary],
+    pos: u64,
+    out: @mutable [DiagnosticSummary],
+    out_len: u64
+) -> u64
+    requires pos <= part.length && out_len <= out.length
+    terminates?
+{
+    match pos < part.length {
+        false -> out_len,
+        true -> {
+            let notes: u64 = count_trailing_notes(part, pos + 1u64, 0u64);
+            let group_len: u64 = match notes <= part.length - (pos + 1u64) {
+                true -> 1u64 + notes,
+                false -> 1u64
+            };
+            match group_len <= part.length - pos {
+                false -> out_len,
+                true -> {
+                    let dup: bool = group_already_listed(out, out_len, part, pos, group_len, 0u64);
+                    let next_len: u64 = match !dup && group_len <= out.length - out_len {
+                        true -> copy_group_into_out(part, pos, group_len, out, out_len, 0u64),
+                        false -> out_len
+                    };
+                    match next_len <= out.length {
+                        true -> append_part_advisories_step(part, pos + group_len, out, next_len),
+                        false -> out_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `publication.rs:307-315` rejection diagnostic deduplication:
+// retains the first occurrence of each `(span_id, message_id)` among spanned
+// diagnostics and always retains unspanned diagnostics in traversal order.
+public machine dedup_rejection_diagnostics(
+    input: @[DiagnosticSummary],
+    out: @mutable [DiagnosticSummary]
+) -> u64
+    terminates?
+{
+    dedup_rejection_step(input, 0u64, out, 0u64)
+}
+
+machine has_span_msg_in_prefix(
+    out: @[DiagnosticSummary],
+    out_len: u64,
+    span_id: u64,
+    message_id: u64,
+    i: u64
+) -> bool
+    requires out_len <= out.length && i <= out_len
+    terminates?
+{
+    match i < out_len {
+        false -> false,
+        true -> {
+            let d: DiagnosticSummary = out[i];
+            match d.has_span && d.span_id == span_id && d.message_id == message_id {
+                true -> true,
+                false -> has_span_msg_in_prefix(out, out_len, span_id, message_id, i + 1u64)
+            }
+        }
+    }
+}
+
+machine dedup_rejection_step(
+    input: @[DiagnosticSummary],
+    idx: u64,
+    out: @mutable [DiagnosticSummary],
+    out_len: u64
+) -> u64
+    requires idx <= input.length && out_len <= out.length
+    terminates?
+{
+    match idx < input.length {
+        false -> out_len,
+        true -> {
+            let d: DiagnosticSummary = input[idx];
+            let keep: bool = !d.has_span || !has_span_msg_in_prefix(out, out_len, d.span_id, d.message_id, 0u64);
+            match keep && out_len < out.length {
+                true -> {
+                    out[out_len] = d;
+                    dedup_rejection_step(input, idx + 1u64, out, out_len + 1u64)
+                },
+                false -> dedup_rejection_step(input, idx + 1u64, out, out_len)
+            }
+        }
+    }
+}
+
+// Mirrors `mathematics.rs::publish`: merges judged carriers into sorted
+// `table[0..cur_len]` keyed by `type_identity`, refusing conflicting keys
+// and keeping the table sorted in ascending `type_identity` order.
+public machine publish_mathematical_carriers(
+    judged: @[MathCarrierRow],
+    table: @mutable [MathCarrierRow],
+    cur_len: u64
+) -> MathPublishResult
+    requires cur_len <= table.length
+    terminates?
+{
+    publish_math_step(judged, 0u64, table, cur_len)
+}
+
+machine find_carrier_insert_pos(
+    table: @[MathCarrierRow],
+    lo: u64,
+    hi: u64,
+    type_identity: u64
+) -> u64
+    requires lo <= hi && hi <= table.length
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match table[mid].type_identity < type_identity {
+                true -> find_carrier_insert_pos(table, mid + 1u64, hi, type_identity),
+                false -> find_carrier_insert_pos(table, lo, mid, type_identity)
+            }
+        }
+    }
+}
+
+machine shift_carriers_right(
+    table: @mutable [MathCarrierRow],
+    pos: u64,
+    write_idx: u64
+) -> u64
+    requires pos <= write_idx && write_idx < table.length
+    terminates?
+{
+    match write_idx > pos {
+        false -> pos,
+        true -> {
+            table[write_idx] = table[write_idx - 1u64];
+            shift_carriers_right(table, pos, write_idx - 1u64)
+        }
+    }
+}
+
+machine publish_math_step(
+    judged: @[MathCarrierRow],
+    idx: u64,
+    table: @mutable [MathCarrierRow],
+    cur_len: u64
+) -> MathPublishResult
+    requires idx <= judged.length && cur_len <= table.length
+    terminates?
+{
+    match idx < judged.length {
+        false -> MathPublishResult { status: MATH_OK, total_len: cur_len },
+        true -> {
+            let row: MathCarrierRow = judged[idx];
+            let pos: u64 = find_carrier_insert_pos(table, 0u64, cur_len, row.type_identity);
+            match pos < cur_len && pos < table.length && table[pos].type_identity == row.type_identity {
+                true ->
+                    match table[pos].carrier_key == row.carrier_key {
+                        true -> publish_math_step(judged, idx + 1u64, table, cur_len),
+                        false -> MathPublishResult { status: MATH_CONFLICT, total_len: cur_len }
+                    },
+                false ->
+                    match cur_len < table.length && pos <= cur_len {
+                        false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
+                        true -> {
+                            let target: u64 = shift_carriers_right(table, pos, cur_len);
+                            match target < table.length {
+                                false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
+                                true -> {
+                                    table[target] = row;
+                                    publish_math_step(judged, idx + 1u64, table, cur_len + 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

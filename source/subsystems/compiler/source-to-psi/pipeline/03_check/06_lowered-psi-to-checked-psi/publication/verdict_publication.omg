@@ -1,0 +1,265 @@
+// Stage 06 compilation judgment acceptance, witness-only rejection isolation,
+// goal-form provision classification, and optimization recheck reclassification.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// publication/publication.rs (`accept_compilation_judgment`,
+// `goal_form_provision`, `optimization_recheck_errors`).
+
+use advisories_and_math.omg as am;
+
+// RouteVerdict / CompilationRefusal kinds.
+public const VERDICT_ACCEPTED: u64 = 0u64;
+public const VERDICT_REJECTED: u64 = 1u64;
+public const VERDICT_INCOMPLETE: u64 = 2u64;
+public const VERDICT_LAWS: u64 = 3u64;
+public const VERDICT_UNPROVED_LAWS: u64 = 4u64;
+public const VERDICT_FALLBACK: u64 = 5u64;
+public const VERDICT_ELAB_UNPROVED: u64 = 6u64;
+public const VERDICT_ELAB_CONFLICT: u64 = 7u64;
+public const VERDICT_ELAB_DEFECT: u64 = 8u64;
+
+// UnprovedCause kinds.
+public const CAUSE_OTHER: u64 = 0u64;
+public const CAUSE_NO_RULE_FOR_GOAL_FORM: u64 = 1u64;
+public const CAUSE_GOAL_STEPS_EXHAUSTED: u64 = 2u64;
+public const CAUSE_INDEX_EXPANSION_EXHAUSTED: u64 = 3u64;
+public const CAUSE_BUDGET_EXHAUSTED: u64 = 4u64;
+
+// CoverageForm provision classifications.
+public const PROV_NONE: u64 = 0u64;
+public const PROV_GOAL_FORM: u64 = 1u64;
+public const PROV_GOAL_STEPS: u64 = 2u64;
+public const PROV_INDEX_EXPANSION_TERMS: u64 = 3u64;
+
+// CheckingRefusalKind tags relevant to optimization recheck reclassification.
+public const REFUSAL_OTHER: u64 = 0u64;
+public const REFUSAL_INCOMPLETE_PROOF: u64 = 1u64;
+public const REFUSAL_INCOMPLETE_LAW_PROOF: u64 = 2u64;
+public const REFUSAL_OPT_RECHECK_DEFECT: u64 = 3u64;
+
+public data RouteVerdictSummary [copy] {
+    kind: u64;
+    definite_failure_count: u64;
+    incomplete_failure_count: u64;
+    unproved_law_count: u64;
+}
+
+public data PublicationDecision [copy] {
+    accepted: bool;
+    has_root: bool;
+    additional_count: u64;
+    has_signature: bool;
+    total_diagnostics: u64;
+    defect_count: u64;
+    witness_only_failure: bool;
+    failing_witness_count: u64;
+}
+
+// Count diagnostics and defect diagnostics emitted by one verdict row,
+// mirroring `accept_compilation_judgment` in `publication.rs`.
+machine verdict_diagnostic_count(
+    v: RouteVerdictSummary,
+    already_has_signature: bool
+) -> u64 {
+    match v.kind == VERDICT_ACCEPTED {
+        true -> 0u64,
+        false ->
+            match v.kind == VERDICT_LAWS {
+                true ->
+                    match already_has_signature {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                false ->
+                    match v.kind == VERDICT_REJECTED {
+                        true -> {
+                            let definite_or_defect: u64 = match v.definite_failure_count == 0u64 {
+                                true -> 1u64,
+                                false -> v.definite_failure_count
+                            };
+                            match v.incomplete_failure_count <= 1000000u64 && definite_or_defect <= 1000000u64 {
+                                true -> definite_or_defect + v.incomplete_failure_count,
+                                false -> 1u64
+                            }
+                        },
+                        false ->
+                            match v.kind == VERDICT_INCOMPLETE {
+                                true ->
+                                    match v.incomplete_failure_count == 0u64 {
+                                        true -> 1u64,
+                                        false -> v.incomplete_failure_count
+                                    },
+                                false ->
+                                    match v.kind == VERDICT_UNPROVED_LAWS {
+                                        true ->
+                                            match v.unproved_law_count == 0u64 {
+                                                true -> 1u64,
+                                                false -> v.unproved_law_count
+                                            },
+                                        false -> 1u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine verdict_is_defect(
+    v: RouteVerdictSummary,
+    already_has_signature: bool
+) -> bool {
+    (v.kind == VERDICT_LAWS && already_has_signature) || (v.kind == VERDICT_REJECTED && v.definite_failure_count == 0u64) || (v.kind == VERDICT_INCOMPLETE
+        && v.incomplete_failure_count == 0u64) || (v.kind == VERDICT_UNPROVED_LAWS && v.unproved_law_count == 0u64) || v.kind == VERDICT_ELAB_DEFECT
+}
+
+// Mirrors `publication.rs::accept_compilation_judgment`.
+public machine accept_compilation_judgment(
+    verdicts: @[RouteVerdictSummary],
+    witness_start: u64,
+    witness_count: u64,
+    failing_witnesses_out: @mutable [u64]
+) -> PublicationDecision
+    terminates?
+{
+    let witness_end: u64 = match witness_count <= 18446744073709551615u64 - witness_start {
+        true -> witness_start + witness_count,
+        false -> 18446744073709551615u64
+    };
+    accept_judgment_step(verdicts, 0u64, witness_start, witness_end, false, 0u64, false, 0u64, 0u64, false, 0u64, failing_witnesses_out)
+}
+
+machine accept_judgment_step(
+    verdicts: @[RouteVerdictSummary],
+    pos: u64,
+    witness_start: u64,
+    witness_end: u64,
+    has_root: bool,
+    additional_count: u64,
+    has_signature: bool,
+    total_diagnostics: u64,
+    defect_count: u64,
+    non_witness_failed: bool,
+    failing_witness_count: u64,
+    failing_witnesses_out: @mutable [u64]
+) -> PublicationDecision
+    requires pos <= verdicts.length && failing_witness_count <= failing_witnesses_out.length
+    terminates?
+{
+    match pos < verdicts.length {
+        false ->
+            match total_diagnostics > 0u64 {
+                true ->
+                    PublicationDecision {
+                        accepted: false,
+                        has_root: has_root,
+                        additional_count: additional_count,
+                        has_signature: has_signature,
+                        total_diagnostics: total_diagnostics,
+                        defect_count: defect_count,
+                        witness_only_failure: !non_witness_failed && failing_witness_count > 0u64,
+                        failing_witness_count: failing_witness_count
+                    },
+                false ->
+                    match has_root {
+                        true ->
+                            PublicationDecision {
+                                accepted: true,
+                                has_root: true,
+                                additional_count: additional_count,
+                                has_signature: has_signature,
+                                total_diagnostics: 0u64,
+                                defect_count: defect_count,
+                                witness_only_failure: false,
+                                failing_witness_count: 0u64
+                            },
+                        false ->
+                            PublicationDecision {
+                                accepted: false,
+                                has_root: false,
+                                additional_count: additional_count,
+                                has_signature: has_signature,
+                                total_diagnostics: 1u64,
+                                defect_count: match defect_count < 1000000u64 {
+                                    true -> defect_count + 1u64,
+                                    false -> defect_count
+                                },
+                                witness_only_failure: false,
+                                failing_witness_count: 0u64
+                            }
+                    }
+            },
+        true -> {
+            let v: RouteVerdictSummary = verdicts[pos];
+            let next_has_root: bool = has_root || (v.kind == VERDICT_ACCEPTED && pos == 0u64);
+            let next_additional: u64 = match v.kind == VERDICT_ACCEPTED && pos > 0u64 && additional_count < 1000000u64 {
+                true -> additional_count + 1u64,
+                false -> additional_count
+            };
+            let next_has_sig: bool = has_signature || v.kind == VERDICT_LAWS;
+            let added_diags: u64 = verdict_diagnostic_count(v, has_signature);
+            let next_diags: u64 = match added_diags <= 1000000u64 && total_diagnostics <= 1000000u64 {
+                true -> total_diagnostics + added_diags,
+                false -> total_diagnostics
+            };
+            let next_defects: u64 = match verdict_is_defect(v, has_signature) && defect_count < 1000000u64 {
+                true -> defect_count + 1u64,
+                false -> defect_count
+            };
+            let is_witness: bool = pos >= witness_start && pos < witness_end;
+            let next_non_witness_failed: bool = non_witness_failed || (added_diags > 0u64 && !is_witness);
+            let next_failing_witnesses: u64 = match added_diags > 0u64 && is_witness && failing_witness_count < failing_witnesses_out.length {
+                true -> {
+                    failing_witnesses_out[failing_witness_count] = pos - witness_start;
+                    failing_witness_count + 1u64
+                },
+                false -> failing_witness_count
+            };
+            accept_judgment_step(
+                verdicts,
+                pos + 1u64,
+                witness_start,
+                witness_end,
+                next_has_root,
+                next_additional,
+                next_has_sig,
+                next_diags,
+                next_defects,
+                next_non_witness_failed,
+                next_failing_witnesses,
+                failing_witnesses_out
+            )
+        }
+    }
+}
+
+// Mirrors `publication.rs::goal_form_provision`.
+public machine classify_goal_form_provision(
+    cause: u64,
+    has_obligation: bool
+) -> u64 {
+    match has_obligation {
+        false -> PROV_NONE,
+        true ->
+            match cause == CAUSE_NO_RULE_FOR_GOAL_FORM {
+                true -> PROV_GOAL_FORM,
+                false ->
+                    match cause == CAUSE_GOAL_STEPS_EXHAUSTED {
+                        true -> PROV_GOAL_STEPS,
+                        false ->
+                            match cause == CAUSE_INDEX_EXPANSION_EXHAUSTED {
+                                true -> PROV_INDEX_EXPANSION_TERMS,
+                                false -> PROV_NONE
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `publication.rs::optimization_recheck_errors` per diagnostic:
+// returns true iff the diagnostic should be rewritten as a compiler
+// optimization-recheck defect.
+public machine reclassifies_as_optimization_recheck_defect(
+    diag: |am|::DiagnosticSummary
+) -> bool {
+    diag.severity == |am|::SEV_ERROR && !diag.has_exceeded_provision && diag.refusal_kind != REFUSAL_INCOMPLETE_PROOF && diag.refusal_kind != REFUSAL_INCOMPLETE_LAW_PROOF
+}
