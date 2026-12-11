@@ -533,43 +533,43 @@ fn reap_pid(pid: libc::pid_t) {
     }
 }
 
-fn write_u8(buf: &mut Vec<u8>, v: u8) {
-    buf.push(v);
+fn write_u8(payload: &mut Vec<u8>, value: u8) {
+    payload.push(value);
 }
 
-fn write_u32(buf: &mut Vec<u8>, v: u32) {
-    buf.extend_from_slice(&v.to_le_bytes());
+fn write_u32(payload: &mut Vec<u8>, value: u32) {
+    payload.extend_from_slice(&value.to_le_bytes());
 }
 
-fn write_i32(buf: &mut Vec<u8>, v: i32) {
-    buf.extend_from_slice(&v.to_le_bytes());
+fn write_i32(payload: &mut Vec<u8>, value: i32) {
+    payload.extend_from_slice(&value.to_le_bytes());
 }
 
-fn write_u64(buf: &mut Vec<u8>, v: u64) {
-    buf.extend_from_slice(&v.to_le_bytes());
+fn write_u64(payload: &mut Vec<u8>, value: u64) {
+    payload.extend_from_slice(&value.to_le_bytes());
 }
 
-fn write_bytes(buf: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
-    let len = u32::try_from(bytes.len())
+fn write_bytes(payload: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
+    let byte_count = u32::try_from(bytes.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "launch payload too large"))?;
-    write_u32(buf, len);
-    buf.extend_from_slice(bytes);
+    write_u32(payload, byte_count);
+    payload.extend_from_slice(bytes);
     Ok(())
 }
 
-fn write_cstrings(buf: &mut Vec<u8>, items: &[CString]) -> io::Result<()> {
-    let count = u32::try_from(items.len())
+fn write_cstrings(payload: &mut Vec<u8>, strings: &[CString]) -> io::Result<()> {
+    let string_count = u32::try_from(strings.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "launch list too large"))?;
-    write_u32(buf, count);
-    for item in items {
-        write_bytes(buf, item.as_bytes())?;
+    write_u32(payload, string_count);
+    for string in strings {
+        write_bytes(payload, string.as_bytes())?;
     }
     Ok(())
 }
 
-fn send_launch_spec(ctrl: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result<()> {
-    let mut buf = Vec::with_capacity(4096);
-    write_u32(&mut buf, MAGIC);
+fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result<()> {
+    let mut launch_payload = Vec::with_capacity(4096);
+    write_u32(&mut launch_payload, MAGIC);
 
     let mut flags = 0u32;
     if spec.create_private_files {
@@ -581,27 +581,28 @@ fn send_launch_spec(ctrl: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result
     if spec.private_root.is_some() {
         flags |= FLAG_HAS_PRIVATE_ROOT;
     }
-    write_u32(&mut buf, flags);
+    write_u32(&mut launch_payload, flags);
 
-    write_u32(&mut buf, spec.limits.len() as u32);
-    for &(resource, cur, max) in &spec.limits {
-        write_i32(&mut buf, resource);
-        write_u64(&mut buf, cur);
-        write_u64(&mut buf, max);
+    write_u32(&mut launch_payload, spec.limits.len() as u32);
+    for &(resource, soft_limit, hard_limit) in &spec.limits {
+        write_i32(&mut launch_payload, resource);
+        write_u64(&mut launch_payload, soft_limit);
+        write_u64(&mut launch_payload, hard_limit);
     }
 
-    write_cstrings(&mut buf, &spec.program_candidates)?;
-    write_cstrings(&mut buf, &spec.argv)?;
-    write_cstrings(&mut buf, &spec.envp)?;
+    write_cstrings(&mut launch_payload, &spec.program_candidates)?;
+    write_cstrings(&mut launch_payload, &spec.argv)?;
+    write_cstrings(&mut launch_payload, &spec.envp)?;
     if let Some(dir) = &spec.current_dir {
-        write_bytes(&mut buf, dir.as_bytes())?;
+        write_bytes(&mut launch_payload, dir.as_bytes())?;
     }
 
-    write_u32(&mut buf, spec.retained_descriptors.len() as u32);
-    let mut fds: Vec<BorrowedFd<'_>> = Vec::with_capacity(spec.retained_descriptors.len() + 2);
+    write_u32(&mut launch_payload, spec.retained_descriptors.len() as u32);
+    let mut descriptors_to_send: Vec<BorrowedFd<'_>> =
+        Vec::with_capacity(spec.retained_descriptors.len() + 2);
     for (target_fd, owned_fd) in &spec.retained_descriptors {
-        write_i32(&mut buf, *target_fd);
-        fds.push(owned_fd.as_fd());
+        write_i32(&mut launch_payload, *target_fd);
+        descriptors_to_send.push(owned_fd.as_fd());
     }
 
     if let Some(root) = &spec.private_root {
@@ -610,19 +611,25 @@ fn send_launch_spec(ctrl: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result
             PrivateFilesystemPurpose::ReviewedProgram => 1_u8,
             PrivateFilesystemPurpose::ProgramAdmissionProbe => 2_u8,
         };
-        write_u8(&mut buf, purpose);
-        write_u8(&mut buf, u8::from(root.sender.is_some()));
-        write_i32(&mut buf, libc::O_TMPFILE | libc::O_RDWR | libc::O_CLOEXEC);
-        write_i32(&mut buf, libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC);
-        write_bytes(&mut buf, root.mount_point.as_bytes())?;
-        write_bytes(&mut buf, root.uid_map.as_bytes())?;
-        write_bytes(&mut buf, root.gid_map.as_bytes())?;
-        write_cstrings(&mut buf, &root.directories)?;
-        write_u32(&mut buf, root.files.len() as u32);
+        write_u8(&mut launch_payload, purpose);
+        write_u8(&mut launch_payload, u8::from(root.sender.is_some()));
+        write_i32(
+            &mut launch_payload,
+            libc::O_TMPFILE | libc::O_RDWR | libc::O_CLOEXEC,
+        );
+        write_i32(
+            &mut launch_payload,
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        );
+        write_bytes(&mut launch_payload, root.mount_point.as_bytes())?;
+        write_bytes(&mut launch_payload, root.uid_map.as_bytes())?;
+        write_bytes(&mut launch_payload, root.gid_map.as_bytes())?;
+        write_cstrings(&mut launch_payload, &root.directories)?;
+        write_u32(&mut launch_payload, root.files.len() as u32);
         for (path, content, read_only) in &root.files {
-            write_bytes(&mut buf, path.as_bytes())?;
-            write_u8(&mut buf, u8::from(*read_only));
-            write_bytes(&mut buf, content)?;
+            write_bytes(&mut launch_payload, path.as_bytes())?;
+            write_u8(&mut launch_payload, u8::from(*read_only));
+            write_bytes(&mut launch_payload, content)?;
         }
         let filter_bytes: &[u8] = if root.seccomp_filter.is_empty() {
             &[]
@@ -635,16 +642,16 @@ fn send_launch_spec(ctrl: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result
                 )
             }
         };
-        write_bytes(&mut buf, filter_bytes)?;
-        fds.push(root.image.as_fd());
+        write_bytes(&mut launch_payload, filter_bytes)?;
+        descriptors_to_send.push(root.image.as_fd());
         if let Some(sender) = &root.sender {
-            fds.push(sender.as_fd());
+            descriptors_to_send.push(sender.as_fd());
         }
     }
 
-    ctrl.write_all(&buf)?;
+    control_stream.write_all(&launch_payload)?;
 
-    for chunk in fds.chunks(64) {
+    for chunk in descriptors_to_send.chunks(64) {
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(64))];
         let mut control = SendAncillaryBuffer::new(&mut space);
         if !control.push(SendAncillaryMessage::ScmRights(chunk)) {
@@ -654,7 +661,7 @@ fn send_launch_spec(ctrl: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result
         }
         loop {
             match sendmsg(
-                &*ctrl,
+                &*control_stream,
                 &[IoSlice::new(b"F")],
                 &mut control,
                 SendFlags::NOSIGNAL,

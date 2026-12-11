@@ -220,65 +220,65 @@ impl Read for CtrlStream {
     }
 }
 
-fn read_u8(r: &mut CtrlStream) -> io::Result<u8> {
-    let mut b = [0u8; 1];
-    r.read_exact(&mut b)?;
-    Ok(b[0])
+fn read_u8(control_stream: &mut CtrlStream) -> io::Result<u8> {
+    let mut encoded_bytes = [0u8; 1];
+    control_stream.read_exact(&mut encoded_bytes)?;
+    Ok(encoded_bytes[0])
 }
 
-fn read_u32(r: &mut CtrlStream) -> io::Result<u32> {
-    let mut b = [0u8; 4];
-    r.read_exact(&mut b)?;
-    Ok(u32::from_le_bytes(b))
+fn read_u32(control_stream: &mut CtrlStream) -> io::Result<u32> {
+    let mut encoded_bytes = [0u8; 4];
+    control_stream.read_exact(&mut encoded_bytes)?;
+    Ok(u32::from_le_bytes(encoded_bytes))
 }
 
-fn read_i32(r: &mut CtrlStream) -> io::Result<i32> {
-    let mut b = [0u8; 4];
-    r.read_exact(&mut b)?;
-    Ok(i32::from_le_bytes(b))
+fn read_i32(control_stream: &mut CtrlStream) -> io::Result<i32> {
+    let mut encoded_bytes = [0u8; 4];
+    control_stream.read_exact(&mut encoded_bytes)?;
+    Ok(i32::from_le_bytes(encoded_bytes))
 }
 
-fn read_u64(r: &mut CtrlStream) -> io::Result<u64> {
-    let mut b = [0u8; 8];
-    r.read_exact(&mut b)?;
-    Ok(u64::from_le_bytes(b))
+fn read_u64(control_stream: &mut CtrlStream) -> io::Result<u64> {
+    let mut encoded_bytes = [0u8; 8];
+    control_stream.read_exact(&mut encoded_bytes)?;
+    Ok(u64::from_le_bytes(encoded_bytes))
 }
 
-fn read_bytes(r: &mut CtrlStream) -> io::Result<Vec<u8>> {
-    let len = read_u32(r)? as usize;
-    let mut buf = vec![0u8; len];
-    r.read_exact(&mut buf)?;
-    Ok(buf)
+fn read_bytes(control_stream: &mut CtrlStream) -> io::Result<Vec<u8>> {
+    let payload_byte_count = read_u32(control_stream)? as usize;
+    let mut payload_bytes = vec![0u8; payload_byte_count];
+    control_stream.read_exact(&mut payload_bytes)?;
+    Ok(payload_bytes)
 }
 
-fn read_u64_words(r: &mut CtrlStream) -> io::Result<Vec<u64>> {
-    let byte_len = read_u32(r)? as usize;
-    if !byte_len.is_multiple_of(8) {
+fn read_u64_words(control_stream: &mut CtrlStream) -> io::Result<Vec<u64>> {
+    let byte_count = read_u32(control_stream)? as usize;
+    if !byte_count.is_multiple_of(8) {
         return Err(io::Error::from_raw_os_error(22));
     }
-    let count = byte_len / 8;
-    let mut words = vec![0u64; count];
-    if byte_len > 0 {
-        // SAFETY: `words` is `count * 8 == byte_len` contiguous initialized bytes.
+    let word_count = byte_count / 8;
+    let mut words = vec![0u64; word_count];
+    if byte_count > 0 {
+        // SAFETY: `words` is `word_count * 8 == byte_count` contiguous initialized bytes.
         let bytes =
-            unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), byte_len) };
-        r.read_exact(bytes)?;
+            unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), byte_count) };
+        control_stream.read_exact(bytes)?;
     }
     Ok(words)
 }
 
-fn read_cstring(r: &mut CtrlStream) -> io::Result<CString> {
-    let bytes = read_bytes(r)?;
+fn read_cstring(control_stream: &mut CtrlStream) -> io::Result<CString> {
+    let bytes = read_bytes(control_stream)?;
     CString::new(bytes).map_err(|_| io::Error::from_raw_os_error(22))
 }
 
-fn read_cstring_vec(r: &mut CtrlStream) -> io::Result<Vec<CString>> {
-    let count = read_u32(r)? as usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        out.push(read_cstring(r)?);
+fn read_cstring_vec(control_stream: &mut CtrlStream) -> io::Result<Vec<CString>> {
+    let string_count = read_u32(control_stream)? as usize;
+    let mut strings = Vec::with_capacity(string_count);
+    for _ in 0..string_count {
+        strings.push(read_cstring(control_stream)?);
     }
-    Ok(out)
+    Ok(strings)
 }
 
 struct CStringArray {
