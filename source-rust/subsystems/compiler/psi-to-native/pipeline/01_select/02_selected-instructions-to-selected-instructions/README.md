@@ -16,3 +16,6 @@ The shared [`selected-instructions/analyses`](../../representations/selected-ins
 crate computes liveness, ranges and legality for rewrites and register-pressure
 recovery without stage 07 linking stage 06. Its private staged views are analysis
 scratch; completed inter-stage facts belong to the representation.
+
+[Choosing when to share an intermediate value](src/aegraph/README.md) explains
+how instruction selection compares plans and what the measurements support.

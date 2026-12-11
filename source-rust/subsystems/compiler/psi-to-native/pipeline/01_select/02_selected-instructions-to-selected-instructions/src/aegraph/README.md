@@ -1,6 +1,6 @@
 # Choosing when to share an intermediate value
 
-A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. Stage 02 should compare what would actually run, even when all the paths rejoin at a single output.
+A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. The extractor compares complete schedules even when all paths rejoin at a single output. The [stage entry](../../optimize_selected_instructions.rs) runs the surrounding rewrites. The [graph pass](mod.rs) builds, rewrites and extracts each eligible region.
 
 ## Two cases that expose the problem
 
@@ -11,7 +11,7 @@ right   = product + d
 result  = left ^ right
 ```
 
-At revision `a6f0cbca04e54`, [Rust extraction](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dp_extract.rs) and the [Omega package](../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract/dp_extract.omg) skip the reuse proposal for one output. For AArch64 with independent inputs, two multiply-adds and an XOR score 7. One multiply, two adds and the XOR score 6. The original code can already be shared. The final profitability check can keep it, so a missed proposal need not change the binary.
+At revision `a6f0cbca04e54`, [Rust extraction](dp_extract.rs) and the [Omega package](../../../../../../../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract/dp_extract.omg) skip the reuse proposal for one output. For AArch64 with independent inputs, two multiply-adds and an XOR score 7. One multiply, two adds and the XOR score 6. The original code can already be shared. The final profitability check can keep it, so a missed proposal need not change the binary.
 
 Now keep both adds as outputs and add two more.
 
@@ -38,7 +38,7 @@ The tree pass charges a child once per parent. The second pass speculates that p
 
 Keep the tree pass and a single speculative pass. Skip the second pass when every class has just one instruction choice. Otherwise inspect possible reuse even with one output. In the second pass discount the latency of a potentially ready child while retaining its reciprocal throughput cost as a tie-breaker. For the current Arm table this lets the multiply be shared and both shifts be folded. The final schedule charges every selected producer once. The heuristic can still miss choices on other cost tables and graphs.
 
-The [small-graph tests](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dag_tests.rs) use the target rewrite rules. They vary the number of multiply and shift uses independently from zero to three and either export the results separately or join them with XOR. They exclude empty graphs and redundant joins. The exhaustive reference walks the graph backwards, choosing one instruction per required class. It minimizes summed latency only. Its guards of 32 classes and 4,096 combinations protect the tests and impose no production search threshold.
+The [small-graph tests](dag_tests.rs) use the target rewrite rules. They vary the number of multiply and shift uses independently from zero to three and either export the results separately or join them with XOR. They exclude empty graphs and redundant joins. The exhaustive reference walks the graph backwards, choosing one instruction per required class. It minimizes summed latency only. Its guards of 32 classes and 4,096 combinations protect the tests and impose no production search threshold.
 
 | Input at `a6f0cbca04e54` | Regions | Regions with alternatives | Baseline misses | Revised misses |
 | --- | ---: | ---: | ---: | ---: |
@@ -74,17 +74,17 @@ On this i9-12900K, all five Omega kernel executables had identical SHA-256 hashe
 | call_heavy | 60.24 | 58.06 |
 | simd | 4.47 | 5.41 |
 
-These are three-run `runtime/v1` measurements with the compiler sources held at `a6f0cbca04e54` apart from the selector changes. Both measurements preceded the final rebase. Keep the [hardware scorecard](../../benchmarks/windows_x86_64.md) as the broader baseline.
+These are three-run `runtime/v1` measurements with the compiler sources held at `a6f0cbca04e54` apart from the selector changes. Both measurements preceded the final rebase. Keep the [hardware scorecard](../../../../../../../../../wiki/benchmarks/windows_x86_64.md) as the broader baseline.
 
 ## Larger applications
 
-The [region boundary study](instruction_selection_regions.md) measures where consumers fall outside the graph in Squalr, Prism and the compiler. It includes a cost-only replay and paired benchmarks for the patterns observed there.
+The [region boundary study](region_measurements.md) measures where consumers fall outside the graph in Squalr, Prism and the compiler. It includes a cost-only replay and paired benchmarks for the patterns observed there.
 
-## Next decision
+## Limits of the search
 
 The current extractor compares summed latency plus a register penalty, then latency and reciprocal throughput. Emission separately checks legality and output copies, then compares latency, instruction count and peak live values. A lowering of the first score need not pass the second check. If larger workloads expose losses, rank all legal schedules together including copies and measure the effect on spills. Compare independent materialization choices to that same objective before investing in broader search. A [NOLTIS-style](https://llvm.org/pubs/2008-CGO-DagISel.pdf) decision would need to track which operations fused instructions cover. The current throughput tie-breaker does not force a cut in the graph.
 
-Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
+Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../../../../../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
 
 ## Repeat the checks
 
@@ -98,5 +98,3 @@ mbx xtask bench runtime --runs 3
 ```
 
 The first command repeats the synthetic comparison. For a baseline run, use the same test file with the baseline extractor. The runtime command measures emitted programs. It excludes the temporary graph tracer. To inspect the Arm case, substitute the example body in a scratch copy of `run_numerical` from the numerical kernel, compile for `macos_arm64`, and inspect the function with `llvm-objdump -d`. For the static comparison, pass just its instructions before `ret` to `llvm-mca -mtriple=arm64-apple-darwin -mcpu=apple-m4 -iterations=100` and repeat with `-mcpu=neoverse-v2`.
-
-Retire this draft once the measured decisions and remaining limits live beside the selector.
