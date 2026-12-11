@@ -176,6 +176,19 @@ fn collect_generated_accessor_boundaries(
 }
 
 fn insert_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if let Some(last) = values.last() {
+        match last.cmp(&value) {
+            std::cmp::Ordering::Less => {
+                values.push(value);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        values.push(value);
+        return true;
+    }
     match values.binary_search(&value) {
         Ok(_) => false,
         Err(slot) => {
@@ -192,11 +205,23 @@ fn record_call<'source>(
     origins: impl IntoIterator<Item = &'source DependencyCallOrigin>,
 ) {
     let targets = calls.ensure_caller(caller);
-    let uses = match targets.binary_search_by_key(&target, |(key, _)| *key) {
-        Ok(slot) => &mut targets[slot].1,
-        Err(slot) => {
-            targets.insert(slot, (target, Vec::new()));
-            &mut targets[slot].1
+    let uses = if let Some(last) = targets.last()
+        && last.0 <= target
+    {
+        if last.0 < target {
+            targets.push((target, Vec::new()));
+        }
+        &mut targets.last_mut().expect("non-empty targets").1
+    } else if targets.is_empty() {
+        targets.push((target, Vec::new()));
+        &mut targets[0].1
+    } else {
+        match targets.binary_search_by_key(&target, |(key, _)| *key) {
+            Ok(slot) => &mut targets[slot].1,
+            Err(slot) => {
+                targets.insert(slot, (target, Vec::new()));
+                &mut targets[slot].1
+            }
         }
     };
     let mut added_any = false;

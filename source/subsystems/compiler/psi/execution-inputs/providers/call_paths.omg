@@ -52,9 +52,7 @@ public machine callable_eq(
 public machine path_table_find(
     table: @PathTable,
     node: CallableId
-) -> u64
-    terminates?
-{
+) -> u64 {
     match table.count <= MAX_NODES {
         true -> scan(table, table.count, node, 0u64),
         _ -> MAX_NODES
@@ -67,9 +65,9 @@ public machine path_table_find(
         i: u64
     ) -> u64
         requires count <= MAX_NODES && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true ->
                 match callable_eq(table.entries[i].node, node) {
                     true -> i,
@@ -85,9 +83,7 @@ public machine path_table_insert_if_vacant(
     node: CallableId,
     via_kind: u8,
     predecessor: CallableId
-) -> bool
-    terminates?
-{
+) -> bool {
     let existing: u64 = path_table_find(table, node);
     match existing < MAX_NODES {
         true -> false,
@@ -125,7 +121,6 @@ public machine complete_paths(
 ) -> u64
     requires reached.length >= MAX_NODES
     ensures result <= MAX_NODES
-    terminates?
 {
     match graph.edge_count <= MAX_EDGES {
         true -> bfs_step(graph, graph.edge_count, paths, pending, reached, 0u64),
@@ -141,9 +136,9 @@ public machine complete_paths(
         e: u64
     )
         requires edge_count <= MAX_EDGES && e <= edge_count
-        terminates?
+        terminates by edge_count - e
     {
-        match e < edge_count {
+        transition e < edge_count {
             true -> {
                 let edge: CallEdge = graph.edges[e];
                 match callable_eq(edge.caller, current) {
@@ -162,8 +157,10 @@ public machine complete_paths(
                 };
                 expand_edges(graph, edge_count, current, paths, pending, e + 1u64)
             },
-            _ -> {
-            }
+            _ -> done()
+        }
+
+        machine done() {
         }
     }
 
@@ -177,9 +174,9 @@ public machine complete_paths(
     ) -> u64
         requires edge_count <= MAX_EDGES && reached.length >= MAX_NODES && reached_len <= MAX_NODES
         ensures result <= MAX_NODES
-        terminates?
+        terminates by MAX_NODES - reached_len
     {
-        match pending.head < pending.tail && pending.head < MAX_NODES && reached_len < MAX_NODES {
+        transition pending.head < pending.tail && pending.head < MAX_NODES && reached_len < MAX_NODES {
             true -> {
                 let current: CallableId = pending.items[pending.head];
                 pending.head = pending.head + 1u64;
@@ -197,7 +194,6 @@ machine reverse_callables(
     len: u64
 )
     requires len <= buf.length
-    terminates?
 {
     match len <= 1u64 {
         true -> {
@@ -211,17 +207,19 @@ machine reverse_callables(
         hi: u64
     )
         requires hi < buf.length
-        terminates?
+        terminates by hi
     {
-        match lo < hi {
+        transition lo < hi {
             true -> {
                 let tmp: CallableId = buf[lo];
                 buf[lo] = buf[hi];
                 buf[hi] = tmp;
                 swap_loop(buf, lo + 1u64, hi - 1u64)
             },
-            _ -> {
-            }
+            _ -> done()
+        }
+
+        machine done() {
         }
     }
 }
@@ -234,7 +232,6 @@ public machine call_path(
 ) -> u64
     requires out.length >= MAX_NODES
     ensures result <= MAX_NODES
-    terminates?
 {
     let len: u64 = walk(paths, roots, false, current, out, 0u64);
     reverse_callables(out, len);
@@ -250,9 +247,9 @@ public machine call_path(
     ) -> u64
         requires out.length >= MAX_NODES && len <= MAX_NODES
         ensures result <= MAX_NODES
-        terminates?
+        terminates by MAX_NODES - len
     {
-        match len < MAX_NODES {
+        transition len < MAX_NODES {
             false -> len,
             _ -> {
                 out[len] = cursor;
