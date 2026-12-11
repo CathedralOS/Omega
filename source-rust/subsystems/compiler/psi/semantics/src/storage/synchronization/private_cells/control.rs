@@ -182,22 +182,22 @@ pub(super) struct Frontier<'m> {
 }
 
 impl<'m> Frontier<'m> {
-    /// Queue `path` for exploration. Returns `false` when `path` is dropped
+    /// Queue `path` for exploration. Returns `Err(path)` when `path` is dropped
     /// because its control coordinate was already visited (a control-flow cycle)
     /// or a linear path exceeded the block-visit budget.
-    pub fn queue(&mut self, path: Execution<'m>) -> bool {
+    pub fn queue(&mut self, path: Execution<'m>) -> Result<(), Execution<'m>> {
         if path.stack.is_empty() {
-            return true;
+            return Ok(());
         }
         if path.certain() && self.pending.is_empty() {
             if path.stack.last().is_some_and(|frame| frame.position == 0) {
                 if self.linear_steps >= MAX_LINEAR_BLOCK_VISITS {
-                    return false;
+                    return Err(path);
                 }
                 self.linear_steps += 1;
             }
             self.linear = Some(path);
-            return true;
+            return Ok(());
         }
         let mut coordinates = Vec::with_capacity(path.stack.len());
         for frame in &path.stack {
@@ -209,7 +209,7 @@ impl<'m> Frontier<'m> {
                     .collect()
             });
             let Some(&block_rank) = ranks.get(&frame.block.id) else {
-                return false;
+                return Err(path);
             };
             coordinates.push(FramePosition {
                 machine: frame.machine.id,
@@ -222,7 +222,7 @@ impl<'m> Frontier<'m> {
         }
         let key = Coordinate(coordinates, path.memory.step_alternatives.clone());
         if self.visited.contains(&key) {
-            return false;
+            return Err(path);
         }
         match self.pending.entry(key) {
             std::collections::btree_map::Entry::Vacant(slot) => {
@@ -230,7 +230,7 @@ impl<'m> Frontier<'m> {
             }
             std::collections::btree_map::Entry::Occupied(mut slot) => slot.get_mut().join(path),
         }
-        true
+        Ok(())
     }
 
     pub fn next(&mut self) -> Option<Execution<'m>> {
