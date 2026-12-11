@@ -281,7 +281,7 @@ use super::wire_fields::{
     ClaimBinding, Field, Id, List, Multiplicity, OptionalId, Path, delegated_fields, wire_enum,
     wire_record,
 };
-use crate::semantic_module::wire::decode_counted;
+use crate::semantic_module::wire::bounded_count;
 
 use super::wire_fields::Flag;
 use language_core::OperationalModality;
@@ -444,12 +444,30 @@ fn encode_ranked_scc(
             "empty ranked component roster",
         ));
     }
-    writer.u8(3);
-    writer.len("integer cycle components", components.len())?;
+    // Validate all components before emitting tag 3 so malformed rankings fail
+    // fast without writing partial bytes.
     for component in components {
         if component.ranks.is_empty() {
             return Err(CodecError::MalformedRanking("empty cyclic rank roster"));
         }
+        for rank in &component.ranks {
+            if component.rank_values(rank.values).is_none() {
+                return Err(CodecError::MalformedRanking(
+                    "incomplete or differently typed rank tuple",
+                ));
+            }
+        }
+        for edge in &component.edges {
+            if component.rank_values(edge.successor_ranks).is_none() {
+                return Err(CodecError::MalformedRanking(
+                    "incomplete or differently typed rank tuple",
+                ));
+            }
+        }
+    }
+    writer.u8(3);
+    writer.len("integer cycle components", components.len())?;
+    for component in components {
         writer.len("integer block ranks", component.ranks.len())?;
         for rank in &component.ranks {
             writer.id(rank.block);
@@ -473,23 +491,47 @@ pub(crate) fn decode_ranked_scc(
     match reader.u8()? {
         0 => Ok(None),
         3 => {
-            let components = decode_counted(reader, |reader| {
+            let component_count = bounded_count(reader, 8)?;
+            if component_count == 0 {
+                return Err(CodecError::MalformedRanking(
+                    "empty ranked component roster",
+                ));
+            }
+            let mut components = Vec::new();
+            components
+                .try_reserve_exact(component_count)
+                .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+            for _ in 0..component_count {
                 let mut observations = arena::Arena::new();
-                let ranks = decode_counted(reader, |reader| {
-                    Ok(TerminalBlockNaturalRank {
-                        block: Id::read(reader)?,
-                        values: decode_rank_values(reader, &mut observations)?,
-                    })
-                })?;
-                let edges = decode_counted(reader, |reader| {
-                    Ok(TerminalNaturalRankEdge {
-                        edge: Id::read(reader)?,
-                        source: Id::read(reader)?,
-                        target: Id::read(reader)?,
-                        successor_ranks: decode_rank_values(reader, &mut observations)?,
-                        comparison: RankComparison::read(reader)?,
-                    })
-                })?;
+                let rank_count = bounded_count(reader, 12)?;
+                let mut ranks = Vec::new();
+                if rank_count > 0 {
+                    ranks
+                        .try_reserve_exact(rank_count)
+                        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+                    for _ in 0..rank_count {
+                        ranks.push(TerminalBlockNaturalRank {
+                            block: Id::read(reader)?,
+                            values: decode_rank_values(reader, &mut observations)?,
+                        });
+                    }
+                }
+                let edge_count = bounded_count(reader, 29)?;
+                let mut edges = Vec::new();
+                if edge_count > 0 {
+                    edges
+                        .try_reserve_exact(edge_count)
+                        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+                    for _ in 0..edge_count {
+                        edges.push(TerminalNaturalRankEdge {
+                            edge: Id::read(reader)?,
+                            source: Id::read(reader)?,
+                            target: Id::read(reader)?,
+                            successor_ranks: decode_rank_values(reader, &mut observations)?,
+                            comparison: RankComparison::read(reader)?,
+                        });
+                    }
+                }
                 let component = TerminalNaturalCycle {
                     observations,
                     ranks,
@@ -509,12 +551,7 @@ pub(crate) fn decode_ranked_scc(
                         "incomplete or differently typed rank tuple",
                     ));
                 }
-                Ok(component)
-            })?;
-            if components.is_empty() {
-                return Err(CodecError::MalformedRanking(
-                    "empty ranked component roster",
-                ));
+                components.push(component);
             }
             Ok(Some(TerminalRankedScc::Natural(components)))
         }
@@ -539,9 +576,16 @@ fn decode_rank_values(
     reader: &mut Reader<'_>,
     observations: &mut arena::Arena<TerminalIntegerRankValue>,
 ) -> Result<arena::HandleSpan<TerminalIntegerRankValue>, CodecError> {
-    let values = List::<RankValue>::read(reader)?;
-    if values.is_empty() {
+    let count = bounded_count(reader, 10)?;
+    if count == 0 {
         return Err(CodecError::MalformedRanking("empty rank tuple"));
+    }
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+    for _ in 0..count {
+        values.push(RankValue::read(reader)?);
     }
     Ok(observations.insert_many(values))
 }

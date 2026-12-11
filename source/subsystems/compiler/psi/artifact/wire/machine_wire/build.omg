@@ -1,0 +1,8 @@
+use machine_wire_test.omg as mwtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_machine_wire" };
+    _ = builder.tests.group::<|mwtest|::MachineWireTests::run>();
+}
