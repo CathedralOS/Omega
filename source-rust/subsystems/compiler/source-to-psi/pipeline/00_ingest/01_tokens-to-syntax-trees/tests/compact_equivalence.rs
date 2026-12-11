@@ -36,23 +36,23 @@ fn collect_omg_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn normalized_syntax_debug(syntax: &SyntaxTrees) -> String {
-    let raw = format!("{syntax:?}");
+    let raw_debug = format!("{syntax:?}");
     let needle = "source: Handle { arena_index: 1, generation: ";
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw.as_str();
-    while let Some(pos) = rest.find(needle) {
-        out.push_str(&rest[..pos + needle.len()]);
-        let after = &rest[pos + needle.len()..];
+    let mut normalized_debug = String::with_capacity(raw_debug.len());
+    let mut rest = raw_debug.as_str();
+    while let Some(generation_prefix_offset) = rest.find(needle) {
+        normalized_debug.push_str(&rest[..generation_prefix_offset + needle.len()]);
+        let after = &rest[generation_prefix_offset + needle.len()..];
         if let Some(end) = after.find(' ') {
-            out.push('0');
+            normalized_debug.push('0');
             rest = &after[end..];
         } else {
             rest = after;
             break;
         }
     }
-    out.push_str(rest);
-    out
+    normalized_debug.push_str(rest);
+    normalized_debug
 }
 
 fn assert_identical_parse(source: &str, label: &str) {
@@ -63,13 +63,19 @@ fn assert_identical_parse(source: &str, label: &str) {
     let legacy_lex = lex_unit_reusing(&shared, &mut legacy_scratch);
     let compact_lex = lex_unit_compact_reusing(&shared, &mut compact_scratch);
     match (legacy_lex, compact_lex) {
-        (Err(e1), Err(e2)) => {
-            assert_eq!(e1.message, e2.message, "lex error mismatch on {label}");
-            assert_eq!(e1.span, e2.span, "lex error span mismatch on {label}");
+        (Err(legacy_error), Err(compact_error)) => {
+            assert_eq!(
+                legacy_error.message, compact_error.message,
+                "lex error mismatch on {label}"
+            );
+            assert_eq!(
+                legacy_error.span, compact_error.span,
+                "lex error span mismatch on {label}"
+            );
         }
         (Ok(legacy_tokens), Ok(compact_tokens)) => {
             let mut legacy_syntax = SyntaxTrees::new(SourceId(1));
-            let legacy_res = parse_into(&mut legacy_syntax, SourceId(1), &legacy_tokens);
+            let legacy_result = parse_into(&mut legacy_syntax, SourceId(1), &legacy_tokens);
 
             let mut compact_syntax = SyntaxTrees::new(SourceId(1));
             let literal_lookup = |index: usize| compact_tokens.literal_bytes(index);
@@ -79,14 +85,14 @@ fn assert_identical_parse(source: &str, label: &str) {
                 compact_tokens.starts(),
                 &literal_lookup,
             );
-            let compact_res = parse_compact_into(
+            let compact_result = parse_compact_into(
                 &mut compact_syntax,
                 SourceId(1),
                 Some(shared.clone()),
                 &compact_input,
             );
 
-            match (legacy_res, compact_res) {
+            match (legacy_result, compact_result) {
                 (Ok(legacy_roots), Ok(compact_roots)) => {
                     assert_eq!(
                         legacy_roots.items, compact_roots.items,
@@ -102,16 +108,24 @@ fn assert_identical_parse(source: &str, label: &str) {
                         "SyntaxTrees mismatch on {label}"
                     );
                 }
-                (Err(e1), Err(e2)) => {
-                    assert_eq!(e1.kind, e2.kind, "parse error kind mismatch on {label}");
-                    assert_eq!(e1.message, e2.message, "parse error message mismatch on {label}");
+                (Err(legacy_error), Err(compact_error)) => {
                     assert_eq!(
-                        e1.source_span, e2.source_span,
+                        legacy_error.kind, compact_error.kind,
+                        "parse error kind mismatch on {label}"
+                    );
+                    assert_eq!(
+                        legacy_error.message, compact_error.message,
+                        "parse error message mismatch on {label}"
+                    );
+                    assert_eq!(
+                        legacy_error.source_span, compact_error.source_span,
                         "parse error span mismatch on {label}"
                     );
                 }
                 (legacy, compact) => {
-                    panic!("parse outcome mismatch on {label}: legacy={legacy:?} compact={compact:?}");
+                    panic!(
+                        "parse outcome mismatch on {label}: legacy={legacy:?} compact={compact:?}"
+                    );
                 }
             }
         }
@@ -191,7 +205,7 @@ fn bench_compact_vs_legacy_source_corpus() {
     let mut legacy_scratch = TokenScratch::default();
     let mut compact_scratch = CompactTokenScratch::default();
     let mut max_file_tokens = 0usize;
-    for (idx, source) in files.iter().enumerate() {
+    for (file_index, source) in files.iter().enumerate() {
         let legacy_tokens = lex_unit_reusing(source, &mut legacy_scratch).expect("legacy lex");
         let compact_tokens =
             lex_unit_compact_reusing(source, &mut compact_scratch).expect("compact lex");
@@ -199,12 +213,12 @@ fn bench_compact_vs_legacy_source_corpus() {
         total_tokens += compact_tokens.len();
         max_file_tokens = max_file_tokens.max(compact_tokens.len());
 
-        let mut legacy_syntax = SyntaxTrees::new(SourceId(idx));
-        let legacy_roots = parse_into(&mut legacy_syntax, SourceId(idx), &legacy_tokens)
+        let mut legacy_syntax = SyntaxTrees::new(SourceId(file_index));
+        let legacy_roots = parse_into(&mut legacy_syntax, SourceId(file_index), &legacy_tokens)
             .expect("legacy parse");
 
-        let mut compact_syntax = SyntaxTrees::new(SourceId(idx));
-        let literal_lookup = |i: usize| compact_tokens.literal_bytes(i);
+        let mut compact_syntax = SyntaxTrees::new(SourceId(file_index));
+        let literal_lookup = |token_index: usize| compact_tokens.literal_bytes(token_index);
         let compact_input = CompactTokenInput::new(
             compact_tokens.source_text(),
             compact_tokens.kinds_raw(),
@@ -213,7 +227,7 @@ fn bench_compact_vs_legacy_source_corpus() {
         );
         let compact_roots = parse_compact_into(
             &mut compact_syntax,
-            SourceId(idx),
+            SourceId(file_index),
             Some(source.clone()),
             &compact_input,
         )
@@ -222,7 +236,7 @@ fn bench_compact_vs_legacy_source_corpus() {
         assert_eq!(
             normalized_syntax_debug(&legacy_syntax),
             normalized_syntax_debug(&compact_syntax),
-            "AST mismatch on file {idx}"
+            "AST mismatch on file {file_index}"
         );
 
         legacy_tokens.recycle(&mut legacy_scratch);
@@ -249,15 +263,15 @@ fn bench_compact_vs_legacy_source_corpus() {
             let mut parse_secs = 0.0f64;
             let mut roots_sum = 0usize;
             let t_all = Instant::now();
-            for (idx, source) in files.iter().enumerate() {
+            for (file_index, source) in files.iter().enumerate() {
                 let tl = Instant::now();
                 let tokens = lex_unit_reusing(black_box(source), &mut scratch).unwrap();
                 lex_secs += tl.elapsed().as_secs_f64();
 
                 let tp = Instant::now();
-                let mut syntax = SyntaxTrees::new(SourceId(idx));
+                let mut syntax = SyntaxTrees::new(SourceId(file_index));
                 syntax.reserve_for_source_bytes(source.len());
-                let roots = parse_into(&mut syntax, SourceId(idx), &tokens).unwrap();
+                let roots = parse_into(&mut syntax, SourceId(file_index), &tokens).unwrap();
                 parse_secs += tp.elapsed().as_secs_f64();
 
                 roots_sum += roots.items.len();
@@ -285,13 +299,13 @@ fn bench_compact_vs_legacy_source_corpus() {
             let mut parse_secs = 0.0f64;
             let mut roots_sum = 0usize;
             let t_all = Instant::now();
-            for (idx, source) in files.iter().enumerate() {
+            for (file_index, source) in files.iter().enumerate() {
                 let tl = Instant::now();
                 let tokens = lex_unit_compact_reusing(black_box(source), &mut scratch).unwrap();
                 lex_secs += tl.elapsed().as_secs_f64();
 
                 let tp = Instant::now();
-                let mut syntax = SyntaxTrees::new(SourceId(idx));
+                let mut syntax = SyntaxTrees::new(SourceId(file_index));
                 syntax.reserve_for_source_bytes(source.len());
                 let literal_lookup = |i: usize| tokens.literal_bytes(i);
                 let compact = CompactTokenInput::new(
@@ -302,7 +316,7 @@ fn bench_compact_vs_legacy_source_corpus() {
                 );
                 let roots = parse_compact_into(
                     &mut syntax,
-                    SourceId(idx),
+                    SourceId(file_index),
                     Some(source.clone()),
                     &compact,
                 )
@@ -330,7 +344,11 @@ fn bench_compact_vs_legacy_source_corpus() {
     assert_eq!(legacy_1t_roots, compact_1t_roots);
 
     // Interleaved 10T Parallel Legacy vs Compact
-    let threads = 10usize.min(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    let threads = 10usize.min(
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+    );
     let chunk_size = files.len().div_ceil(threads);
 
     let mut legacy_mt_best = f64::INFINITY;
