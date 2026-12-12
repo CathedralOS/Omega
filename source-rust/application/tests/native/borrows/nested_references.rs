@@ -744,3 +744,56 @@ machine main() crashes? Trap {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn a_literal_fallback_keeps_the_incoming_view_loan_at_calls() {
+    let direct = Program::new(
+        r#"
+machine pair(name: @[u8], layout: @[u8]) -> bool {
+    name.length == 1 && name[0] == 65 && layout.length == 0
+}
+
+machine check(name: @[u8], layout: @[u8], first: bool, second: bool) -> bool {
+    let left: @[u8] = match first { true -> name, false -> "A" };
+    let right: @[u8] = match second { true -> layout, false -> "" };
+    pair(left, right)
+}
+
+machine main() crashes? Trap {
+    transition check("A", "B", true, false) && check("B", "", false, true) {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#,
+        &[],
+    );
+    direct.assert_psi_returns();
+    direct.assert_native_returns();
+
+    let relay = r#"
+machine relay(text: @[u8]) -> @[u8] { text }
+
+machine choose(text: @[u8], present: bool) -> @[u8] {
+    let selected: @[u8] = match present { true -> text, false -> "none" };
+    relay(selected)
+}
+
+machine main() crashes? Trap {
+    mutable bytes: [u8; 1] = [65];
+    let value: @[u8] = choose(@bytes[0..1], true);
+    WRITE
+    transition value.length == 1 && value[0] == 65 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#;
+    let valid = Program::new(&relay.replace("WRITE", ""), &[]);
+    valid.assert_psi_returns();
+    valid.assert_native_returns();
+    let refused = Program::new(&relay.replace("WRITE", "bytes[0] = 5;"), &[]).check();
+    let diagnostic = super::report(&refused);
+    assert!(
+        !refused.status.success() && diagnostic.contains("conflicting loans"),
+        "{diagnostic}"
+    );
+}

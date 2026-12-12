@@ -764,6 +764,61 @@ fn transported_input_reference(
     Some((referent, access, family))
 }
 
+fn immutable_view_origin(
+    module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    origin: &crate::descriptor_results::DescriptorCallOrigin,
+) -> bool {
+    use crate::descriptor_results::DescriptorCallOrigin;
+    match origin {
+        DescriptorCallOrigin::Empty => true,
+        DescriptorCallOrigin::Literal {
+            machine: owner,
+            place,
+        } => module
+            .machine(*owner)
+            .and_then(|machine| machine.structural_place(*place))
+            .is_some_and(|place| {
+                matches!(place.kind,
+                    semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
+                        structural_type, ..
+                    } if type_index.find(structural_type)
+                        .is_some_and(|ty| ty.shape.is_shared_readable_byte_view()))
+            }),
+        _ => false,
+    }
+}
+
+// A shared byte view may join an incoming descriptor with an immutable
+// literal. The literal does not add another loan. Require the *remaining*
+// arrivals to identify exactly one checked incoming view, as usual. Keep
+// the complete origin set for backing, bounds, and return analysis.
+fn incoming_with_literal(
+    module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    shape: Option<&StructuralTypeShape>,
+    origins: &[crate::descriptor_results::DescriptorSourceOrigin],
+) -> bool {
+    use crate::descriptor_results::DescriptorSourceOrigin;
+    if origins.len() < 2 || !shape.is_some_and(StructuralTypeShape::is_shared_readable_byte_view) {
+        return false;
+    }
+    let immutable = |origin: &DescriptorSourceOrigin| {
+        matches!(origin, DescriptorSourceOrigin::Backing(source)
+            if immutable_view_origin(module, type_index, source))
+    };
+    if !origins.iter().any(immutable) {
+        return false;
+    }
+    let incoming: Vec<_> = origins
+        .iter()
+        .filter(|origin| !immutable(origin))
+        .cloned()
+        .collect();
+    !incoming.is_empty() && incoming_view_query_indexed(type_index, machine, &incoming).is_ok()
+}
+
 /// Authenticate the resources carried by this borrowed transport.
 pub fn borrowed_loan_sources<'a>(
     module: &terminal_psi::TerminalModule,
@@ -963,23 +1018,9 @@ fn borrowed_loan_sources_with_resolve<'a>(
         .is_some_and(|origins| {
             let type_index = analysis.type_index();
             !origins.is_empty()
-                && origins.iter().all(|origin| match origin {
-                    crate::descriptor_results::DescriptorCallOrigin::Empty => true,
-                    crate::descriptor_results::DescriptorCallOrigin::Literal {
-                        machine: owner,
-                        place,
-                    } => module
-                        .machine(*owner)
-                        .and_then(|machine| machine.structural_place(*place))
-                        .is_some_and(|place| {
-                            matches!(place.kind,
-                                semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
-                                    structural_type, ..
-                                } if type_index.find(structural_type)
-                                    .is_some_and(|ty| ty.shape.is_shared_readable_byte_view()))
-                        }),
-                    _ => false,
-                })
+                && origins
+                    .iter()
+                    .all(|origin| immutable_view_origin(module, type_index, origin))
         })
     {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
@@ -1087,6 +1128,9 @@ fn borrowed_loan_sources_with_resolve<'a>(
     }
     // A fixed-array reference to an incoming view's whole window borrows
     // that view's own payload, as the view does.
+    if incoming_with_literal(module, type_index, machine, view_shape.as_ref(), &origins) {
+        return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
+    }
     match incoming_view_query_indexed(type_index, machine, &origins) {
         Ok(_) => return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming)),
         Err(error) if view => return Err(error),
@@ -1166,9 +1210,7 @@ pub fn borrowed_contents_loan_sources<'a>(
         ),
     >,
 ) -> Result<BorrowedLoanSources, &'static str> {
-    use crate::descriptor_results::{
-        DescriptorCallOrigin, DescriptorPayloadTarget, DescriptorSourceOrigin,
-    };
+    use crate::descriptor_results::{DescriptorPayloadTarget, DescriptorSourceOrigin};
     if let Some(descriptor) = query.exact_location() {
         return borrowed_loan_sources(module, machine, analysis, at, &descriptor, candidates);
     }
@@ -1261,31 +1303,17 @@ pub fn borrowed_contents_loan_sources<'a>(
                 }
             )
     }) && !origins.is_empty()
-        && origins.iter().all(|origin| match origin {
-            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => true,
-            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
-                machine: owner,
-                place,
-            }) => module
-                .machine(*owner)
-                .and_then(|machine| machine.structural_place(*place))
-                .is_some_and(|place| {
-                    matches!(
-                        place.kind,
-                        semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
-                            structural_type,
-                            ..
-                        } if type_index
-                            .find(structural_type)
-                            .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
-                    )
-                }),
-            _ => false,
+        && origins.iter().all(|origin| {
+            matches!(origin, DescriptorSourceOrigin::Backing(source)
+            if immutable_view_origin(module, type_index, source))
         })
     {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
     }
-    if view && incoming_view_query_indexed(type_index, machine, &origins).is_ok() {
+    if view
+        && (incoming_view_query_indexed(type_index, machine, &origins).is_ok()
+            || incoming_with_literal(module, type_index, machine, view_shape.as_ref(), &origins))
+    {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
     }
     verify_incoming_descriptor_origins(type_index, machine, view, &origins)?;
