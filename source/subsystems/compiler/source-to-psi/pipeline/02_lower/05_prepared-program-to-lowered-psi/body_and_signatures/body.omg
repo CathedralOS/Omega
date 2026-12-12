@@ -106,7 +106,8 @@ machine domain_set_search_loop(
     key: DomainKey,
     pos: u64
 ) -> DomainSearch
-    terminates?
+    requires pos <= 4u64
+    terminates by 4u64 - pos
 {
     match (pos < set.len) && (pos < 4u64) {
         false -> DomainSearch { found: false, position: pos },
@@ -127,9 +128,7 @@ machine domain_set_search_loop(
 public machine domain_set_contains(
     set: DomainSet,
     key: DomainKey
-) -> bool
-    terminates?
-{
+) -> bool {
     match set.len == 0u64 {
         true -> false,
         false -> domain_set_search_loop(set, key, 0u64).found
@@ -141,7 +140,8 @@ machine domain_set_subset_loop(
     right: DomainSet,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 4u64
+    terminates by 4u64 - pos
 {
     match (pos < left.len) && (pos < 4u64) {
         false -> true,
@@ -156,9 +156,7 @@ machine domain_set_subset_loop(
 public machine domain_set_is_subset_of(
     left: DomainSet,
     right: DomainSet
-) -> bool
-    terminates?
-{
+) -> bool {
     match left.len > right.len {
         true -> false,
         false ->
@@ -172,9 +170,7 @@ public machine domain_set_is_subset_of(
 public machine domain_set_eq(
     left: DomainSet,
     right: DomainSet
-) -> bool
-    terminates?
-{
+) -> bool {
     (left.len == right.len) && domain_set_is_subset_of(left, right)
 }
 
@@ -188,7 +184,7 @@ machine shift_right_from(
     target_pos: u64,
     cursor: u64
 ) -> DomainSet
-    terminates?
+    terminates by cursor
 {
     match (cursor > target_pos) && (cursor < 4u64) {
         false -> set,
@@ -203,9 +199,7 @@ machine shift_right_from(
 public machine domain_set_with(
     set: DomainSet,
     key: DomainKey
-) -> DomainSetUpdate
-    terminates?
-{
+) -> DomainSetUpdate {
     match set.len >= 4u64 {
         true -> DomainSetUpdate { ok: false, set: set },
         false -> {
@@ -236,7 +230,8 @@ machine shift_left_from(
     pos: u64,
     count: u64
 ) -> DomainSet
-    terminates?
+    requires pos <= 4u64
+    terminates by 4u64 - pos
 {
     match (pos < 3u64) && ((pos + 1u64) < count) {
         false -> set,
@@ -251,9 +246,7 @@ machine shift_left_from(
 public machine domain_set_without(
     set: DomainSet,
     key: DomainKey
-) -> DomainSetUpdate
-    terminates?
-{
+) -> DomainSetUpdate {
     match set.len == 0u64 {
         true -> DomainSetUpdate { ok: false, set: set },
         false -> {
@@ -261,7 +254,11 @@ public machine domain_set_without(
             match !search.found {
                 true -> DomainSetUpdate { ok: false, set: set },
                 false -> {
-                    let shifted: DomainSet = shift_left_from(set, search.position, set.len);
+                    let start_pos: u64 = match search.position <= 4u64 {
+                        true -> search.position,
+                        false -> 4u64
+                    };
+                    let shifted: DomainSet = shift_left_from(set, start_pos, set.len);
                     let new_len: u64 = set.len - 1u64;
                     let cleared: DomainSet = domain_set_set(shifted, new_len, domain_key_zero());
                     DomainSetUpdate {

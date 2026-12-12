@@ -49,11 +49,12 @@ machine binary_search_u64_8(
     sorted: @[u64; 8],
     lo: u64,
     hi: u64,
-    target: u64
+    target: u64,
+    remaining_steps: u64
 ) -> IndexLookup
-    terminates?
+    terminates by remaining_steps
 {
-    match (lo < hi) && (hi <= 8u64) {
+    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
         false -> IndexLookup { found: false, index: lo },
         true -> {
             let half: u64 = (hi - lo) / 2u64;
@@ -66,8 +67,8 @@ machine binary_search_u64_8(
                         true -> IndexLookup { found: true, index: mid },
                         false ->
                             match val < target {
-                                true -> binary_search_u64_8(sorted, mid + 1u64, hi, target),
-                                false -> binary_search_u64_8(sorted, lo, mid, target)
+                                true -> binary_search_u64_8(sorted, mid + 1u64, hi, target, remaining_steps - 1u64),
+                                false -> binary_search_u64_8(sorted, lo, mid, target, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -80,11 +81,12 @@ machine binary_search_borrowed_8(
     sorted: @[BorrowedSlot; 8],
     lo: u64,
     hi: u64,
-    target: u64
+    target: u64,
+    remaining_steps: u64
 ) -> IndexLookup
-    terminates?
+    terminates by remaining_steps
 {
-    match (lo < hi) && (hi <= 8u64) {
+    match (lo < hi) && (hi <= 8u64) && (remaining_steps > 0u64) {
         false -> IndexLookup { found: false, index: lo },
         true -> {
             let half: u64 = (hi - lo) / 2u64;
@@ -97,8 +99,8 @@ machine binary_search_borrowed_8(
                         true -> IndexLookup { found: true, index: mid },
                         false ->
                             match val < target {
-                                true -> binary_search_borrowed_8(sorted, mid + 1u64, hi, target),
-                                false -> binary_search_borrowed_8(sorted, lo, mid, target)
+                                true -> binary_search_borrowed_8(sorted, mid + 1u64, hi, target, remaining_steps - 1u64),
+                                false -> binary_search_borrowed_8(sorted, lo, mid, target, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -111,12 +113,10 @@ public machine sig_is_erased(
     erased: @[u64; 8],
     erased_len: u64,
     position: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match erased_len == 0u64 {
         true -> false,
-        false -> binary_search_u64_8(erased, 0u64, erased_len, position).found
+        false -> binary_search_u64_8(erased, 0u64, erased_len, position, erased_len).found
     }
 }
 
@@ -124,12 +124,10 @@ public machine sig_find_borrowed(
     borrowed: @[BorrowedSlot; 8],
     borrowed_len: u64,
     position: u64
-) -> IndexLookup
-    terminates?
-{
+) -> IndexLookup {
     match borrowed_len == 0u64 {
         true -> IndexLookup { found: false, index: 0u64 },
-        false -> binary_search_borrowed_8(borrowed, 0u64, borrowed_len, position)
+        false -> binary_search_borrowed_8(borrowed, 0u64, borrowed_len, position, borrowed_len)
     }
 }
 
@@ -144,16 +142,14 @@ public machine sig_runtime_parameter_position(
     erased: @[u64; 8],
     erased_len: u64,
     source: u64
-) -> PositionResult
-    terminates?
-{
+) -> PositionResult {
     match source < param_count {
         false -> PositionResult { found: false, position: 0u64 },
         true ->
             match erased_len == 0u64 {
                 true -> PositionResult { found: true, position: source },
                 false -> {
-                    let hit: IndexLookup = binary_search_u64_8(erased, 0u64, erased_len, source);
+                    let hit: IndexLookup = binary_search_u64_8(erased, 0u64, erased_len, source, erased_len);
                     match hit.found {
                         true -> PositionResult { found: false, position: 0u64 },
                         false ->
@@ -175,7 +171,8 @@ machine source_pos_loop(
     pos: u64,
     seen_runtime: u64
 ) -> PositionResult
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < param_count) && (pos < 16u64) && (seen_runtime < 1000u64) {
         false -> PositionResult { found: false, position: 0u64 },
@@ -196,9 +193,7 @@ public machine sig_source_parameter_position(
     erased: @[u64; 8],
     erased_len: u64,
     runtime: u64
-) -> PositionResult
-    terminates?
-{
+) -> PositionResult {
     match erased_len == 0u64 {
         true ->
             match runtime < param_count {
@@ -227,7 +222,8 @@ machine count_place_inputs_loop(
     pos: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < param_count) && (pos < 16u64) && (acc < 1000u64) {
         false -> acc,
@@ -251,9 +247,7 @@ public machine sig_structural_result_place(
     erased_len: u64,
     borrowed: @[BorrowedSlot; 8],
     borrowed_len: u64
-) -> PositionResult
-    terminates?
-{
+) -> PositionResult {
     match !result_is_record {
         true -> PositionResult { found: false, position: 0u64 },
         false -> {
@@ -283,7 +277,8 @@ machine formal_positions_loop(
     next_col: u64,
     out: @mutable [FormalSpan; 16]
 ) -> u64
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < param_count) && (pos < 16u64) && (next_col < 1000u64) {
         false -> next_col,
@@ -329,9 +324,7 @@ public machine compute_formal_positions(
     borrowed: @[BorrowedSlot; 8],
     borrowed_len: u64,
     out: @mutable [FormalSpan; 16]
-) -> u64
-    terminates?
-{
+) -> u64 {
     formal_positions_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, 0u64, 0u64, 0u64, out)
 }
 
@@ -360,7 +353,8 @@ machine relax_routes_loop(
     pos: u64,
     kept: u64
 ) -> CrashRelaxResult
-    terminates?
+    requires pos <= 8u64
+    terminates by 8u64 - pos
 {
     match (pos < route_count) && (pos < 8u64) && (kept < 1000u64) {
         false -> CrashRelaxResult { kept_count: kept, fast_path: false },
@@ -387,9 +381,7 @@ public machine relax_crash_routes(
     relax_abort: bool,
     reached_trap: bool,
     reached_abort: bool
-) -> CrashRelaxResult
-    terminates?
-{
+) -> CrashRelaxResult {
     match route_count == 0u64 {
         true -> CrashRelaxResult { kept_count: 0u64, fast_path: true },
         false ->

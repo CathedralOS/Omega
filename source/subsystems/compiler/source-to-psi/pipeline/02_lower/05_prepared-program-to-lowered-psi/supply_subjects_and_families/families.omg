@@ -87,9 +87,7 @@ public data WitnessType [copy] {
 }
 
 public machine empty_family_value(
-) -> FamilyValue
-    terminates?
-{
+) -> FamilyValue {
     FamilyValue {
         symbol: 0u64,
         domain: FamilyDomain { kind: 0u64, payload: 0u64 },
@@ -101,9 +99,7 @@ public machine empty_family_value(
 public machine empty_family_record(
     record: u64,
     declaration: u64
-) -> FamilyRecord
-    terminates?
-{
+) -> FamilyRecord {
     let v: FamilyValue = empty_family_value();
     FamilyRecord {
         record: record,
@@ -120,9 +116,7 @@ public machine empty_family_record(
 
 public machine family_arity(
     rec: @FamilyRecord
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (rec.index_count <= 4u64) && (rec.type_count <= 4u64) {
         true -> rec.index_count + rec.type_count,
         false -> 0u64
@@ -134,11 +128,12 @@ machine type_at_bsearch(
     rec: @FamilyRecord,
     position: u64,
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining_steps: u64
 ) -> TypeLookup
-    terminates?
+    terminates by remaining_steps
 {
-    match (lo >= hi) || (hi > 4u64) {
+    match (lo >= hi) || (hi > 4u64) || (remaining_steps == 0u64) {
         true -> TypeLookup { found: false, symbol: 0u64 },
         false -> {
             let diff: u64 = hi - lo;
@@ -153,10 +148,10 @@ machine type_at_bsearch(
                             match pos < position {
                                 true ->
                                     match mid < 3u64 {
-                                        true -> type_at_bsearch(rec, position, mid + 1u64, hi),
+                                        true -> type_at_bsearch(rec, position, mid + 1u64, hi, remaining_steps - 1u64),
                                         false -> TypeLookup { found: false, symbol: 0u64 }
                                     },
-                                false -> type_at_bsearch(rec, position, lo, mid)
+                                false -> type_at_bsearch(rec, position, lo, mid, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -168,13 +163,11 @@ machine type_at_bsearch(
 public machine family_type_at(
     rec: @FamilyRecord,
     position: u64
-) -> TypeLookup
-    terminates?
-{
+) -> TypeLookup {
     let count: u64 = rec.type_count;
     match (count == 0u64) || (count > 4u64) {
         true -> TypeLookup { found: false, symbol: 0u64 },
-        false -> type_at_bsearch(rec, position, 0u64, count)
+        false -> type_at_bsearch(rec, position, 0u64, count, count)
     }
 }
 
@@ -182,9 +175,7 @@ public machine value_binding(
     val: FamilyValue,
     scalar_id: u64,
     subject_id: u64
-) -> IndexBinding
-    terminates?
-{
+) -> IndexBinding {
     match val.domain.kind == 0u64 {
         true -> IndexBinding {
                 kind: 0u64,
@@ -203,9 +194,7 @@ public machine value_binding(
 
 public machine index_place(
     position: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match position <= 1000000u64 {
         true -> position + 2u64,
         false -> 0u64
@@ -213,16 +202,12 @@ public machine index_place(
 }
 
 public machine evidence_witness(
-) -> WitnessType
-    terminates?
-{
+) -> WitnessType {
     WitnessType { scalar_kind: 1u64, qualification: 0u64 }
 }
 
 public machine empty_term_arena(
-) -> FamilyTermArena
-    terminates?
-{
+) -> FamilyTermArena {
     let n: FamilyTermNode = FamilyTermNode { kind: 2u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
     FamilyTermArena {
         nodes: [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n],
@@ -231,9 +216,7 @@ public machine empty_term_arena(
 }
 
 public machine empty_evidence_arena(
-) -> EvidenceArena
-    terminates?
-{
+) -> EvidenceArena {
     let n: EvidenceTermNode = EvidenceTermNode { kind: 1u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
     EvidenceArena {
         nodes: [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n],
@@ -244,9 +227,7 @@ public machine empty_evidence_arena(
 public machine push_term(
     arena: @mutable FamilyTermArena,
     node: FamilyTermNode
-) -> u64
-    terminates?
-{
+) -> u64 {
     let idx: u64 = arena.count;
     match idx < 16u64 {
         false -> 16u64,
@@ -264,7 +245,8 @@ machine find_sub_loop(
     symbol: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < sub_count) && (idx < 4u64) {
         false -> 16u64,
@@ -289,7 +271,8 @@ machine map_names_pass(
     sub_count: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
     match (idx < src.count) && (idx < 16u64) {
         false -> 0u64,
@@ -355,9 +338,7 @@ public machine map_names(
     subs: @[NameSubstitution; 4],
     sub_count: u64,
     root: u64
-) -> LowerResult
-    terminates?
-{
+) -> LowerResult {
     match (root < src.count) && (root < 16u64) {
         false -> LowerResult { status: 2u64, root: 0u64 },
         true -> {
@@ -391,9 +372,7 @@ public machine map_names(
 machine push_evidence(
     arena: @mutable EvidenceArena,
     node: EvidenceTermNode
-) -> u64
-    terminates?
-{
+) -> u64 {
     let idx: u64 = arena.count;
     match idx < 16u64 {
         false -> 16u64,
@@ -413,7 +392,8 @@ machine try_to_evidence_pass(
     mapped: @mutable [u64; 16],
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
     match (idx < src.count) && (idx < 16u64) {
         false -> 0u64,
@@ -506,9 +486,7 @@ public machine try_to_evidence(
     src: @FamilyTermArena,
     dst: @mutable EvidenceArena,
     root: u64
-) -> LowerResult
-    terminates?
-{
+) -> LowerResult {
     match (root < src.count) && (root < 16u64) {
         false -> LowerResult { status: 2u64, root: 0u64 },
         true -> {
