@@ -1944,11 +1944,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         function.virtual_registers.extend(new_vregs);
     }
 
-    // x86-64: Fuse single-kind sign-extended indexed loads (`Load{8,16,32}Indexed` or
+    // Fuse single-kind sign-extended indexed loads (`Load{8,16,32}Indexed` or
     // `LoadIndexed { byte_size: 1|2|4, signed: false }` whose EVERY use is a matching
-    // `SignExtendI{8,16,32}`) into `LoadIndexed { ..., signed: true }` (`movsxd`/`movsx`)
+    // `SignExtendI{8,16,32}`) into MOVSX/MOVSXD or LDRSB/LDRSH/LDRSW
     // and rewrite the sign-extension users to `CopyI64` for subsequent DCE/copy-prop.
-    if is_x86_64
+    if (is_x86_64 || is_aarch64)
         && let Some(copy_row) = environment.constraint(keys.copy_i64)
         && copy_row.operands.len() == 2
         && copy_row
