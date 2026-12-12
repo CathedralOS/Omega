@@ -1929,11 +1929,7 @@ machine mark_ok_range(
     ) -> bool
         terminates?
     {
-        transition resolve_layouts(src, prog) && |idcl|::resolve_trait_refs(src, prog) && |ilay|::resolve_effects(src, prog) && |ilay|::resolve_proof_decls(
-                src,
-                prog
-            ) && |idcl|::resolve_domains(src, prog) && |idcl|::validate_conformances(src, prog) && |icon|::validate_const_int_widths(src, prog)
-                && |icon|::validate_opaque_representations(src, prog) && |ityp|::resolve_named_ranks(src, prog, 1) && |idcl|::resolve_termination(
+        transition resolve_layouts(src, prog) && |idcl|::resolve_trait_refs(src, prog) && resolve_file_semantics(src, prog, true) && |idcl|::resolve_termination(
                 src,
                 ts,
                 prog,
@@ -1946,32 +1942,38 @@ machine mark_ok_range(
             _ -> false
         }
     }
+}
 
-    machine index_new_decls(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        i: u64
-    ) -> bool
-        terminates?
-    {
-        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
-            true -> step_idx(src, prog, i),
-            _ -> true
-        }
-    }
+// The collecting pass can see a reference before its declaration. Once
+// collection is complete every path must bind cleanup before lowering.
+machine resolve_file_semantics(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    complete: bool
+) -> bool
+    terminates?
+{
+    |ilay|::resolve_effects(src, prog) && |ilay|::resolve_proof_decls(src, prog) && (!complete || |idcl|::resolve_domains(src, prog)) && |idcl|::validate_conformances(
+        src,
+        prog
+    ) && |icon|::validate_const_int_widths(src, prog) && |icon|::validate_opaque_representations(src, prog) && |ityp|::resolve_named_ranks(src, prog, 1)
+}
 
-    machine step_idx(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        i: u64
-    ) -> bool
-        requires i < |arena|::MAX_DECLS
-        terminates?
-    {
-        transition |arena|::index_decl(src, prog, i) {
-            true -> index_new_decls(src, prog, i + 1),
-            _ -> false
-        }
+machine index_new_decls(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
+        true -> {
+            transition |arena|::index_decl(src, prog, i) {
+                true -> index_new_decls(src, prog, i + 1),
+                _ -> false
+            }
+        },
+        _ -> true
     }
 }
 
@@ -2047,7 +2049,7 @@ machine finish_stream_file_batch_scoped(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     do_term: bool,
-    defer_signature_names: bool,
+    collecting: bool,
     entries: @[|ptab|::StreamDeclSummary],
     buckets: @[u16],
     next_chain: @[u16]
@@ -2055,50 +2057,22 @@ machine finish_stream_file_batch_scoped(
     terminates?
 {
     |icor|::tag_file_entries(prog, fid, 0, 0);
-    transition |ityp|::check_dup_file_imports(src, prog, 0) && index_batch_decls(src, prog, 1) && resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(
+    transition |ityp|::check_dup_file_imports(src, prog, 0) && index_new_decls(src, prog, 1) && resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(
             src,
             prog
-        ) && |ilay|::resolve_effects(src, prog) && |ilay|::resolve_proof_decls(src, prog) && |idcl|::validate_conformances(src, prog) && |icon|::validate_const_int_widths(
+        ) && resolve_file_semantics(src, prog, !collecting) && (!do_term || |idcl|::resolve_termination(src, ts, prog, false)) && |ilay|::resolve_m16_decls_in_scope(
             src,
-            prog
-        ) && |icon|::validate_opaque_representations(src, prog) && |ityp|::resolve_named_ranks(src, prog, 1) && (!do_term || |idcl|::resolve_termination(
-            src,
-            ts,
             prog,
-            false
-        )) && |ilay|::resolve_m16_decls_in_scope(src, prog, defer_signature_names, entries, buckets, next_chain) {
+            collecting,
+            entries,
+            buckets,
+            next_chain
+        ) {
         true -> {
             prog.ok = true;
             true
         },
         _ -> false
-    }
-
-    machine index_batch_decls(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        i: u64
-    ) -> bool
-        terminates?
-    {
-        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
-            true -> step_b(src, prog, i),
-            _ -> true
-        }
-    }
-
-    machine step_b(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        i: u64
-    ) -> bool
-        requires i < |arena|::MAX_DECLS
-        terminates?
-    {
-        transition |arena|::index_decl(src, prog, i) {
-            true -> index_batch_decls(src, prog, i + 1),
-            _ -> false
-        }
     }
 }
 
@@ -2140,13 +2114,10 @@ public machine finalize_project_refs(
 ) -> bool
     terminates?
 {
-    transition resolve_layouts(src, prog) && |idcl|::resolve_trait_refs(src, prog) && |ilay|::resolve_effects(src, prog) && |ilay|::resolve_proof_decls(
+    transition resolve_layouts(src, prog) && |idcl|::resolve_trait_refs(src, prog) && resolve_file_semantics(src, prog, true) && |ilay|::resolve_m16_decls(
             src,
             prog
-        ) && |idcl|::resolve_domains(src, prog) && |idcl|::validate_conformances(src, prog) && |icon|::validate_const_int_widths(src, prog) && |icon|::validate_opaque_representations(
-            src,
-            prog
-        ) && |ityp|::resolve_named_ranks(src, prog, 1) && |ilay|::resolve_m16_decls(src, prog) {
+        ) {
         true -> {
             prog.ok = true;
             true
