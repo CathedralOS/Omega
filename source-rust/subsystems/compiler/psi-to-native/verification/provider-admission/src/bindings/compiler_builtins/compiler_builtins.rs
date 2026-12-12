@@ -861,14 +861,15 @@ pub(crate) fn require_access_backing_origins(
     )],
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Result<(), String> {
-    use std::collections::BTreeSet;
     let module = input.module();
-    let reachable = input
+    let mut reachable = input
         .plan()
         .functions
         .iter()
         .map(|function| function.machine)
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
+    reachable.sort_unstable();
+    reachable.dedup();
     let graph = access_origin_rows
         .get_or_init(|| {
             terminal_semantics::descriptor_results::terminal_access_origin_graph(
@@ -894,7 +895,7 @@ pub(crate) fn require_access_backing_origins(
     for machine in module
         .machines
         .iter()
-        .filter(|machine| reachable.contains(&machine.id))
+        .filter(|machine| reachable.binary_search(&machine.id).is_ok())
     {
         for block in &machine.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
