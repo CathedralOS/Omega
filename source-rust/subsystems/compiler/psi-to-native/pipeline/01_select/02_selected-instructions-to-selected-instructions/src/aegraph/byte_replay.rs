@@ -68,7 +68,7 @@ fn latency(graph: &Graph, choices: &[Option<usize>]) -> u64 {
 // Prices pinned by the target encoder tests. A distinct virtual output
 // needs one copy when it names an external input or repeats a previous
 // output. This is a cost model with freely placeable virtual destinations.
-fn charge_outputs(graph: &mut Graph, copy: u32) {
+fn charge_outputs(graph: &mut Graph, copy: u32, arch: &str) {
     let mut multiplicities = vec![0u32; graph.classes.len()];
     for &root in &graph.roots {
         multiplicities[root] += 1;
@@ -78,16 +78,52 @@ fn charge_outputs(graph: &mut Graph, copy: u32) {
             continue;
         }
         for choice in class {
-            if choice.name.starts_with("vector~") {
-                choice.bytes = None;
-                continue;
-            }
             choice.bytes = choice.bytes.and_then(|bytes| {
                 let copies = outputs - u32::from(bytes != 0);
+                if copies == 0 {
+                    return Some(bytes);
+                }
+                let copy = if choice.name.starts_with("vector~") || choice.name.starts_with("Vec") {
+                    vector_copy_bytes(arch)?
+                } else {
+                    copy
+                };
                 bytes.checked_add(copies.checked_mul(copy)?)
             });
         }
     }
+}
+
+#[cfg(feature = "dag-bytes")]
+fn vector_copy_bytes(arch: &str) -> Option<u32> {
+    use super::{
+        EmitRows, SelectedInstructionId, SelectedInstructionProvenance, VirtualRegisterId,
+    };
+    use register_environment::baseline_target_register_environment;
+    use target::NativeTarget;
+    let target = match arch {
+        "x86_64" => NativeTarget::linux_x64(),
+        "arm64" => NativeTarget::linux_arm64(),
+        _ => return None,
+    };
+    let environment = baseline_target_register_environment(target).ok()?;
+    let rows = EmitRows::resolve(
+        &environment,
+        &environment.selected_keys(),
+        target.architecture,
+    )?;
+    let row = rows.build_vec_copy(
+        VirtualRegisterId(0),
+        VirtualRegisterId(1),
+        SelectedInstructionId(0),
+        SelectedInstructionProvenance::default(),
+    )?;
+    super::byte_cost::encoded_bytes(target.architecture, &row)
+}
+
+#[cfg(not(feature = "dag-bytes"))]
+fn vector_copy_bytes(_arch: &str) -> Option<u32> {
+    None
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -108,7 +144,7 @@ fn compare_retained(
     visits: &[Visit],
     copy: u32,
 ) {
-    charge_outputs(graph, copy);
+    charge_outputs(graph, copy, arch);
     let best = solve(graph, 100_000);
     if let Ok(answer) = &best {
         assert_eq!(verify(graph, &answer.plan), Ok(answer.bytes));
@@ -404,7 +440,7 @@ fn an_omitted_shared_dependency_is_fatal() {
 fn an_external_result_can_lose_after_paying_for_output_copies() {
     let mut example = graph("0,0 input~0@0;Const(1)~1@2");
     assert_eq!(solve(&example, 20).unwrap().bytes, 0);
-    charge_outputs(&mut example, 3);
+    charge_outputs(&mut example, 3, "x86_64");
     let best = solve(&example, 20).unwrap();
     assert_eq!(best.bytes, 5);
     assert_eq!(best.plan, [Some(1)]);

@@ -10,7 +10,17 @@ use super::byte_oracle::{Graph, Solution};
 /// reconstruct the literal instead. Ignore all other ambiguous reads.
 pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option<u64> {
     let mut limits = cutoffs.strip_prefix(',')?.split(',');
+    // The scalar proof assumes a single register bank.
+    if graph
+        .classes
+        .iter()
+        .flatten()
+        .any(|choice| choice.name.starts_with("vector~") || choice.name.starts_with("Vec"))
+    {
+        return None;
+    }
     let mut exposed = vec![false; graph.classes.len()];
+    let mut mandatory = Vec::new();
     let mut literal_premium = vec![None; graph.classes.len()];
     for (class, choices) in graph.classes.iter().enumerate() {
         for choice in choices {
@@ -18,6 +28,9 @@ pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option
                 let cutoff = limits.next()?.parse::<usize>().ok()?;
                 if cutoff > graph.roots.len() {
                     return None;
+                }
+                if choices.len() == 1 {
+                    mandatory.push(cutoff);
                 }
                 exposed[class] = choices.len() == 1 && cutoff == 0;
                 if cutoff == 0
@@ -60,7 +73,17 @@ pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option
         }
     }
     // The last reader need not move. Give it the largest saving.
-    Some(total - u64::from(largest))
+    let mut floor = total - u64::from(largest);
+    // In a parallel assignment of distinct inputs, at most k destinations
+    // precede output k. If more than k+1 inputs can overlap that output
+    // and all later ones, each additional input needs a preservation copy.
+    if mandatory.len() == graph.classes.len() && counted.iter().all(|&root| root) {
+        mandatory.sort_unstable();
+        for (index, cutoff) in mandatory.into_iter().enumerate() {
+            floor = floor.max(index.saturating_sub(cutoff) as u64 * u64::from(copy));
+        }
+    }
+    Some(floor)
 }
 
 /// An external input records the first output whose destination could reuse
@@ -133,6 +156,23 @@ pub(super) fn witness(graph: &Graph, solution: &Solution, cutoffs: &str) -> Opti
         order.push(class);
     }
     Some(order)
+}
+
+#[test]
+fn a_cycle_between_later_inputs_requires_preservation() {
+    let graph = Graph {
+        roots: vec![0, 1, 2, 3],
+        classes: vec![
+            vec![super::byte_oracle::Choice {
+                name: "input~0".into(),
+                bytes: Some(3),
+                children: Vec::new(),
+            }];
+            4
+        ],
+    };
+    assert_eq!(placement_floor(&graph, ",0,1,2,2", 3), Some(3));
+    assert_eq!(placement_floor(&graph, ",0,1,2,3", 3), Some(0));
 }
 
 #[test]

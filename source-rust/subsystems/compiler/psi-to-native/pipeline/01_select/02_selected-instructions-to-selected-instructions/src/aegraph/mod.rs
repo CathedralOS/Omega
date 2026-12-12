@@ -1339,10 +1339,14 @@ fn optimize_pure_region(
         }
     }
     if scratch.live_out_vregs.is_empty() {
-        // Only a pure, unclobbering region with no demanded result can
+        // Only a pure region with no live clobbers or demanded results can
         // be replaced by the empty sequence. Edge and memory operations
         // have already been excluded by the region boundary.
-        if region.iter().all(|row| row.clobbers.is_empty()) {
+        if region.iter().all(|row| {
+            row.clobbers
+                .iter()
+                .all(|unit| !scratch.region_live_units.contains(unit))
+        }) {
             #[cfg(feature = "dag-bytes")]
             if let Some(capture) = capture {
                 capture.empty();
@@ -2037,9 +2041,47 @@ fn optimize_pure_region(
     let total_new_insts = new_inst_count + extra_copies;
     let new_cycles = new_cycles.saturating_add(extra_copies as u32);
 
+    // A repeated constant can be forwarded from its first destination.
+    // With only live outputs, no temporaries, and the same row count,
+    // peak output pressure cannot exceed the original. Each eliminated
+    // x86 move-immediate costs at least five bytes versus three for a copy.
+    let forwards_literals = || {
+        if model.arch != Architecture::X86_64
+            || !preserved.is_empty()
+            || direct.as_ref().is_some_and(|plan| {
+                plan.deferred.contains(&true) || plan.literals.iter().any(Option::is_some)
+            })
+            || scratch.live_out_vregs.len() != region.len()
+        {
+            return false;
+        }
+        let mut materialized = 0;
+        for row in region {
+            match row.kind {
+                SelectedInstructionKind::MaterializeI64 { .. } => materialized += 1,
+                SelectedInstructionKind::CopyI64 => {}
+                _ => return false,
+            }
+        }
+        materialized > new_inst_count
+            && schedule.iter().all(|&class| {
+                dp.class_cost(&eg, class)
+                    .is_some_and(|cost| match eg.node(cost.best_node) {
+                        ENode::External(_) => true,
+                        ENode::Const(value) => {
+                            primary_root_for_class[class.0 as usize].is_some()
+                                && u16::try_from(value).is_ok()
+                        }
+                        _ => false,
+                    })
+            })
+    };
+
     // Lazily evaluate peak live registers only when cycles and instruction count tie.
     let strictly_better = if new_cycles < baseline_cycles
-        || (new_cycles == baseline_cycles && total_new_insts < region.len())
+        || (new_cycles == baseline_cycles
+            && (total_new_insts < region.len()
+                || (total_new_insts == region.len() && forwards_literals())))
     {
         true
     } else if new_cycles == baseline_cycles

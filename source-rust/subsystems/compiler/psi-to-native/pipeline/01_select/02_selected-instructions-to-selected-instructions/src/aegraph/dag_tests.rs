@@ -129,6 +129,60 @@ fn a_shared_internal_literal_does_not_prevent_a_shorter_subtraction() {
 }
 
 #[test]
+fn repeated_small_literals_can_copy_the_first_destination_on_x86() {
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let register_class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+    let region = [0, 1, 2].map(|destination| {
+        rows.build_instruction(
+            ENode::Const(3),
+            VirtualRegisterId(destination),
+            SelectedInstructionId(destination),
+            SelectedInstructionProvenance::default(),
+            |_| None,
+        )
+        .unwrap()
+    });
+    let (output, _) = optimize_pure_region(
+        &region,
+        None,
+        3,
+        &[1; 3],
+        &[None; 3],
+        &[None; 3],
+        &[false; 3],
+        &rows,
+        &TargetCostModel::for_architecture(target.architecture),
+        register_class,
+        &mut 3,
+        &mut 3,
+        &mut Vec::new(),
+        &mut RegionScratch::new(3),
+        #[cfg(feature = "dag-profile")]
+        None,
+        #[cfg(feature = "dag-bytes")]
+        None,
+    )
+    .unwrap();
+    assert_eq!(output.len(), 3);
+    assert_eq!(output[0].kind, region[0].kind);
+    for (row, destination) in output[1..].iter().zip([1, 2]) {
+        assert_eq!(row.kind, SelectedInstructionKind::CopyI64);
+        assert_eq!(row.operands[0].virtual_register, VirtualRegisterId(0));
+        assert_eq!(
+            row.operands[1].virtual_register,
+            VirtualRegisterId(destination)
+        );
+    }
+}
+
+#[test]
 fn repeated_live_outputs_charge_the_preservation_copy() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
         let environment = baseline_target_register_environment(target).unwrap();

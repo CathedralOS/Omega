@@ -43,10 +43,18 @@ pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstructio
             .iter()
             .position(|earlier| earlier.virtual_register == operand.virtual_register)
             .unwrap_or(index);
-        let view = physical.model().view_named(names[slot])?.id;
-        if !physical.model().class(operand.class)?.views.contains(&view) {
-            return None;
-        }
+        let vector_names = match arch {
+            Architecture::X86_64 => ["xmm0", "xmm1", "xmm2", "xmm3"],
+            Architecture::Aarch64 => ["q0", "q1", "q2", "q3"],
+            Architecture::Wasm32 | Architecture::Wasm64 => return None,
+        };
+        let class = physical.model().class(operand.class)?;
+        let view = [names[slot], vector_names[slot]]
+            .into_iter()
+            .find_map(|name| {
+                let view = physical.model().view_named(name)?.id;
+                class.views.contains(&view).then_some(view)
+            })?;
         views[index] = view;
     }
 
@@ -181,7 +189,11 @@ mod tests {
         assert_eq!(encoded_bytes(Architecture::Wasm32, &product), None);
         product.operands[2].tied_to = Some(0);
         assert_eq!(encoded_bytes(target.architecture, &product), None);
+    }
+
+    #[test]
+    fn packed_zero_uses_a_vector_register() {
         let packed = selected(NativeTarget::macos_arm64(), ENode::VecZero);
-        assert_eq!(encoded_bytes(Architecture::Aarch64, &packed), None);
+        assert_eq!(encoded_bytes(Architecture::Aarch64, &packed), Some(4));
     }
 }

@@ -171,6 +171,12 @@ impl Capture {
         original: &[SelectedInstruction],
         rewrite: Option<&[SelectedInstruction]>,
     ) {
+        if rewrite.is_none() && std::env::var_os("OMEGA_DAG_EXPLAIN").is_some() {
+            eprintln!(
+                "DAG original {:?}",
+                original.iter().map(|row| &row.kind).collect::<Vec<_>>()
+            );
+        }
         eprintln!("DAGBYTES2 {arch:?} {}", self.row(arch, original, rewrite));
     }
 }
