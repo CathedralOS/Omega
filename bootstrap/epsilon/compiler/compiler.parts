@@ -62,6 +62,8 @@ emission.delta
 
 text.delta
 
+pool.delta
+
 compilation.delta
 
 locals.delta

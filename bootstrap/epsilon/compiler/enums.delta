@@ -39,13 +39,29 @@
             (bytes_concat "\n  (" (bytes_concat constructor (bytes_concat ")"
               (epsilon_delta_enum_case_declarations source owner rest))))))))))
 
+(def epsilon_delta_type_declarations_range ((source EpsilonSourceView)
+  (declarations EpsilonDeclarationList) (count Int)) EpsilonDeltaCompilation
+  (if (eq count 0)
+    (EpsilonDeltaCompiled "")
+    (match declarations
+      (NoEpsilonDeclarations (EpsilonDeltaCompiled ""))
+      ((MoreEpsilonDeclarations declaration rest)
+        (if (eq count 1)
+          (epsilon_delta_data_declaration source declaration)
+          (let leftCount Int (/ count 2)
+            (match (epsilon_delta_type_declarations_range source declarations leftCount)
+              ((EpsilonDeltaCompiled leftText)
+                (epsilon_delta_append (EpsilonDeltaCompiled leftText)
+                  (epsilon_delta_type_declarations_range source
+                    (epsilon_delta_declarations_drop declarations leftCount) (- count leftCount))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
+
 (def epsilon_delta_type_declarations ((source EpsilonSourceView)
   (declarations EpsilonDeclarationList)) EpsilonDeltaCompilation
-  (match declarations
-    (NoEpsilonDeclarations (EpsilonDeltaCompiled ""))
-    ((MoreEpsilonDeclarations declaration rest)
-      (epsilon_delta_append (epsilon_delta_data_declaration source declaration)
-        (epsilon_delta_type_declarations source rest)))))
+  (epsilon_delta_type_declarations_range source declarations
+    (epsilon_delta_declaration_count declarations 0)))
 
 ; Unused record/payload types remain checked compile-time declarations. Uses
 ; require their own supported representation before a module can be published.
@@ -64,7 +80,7 @@
 (def epsilon_delta_named_type ((context EpsilonDeltaContext)
   (name EpsilonName)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration writes)
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool)
       (match catalog
         ((EpsilonResolutionCatalogSyntax rows)
           (match (epsilon_catalog_find_owner source name rows)

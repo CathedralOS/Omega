@@ -1,7 +1,7 @@
 ; Assignment targets refer to checked local identities. A state parameter may
 ; reuse a name from a sibling state without sharing its storage.
 (def epsilon_delta_context_writes ((ctx EpsilonDeltaContext)) EpsilonDeltaBindingWrites
-  (match ctx ((EpsilonDeltaContextAt source catalog references declaration writes) writes)))
+  (match ctx ((EpsilonDeltaContextAt source catalog references declaration writes pool) writes)))
 
 (def epsilon_delta_declaration_writes ((declaration EpsilonDeclaration) (refs EpsilonRuntimeReferences)) EpsilonDeltaBindingWrites
   (match declaration
