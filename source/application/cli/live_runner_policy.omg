@@ -2269,8 +2269,11 @@ public machine os_handle_build_loaded(
     // Only reached field calls require issuer evidence. Resolve the retained
     // binding on the original requirement even for a specialized call.
     machine unissued_table_call(
-        src: @[u8], prog: @|pops|::ProgramArena, pol: @|lr_hlp|::BuildPolicyState,
-        out: @|obuf|::OutputBuffer, index: u64
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pol: @|lr_hlp|::BuildPolicyState,
+        out: @|obuf|::OutputBuffer,
+        index: u64
     ) -> bool
         terminates?
     {
@@ -2278,8 +2281,8 @@ public machine os_handle_build_loaded(
             true -> {
                 let fixup: |obuf|::Fixup = out.fixups[index];
                 let requirement: u64 = |pops|::foreign_binding_requirement(prog, fixup.target_id as u64);
-                transition fixup.kind == |obuf|::FIXUP_CALL && requirement > 0 && requirement < |arena|::MAX_DECLS
-                    && field_dispatch(pol, requirement, 0) && bare_table(src, prog, prog.decls[requirement], 0) {
+                transition fixup.kind == |obuf|::FIXUP_CALL && requirement > 0 && requirement < |arena|::MAX_DECLS && field_dispatch(pol, requirement, 0)
+                        && bare_table(src, prog, prog.decls[requirement], 0) {
                     true -> true,
                     _ -> unissued_table_call(src, prog, pol, out, index + 1)
                 }
@@ -2288,17 +2291,28 @@ public machine os_handle_build_loaded(
         }
     }
 
-    machine field_dispatch(pol: @|lr_hlp|::BuildPolicyState, requirement: u64, index: u64) -> bool
+    machine field_dispatch(
+        pol: @|lr_hlp|::BuildPolicyState,
+        requirement: u64,
+        index: u64
+    ) -> bool
         terminates?
     {
         transition {
             index >= pol.nat_ffi_count || index >= 32 -> false,
-            pol.nat_ffi_req_did[index] == requirement -> pol.nat_ffi_sym[index] == |sa_cor|::NAT_BIND_FUNCTION_FIELD,
+            pol.nat_ffi_req_did[index] == requirement -> {
+                pol.nat_ffi_sym[index] == |sa_cor|::NAT_BIND_FUNCTION_FIELD
+            },
             _ -> field_dispatch(pol, requirement, index + 1)
         }
     }
 
-    machine bare_table(src: @[u8], prog: @|pops|::ProgramArena, declaration: |ptab|::Decl, index: u64) -> bool
+    machine bare_table(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl,
+        index: u64
+    ) -> bool
         terminates?
     {
         let first: u64 = declaration.first_param;

@@ -752,7 +752,10 @@ machine parse_build_call_with_scan(
     // Resolve the named binding in the current Build body, stopping at
     // the nearest declaration. A field locator is not an imported symbol.
     machine binding_parameter(
-        src: @[u8], ts: @|lex|::TokenStream, argument: |lex|::Token, before: u64
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        argument: |lex|::Token,
+        before: u64
     ) -> u64
         terminates?
     {
@@ -762,11 +765,14 @@ machine parse_build_call_with_scan(
                 let token: |lex|::Token = ts.tokens[index];
                 transition {
                     token.kind == |lex|::TOK_MACHINE -> 0,
-                    token.kind == |lex|::TOK_LET && index < 4088 && index + 7 <= ts.count
-                        && |sa_cor|::spans_eq2(src, argument.start, argument.len, src, ts.tokens[index + 1].start, ts.tokens[index + 1].len) ->
-                        match ts.tokens[index + 2].kind == |lex|::TOK_COLON && ts.tokens[index + 3].kind == |lex|::TOK_PIPE
-                        && ts.tokens[index + 5].kind == |lex|::TOK_PIPE && ts.tokens[index + 6].kind == |lex|::TOK_COLON2
-                        && |sa_cor|::span_eq(src, ts.tokens[index + 7].start, ts.tokens[index + 7].len, "FunctionFieldBinding") {
+                    token.kind == |lex|::TOK_LET && index < 4088 && index + 7 <= ts.count && |sa_cor|::spans_eq2(src, argument.start, argument.len, src, ts.tokens[index + 1].start, ts.tokens[index + 1].len) ->
+                        match ts.tokens[index + 2].kind == |lex|::TOK_COLON && ts.tokens[index + 3].kind == |lex|::TOK_PIPE && ts.tokens[index + 5].kind == |lex|::TOK_PIPE
+                                && ts.tokens[index + 6].kind == |lex|::TOK_COLON2 && |sa_cor|::span_eq(
+                                src,
+                                ts.tokens[index + 7].start,
+                                ts.tokens[index + 7].len,
+                                "FunctionFieldBinding"
+                            ) {
                             true -> reflected_parameter(src, ts, index + 8, before, false),
                             _ -> 0
                         },
@@ -777,7 +783,11 @@ machine parse_build_call_with_scan(
         }
     }
     machine reflected_parameter(
-        src: @[u8], ts: @|lex|::TokenStream, index: u64, end: u64, reading: bool
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        index: u64,
+        end: u64,
+        reading: bool
     ) -> u64
         terminates?
     {
