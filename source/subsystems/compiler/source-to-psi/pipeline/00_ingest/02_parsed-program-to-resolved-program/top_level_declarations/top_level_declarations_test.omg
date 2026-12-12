@@ -3,8 +3,7 @@ use machine_satisfaction_and_origins.omg;
 
 public trait Stage02TopLevelDeclarationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_type_parameter_symbol_kind_and_child_cursor_matching()
     satisfies Stage02TopLevelDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(
         |declaration_child_matching|::expected_trait_or_callable_binder_kind(|declaration_child_matching|::BINDER_KIND_IMPLEMENTATION),
@@ -91,7 +89,6 @@ public machine test_type_parameter_symbol_kind_and_child_cursor_matching()
 public machine test_trait_refinement_and_requirement_rejection_policy()
     satisfies Stage02TopLevelDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable refinement_bitmap: [u64; 1];
     // Trait symbol 7 is a transparent refinement; trait symbol 8 is an ordinary trait.
@@ -115,7 +112,6 @@ public machine test_trait_refinement_and_requirement_rejection_policy()
 public machine test_machine_attachment_policy_and_satisfaction_classification()
     satisfies Stage02TopLevelDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     // Ordinary selected data-owned machine is refused; bodyless toolchain primitive and provider_defaults pass.
     assert_equal_bool(|machine_satisfaction_and_origins|::is_data_owned_machine_refused(true, true, true, false, false), true);
@@ -180,7 +176,6 @@ public machine test_machine_attachment_policy_and_satisfaction_classification()
 public machine test_generic_data_template_unique_binary_search()
     satisfies Stage02TopLevelDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable templates: [|machine_satisfaction_and_origins|::MachineTemplateSpanRow; 3];
     templates[0u64] = |machine_satisfaction_and_origins|::MachineTemplateSpanRow {

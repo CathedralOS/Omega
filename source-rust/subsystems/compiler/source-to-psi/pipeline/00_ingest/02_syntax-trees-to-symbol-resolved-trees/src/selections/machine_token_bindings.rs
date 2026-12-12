@@ -1002,8 +1002,14 @@ impl<'program, 'scratch> ShapeNormalizer<'program, 'scratch> {
         for parameter in parameters {
             self.binders.push((parameter.symbol, None));
         }
-        self.binders
-            .sort_by_key(|(binder, _)| (binder.generation(), binder.arena_index()));
+        if self.binders.len() > 1
+            && !self
+                .binders
+                .is_sorted_by_key(|(binder, _)| (binder.generation(), binder.arena_index()))
+        {
+            self.binders
+                .sort_by_key(|(binder, _)| (binder.generation(), binder.arena_index()));
+        }
         self.binders.dedup_by_key(|(binder, _)| *binder);
     }
 

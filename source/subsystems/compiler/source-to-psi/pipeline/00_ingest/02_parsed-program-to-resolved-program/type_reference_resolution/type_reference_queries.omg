@@ -31,7 +31,7 @@ public machine unwrap_type_reference_carrier_symbol(
     root_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates?
+    terminates by remaining_steps
 {
     transition remaining_steps == 0u32 || (root_node as u64) >= nodes.length {
         true -> QUERY_ABSENT,
@@ -81,9 +81,7 @@ public machine select_call_target_for_carrier(
 public machine remap_cleanup_entry_to_machine(
     entries: @[CleanupEntryMapRow],
     selected_symbol: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition selected_symbol == QUERY_ABSENT || entries.length == 0u64 {
         true -> selected_symbol,
         false -> search_entry(entries, selected_symbol, 0u64, entries.length)
@@ -92,28 +90,36 @@ public machine remap_cleanup_entry_to_machine(
     machine search_entry(
         entries: @[CleanupEntryMapRow],
         selected_symbol: u32,
-        low: u64,
-        high: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u32
-        terminates?
+        requires low_index <= entries.length && remaining_span <= entries.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || high > entries.length {
+        transition remaining_span == 0u64 {
             true -> selected_symbol,
             false -> {
-                let middle: u64 = low +% ((high - low) >> 1u64);
-                transition middle >= entries.length {
-                    true -> selected_symbol,
-                    false -> {
-                        let row: CleanupEntryMapRow = entries[middle];
-                        match row.entry_state_symbol == selected_symbol {
-                            true -> row.machine_symbol,
-                            false ->
-                                match row.entry_state_symbol < selected_symbol {
-                                    true -> search_entry(entries, selected_symbol, middle +% 1u64, high),
-                                    false -> search_entry(entries, selected_symbol, low, middle)
+                let remaining_after_mid: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= remaining_after_mid && half_span <= entries.length - low_index {
+                    true -> {
+                        let middle: u64 = low_index + half_span;
+                        transition middle < entries.length {
+                            true -> {
+                                let row: CleanupEntryMapRow = entries[middle];
+                                match row.entry_state_symbol == selected_symbol {
+                                    true -> row.machine_symbol,
+                                    false ->
+                                        match row.entry_state_symbol < selected_symbol {
+                                            true -> search_entry(entries, selected_symbol, middle + 1u64, remaining_after_mid - half_span),
+                                            false -> search_entry(entries, selected_symbol, low_index, half_span)
+                                        }
                                 }
+                            },
+                            false -> selected_symbol
                         }
-                    }
+                    },
+                    false -> selected_symbol
                 }
             }
         }

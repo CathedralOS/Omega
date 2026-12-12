@@ -13,15 +13,13 @@ public trait Stage02AssemblyTests {
     machine run(
         bufs: @mutable Stage02AssemblyBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data Stage02AssemblyTestFn = machine(bufs: @mutable Stage02AssemblyBufs) crashes? Trap terminates?;
+public data Stage02AssemblyTestFn = machine(bufs: @mutable Stage02AssemblyBufs) crashes? Trap;
 
 public machine with_stage02_assembly_bufs<const Test: Stage02AssemblyTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: Stage02AssemblyBufs;
     Test(@mutable bufs);
@@ -31,19 +29,15 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
-    machine ok()
-        terminates?
-    {
+    machine ok() {
     }
     machine fail()
         crashes Trap
-        terminates?
     {
         crash Trap;
     }
@@ -54,7 +48,6 @@ public machine test_assembly_clobber_set_union_and_contract_validation(
 )
     satisfies Stage02AssemblyTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "eax" (0..3), "ecx" (3..6), "edx" (6..9), "flags" (9..14), "ebx" (14..17)
     let pool: [u8; 17] = "eaxecxedxflagsebx";
@@ -106,7 +99,6 @@ public machine test_assembly_register_move_control_routing(
 )
     satisfies Stage02AssemblyTests::run
     crashes? Trap
-    terminates?
 {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let write_cr3: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_CR3, |ic|::MOV_REG_ORDINARY);
@@ -127,7 +119,6 @@ public machine test_assembly_targets_and_arithmetic_immediates(
 )
     satisfies Stage02AssemblyTests::run
     crashes? Trap
-    terminates?
 {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let t_any_x86: u8 = |ic|::intersect_asm_target(|ic|::TARGET_ANY, |ic|::TARGET_X86_64);
@@ -154,7 +145,6 @@ public machine test_assembly_privilege_flags_and_packed_contracts(
 )
     satisfies Stage02AssemblyTests::run
     crashes? Trap
-    terminates?
 {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let iret_5: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 5u32);
@@ -184,7 +174,6 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
 )
     satisfies Stage02AssemblyTests::run
     crashes? Trap
-    terminates?
 {
     |cs|::clobber_reset(@mutable bufs.block_a);
 
@@ -263,7 +252,6 @@ public machine test_assembly_label_uniqueness_and_jump_targets(
 )
     satisfies Stage02AssemblyTests::run
     crashes? Trap
-    terminates?
 {
     |cs|::clobber_reset(@mutable bufs.block_a);
     mutable blocks: [|cf|::AsmBlockSummary; 2];
@@ -337,7 +325,6 @@ public machine test_assembly_flags_policy_and_inline_place_fast_path(
 )
     satisfies Stage02AssemblyTests::run
     crashes? Trap
-    terminates?
 {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let p_ok: u8 = |cf|::validate_asm_flags_and_scratch_policy(false, true, true, false);
