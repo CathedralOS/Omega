@@ -1,0 +1,8 @@
+use scoped_ranges_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "scoped_ranges" };
+    _ = builder.tests.group::<|tests|::ScopedRangesTests::run>();
+}

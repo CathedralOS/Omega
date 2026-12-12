@@ -1,0 +1,199 @@
+use scoped_ranges.omg as sr;
+
+public trait ScopedRangesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_interval_lattice_and_guard_refinements()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    let carrier: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 0i64, max_value: 255i64 };
+    let initial: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 };
+    let stepped: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 1i64, max_value: 1i64 };
+
+    // Loop header widening pushes growing upper bound to carrier.max, then Phase-2 narrows back to [0, 64].
+    let widened: |sr|::ClosedInterval = |sr|::join_phi_parameter_range(
+        |sr|::OptionalInterval { present: true, interval: initial },
+        stepped,
+        carrier,
+        true,
+        false
+    );
+    require_true(widened.min_value == 0i64 && widened.max_value == 255i64);
+
+    let narrowed: |sr|::ClosedInterval = |sr|::join_phi_parameter_range(
+        |sr|::OptionalInterval { present: true, interval: widened },
+        |sr|::ClosedInterval { min_value: 0i64, max_value: 64i64 },
+        carrier,
+        false,
+        true
+    );
+    require_true(narrowed.min_value == 0i64 && narrowed.max_value == 64i64);
+
+    // Conjunction guard: (v0 < v1) && !(v0 == v2), where v0 in [0, 100], v1 = 64, v2 = 0.
+    // On true branch, v0 refines to [1, 63]!
+    mutable def_slots: [|sr|::OptionalInterval; 6];
+    def_slots[0u64] = |sr|::OptionalInterval {
+        present: true,
+        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+    };
+    def_slots[1u64] = |sr|::OptionalInterval {
+        present: true,
+        interval: |sr|::ClosedInterval { min_value: 64i64, max_value: 64i64 }
+    };
+    def_slots[2u64] = |sr|::OptionalInterval {
+        present: true,
+        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+    def_slots[3u64] = |sr|::OptionalInterval {
+        present: false,
+        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+    def_slots[4u64] = |sr|::OptionalInterval {
+        present: false,
+        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+    def_slots[5u64] = |sr|::OptionalInterval {
+        present: false,
+        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+    };
+
+    mutable cond_defs: [|sr|::ConditionDefEntry; 6];
+    cond_defs[0u64] = |sr|::ConditionDefEntry {
+        kind: |sr|::ConditionDefKind::None,
+        predicate: |sr|::ComparisonPredicate::Equal,
+        left_value_id: 0u32,
+        right_value_id: 0u32,
+        invert_flag: false
+    };
+    cond_defs[1u64] = |sr|::ConditionDefEntry {
+        kind: |sr|::ConditionDefKind::None,
+        predicate: |sr|::ComparisonPredicate::Equal,
+        left_value_id: 0u32,
+        right_value_id: 0u32,
+        invert_flag: false
+    };
+    cond_defs[2u64] = |sr|::ConditionDefEntry {
+        kind: |sr|::ConditionDefKind::None,
+        predicate: |sr|::ComparisonPredicate::Equal,
+        left_value_id: 0u32,
+        right_value_id: 0u32,
+        invert_flag: false
+    };
+    // cond 3: v0 < v1
+    cond_defs[3u64] = |sr|::ConditionDefEntry {
+        kind: |sr|::ConditionDefKind::Compare,
+        predicate: |sr|::ComparisonPredicate::LessThan,
+        left_value_id: 0u32,
+        right_value_id: 1u32,
+        invert_flag: false
+    };
+    // cond 4: v0 == v2
+    cond_defs[4u64] = |sr|::ConditionDefEntry {
+        kind: |sr|::ConditionDefKind::Compare,
+        predicate: |sr|::ComparisonPredicate::Equal,
+        left_value_id: 0u32,
+        right_value_id: 2u32,
+        invert_flag: false
+    };
+    // cond 5: !cond4 -> wait, build cond 5 as Or(Not(cond3), cond4) and evaluate expected_true=false!
+    // That exercises Or(false) -> Not(false) -> Compare(true) AND Compare(false) in one guard!
+    mutable cond_defs2: [|sr|::ConditionDefEntry; 7];
+    cond_defs2[0u64] = cond_defs[0u64];
+    cond_defs2[1u64] = cond_defs[1u64];
+    cond_defs2[2u64] = cond_defs[2u64];
+    cond_defs2[3u64] = cond_defs[3u64];
+    cond_defs2[4u64] = cond_defs[4u64];
+    cond_defs2[5u64] = |sr|::ConditionDefEntry {
+        kind: |sr|::ConditionDefKind::Not,
+        predicate: |sr|::ComparisonPredicate::Equal,
+        left_value_id: 3u32,
+        right_value_id: 0u32,
+        invert_flag: false
+    };
+    cond_defs2[6u64] = |sr|::ConditionDefEntry {
+        kind: |sr|::ConditionDefKind::Or,
+        predicate: |sr|::ComparisonPredicate::Equal,
+        left_value_id: 5u32,
+        right_value_id: 4u32,
+        invert_flag: false
+    };
+
+    mutable refined: [|sr|::RefinementEntry; 4];
+    let count: u64 = |sr|::apply_guard_refinements(6u32, false, @cond_defs2[..], @def_slots[..], @mutable refined[..], 0u64);
+    require_true(count == 1u64);
+    require_true(refined[0u64].value_id == 0u32);
+    require_true(refined[0u64].interval.min_value == 1i64 && refined[0u64].interval.max_value == 63i64);
+
+    // Decision check: [1, 63] < [64, 64] is AlwaysTrue!
+    let dec: |sr|::ComparisonDecision = |sr|::range_compare_decision(|sr|::ComparisonPredicate::LessThan, refined[0u64].interval, def_slots[1u64].interval);
+    let is_always_true: bool = match dec {
+        |sr|::ComparisonDecision::AlwaysTrue -> true,
+        _ -> false
+    };
+    require_true(is_always_true);
+}
+
+public machine test_cfg_rpo_and_loop_header_detection()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (backedge => 1 is loop header), 4 unreachable.
+    mutable spans: [|sr|::CfgSuccSpan; 5];
+    spans[0u64] = |sr|::CfgSuccSpan { start_index: 0u32, edge_count: 1u32 };
+    spans[1u64] = |sr|::CfgSuccSpan { start_index: 1u32, edge_count: 2u32 };
+    spans[2u64] = |sr|::CfgSuccSpan { start_index: 3u32, edge_count: 1u32 };
+    spans[3u64] = |sr|::CfgSuccSpan { start_index: 4u32, edge_count: 0u32 };
+    spans[4u64] = |sr|::CfgSuccSpan { start_index: 4u32, edge_count: 0u32 };
+
+    mutable pool: [u32; 4];
+    pool[0u64] = 1u32;
+    pool[1u64] = 2u32;
+    pool[2u64] = 3u32;
+    pool[3u64] = 1u32;
+
+    mutable visit_state: [u8; 5];
+    mutable stack_nodes: [u32; 5];
+    mutable stack_cursors: [u32; 5];
+    mutable rpo: [u32; 5];
+    mutable reachable: [bool; 5];
+    mutable is_loop_header: [bool; 5];
+
+    let rpo_len: u64 = |sr|::compute_cfg_rpo_and_loop_headers(
+        @spans[..],
+        @pool[..],
+        0u32,
+        @mutable visit_state[..],
+        @mutable stack_nodes[..],
+        @mutable stack_cursors[..],
+        @mutable rpo[..],
+        @mutable reachable[..],
+        @mutable is_loop_header[..]
+    );
+    require_true(rpo_len == 4u64);
+    require_true(rpo[0u64] == 0u32 && rpo[1u64] == 1u32);
+    require_true(reachable[0u64] && reachable[1u64] && reachable[2u64] && reachable[3u64] && !reachable[4u64]);
+    require_true(!is_loop_header[0u64] && is_loop_header[1u64] && !is_loop_header[2u64] && !is_loop_header[3u64]);
+}

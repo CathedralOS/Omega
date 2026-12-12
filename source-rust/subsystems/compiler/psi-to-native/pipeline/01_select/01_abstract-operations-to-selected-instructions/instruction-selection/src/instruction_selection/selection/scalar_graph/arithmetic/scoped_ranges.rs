@@ -101,16 +101,20 @@ impl ScopedValueRanges {
 
         // Map every operation to its owning block index.
         let boolean_guards = BooleanGuards::analyze(source);
-        let mut op_blocks = Vec::new();
+        let total_insts: usize = source.blocks.iter().map(|b| b.instructions.len()).sum();
+        let mut op_blocks = Vec::with_capacity(total_insts);
         for (block_idx, block) in source.blocks.iter().enumerate() {
             for inst in &block.instructions {
                 op_blocks.push((inst.operation, block_idx));
             }
         }
-        op_blocks.sort_unstable_by_key(|(op, _)| *op);
+        if !op_blocks.is_sorted_by_key(|(op, _)| *op) {
+            op_blocks.sort_unstable_by_key(|(op, _)| *op);
+        }
 
         // Compute RPO, reachability, and loop headers via DFS from `entry_idx`.
         let (rpo, reachable, is_loop_header) = compute_cfg_order(source, entry_idx);
+        let any_loop_header = is_loop_header.iter().any(|&h| h);
 
         // Collect all reachable condition definitions (`Compare`, `BooleanNot`,
         // Boolean `And`/`Or`) for branch-guard edge refinement.
@@ -168,10 +172,17 @@ impl ScopedValueRanges {
                 }
             }
         }
-        cond_defs.sort_unstable_by_key(|(id, _)| *id);
-        analysis
+        if !cond_defs.is_sorted_by_key(|(id, _)| *id) {
+            cond_defs.sort_unstable_by_key(|(id, _)| *id);
+        }
+        if !analysis
             .sealed_comparisons
-            .sort_unstable_by_key(|entry| entry.0);
+            .is_sorted_by_key(|entry| entry.0)
+        {
+            analysis
+                .sealed_comparisons
+                .sort_unstable_by_key(|entry| entry.0);
+        }
 
         // Build flat sorted table of all ranged SSA values and their carrier ranges.
         let mut value_carriers: Vec<(ValueId, ValueRange)> = Vec::new();
@@ -209,17 +220,20 @@ impl ScopedValueRanges {
                 }
             }
         }
-        value_carriers.sort_unstable_by_key(|(id, _)| *id);
+        if !value_carriers.is_sorted_by_key(|(id, _)| *id) {
+            value_carriers.sort_unstable_by_key(|(id, _)| *id);
+        }
         value_carriers.dedup_by_key(|(id, _)| *id);
+        let value_slots = ValueSlotTable::new(value_carriers);
 
-        // `def_ranges[slot]` holds `Option<ValueRange>` (None = bottom / not yet
+        // `def_slots[slot]` holds `Option<ValueRange>` (None = bottom / not yet
         // visited, Some = current sound interval).
-        let mut def_slots: Vec<Option<ValueRange>> = vec![None; value_carriers.len()];
+        let mut def_slots: Vec<Option<ValueRange>> = vec![None; value_slots.len()];
 
         // Seed entry parameters from Stage 03 `MachineValueRanges` intersected with carrier.
         for param in &source.parameters {
-            if let Ok(slot) = value_carriers.binary_search_by_key(&param.value, |(id, _)| *id) {
-                let carrier = value_carriers[slot].1;
+            if let Some(slot) = value_slots.slot_of(param.value) {
+                let carrier = value_slots.carrier(slot);
                 let seeded = machine_ranges
                     .and_then(|ranges| ranges.parameter(param.value))
                     .and_then(|proved| carrier.intersect(proved))
@@ -229,7 +243,7 @@ impl ScopedValueRanges {
         }
         if let Some(ranges) = machine_ranges {
             for &(value, range) in &ranges.parameters {
-                if let Ok(slot) = value_carriers.binary_search_by_key(&value, |(id, _)| *id)
+                if let Some(slot) = value_slots.slot_of(value)
                     && def_slots[slot].is_none()
                 {
                     def_slots[slot] = Some(range);
@@ -238,8 +252,8 @@ impl ScopedValueRanges {
         }
         // Entry block parameters (if any) and StructuralCase payloads start at carrier.
         for param in &source.blocks[entry_idx].parameters {
-            if let Ok(slot) = value_carriers.binary_search_by_key(&param.value, |(id, _)| *id) {
-                def_slots[slot] = Some(value_carriers[slot].1);
+            if let Some(slot) = value_slots.slot_of(param.value) {
+                def_slots[slot] = Some(value_slots.carrier(slot));
             }
         }
         for &b_idx in &rpo {
@@ -248,10 +262,8 @@ impl ScopedValueRanges {
             {
                 for case in cases {
                     for payload in &case.payloads {
-                        if let Ok(slot) = value_carriers
-                            .binary_search_by_key(&payload.parameter.value, |(id, _)| *id)
-                        {
-                            def_slots[slot] = Some(value_carriers[slot].1);
+                        if let Some(slot) = value_slots.slot_of(payload.parameter.value) {
+                            def_slots[slot] = Some(value_slots.carrier(slot));
                         }
                     }
                 }
@@ -338,8 +350,14 @@ impl ScopedValueRanges {
 
         let mut block_refinements: Vec<Vec<(ValueId, ValueRange)>> = vec![Vec::new(); num_blocks];
         let mut visited_block = vec![false; num_blocks];
+        let mut refined_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
+        let mut param_vals_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
+        let mut next_refinements_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
 
         // Phase 1: Forward fixpoint with widening on loop headers.
+        // On an acyclic reachable CFG (`!any_loop_header`), RPO is a topological
+        // order so iteration 0 visits every reachable predecessor before each
+        // block and reaches the exact least fixpoint in a single pass.
         let mut converged = false;
         for iter in 0..MAX_WIDEN_ITERS {
             let mut changed = false;
@@ -355,9 +373,10 @@ impl ScopedValueRanges {
                         &visited_block,
                         &edge_refinements,
                         &edge_param_ranges,
-                        &value_carriers,
+                        &value_slots,
                         &mut def_slots,
                         &mut block_refinements[b_idx],
+                        &mut next_refinements_scratch,
                         widen_here,
                         false,
                     ) {
@@ -370,7 +389,7 @@ impl ScopedValueRanges {
                     if transfer_instruction(
                         inst,
                         &block_refinements[b_idx],
-                        &value_carriers,
+                        &value_slots,
                         &mut def_slots,
                         all_proved_ranges,
                         &order_decisions,
@@ -380,45 +399,18 @@ impl ScopedValueRanges {
                 }
 
                 // Compute outgoing edge refinements and block-parameter bindings.
-                for (edge_idx, (_target, bindings, guard)) in
-                    block_outgoing[b_idx].iter().enumerate()
-                {
-                    let mut refined = block_refinements[b_idx].clone();
-                    if let EdgeGuard::Bool(cond_val, expected) = *guard {
-                        apply_edge_guard(
-                            cond_val,
-                            expected,
-                            &cond_defs,
-                            &value_carriers,
-                            &def_slots,
-                            &mut refined,
-                            0,
-                        );
-                    }
-                    // Drop any refinement that is no longer strictly narrower than `def_slots`.
-                    refined.retain(|(val, r)| {
-                        lookup_def(&value_carriers, &def_slots, *val)
-                            .is_none_or(|base| r.min > base.min || r.max < base.max)
-                    });
-                    if edge_refinements[b_idx][edge_idx] != refined {
-                        edge_refinements[b_idx][edge_idx] = refined;
-                        changed = true;
-                    }
-                    let mut param_vals = Vec::with_capacity(bindings.len());
-                    for &(param, arg) in bindings {
-                        if let Some(arg_range) = lookup_effective(
-                            arg,
-                            &edge_refinements[b_idx][edge_idx],
-                            &value_carriers,
-                            &def_slots,
-                        ) {
-                            param_vals.push((param, arg_range));
-                        }
-                    }
-                    if edge_param_ranges[b_idx][edge_idx] != param_vals {
-                        edge_param_ranges[b_idx][edge_idx] = param_vals;
-                        changed = true;
-                    }
+                if update_outgoing_edges(
+                    &block_outgoing[b_idx],
+                    &block_refinements[b_idx],
+                    &cond_defs,
+                    &value_slots,
+                    &def_slots,
+                    &mut edge_refinements[b_idx],
+                    &mut edge_param_ranges[b_idx],
+                    &mut refined_scratch,
+                    &mut param_vals_scratch,
+                ) {
+                    changed = true;
                 }
 
                 if !visited_block[b_idx] {
@@ -426,7 +418,7 @@ impl ScopedValueRanges {
                     changed = true;
                 }
             }
-            if !changed {
+            if !any_loop_header || !changed {
                 converged = true;
                 break;
             }
@@ -440,10 +432,8 @@ impl ScopedValueRanges {
                 if is_loop_header[b_idx] {
                     block_refinements[b_idx].clear();
                     for param in &source.blocks[b_idx].parameters {
-                        if let Ok(slot) =
-                            value_carriers.binary_search_by_key(&param.value, |(id, _)| *id)
-                        {
-                            def_slots[slot] = Some(value_carriers[slot].1);
+                        if let Some(slot) = value_slots.slot_of(param.value) {
+                            def_slots[slot] = Some(value_slots.carrier(slot));
                         }
                     }
                 }
@@ -458,9 +448,10 @@ impl ScopedValueRanges {
                         &visited_block,
                         &edge_refinements,
                         &edge_param_ranges,
-                        &value_carriers,
+                        &value_slots,
                         &mut def_slots,
                         &mut block_refinements[b_idx],
+                        &mut next_refinements_scratch,
                         false,
                         false,
                     );
@@ -469,14 +460,14 @@ impl ScopedValueRanges {
                     transfer_instruction(
                         inst,
                         &block_refinements[b_idx],
-                        &value_carriers,
+                        &value_slots,
                         &mut def_slots,
                         all_proved_ranges,
                         &order_decisions,
                     );
                 }
             }
-        } else {
+        } else if any_loop_header {
             // Phase 2: Bounded narrowing pass (only tightens within the
             // converged post-fixpoint, recovering exact upper bounds like
             // `i in [0, 64]` at loop headers from `i < 64` + `i + 1`).
@@ -492,9 +483,10 @@ impl ScopedValueRanges {
                             &visited_block,
                             &edge_refinements,
                             &edge_param_ranges,
-                            &value_carriers,
+                            &value_slots,
                             &mut def_slots,
                             &mut block_refinements[b_idx],
+                            &mut next_refinements_scratch,
                             false,
                             true,
                         )
@@ -505,7 +497,7 @@ impl ScopedValueRanges {
                         if transfer_instruction(
                             inst,
                             &block_refinements[b_idx],
-                            &value_carriers,
+                            &value_slots,
                             &mut def_slots,
                             all_proved_ranges,
                             &order_decisions,
@@ -513,44 +505,18 @@ impl ScopedValueRanges {
                             changed = true;
                         }
                     }
-                    for (edge_idx, (_target, bindings, guard)) in
-                        block_outgoing[b_idx].iter().enumerate()
-                    {
-                        let mut refined = block_refinements[b_idx].clone();
-                        if let EdgeGuard::Bool(cond_val, expected) = *guard {
-                            apply_edge_guard(
-                                cond_val,
-                                expected,
-                                &cond_defs,
-                                &value_carriers,
-                                &def_slots,
-                                &mut refined,
-                                0,
-                            );
-                        }
-                        refined.retain(|(val, r)| {
-                            lookup_def(&value_carriers, &def_slots, *val)
-                                .is_none_or(|base| r.min > base.min || r.max < base.max)
-                        });
-                        if edge_refinements[b_idx][edge_idx] != refined {
-                            edge_refinements[b_idx][edge_idx] = refined;
-                            changed = true;
-                        }
-                        let mut param_vals = Vec::with_capacity(bindings.len());
-                        for &(param, arg) in bindings {
-                            if let Some(arg_range) = lookup_effective(
-                                arg,
-                                &edge_refinements[b_idx][edge_idx],
-                                &value_carriers,
-                                &def_slots,
-                            ) {
-                                param_vals.push((param, arg_range));
-                            }
-                        }
-                        if edge_param_ranges[b_idx][edge_idx] != param_vals {
-                            edge_param_ranges[b_idx][edge_idx] = param_vals;
-                            changed = true;
-                        }
+                    if update_outgoing_edges(
+                        &block_outgoing[b_idx],
+                        &block_refinements[b_idx],
+                        &cond_defs,
+                        &value_slots,
+                        &def_slots,
+                        &mut edge_refinements[b_idx],
+                        &mut edge_param_ranges[b_idx],
+                        &mut refined_scratch,
+                        &mut param_vals_scratch,
+                    ) {
+                        changed = true;
                     }
                 }
                 if !changed {
@@ -566,7 +532,8 @@ impl ScopedValueRanges {
             }
         }
 
-        let def_ranges = value_carriers
+        let def_ranges = value_slots
+            .into_carriers()
             .into_iter()
             .zip(def_slots)
             .filter_map(|((id, _), range)| range.map(|r| (id, r)))
@@ -617,27 +584,132 @@ fn carrier_range(ty: ClosedScalarType) -> Option<ValueRange> {
     ValueRange::from_scalar_type(ty.as_checking())
 }
 
+struct ValueSlotTable {
+    carriers: Vec<(ValueId, ValueRange)>,
+    dense_slots: Vec<u32>,
+}
+
+impl ValueSlotTable {
+    fn new(carriers: Vec<(ValueId, ValueRange)>) -> Self {
+        let max_id = carriers.last().map_or(0, |(id, _)| id.get() as usize);
+        let dense_slots = if max_id > 0
+            && max_id <= 65536
+            && max_id <= carriers.len().saturating_mul(8).max(64)
+        {
+            let mut slots = vec![u32::MAX; max_id + 1];
+            for (slot, &(id, _)) in carriers.iter().enumerate() {
+                slots[id.get() as usize] = slot as u32;
+            }
+            slots
+        } else {
+            Vec::new()
+        };
+        Self {
+            carriers,
+            dense_slots,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.carriers.len()
+    }
+
+    fn carrier(&self, slot: usize) -> ValueRange {
+        self.carriers[slot].1
+    }
+
+    fn slot_of(&self, value: ValueId) -> Option<usize> {
+        if !self.dense_slots.is_empty() {
+            let raw = self.dense_slots.get(value.get() as usize).copied()?;
+            (raw != u32::MAX).then_some(raw as usize)
+        } else {
+            self.carriers
+                .binary_search_by_key(&value, |(id, _)| *id)
+                .ok()
+        }
+    }
+
+    fn into_carriers(self) -> Vec<(ValueId, ValueRange)> {
+        self.carriers
+    }
+}
+
 fn lookup_def(
-    value_carriers: &[(ValueId, ValueRange)],
+    value_slots: &ValueSlotTable,
     def_slots: &[Option<ValueRange>],
     value: ValueId,
 ) -> Option<ValueRange> {
-    value_carriers
-        .binary_search_by_key(&value, |(id, _)| *id)
-        .ok()
-        .and_then(|slot| def_slots[slot])
+    value_slots.slot_of(value).and_then(|slot| def_slots[slot])
 }
 
 fn lookup_effective(
     value: ValueId,
     refinements: &[(ValueId, ValueRange)],
-    value_carriers: &[(ValueId, ValueRange)],
+    value_slots: &ValueSlotTable,
     def_slots: &[Option<ValueRange>],
 ) -> Option<ValueRange> {
-    if let Ok(idx) = refinements.binary_search_by_key(&value, |(id, _)| *id) {
+    if !refinements.is_empty()
+        && let Ok(idx) = refinements.binary_search_by_key(&value, |(id, _)| *id)
+    {
         return Some(refinements[idx].1);
     }
-    lookup_def(value_carriers, def_slots, value)
+    lookup_def(value_slots, def_slots, value)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_outgoing_edges(
+    outgoing: &[OutgoingEdge],
+    block_refinements: &[(ValueId, ValueRange)],
+    cond_defs: &[(ValueId, ConditionDef)],
+    value_slots: &ValueSlotTable,
+    def_slots: &[Option<ValueRange>],
+    edge_refinements: &mut [Vec<(ValueId, ValueRange)>],
+    edge_param_ranges: &mut [Vec<(ValueId, ValueRange)>],
+    refined_scratch: &mut Vec<(ValueId, ValueRange)>,
+    param_vals_scratch: &mut Vec<(ValueId, ValueRange)>,
+) -> bool {
+    let mut changed = false;
+    for (edge_idx, (_target, bindings, guard)) in outgoing.iter().enumerate() {
+        refined_scratch.clear();
+        refined_scratch.extend_from_slice(block_refinements);
+        if let EdgeGuard::Bool(cond_val, expected) = *guard {
+            apply_edge_guard(
+                cond_val,
+                expected,
+                cond_defs,
+                value_slots,
+                def_slots,
+                refined_scratch,
+                0,
+            );
+        }
+        // Drop any refinement that is no longer strictly narrower than `def_slots`.
+        if !refined_scratch.is_empty() {
+            refined_scratch.retain(|(val, r)| {
+                lookup_def(value_slots, def_slots, *val)
+                    .is_none_or(|base| r.min > base.min || r.max < base.max)
+            });
+        }
+        if edge_refinements[edge_idx] != *refined_scratch {
+            edge_refinements[edge_idx].clear();
+            edge_refinements[edge_idx].extend_from_slice(refined_scratch);
+            changed = true;
+        }
+        param_vals_scratch.clear();
+        for &(param, arg) in bindings {
+            if let Some(arg_range) =
+                lookup_effective(arg, &edge_refinements[edge_idx], value_slots, def_slots)
+            {
+                param_vals_scratch.push((param, arg_range));
+            }
+        }
+        if edge_param_ranges[edge_idx] != *param_vals_scratch {
+            edge_param_ranges[edge_idx].clear();
+            edge_param_ranges[edge_idx].extend_from_slice(param_vals_scratch);
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn compute_cfg_order(
@@ -719,9 +791,10 @@ fn join_block_entry(
     visited_block: &[bool],
     edge_refinements: &[Vec<Vec<(ValueId, ValueRange)>>],
     edge_param_ranges: &[Vec<Vec<(ValueId, ValueRange)>>],
-    value_carriers: &[(ValueId, ValueRange)],
+    value_slots: &ValueSlotTable,
     def_slots: &mut [Option<ValueRange>],
     current_refinements: &mut Vec<(ValueId, ValueRange)>,
+    next_refinements: &mut Vec<(ValueId, ValueRange)>,
     widen_here: bool,
     narrow_only: bool,
 ) -> bool {
@@ -730,10 +803,10 @@ fn join_block_entry(
     // 1. Join block parameters (SSA phis) across all visited incoming edges
     //    using sound convex hull (`ValueRange::union`).
     for param in &block.parameters {
-        let Ok(slot) = value_carriers.binary_search_by_key(&param.value, |(id, _)| *id) else {
+        let Some(slot) = value_slots.slot_of(param.value) else {
             continue;
         };
-        let carrier = value_carriers[slot].1;
+        let carrier = value_slots.carrier(slot);
         let mut joined: Option<ValueRange> = None;
         let mut missing_edge_arg = false;
         let mut saw_visited_edge = false;
@@ -785,25 +858,36 @@ fn join_block_entry(
     //    a value remains refined only if EVERY visited incoming edge refines
     //    it, and its joined range is the convex hull (`union`) of those edges.
     let mut first_edge: Option<&[(ValueId, ValueRange)]> = None;
-    let mut other_edges: Vec<&[(ValueId, ValueRange)]> = Vec::new();
+    let mut any_empty_edge = false;
     for &(pred_idx, edge_idx) in incoming {
         if !visited_block[pred_idx] {
             continue;
         }
         let edge_ref = edge_refinements[pred_idx][edge_idx].as_slice();
+        if edge_ref.is_empty() {
+            any_empty_edge = true;
+            break;
+        }
         if first_edge.is_none() {
             first_edge = Some(edge_ref);
-        } else {
-            other_edges.push(edge_ref);
         }
     }
 
-    let mut next_refinements: Vec<(ValueId, ValueRange)> = Vec::new();
-    if let Some(first) = first_edge {
+    next_refinements.clear();
+    if !any_empty_edge && let Some(first) = first_edge {
         for &(val, r0) in first {
             let mut joined = r0;
             let mut present_on_all = true;
-            for other in &other_edges {
+            let mut skipped_first = false;
+            for &(pred_idx, edge_idx) in incoming {
+                if !visited_block[pred_idx] {
+                    continue;
+                }
+                if !skipped_first {
+                    skipped_first = true;
+                    continue;
+                }
+                let other = edge_refinements[pred_idx][edge_idx].as_slice();
                 if let Ok(idx) = other.binary_search_by_key(&val, |(id, _)| *id) {
                     joined = joined.union(other[idx].1);
                 } else {
@@ -814,7 +898,7 @@ fn join_block_entry(
             if !present_on_all {
                 continue;
             }
-            if let Some(base) = lookup_def(value_carriers, def_slots, val)
+            if let Some(base) = lookup_def(value_slots, def_slots, val)
                 && joined.min <= base.min
                 && joined.max >= base.max
             {
@@ -834,8 +918,9 @@ fn join_block_entry(
         }
     }
 
-    if *current_refinements != next_refinements {
-        *current_refinements = next_refinements;
+    if *current_refinements != *next_refinements {
+        current_refinements.clear();
+        current_refinements.extend_from_slice(next_refinements);
         changed = true;
     }
 
@@ -845,7 +930,7 @@ fn join_block_entry(
 fn transfer_instruction(
     inst: &LegalizedScalarInstruction,
     refinements: &[(ValueId, ValueRange)],
-    value_carriers: &[(ValueId, ValueRange)],
+    value_slots: &ValueSlotTable,
     def_slots: &mut [Option<ValueRange>],
     all_proved_ranges: Option<&ProvedValueRanges>,
     order_decisions: &[(ValueId, bool)],
@@ -853,11 +938,11 @@ fn transfer_instruction(
     let Some(result) = inst.result else {
         return false;
     };
-    let Ok(slot) = value_carriers.binary_search_by_key(&result.value, |(id, _)| *id) else {
+    let Some(slot) = value_slots.slot_of(result.value) else {
         return false;
     };
-    let carrier = value_carriers[slot].1;
-    let get = |v: ValueId| lookup_effective(v, refinements, value_carriers, def_slots);
+    let carrier = value_slots.carrier(slot);
+    let get = |v: ValueId| lookup_effective(v, refinements, value_slots, def_slots);
 
     let computed = match &inst.kind {
         LegalizedScalarInstructionKind::Constant(constant) => ValueRange::from_constant(*constant)
@@ -1053,7 +1138,7 @@ fn apply_edge_guard(
     cond_val: ValueId,
     expected: bool,
     cond_defs: &[(ValueId, ConditionDef)],
-    value_carriers: &[(ValueId, ValueRange)],
+    value_slots: &ValueSlotTable,
     def_slots: &[Option<ValueRange>],
     refined: &mut Vec<(ValueId, ValueRange)>,
     depth: u8,
@@ -1064,10 +1149,10 @@ fn apply_edge_guard(
         cond_defs,
         depth,
         &mut |predicate, left, right, expected| {
-            let Some(l_range) = lookup_effective(left, refined, value_carriers, def_slots) else {
+            let Some(l_range) = lookup_effective(left, refined, value_slots, def_slots) else {
                 return;
             };
-            let Some(r_range) = lookup_effective(right, refined, value_carriers, def_slots) else {
+            let Some(r_range) = lookup_effective(right, refined, value_slots, def_slots) else {
                 return;
             };
             let (new_l, new_r) = match predicate {
