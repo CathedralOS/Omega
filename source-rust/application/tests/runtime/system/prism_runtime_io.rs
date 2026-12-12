@@ -194,15 +194,18 @@ machine entry_start()
 }
 "#).unwrap();
     let saved = project.join("run-field.psi");
-    let emitted = Command::new(omega_bin())
-        .current_dir(project)
-        .env("OMEGA_LIBRARY_ROOT", library_root())
-        .stdin(Stdio::null())
-        .args(["build", "--target", host_target(), "--emit-psi"])
-        .arg(&saved)
-        .arg("build.omg")
-        .output()
-        .unwrap();
+    let emit = || {
+        Command::new(omega_bin())
+            .current_dir(project)
+            .env("OMEGA_LIBRARY_ROOT", library_root())
+            .stdin(Stdio::null())
+            .args(["build", "--target", host_target(), "--emit-psi"])
+            .arg(&saved)
+            .arg("build.omg")
+            .output()
+            .unwrap()
+    };
+    let emitted = emit();
     assert!(emitted.status.success(), "{}", show(&emitted));
     let inspect = || {
         Command::new(omega_bin())
@@ -214,6 +217,41 @@ machine entry_start()
     };
     let reopened = inspect();
     assert!(reopened.status.success(), "{}", show(&reopened));
+
+    let main = project.join("main.omg");
+    let original = fs::read_to_string(&main).unwrap();
+    let store = original.replace(
+        "let copied:",
+        "larger.count = 1u64;\n            let copied:",
+    );
+    assert_ne!(store, original);
+    fs::write(&main, &store).unwrap();
+    fs::remove_file(&saved).unwrap();
+    let emitted = emit();
+    assert!(emitted.status.success(), "{}", show(&emitted));
+    let reopened = inspect();
+    assert!(reopened.status.success(), "{}", show(&reopened));
+
+    // A sibling store must not make the same allocation available
+    // through both a mutable slice and a shared owner.
+    fs::write(
+        &main,
+        store.replace("storage), @buffer);", "storage), @larger);"),
+    )
+    .unwrap();
+    let conflict = Command::new(omega_bin())
+        .current_dir(project)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["--check", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !conflict.status.success()
+            && String::from_utf8_lossy(&conflict.stderr).contains("conflicting loans"),
+        "{}",
+        show(&conflict)
+    );
 
     let mut incomplete = fs::read(&saved).unwrap();
     incomplete.pop();
@@ -459,6 +497,59 @@ machine build(plan: @mutable BuildPlan) {
             assert!(reopened.status.success(), "{}", show(&reopened));
         }
     }
+
+    // The call result has an owned Run and a borrowed byte field.
+    // Reading the Run directly needs its projected origin. Releasing
+    // the borrowed sibling must leave the Run claim intact for retire.
+    let main = app_dir.join("main.omg");
+    let wrapped = fs::read_to_string(&main)
+        .unwrap()
+        .replace(
+            "public domain<T> T::PagePlacement;",
+            r#"public domain<T> T::PagePlacement;
+
+public data Wrapped<'a> [linear] {
+    tag: @'a [u8];
+    payload: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8>;
+}
+
+machine wrap<'a>(
+    tag: @'a [u8],
+    payload: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8>
+) -> Wrapped<'a> reaches none {
+    Wrapped { tag: tag, payload: move payload }
+}"#,
+        )
+        .replace(
+            "let ro_after: @[u8] = |run|::Run::as_slice(@byte_run);",
+            r#"let marker: [u8; 2] = [17u8, 18u8];
+        let wrapped: Wrapped = wrap(@marker[..], move byte_run);
+        let ro_after: @[u8] = |run|::Run::as_slice(@wrapped.payload);"#,
+        )
+        .replace(
+            "verify_pattern(ro_after, 0u64, orig_len)",
+            "ro_after.length == orig_len && verify_pattern(ro_after, 0u64, ro_after.length)",
+        )
+        .replace(
+            "retire_byte_run(move byte_run)",
+            "retire_byte_run(move wrapped.payload)",
+        );
+    assert!(wrapped.contains("as_slice(@wrapped.payload)"));
+    fs::write(main, wrapped).unwrap();
+    let psi = Command::new(omega_bin())
+        .current_dir(&app_dir)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["run", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(psi.status.success(), "{}", show(&psi));
+    assert_eq!(psi.stdout, b"VM_RUN_OK\n");
+    let exe = build_target(&app_dir, host_target(), &scratch.path().join("wrapped"));
+    let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+    assert!(native.status.success(), "{}", show(&native));
+    assert_eq!(native.stdout, b"VM_RUN_OK\n");
+    assert_eq!(psi.stderr, native.stderr);
 
     // Negative twin 1: non-u8 element type rejected for initialize_zeroed_bytes.
     let neg_non_u8 = scratch.path().join("neg_non_u8");

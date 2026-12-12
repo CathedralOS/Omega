@@ -115,6 +115,7 @@ pub(crate) enum ByteSequenceBinding {
 
 enum ByteDescriptorSource {
     Stored(ByteSequenceBinding),
+    Field(ByteSequenceBinding, StructuralByteSequenceRuntimeField),
     CapturedReferent(ByteSequenceBinding),
 }
 
@@ -673,9 +674,11 @@ impl TerminalExecution<'_> {
         argument: &StructuralArgument,
         selected: &TerminalStructuralValue,
     ) -> Result<ByteSequenceBinding, TerminalInterpretError> {
-        if let Some(source) = self.byte_descriptor_source(argument, selected)? {
+        if let Some(source) = self.byte_descriptor_source(argument, selected, false)? {
             return match source {
-                ByteDescriptorSource::Stored(binding) => Ok(binding),
+                ByteDescriptorSource::Stored(binding) | ByteDescriptorSource::Field(binding, _) => {
+                    Ok(binding)
+                }
                 ByteDescriptorSource::CapturedReferent(binding) => {
                     let access = match argument.access {
                         StructuralAccess::Owned => StructuralAccess::SharedBorrow,
@@ -726,17 +729,40 @@ impl TerminalExecution<'_> {
         selected: &TerminalStructuralValue,
     ) -> Result<Option<ByteSequenceBinding>, TerminalInterpretError> {
         Ok(self
-            .byte_descriptor_source(argument, selected)?
+            .byte_descriptor_source(argument, selected, false)?
             .map(|source| match source {
                 ByteDescriptorSource::Stored(binding)
+                | ByteDescriptorSource::Field(binding, _)
                 | ByteDescriptorSource::CapturedReferent(binding) => binding,
             }))
+    }
+
+    pub(crate) fn released_byte_descriptor_cell(
+        &self,
+        argument: &StructuralArgument,
+        selected: &TerminalStructuralValue,
+    ) -> Result<Option<StructuralByteSequenceRuntimeField>, TerminalInterpretError> {
+        match self
+            .byte_descriptor_source(argument, selected, true)?
+            .ok_or(malformed())?
+        {
+            ByteDescriptorSource::Field(binding, cell) => {
+                if binding.access() != StructuralAccess::SharedBorrow
+                    && crate::engine::custody::place_is_claimed(&self.live_claims, argument.place)
+                {
+                    return Err(malformed());
+                }
+                Ok(Some(cell))
+            }
+            ByteDescriptorSource::Stored(_) | ByteDescriptorSource::CapturedReferent(_) => Ok(None),
+        }
     }
 
     fn byte_descriptor_source(
         &self,
         argument: &StructuralArgument,
         selected: &TerminalStructuralValue,
+        releasing: bool,
     ) -> Result<Option<ByteDescriptorSource>, TerminalInterpretError> {
         if argument.access == StructuralAccess::WriteOnlyBorrow
             || !self
@@ -842,10 +868,15 @@ impl TerminalExecution<'_> {
             )?;
             let field = live_field_by_identity(fields, *identity).ok_or(malformed())?;
             if field.field_type.byte_sequence_carrier().is_some() {
-                let (cell, _) = self.readable_byte_field(argument.place, prefix, field.id)?;
+                let (cell, _) = if releasing {
+                    self.released_byte_field(argument.place, prefix, field.id)?
+                } else {
+                    self.readable_byte_field(argument.place, prefix, field.id)?
+                };
                 let bytes = self.structural_byte_sequence_fields.require(&cell)?;
-                return Ok(Some(ByteDescriptorSource::Stored(
+                return Ok(Some(ByteDescriptorSource::Field(
                     bytes.clone().with_descriptor_home(selected.clone()),
+                    cell,
                 )));
             }
         }

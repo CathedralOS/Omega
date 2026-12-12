@@ -256,7 +256,11 @@ mod tests {
     fn validated_move(module: &TerminalModule) -> Result<(), CodecError> {
         let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
         let machine = &module.machines[0];
-        validate_move_structural_value(&analyses, machine, &machine.blocks[0].operations[0])
+        validate_move_structural_value(
+            &analyses,
+            machine,
+            machine.blocks[0].operations.last().unwrap(),
+        )
     }
 
     // The positive twin's source already holds the routed domain, so
@@ -268,6 +272,59 @@ mod tests {
         assert_eq!(validated_move(&held), Ok(()));
         assert_eq!(
             validated_move(&routed_move(Vec::new())),
+            malformed("value transfer cannot establish unsupplied routed prerequisites")
+        );
+    }
+
+    #[test]
+    fn inline_scalar_store_retires_a_whole_owner_grant() {
+        use semantic_vocabulary::{
+            ScalarQualificationSetId, ScalarType, StructuralFieldId, ValueId,
+        };
+        use terminal_psi::{
+            BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, ValueDeclaration,
+        };
+        let mut module = routed_move(vec![StructuralDomainId::new(1).unwrap()]);
+        let StructuralTypeShape::Record { fields, .. } =
+            &mut module.types.structural_types[0].shape
+        else {
+            unreachable!()
+        };
+        let field = StructuralFieldId::new(1).unwrap();
+        fields.push(StructuralFieldDeclaration {
+            id: field,
+            declaration_identity: Default::default(),
+            identity: TerminalIdentityIndex(1),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+            inline_carrier: None,
+            storage: None,
+        });
+        let machine = &mut module.machines[0];
+        let value = ValueId::new(1).unwrap();
+        machine.parameters.push(ValueDeclaration {
+            id: value,
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        });
+        machine.parameter_order.push(BoundaryParameterKind::Scalar);
+        assert_eq!(validated_move(&module), Ok(()));
+        module.machines[0].blocks[0].operations.insert(
+            0,
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Unit,
+                OperationKind::StructuralScalarFieldStore {
+                    destination: PlaceId::new(1).unwrap(),
+                    path: Vec::new(),
+                    field,
+                    value,
+                    range_obligation: None,
+                },
+            ),
+        );
+        assert_eq!(
+            validated_move(&module),
             malformed("value transfer cannot establish unsupplied routed prerequisites")
         );
     }

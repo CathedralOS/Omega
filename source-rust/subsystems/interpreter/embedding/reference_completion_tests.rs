@@ -3053,3 +3053,158 @@ fn array_borrow_checks_each_declared_element_on_its_original_storage() {
         std::mem::take(&mut parameter.projected_qualifications);
     assert!(capture(&owner, &parameter).unwrap().is_empty());
 }
+
+#[test]
+fn linear_record_releases_only_its_live_shared_byte_field_once() {
+    use crate::boundary::values::{
+        StructuralByteSequenceRuntimeField, StructuralFieldNamespace, StructuralRuntimePlace,
+        TerminalStructuralValue,
+    };
+    use crate::engine::execution::LiveClaim;
+    use crate::storage::byte_sequences::{
+        ByteSequenceView, binding::ByteSequenceBinding, storage::ByteSequenceStorage,
+    };
+    use semantic_vocabulary::{ClaimId, OperationId, StructuralPlaceKind};
+
+    // Model the state immediately before a release. The payload's claim
+    // remains linear, while its sibling has no separate affine discard.
+    let mut program = empty_program();
+    let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+    let shared = ByteSequenceCarrier::BorrowedView {
+        access: Some(StructuralAccess::SharedBorrow),
+    };
+    let tag = ty(1, StructuralTypeShape::ByteSequence(shared));
+    let mut payload = ty(2, StructuralTypeShape::Opaque);
+    payload.owns_linear_claim = true;
+    payload.multiplicity = StructuralMultiplicity::Linear;
+    let field = |id: u32, field_type, inline_carrier| StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        id: StructuralFieldId::new(u64::from(id)).unwrap(),
+        identity: TerminalIdentityIndex(id),
+        relevance: BindingRelevance::Relevant,
+        field_type,
+        inline_carrier,
+        storage: None,
+    };
+    let mut record = ty(
+        3,
+        StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::Packed,
+            fields: vec![
+                field(1, StructuralFieldType::ByteSequence(shared), Some(tag.id)),
+                field(2, StructuralFieldType::Structural(payload.id), None),
+            ],
+        },
+    );
+    record.multiplicity = StructuralMultiplicity::Linear;
+    let root = record.id;
+    module.types.structural_types = vec![tag, payload, record];
+    let source = PlaceId::new(1).unwrap();
+    let producer = OperationId::new(1).unwrap();
+    let machine = &mut module.machines[0];
+    machine.structural_places.push(StructuralPlaceDeclaration {
+        id: source,
+        kind: StructuralPlaceKind::OperationResult {
+            producer,
+            structural_type: root,
+        },
+    });
+    machine.blocks[0].operations.push(Operation::unsuspended(
+        producer,
+        OperationResult::Structural(StructuralOperationResult {
+            place: source,
+            structural_type: root,
+            multiplicity: StructuralMultiplicity::Linear,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        }),
+        OperationKind::EstablishStructuralLocal {},
+    ));
+    let mut execution = TerminalExecution::start_with_program(
+        program,
+        &[],
+        crate::TerminalStructuralInputs::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let owner = TerminalStructuralValue::minted(
+        execution.local_structural_identities.allocate().unwrap(),
+        root,
+        Vec::new(),
+    );
+    execution
+        .structural_values
+        .insert(source, owner.clone())
+        .unwrap();
+    let cell = StructuralByteSequenceRuntimeField {
+        parent: StructuralRuntimePlace::from(&owner),
+        namespace: StructuralFieldNamespace::Member,
+        field: StructuralFieldId::new(1).unwrap(),
+    };
+    let claim = ClaimId::new(1).unwrap();
+    let sibling = LiveClaim::at(
+        source,
+        vec![StructuralPathSegment::Field(TerminalIdentityIndex(2))],
+        StructuralMultiplicity::Linear,
+    );
+    execution.live_claims.insert(claim, sibling.clone());
+    let path = vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))];
+    let release = Operation::unsuspended(
+        OperationId::new(2).unwrap(),
+        OperationResult::Unit,
+        OperationKind::ReleaseReference {
+            source,
+            path: path.clone(),
+        },
+    );
+
+    execution
+        .structural_byte_sequence_fields
+        .insert(
+            cell.clone(),
+            ByteSequenceBinding::MutableField {
+                field: cell.clone(),
+                capacity: 1,
+                parent_type: root,
+                referent: owner,
+                descriptor_home: None,
+            },
+        )
+        .unwrap();
+    assert!(
+        execution
+            .release_reference(&release, source, &path)
+            .is_err()
+    );
+    assert!(
+        execution
+            .structural_byte_sequence_fields
+            .remove(&cell)
+            .is_some()
+    );
+    assert_eq!(execution.live_claims.get(&claim), Some(&sibling));
+
+    let bytes = ByteSequenceView::new(ByteSequenceStorage::copy(b"x", None).unwrap());
+    execution
+        .structural_byte_sequence_fields
+        .insert(cell.clone(), ByteSequenceBinding::Immutable(bytes))
+        .unwrap();
+    execution
+        .release_reference(&release, source, &path)
+        .unwrap();
+    assert!(
+        !execution
+            .structural_byte_sequence_fields
+            .contains_key(&cell)
+    );
+    assert!(
+        execution
+            .release_reference(&release, source, &path)
+            .is_err()
+    );
+    assert_eq!(execution.live_claims.get(&claim), Some(&sibling));
+}
