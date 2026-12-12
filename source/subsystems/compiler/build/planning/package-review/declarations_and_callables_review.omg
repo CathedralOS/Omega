@@ -77,6 +77,7 @@ public const DC_ERR_BUILD_CONTRACT_CLAUSES: u8 = 17u8;
 public const DC_ERR_CLAIM_EFFECT_OR_BINDER: u8 = 18u8;
 public const DC_ERR_CRASH_GUARD_MISMATCH: u8 = 19u8;
 public const DC_ERR_CAPACITY: u8 = 20u8;
+public const DC_ERR_MISSING_SERVICE_DECL: u8 = 21u8;
 
 // ---------------------------------------------------------------------------
 // 1. Toolchain source lookup & declaration dependency custody (`declarations.rs`)
@@ -698,6 +699,226 @@ public machine reconcile_published_crash_routes(
                     _ -> false
                 },
             _ -> true
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Transitive instruction service-reach closure (`callables.rs::body_effects`)
+// ---------------------------------------------------------------------------
+
+public data ServiceParentNode [copy] {
+    service_id: u32;
+    parents_start: u64;
+    parents_len: u64;
+}
+
+public data ServiceReachOutcome [copy] {
+    status: u8;
+    reach_count: u64;
+}
+
+data U32SlotLookup [copy] {
+    found: bool;
+    slot: u64;
+}
+
+machine search_u32_sorted(
+    values: @[u32],
+    target: u32,
+    low_index: u64,
+    high_index: u64
+) -> U32SlotLookup
+    requires low_index <= high_index
+    requires high_index <= values.length
+    ensures result.slot <= values.length
+    terminates by high_index - low_index
+{
+    match low_index == high_index {
+        true -> U32SlotLookup { found: false, slot: low_index },
+        false -> {
+            let mid: u64 = low_index + (high_index - low_index) / 2u64;
+            let cur: u32 = values[mid];
+            match cur == target {
+                true -> U32SlotLookup { found: true, slot: mid },
+                false ->
+                    match cur < target {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            match high_index - next_low < high_index - low_index {
+                                true -> search_u32_sorted(values, target, next_low, high_index),
+                                false -> U32SlotLookup { found: false, slot: low_index }
+                            }
+                        },
+                        false ->
+                            match mid - low_index < high_index - low_index {
+                                true -> search_u32_sorted(values, target, low_index, mid),
+                                false -> U32SlotLookup { found: false, slot: low_index }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_u32_with_tail_fast_path(
+    values: @[u32],
+    count: u64,
+    target: u32
+) -> U32SlotLookup
+    requires count <= values.length
+    ensures result.slot <= count
+{
+    match count == 0u64 {
+        true -> U32SlotLookup { found: false, slot: 0u64 },
+        false -> {
+            let last_index: u64 = count - 1u64;
+            let last_value: u32 = values[last_index];
+            match last_value < target {
+                true -> U32SlotLookup { found: false, slot: count },
+                false ->
+                    match last_value == target {
+                        true -> U32SlotLookup { found: true, slot: last_index },
+                        false -> search_u32_sorted(values[0u64..count], target, 0u64, count)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_u32_right(
+    values: @mutable [u32],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < values.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            values[cursor] = values[prev];
+            shift_u32_right(values, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+machine copy_u32_slice(
+    src: @[u32],
+    src_start: u64,
+    dst: @mutable [u32],
+    dst_start: u64,
+    count: u64,
+    copied: u64
+)
+    requires src_start <= src.length
+    requires count <= src.length - src_start
+    requires dst_start <= dst.length
+    requires count <= dst.length - dst_start
+    requires copied <= count
+    terminates by count - copied
+{
+    match copied < count {
+        true -> {
+            dst[dst_start + copied] = src[src_start + copied];
+            copy_u32_slice(src, src_start, dst, dst_start, count, copied + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine find_service_parent_node(
+    services: @[ServiceParentNode],
+    service_id: u32,
+    scan_index: u64
+) -> u64
+    requires scan_index <= services.length
+    ensures result <= services.length
+    terminates by services.length - scan_index
+{
+    match scan_index == services.length {
+        true -> services.length,
+        false ->
+            match services[scan_index].service_id == service_id {
+                true -> scan_index,
+                false -> find_service_parent_node(services, service_id, scan_index + 1u64)
+            }
+    }
+}
+
+machine expand_service_reach_dfs(
+    services: @[ServiceParentNode],
+    parent_pool: @[u32],
+    pending: @mutable [u32],
+    stack_len: u64,
+    out_reach: @mutable [u32],
+    out_len: u64
+) -> ServiceReachOutcome
+    requires pending.length <= 512u64
+    requires stack_len <= pending.length
+    requires out_reach.length <= 256u64
+    requires out_len <= out_reach.length
+    ensures result.reach_count <= out_reach.length
+    terminates by 0u64 + (out_reach.length - out_len) * 513u64 + stack_len
+{
+    match stack_len == 0u64 {
+        true -> ServiceReachOutcome { status: DC_OK, reach_count: out_len },
+        false -> {
+            let popped_stack_len: u64 = stack_len - 1u64;
+            let service_id: u32 = pending[popped_stack_len];
+            let lookup: U32SlotLookup = lookup_u32_with_tail_fast_path(@out_reach[..], out_len, service_id);
+            match lookup.found {
+                true -> expand_service_reach_dfs(services, parent_pool, pending, popped_stack_len, out_reach, out_len),
+                false -> {
+                    let node_index: u64 = find_service_parent_node(services, service_id, 0u64);
+                    match node_index == services.length {
+                        true -> ServiceReachOutcome { status: DC_ERR_MISSING_SERVICE_DECL, reach_count: 0u64 },
+                        false -> {
+                            let node: ServiceParentNode = services[node_index];
+                            match out_len < out_reach.length && node.parents_start <= parent_pool.length && node.parents_len <= parent_pool.length - node.parents_start
+                                    && node.parents_len <= pending.length - popped_stack_len {
+                                false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
+                                true -> {
+                                    shift_u32_right(out_reach, lookup.slot, out_len);
+                                    out_reach[lookup.slot] = service_id;
+                                    copy_u32_slice(parent_pool, node.parents_start, pending, popped_stack_len, node.parents_len, 0u64);
+                                    let next_out_len: u64 = out_len + 1u64;
+                                    let next_stack_len: u64 = popped_stack_len + node.parents_len;
+                                    let cur_measure: u64 = 0u64 + (out_reach.length - out_len) * 513u64 + stack_len;
+                                    let next_measure: u64 = 0u64 + (out_reach.length - next_out_len) * 513u64 + next_stack_len;
+                                    match next_measure < cur_measure {
+                                        true -> expand_service_reach_dfs(services, parent_pool, pending, next_stack_len, out_reach, next_out_len),
+                                        false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `callables.rs::body_effects` instruction parent-service DFS closure:
+// expands `direct_services` through each service's parent declarations into a
+// sorted deduplicated `out_reach` slice, refusing missing service declarations.
+public machine expand_instruction_service_reach(
+    services: @[ServiceParentNode],
+    parent_pool: @[u32],
+    direct_services: @[u32],
+    pending_scratch: @mutable [u32],
+    out_reach: @mutable [u32]
+) -> ServiceReachOutcome {
+    match pending_scratch.length <= 512u64 && out_reach.length <= 256u64 && direct_services.length <= pending_scratch.length {
+        false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
+        true -> {
+            copy_u32_slice(direct_services, 0u64, pending_scratch, 0u64, direct_services.length, 0u64);
+            expand_service_reach_dfs(services, parent_pool, pending_scratch, direct_services.length, out_reach, 0u64)
         }
     }
 }

@@ -939,10 +939,18 @@ pub(in crate::planning::package_review) fn body_effects(
 ) -> Result<([Vec<ServiceId>; 2], [bool; 2]), Vec<Diagnostic>> {
     // Instructions reach their service and its parents without making a
     // synchronous entry. Keep the original checked effects through optimization.
-    let mut instruction_reach = Vec::new();
+    let mut instruction_reach: Vec<ServiceId> = Vec::new();
     let mut pending: Vec<_> = instruction_services(original).collect();
     while let Some(service) = pending.pop() {
-        let Err(position) = instruction_reach.binary_search(&service) else {
+        let lookup = match instruction_reach.last() {
+            Some(&last) => match last.cmp(&service) {
+                std::cmp::Ordering::Less => Err(instruction_reach.len()),
+                std::cmp::Ordering::Equal => Ok(instruction_reach.len() - 1),
+                std::cmp::Ordering::Greater => instruction_reach.binary_search(&service),
+            },
+            None => Err(0),
+        };
+        let Err(position) = lookup else {
             continue;
         };
         let declaration = module
@@ -977,10 +985,18 @@ pub(in crate::planning::package_review) fn body_effects(
             .iter()
             .filter_map(|invocation| invocation.service().copied())
             .collect::<Vec<_>>();
-        reach.sort_unstable();
-        reach.dedup();
-        entries.sort_unstable();
-        entries.dedup();
+        if reach.len() > 1 {
+            if !reach.is_sorted() {
+                reach.sort_unstable();
+            }
+            reach.dedup();
+        }
+        if entries.len() > 1 {
+            if !entries.is_sorted() {
+                entries.sort_unstable();
+            }
+            entries.dedup();
+        }
         return Ok(([reach, entries], [envelope.suspends, envelope.blocks]));
     }
     let mut rows = [instruction_reach, Vec::new()];
@@ -1035,8 +1051,12 @@ pub(in crate::planning::package_review) fn body_effects(
         }
     }
     for row in &mut rows {
-        row.sort_unstable();
-        row.dedup();
+        if row.len() > 1 {
+            if !row.is_sorted() {
+                row.sort_unstable();
+            }
+            row.dedup();
+        }
     }
     Ok((rows, operational))
 }

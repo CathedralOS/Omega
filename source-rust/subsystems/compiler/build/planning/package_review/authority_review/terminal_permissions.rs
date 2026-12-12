@@ -62,7 +62,17 @@ pub(in crate::planning::package_review) fn project(
         let (symbol, schema) = semantic_bindings::checked_service(input, selected, binding)?;
         let receiver = input.schema_effect_scope(symbol, &schema)?;
         let service = input.effect_identity(&receiver)?;
-        let slot = match services.binary_search_by(|entry| entry.0.cmp(&service)) {
+        let lookup = match services.last() {
+            Some((last_service, _, _)) => match last_service.cmp(&service) {
+                std::cmp::Ordering::Less => Err(services.len()),
+                std::cmp::Ordering::Equal => Ok(services.len() - 1),
+                std::cmp::Ordering::Greater => {
+                    services.binary_search_by(|entry| entry.0.cmp(&service))
+                }
+            },
+            None => Err(0),
+        };
+        let slot = match lookup {
             Ok(slot) => slot,
             Err(slot) => {
                 let declared = project_service(
@@ -107,9 +117,15 @@ pub(in crate::planning::package_review) fn project(
         }
     }
     for (_, _, mut service) in services {
-        service
-            .permissions
-            .sort_by(|a, b| a.requirement.cmp(&b.requirement));
+        if service.permissions.len() > 1
+            && !service
+                .permissions
+                .is_sorted_by(|a, b| a.requirement <= b.requirement)
+        {
+            service
+                .permissions
+                .sort_by(|a, b| a.requirement.cmp(&b.requirement));
+        }
         if service
             .permissions
             .windows(2)
@@ -148,7 +164,9 @@ fn project_service<'a>(
             )
         })
         .collect();
-    signatures.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    if signatures.len() > 1 && !signatures.is_sorted_by(|a, b| a.0 <= b.0) {
+        signatures.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    }
     if signatures.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(unavailable(
             "a unique callable identity in the declared service",
