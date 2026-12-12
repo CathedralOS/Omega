@@ -328,16 +328,18 @@ pub(crate) fn verify(
     // A price-preserving substitution can also replace one known
     // register with another of equal bits. Keep their distinct symbols
     // unless the inventory traces them to the same literal producer.
-    let mut ambiguous = Vec::new();
-    for &(source, bits, producer) in &premises.literals {
-        if inputs.iter().any(|&(number, _)| number == source)
-            && premises.literals.iter().any(|&(other, value, origin)| {
-                origin != producer
-                    && value == bits
-                    && inputs.iter().any(|&(number, _)| number == other)
-            })
+    let mut known = Vec::new();
+    for &(source, _) in &inputs {
+        if let Some(&(_, bits, producer)) = premises.literals.iter().find(|item| item.0 == source) {
+            known.push((source, bits, Some(producer)));
+        } else if use_parameter_ranges
+            && let Some(&(_, min, max)) = premises.entries.iter().find(|item| item.0 == source)
         {
-            ambiguous.push(source);
+            if min == max && (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&min) {
+                known.push((source, min as u64, None));
+            } else {
+                algebra.range(source, min, max);
+            }
         }
     }
     for pair in constants.split_terminator(',') {
@@ -345,38 +347,22 @@ pub(crate) fn verify(
         let register = register
             .parse::<u32>()
             .map_err(|_| Invalid("constant source"))?;
-        if !ambiguous.contains(&register)
-            && let Some((_, value)) = inputs.iter_mut().find(|(number, _)| *number == register)
-        {
-            let constant = Value::literal(bits.parse().map_err(|_| Invalid("constant bits"))?);
-            if *value != algebra.input(register) && *value != constant {
+        let bits = bits.parse().map_err(|_| Invalid("constant bits"))?;
+        if let Some((_, prior, _)) = known.iter().find(|item| item.0 == register) {
+            if bits != *prior {
                 return Err(Invalid("conflicting constant premises"));
             }
-            *value = constant;
+        } else if inputs.iter().any(|item| item.0 == register) {
+            known.push((register, bits, None));
         }
     }
-    for (register, value) in &mut inputs {
-        if ambiguous.contains(register) {
+    for &(source, bits, producer) in &known {
+        if known.iter().any(|&(other, value, origin)| {
+            other != source && value == bits && (producer.is_none() || origin != producer)
+        }) {
             continue;
         }
-        if let Some((_, bits, _)) = premises
-            .literals
-            .iter()
-            .find(|(number, _, _)| number == register)
-        {
-            *value = Value::literal(*bits);
-        } else if use_parameter_ranges
-            && let Some(&(_, min, max)) = premises
-                .entries
-                .iter()
-                .find(|(number, _, _)| number == register)
-        {
-            if min == max && (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&min) {
-                *value = Value::literal(min as u64);
-            } else {
-                algebra.range(*register, min, max);
-            }
-        }
+        inputs.iter_mut().find(|item| item.0 == source).unwrap().1 = Value::literal(bits);
     }
     let mut incoming_facts = Vec::new();
     let reference = execute(

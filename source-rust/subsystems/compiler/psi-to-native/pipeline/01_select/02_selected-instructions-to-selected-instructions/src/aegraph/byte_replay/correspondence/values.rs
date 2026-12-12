@@ -338,7 +338,9 @@ impl Algebra {
             let bits = match self.0[*index] {
                 Symbol::Unary("mask", width, _) => (1u64 << width) - 1,
                 Symbol::Unary("logical", count, _) => u64::MAX >> count,
-                _ => u64::MAX,
+                Symbol::Input(_) | Symbol::Select(..) | Symbol::Unary(..) | Symbol::Binary(..) => {
+                    u64::MAX
+                }
             };
             return bits << coefficient.trailing_zeros();
         }

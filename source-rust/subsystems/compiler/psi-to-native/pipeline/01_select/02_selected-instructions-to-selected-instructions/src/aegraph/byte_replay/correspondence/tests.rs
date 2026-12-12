@@ -78,6 +78,25 @@ fn known_equal_external_literals_do_not_authorize_substitution() {
 }
 
 #[test]
+fn singleton_range_does_not_identify_an_unrelated_input() {
+    for premises in [
+        super::Premises {
+            entries: vec![(1, -1, -1), (2, u64::MAX.into(), u64::MAX.into())],
+            ..Default::default()
+        },
+        super::Premises {
+            literals: vec![(1, u64::MAX, 1)],
+            entries: vec![(2, -1, -1)],
+            ..Default::default()
+        },
+    ] {
+        let verify = |row| super::verify(row, 1, GRAPH, &premises, true);
+        assert!(verify(SUBTRACT).is_ok());
+        assert!(verify(&SUBTRACT.replace("!1,2,!", "!2,1,!")).is_err());
+    }
+}
+
+#[test]
 fn copies_need_a_common_unique_literal_producer() {
     let registers = (0..=7)
         .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
