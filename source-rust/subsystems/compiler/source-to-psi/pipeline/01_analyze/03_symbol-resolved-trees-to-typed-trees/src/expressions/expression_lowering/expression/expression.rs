@@ -136,12 +136,16 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
         authored_machine_application: Default::default(),
         authored_selection,
         type_reference,
-        path: argument
-            .path
-            .iter()
-            .map(crate::lowerer::name::lower_name)
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
+        path: if argument.path.is_empty() {
+            Box::default()
+        } else {
+            argument
+                .path
+                .iter()
+                .map(crate::lowerer::name::lower_name)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        },
         application: argument
             .application
             .as_ref()
@@ -175,26 +179,34 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
                     } else {
                         arena::Handle::invalid()
                     },
-                    lifetime_arguments: application
-                        .lifetime_arguments
-                        .iter()
-                        .map(crate::lowerer::name::lower_name)
-                        .collect::<Vec<_>>()
-                        .into_boxed_slice(),
-                    arguments: application
-                        .arguments
-                        .iter()
-                        .map(|argument| {
-                            lower_static_machine_argument_with_occurrences(
-                                program,
-                                target,
-                                exposure,
-                                argument,
-                                occurrences,
-                            )
-                        })
-                        .collect::<Result<Vec<_>, Diagnostic>>()?
-                        .into_boxed_slice(),
+                    lifetime_arguments: if application.lifetime_arguments.is_empty() {
+                        Box::default()
+                    } else {
+                        application
+                            .lifetime_arguments
+                            .iter()
+                            .map(crate::lowerer::name::lower_name)
+                            .collect::<Vec<_>>()
+                            .into_boxed_slice()
+                    },
+                    arguments: if application.arguments.is_empty() {
+                        Box::default()
+                    } else {
+                        application
+                            .arguments
+                            .iter()
+                            .map(|argument| {
+                                lower_static_machine_argument_with_occurrences(
+                                    program,
+                                    target,
+                                    exposure,
+                                    argument,
+                                    occurrences,
+                                )
+                            })
+                            .collect::<Result<Vec<_>, Diagnostic>>()?
+                            .into_boxed_slice()
+                    },
                 }))
             })
             .transpose()?,
@@ -233,18 +245,20 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
         )?;
         return Ok(unwrapped);
     }
-    let mut captured =
-        crate::signatures::lexical_context::captured_arguments(program, selected.symbol);
-    if !captured.is_empty() {
-        let application = selected.application.get_or_insert_with(|| {
-            Box::new(typed::expression::StaticSymbolApplication {
-                member: arena::Handle::invalid(),
-                lifetime_arguments: Box::default(),
-                arguments: Box::default(),
-            })
-        });
-        captured.extend(std::mem::take(&mut application.arguments));
-        application.arguments = captured.into_boxed_slice();
+    if selected.symbol.is_valid() {
+        let mut captured =
+            crate::signatures::lexical_context::captured_arguments(program, selected.symbol);
+        if !captured.is_empty() {
+            let application = selected.application.get_or_insert_with(|| {
+                Box::new(typed::expression::StaticSymbolApplication {
+                    member: arena::Handle::invalid(),
+                    lifetime_arguments: Box::default(),
+                    arguments: Box::default(),
+                })
+            });
+            captured.extend(std::mem::take(&mut application.arguments));
+            application.arguments = captured.into_boxed_slice();
+        }
     }
     // Keep the applied type on the operand so every receiving binder reads the same reference.
     if !selected.type_reference.is_valid()
