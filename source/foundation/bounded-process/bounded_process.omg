@@ -487,7 +487,52 @@ machine binary_search_initial(
     requires upper_bound <= files.length
     reaches none
 {
-    bsearch(pool, files, needle, 0u64, upper_bound)
+    match upper_bound == 0u64 {
+        true -> false,
+        false -> {
+            let first: PathSpan = files[0u64].path;
+            match first.start <= pool.length && first.len <= pool.length - first.start {
+                false -> false,
+                true -> {
+                    let first_cmp: i8 = bytes_cmp(@pool[first.start..first.start + first.len], needle);
+                    match first_cmp == 0i8 {
+                        true -> true,
+                        false ->
+                            match first_cmp > 0i8 {
+                                true -> false,
+                                false -> {
+                                    let last_idx: u64 = upper_bound - 1u64;
+                                    match last_idx == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let last: PathSpan = files[last_idx].path;
+                                            match last.start <= pool.length && last.len <= pool.length - last.start {
+                                                false -> false,
+                                                true -> {
+                                                    let last_cmp: i8 = bytes_cmp(@pool[last.start..last.start + last.len], needle);
+                                                    match last_cmp == 0i8 {
+                                                        true -> true,
+                                                        false ->
+                                                            match last_cmp < 0i8 {
+                                                                true -> false,
+                                                                false ->
+                                                                    match last_idx > 1u64 {
+                                                                        true -> bsearch(pool, files, needle, 1u64, last_idx),
+                                                                        false -> false
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
 
     machine bsearch(
         p: @[u8],

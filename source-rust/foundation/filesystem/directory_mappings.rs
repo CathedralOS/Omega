@@ -59,10 +59,7 @@ impl<B> DirectoryMappings<B> {
                 "guest directory must be an absolute canonical path",
             ));
         }
-        match self
-            .0
-            .binary_search_by(|(existing, _)| existing.as_str().cmp(guest))
-        {
+        match search_sorted_by(&self.0, |(existing, _)| existing.as_str().cmp(guest)) {
             Ok(_) => Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "duplicate guest directory",
@@ -131,8 +128,9 @@ impl<B> DirectoryMappings<B> {
         let first_candidate_index = if mount_prefix.is_empty() {
             0
         } else {
-            self.0
-                .partition_point(|(mount_name, _)| mount_name.as_str() < mount_prefix)
+            first_sorted_index_by(&self.0, |(mount_name, _)| {
+                mount_name.as_str() < mount_prefix
+            })
         };
         self.0[first_candidate_index..]
             .iter()
@@ -177,9 +175,9 @@ impl<B> DirectoryMappings<B> {
         if !relative_guest_path.is_empty() && !valid_components(relative_guest_path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let mut upper_bound = self
-            .0
-            .partition_point(|(existing, _)| existing.as_str() <= guest_path_text);
+        let mut upper_bound = first_sorted_index_by(&self.0, |(existing, _)| {
+            existing.as_str() <= guest_path_text
+        });
         if upper_bound == 0 {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -206,9 +204,9 @@ impl<B> DirectoryMappings<B> {
             } else {
                 &guest_path_text[..separator_byte_index]
             };
-            match self.0[..upper_bound]
-                .binary_search_by(|(existing, _)| existing.as_str().cmp(mount_path))
-            {
+            match search_sorted_by(&self.0[..upper_bound], |(existing, _)| {
+                existing.as_str().cmp(mount_path)
+            }) {
                 Ok(mount_index) => {
                     return Ok((
                         &self.0[mount_index].1,
@@ -224,6 +222,59 @@ impl<B> DirectoryMappings<B> {
             }
         }
         Err(io::ErrorKind::PermissionDenied.into())
+    }
+}
+
+#[inline]
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+#[inline]
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
     }
 }
 

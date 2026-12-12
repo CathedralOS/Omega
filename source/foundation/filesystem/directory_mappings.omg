@@ -288,7 +288,53 @@ machine find_mount_bounded(
     requires upper_bound <= MAX_MOUNTS
     reaches none
 {
-    bsearch(m, key, 0u64, upper_bound)
+    transition upper_bound == 0u64 {
+        true -> FindMountResult { found: false, index: 0u64 },
+        false -> {
+            let first: MountEntry = m.entries[0u64];
+            match first.guest_start <= PATH_POOL_CAP && first.guest_len <= PATH_POOL_CAP - first.guest_start {
+                false -> FindMountResult { found: false, index: 0u64 },
+                true -> {
+                    let first_cmp: i8 = cmp_bytes(@m.pool[first.guest_start..first.guest_start + first.guest_len], key);
+                    match first_cmp == 0i8 {
+                        true -> FindMountResult { found: true, index: 0u64 },
+                        false ->
+                            match first_cmp > 0i8 {
+                                true -> FindMountResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_idx: u64 = upper_bound - 1u64;
+                                    transition last_idx == 0u64 {
+                                        true -> FindMountResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: MountEntry = m.entries[last_idx];
+                                            match last.guest_start <= PATH_POOL_CAP && last.guest_len <= PATH_POOL_CAP - last.guest_start {
+                                                false -> FindMountResult { found: false, index: 0u64 },
+                                                true -> {
+                                                    let last_cmp: i8 = cmp_bytes(@m.pool[last.guest_start..last.guest_start + last.guest_len], key);
+                                                    match last_cmp == 0i8 {
+                                                        true -> FindMountResult { found: true, index: last_idx },
+                                                        false ->
+                                                            match last_cmp < 0i8 {
+                                                                true -> FindMountResult { found: false, index: upper_bound },
+                                                                false -> {
+                                                                    transition last_idx == 1u64 {
+                                                                        true -> FindMountResult { found: false, index: 1u64 },
+                                                                        false -> bsearch(m, key, 1u64, last_idx - 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
 
     machine bsearch(
         m: @DirectoryMappings,
