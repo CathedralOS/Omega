@@ -1,0 +1,8 @@
+use selected_control_and_spills_test.omg as scstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "installation_admission_selected_control_and_spills" };
+    _ = builder.tests.group::<|scstest|::SelectedControlAndSpillsTests::run>();
+}

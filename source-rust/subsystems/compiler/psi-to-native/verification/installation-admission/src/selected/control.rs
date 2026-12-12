@@ -16,7 +16,6 @@ impl Graph {
             .map(|block| block.instructions.len() + 1)
             .sum();
         let mut positions = Vec::with_capacity(total_positions);
-        let mut successors = vec![Vec::new(); count];
         for (index, block) in function.blocks.iter().enumerate() {
             if block.id.0 as usize != index {
                 return Err(Error::Mismatch(
@@ -37,11 +36,12 @@ impl Graph {
                 if edge.block.0 as usize >= count {
                     return Err(Error::Mismatch("installation branch leaves its function"));
                 }
-                successors[index].push(edge.block.0 as usize);
             }
         }
         if positions.len() > 1 {
-            positions.sort_unstable_by_key(|row| row.0);
+            if !positions.is_sorted_by_key(|row| row.0) {
+                positions.sort_unstable_by_key(|row| row.0);
+            }
             if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err(Error::Mismatch(
                     "installation has duplicated selected instruction IDs",
@@ -59,12 +59,38 @@ impl Graph {
                 continue;
             }
             reachable[block] = true;
-            pending.extend(successors[block].iter().copied());
+            for edge in
+                selected_instructions::terminator_successors(&function.blocks[block].terminator)
+            {
+                let next = edge.block.0 as usize;
+                if !reachable[next] {
+                    pending.push(next);
+                }
+            }
         }
-        let mut predecessors = vec![Vec::new(); count];
-        for (from, edges) in successors.iter().enumerate() {
-            for &to in edges {
-                predecessors[to].push(from);
+        // Flat CSR predecessor adjacency over reachable edges only.
+        let mut pred_offsets = vec![0usize; count + 1];
+        for (from, block) in function.blocks.iter().enumerate() {
+            if !reachable[from] {
+                continue;
+            }
+            for edge in selected_instructions::terminator_successors(&block.terminator) {
+                pred_offsets[edge.block.0 as usize + 1] += 1;
+            }
+        }
+        for i in 0..count {
+            pred_offsets[i + 1] += pred_offsets[i];
+        }
+        let mut pred_edges = vec![0usize; pred_offsets[count]];
+        let mut write_cursor = pred_offsets[..count].to_vec();
+        for (from, block) in function.blocks.iter().enumerate() {
+            if !reachable[from] {
+                continue;
+            }
+            for edge in selected_instructions::terminator_successors(&block.terminator) {
+                let to = edge.block.0 as usize;
+                pred_edges[write_cursor[to]] = from;
+                write_cursor[to] += 1;
             }
         }
         let words_per_block = count.div_ceil(64);
@@ -91,13 +117,11 @@ impl Graph {
                     continue;
                 }
                 next.copy_from_slice(&reachable_bits);
-                for &predecessor in &predecessors[block] {
-                    if reachable[predecessor] {
-                        let pred_row = &dominators
-                            [predecessor * words_per_block..(predecessor + 1) * words_per_block];
-                        for (value, &previous) in next.iter_mut().zip(pred_row) {
-                            *value &= previous;
-                        }
+                for &predecessor in &pred_edges[pred_offsets[block]..pred_offsets[block + 1]] {
+                    let pred_row = &dominators
+                        [predecessor * words_per_block..(predecessor + 1) * words_per_block];
+                    for (value, &previous) in next.iter_mut().zip(pred_row) {
+                        *value &= previous;
                     }
                 }
                 next[block / 64] |= 1u64 << (block % 64);

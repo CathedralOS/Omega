@@ -147,7 +147,12 @@ impl<'a> SpillValues<'a> {
                 entries: None,
             });
         }
-        let mut instructions = Vec::new();
+        let total_instructions: usize = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum();
+        let mut instructions = Vec::with_capacity(total_instructions);
         let mut successors = vec![Vec::new(); function.blocks.len()];
         let mut address_slots = vec![None; function.virtual_registers.len()];
         let mut definition_counts = vec![0usize; function.virtual_registers.len()];
@@ -278,9 +283,13 @@ impl<'a> SpillValues<'a> {
                 invalidate(&mut slots, LocalStorageSlotId::Spill { register: slot });
             }
         }
-        instructions.sort_unstable_by_key(|row| row.0);
-        if instructions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("spill flow has duplicate instruction identities");
+        if instructions.len() > 1 {
+            if !instructions.is_sorted_by_key(|row| row.0) {
+                instructions.sort_unstable_by_key(|row| row.0);
+            }
+            if instructions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("spill flow has duplicate instruction identities");
+            }
         }
         Ok(Self {
             function,

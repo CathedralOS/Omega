@@ -32,6 +32,21 @@ pub fn selected_constant_operand(
     instruction: SelectedInstructionId,
     operand: u16,
 ) -> Result<Option<u64>, Error> {
+    let row = unique_constant_operand_row(function, instruction, operand)?;
+    let graph = Graph::new(function)?;
+    let mut values = Expressions::new(function, &graph)?;
+    let expression = values.input(row, operand)?;
+    Ok(match expression.word() {
+        Word::Constant(value) => Some(*value),
+        _ => None,
+    })
+}
+
+pub(super) fn unique_constant_operand_row(
+    function: &SelectedFunction,
+    instruction: SelectedInstructionId,
+    operand: u16,
+) -> Result<&SelectedInstruction, Error> {
     let mut rows = function
         .blocks
         .iter()
@@ -62,13 +77,7 @@ pub fn selected_constant_operand(
             "constant query does not name a selected input operand",
         ));
     }
-    let graph = Graph::new(function)?;
-    let mut values = Expressions::new(function, &graph)?;
-    let expression = values.input(row, operand)?;
-    Ok(match expression.word() {
-        Word::Constant(value) => Some(*value),
-        _ => None,
-    })
+    Ok(row)
 }
 
 pub fn correlate_native_instruction_sources(
@@ -92,7 +101,9 @@ pub fn correlate_native_instruction_sources(
         }
     }
     if instructions.len() > 1 {
-        instructions.sort_unstable_by_key(|row| row.0);
+        if !instructions.is_sorted_by_key(|row| row.0) {
+            instructions.sort_unstable_by_key(|row| row.0);
+        }
         if instructions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(Error::Mismatch(
                 "installed fault analysis has duplicate selected instructions",

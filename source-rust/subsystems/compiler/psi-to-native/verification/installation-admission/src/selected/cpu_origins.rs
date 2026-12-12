@@ -6,17 +6,20 @@ use selected_instructions::{RegisterOperation, SelectedInstructionKind};
 pub fn capture(
     program: &post_allocation_machine::PostAllocationMachineProgram,
 ) -> PhysicalCpuOrigins {
+    let roster_len: usize = program
+        .machine
+        .functions
+        .iter()
+        .map(|function| function.instructions().count())
+        .sum();
+    let mut instruction_roster = Vec::with_capacity(roster_len);
+    for function in &program.machine.functions {
+        for row in function.instructions() {
+            instruction_roster.push((function.machine, row.instruction));
+        }
+    }
     PhysicalCpuOrigins {
-        instruction_roster: program
-            .machine
-            .functions
-            .iter()
-            .flat_map(|function| {
-                function
-                    .instructions()
-                    .map(move |row| (function.machine, row.instruction))
-            })
-            .collect(),
+        instruction_roster,
         functions: program
             .functions
             .iter()
@@ -27,6 +30,7 @@ pub fn capture(
                     indirect_calls: Vec::new(),
                     model_specific_registers: Vec::new(),
                 };
+                let mut msr_sites = Vec::new();
                 for instruction in function.instructions() {
                     if let Some(target) = instruction
                         .kind
@@ -60,14 +64,38 @@ pub fn capture(
                         | RegisterOperation::ModelSpecificEntryWrite => ModelSpecificAccess::Write,
                         _ => continue,
                     };
-                    result
-                        .model_specific_registers
-                        .push(ModelSpecificRegisterSource {
-                            instruction: instruction.id,
-                            access,
-                            selector: super::selected_constant_operand(function, instruction.id, 0)
-                                .map_err(|error| error.to_string()),
-                        });
+                    msr_sites.push((instruction.id, access));
+                }
+                if !msr_sites.is_empty() {
+                    result.model_specific_registers.reserve(msr_sites.len());
+                    let graph = super::control::Graph::new(function);
+                    let mut values = graph
+                        .as_ref()
+                        .map_err(Clone::clone)
+                        .and_then(|g| super::expressions::Expressions::new(function, g));
+                    for (instruction_id, access) in msr_sites {
+                        let selector =
+                            super::unique_constant_operand_row(function, instruction_id, 0)
+                                .and_then(|row| match &mut values {
+                                    Ok(exprs) => exprs.input(row, 0).map(|expression| {
+                                        match expression.word() {
+                                            super::expressions::Word::Constant(value) => {
+                                                Some(*value)
+                                            }
+                                            _ => None,
+                                        }
+                                    }),
+                                    Err(err) => Err(err.clone()),
+                                })
+                                .map_err(|error| error.to_string());
+                        result
+                            .model_specific_registers
+                            .push(ModelSpecificRegisterSource {
+                                instruction: instruction_id,
+                                access,
+                                selector,
+                            });
+                    }
                 }
                 result
             })
