@@ -1,0 +1,538 @@
+/*
+Stage 01_analyze/04_typed-program-to-prepared-program:
+Call-site discovery, target inspection, finite-family machine-value cycle checks,
+and runtime-argument call entry rewriting.
+
+1:1 Omega port of
+`source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/applications/sites.rs`.
+*/
+
+public const SITE_KIND_EXPRESSION: u8 = 0u8;
+public const SITE_KIND_STATEMENT: u8 = 1u8;
+public const SITE_KIND_MACHINE_VALUE: u8 = 2u8;
+
+public const SYMBOL_KIND_OTHER: u8 = 0u8;
+public const SYMBOL_KIND_MACHINE: u8 = 1u8;
+public const SYMBOL_KIND_STATE: u8 = 2u8;
+
+public const TYPE_NODE_OTHER: u8 = 0u8;
+public const TYPE_NODE_CALLABLE: u8 = 1u8;
+public const TYPE_NODE_CONSTRAINED: u8 = 2u8;
+
+public const EXPR_KIND_OTHER: u8 = 0u8;
+public const EXPR_KIND_CALL: u8 = 1u8;
+public const EXPR_KIND_MACHINE_VALUE: u8 = 2u8;
+
+public const PARAM_KIND_TYPE: u8 = 0u8;
+public const PARAM_KIND_CONST_PRIMITIVE: u8 = 1u8;
+public const PARAM_KIND_OTHER: u8 = 2u8;
+
+public const BINDING_KIND_STATIC: u8 = 0u8;
+public const BINDING_KIND_RUNTIME_VALUE: u8 = 1u8;
+
+public data SymbolEntry [copy] {
+    is_valid: bool;
+    kind: u8;
+    parent_symbol: u64;
+}
+
+public data EnteredMachineResult [copy] {
+    found: bool;
+    machine_symbol: u64;
+    entered_via_state: bool;
+}
+
+public data TypeReferenceEntry [copy] {
+    kind: u8;
+    base_type_index: u64;
+    is_finite_callable_family: bool;
+}
+
+public data SiteDescriptor [copy] {
+    kind: u8;
+    handle: u64;
+}
+
+public data AppliedSiteInfo [copy] {
+    valid: bool;
+    target_symbol: u64;
+    application_handle: u64;
+    selected_otherwise: bool;
+}
+
+public data CallNodeRow [copy] {
+    site_kind: u8;
+    target_symbol: u64;
+    application_handle: u64;
+    has_dispatch: bool;
+    dispatch_realization_state: u64;
+    static_argument_count: u64;
+    argument_offset: u64;
+    argument_count: u64;
+}
+
+public data ExpressionScanRow [copy] {
+    handle: u64;
+    kind: u8;
+    target_symbol: u64;
+    has_application_arguments: bool;
+    carrier_type_index: u64;
+    carrier_valid: bool;
+}
+
+public data MachineParameterRange [copy] {
+    machine_symbol: u64;
+    parameter_offset: u64;
+    parameter_count: u64;
+}
+
+public data ApplicationBindingRow [copy] {
+    kind: u8;
+    subject_symbol: u64;
+    expression_handle: u64;
+    expression_valid: bool;
+}
+
+public data EnterRuntimeOutcome [copy] {
+    rewritten: bool;
+    new_argument_count: u64;
+    synthesized_name_count: u64;
+}
+
+// Resolve the machine a call target enters and whether the target named a state
+// rather than the machine directly. Mirrors `sites::entered_machine`.
+public machine entered_machine(
+    symbols: @[SymbolEntry],
+    target_symbol: u64,
+    target_valid: bool
+) -> EnteredMachineResult {
+    match target_valid && target_symbol < symbols.length {
+        false -> EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
+        true -> {
+            let entry: SymbolEntry = symbols[target_symbol];
+            match {
+                !entry.is_valid -> EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
+                entry.kind == SYMBOL_KIND_MACHINE -> EnteredMachineResult {
+                        found: true,
+                        machine_symbol: target_symbol,
+                        entered_via_state: false
+                    },
+                entry.kind == SYMBOL_KIND_STATE -> EnteredMachineResult {
+                        found: true,
+                        machine_symbol: entry.parent_symbol,
+                        entered_via_state: true
+                    },
+                _ -> EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false }
+            }
+        }
+    }
+}
+
+// Classify a call or machine-value site into its `AppliedSiteInfo`.
+// Mirrors `Site::applied`.
+public machine classify_applied_site(
+    node: CallNodeRow
+) -> AppliedSiteInfo {
+    match node.site_kind == SITE_KIND_MACHINE_VALUE {
+        true -> AppliedSiteInfo {
+                valid: true,
+                target_symbol: node.target_symbol,
+                application_handle: node.application_handle,
+                selected_otherwise: false
+            },
+        false -> {
+            let elsewhere: bool = node.has_dispatch && node.dispatch_realization_state != node.target_symbol;
+            AppliedSiteInfo {
+                valid: true,
+                target_symbol: node.target_symbol,
+                application_handle: node.application_handle,
+                selected_otherwise: elsewhere
+            }
+        }
+    }
+}
+
+// Unwrap `Constrained -> base_type` chains with bounded cycle detection to check
+// whether a carrier type refers to a finite callable family.
+// Mirrors `sites::is_finite_family_machine_value`.
+public machine is_finite_family_machine_value(
+    type_nodes: @[TypeReferenceEntry],
+    carrier_index: u64,
+    carrier_valid: bool,
+    visited_scratch: @mutable [u64]
+) -> bool {
+    match carrier_valid && carrier_index < type_nodes.length {
+        false -> false,
+        true -> {
+            let first_node: TypeReferenceEntry = type_nodes[carrier_index];
+            match {
+                first_node.kind == TYPE_NODE_CALLABLE -> first_node.is_finite_callable_family,
+                first_node.kind == TYPE_NODE_CONSTRAINED ->
+                    match visited_scratch.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            visited_scratch[0u64] = carrier_index;
+                            unwrap_constrained_family_loop(type_nodes, first_node.base_type_index, visited_scratch, 1u64, type_nodes.length)
+                        }
+                    },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine visited_contains_loop(
+    visited_scratch: @[u64],
+    visited_count: u64,
+    visited_index: u64,
+    target_index: u64
+) -> bool
+    requires visited_index <= visited_count, visited_count <= visited_scratch.length
+    terminates by visited_count - visited_index
+{
+    transition visited_index < visited_count {
+        false -> false,
+        true ->
+            match visited_scratch[visited_index] == target_index {
+                true -> true,
+                false -> visited_contains_loop(visited_scratch, visited_count, visited_index + 1u64, target_index)
+            }
+    }
+}
+
+machine unwrap_constrained_family_loop(
+    type_nodes: @[TypeReferenceEntry],
+    current_index: u64,
+    visited_scratch: @mutable [u64],
+    visited_count: u64,
+    steps_remaining: u64
+) -> bool
+    requires visited_count <= visited_scratch.length
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && current_index < type_nodes.length {
+        false -> false,
+        true ->
+            match visited_contains_loop(visited_scratch, visited_count, 0u64, current_index) {
+                true -> false,
+                false -> {
+                    let next_visited: u64 = match visited_count < visited_scratch.length {
+                        true -> {
+                            visited_scratch[visited_count] = current_index;
+                            visited_count + 1u64
+                        },
+                        false -> visited_count
+                    };
+                    let node: TypeReferenceEntry = type_nodes[current_index];
+                    match {
+                        node.kind == TYPE_NODE_CALLABLE -> node.is_finite_callable_family,
+                        node.kind == TYPE_NODE_CONSTRAINED ->
+                            unwrap_constrained_family_loop(type_nodes, node.base_type_index, visited_scratch, next_visited, steps_remaining - 1u64),
+                        _ -> false
+                    }
+                }
+            }
+    }
+}
+
+// Append body expression/machine-value sites directly into a reusable scratch buffer.
+// Mirrors `sites::collect_call_sites`'s `visit_root` pass.
+public machine append_body_expression_sites(
+    expressions: @[ExpressionScanRow],
+    expression_count: u64,
+    type_nodes: @[TypeReferenceEntry],
+    visited_scratch: @mutable [u64],
+    sites_out: @mutable [SiteDescriptor],
+    site_count: u64
+) -> u64
+    requires expression_count <= expressions.length, site_count <= sites_out.length
+    ensures result <= sites_out.length
+{
+    append_body_expression_sites_loop(expressions, expression_count, 0u64, type_nodes, visited_scratch, sites_out, site_count)
+}
+
+machine append_body_expression_sites_loop(
+    expressions: @[ExpressionScanRow],
+    expression_count: u64,
+    expression_index: u64,
+    type_nodes: @[TypeReferenceEntry],
+    visited_scratch: @mutable [u64],
+    sites_out: @mutable [SiteDescriptor],
+    site_count: u64
+) -> u64
+    requires expression_index <= expression_count, expression_count <= expressions.length, site_count <= sites_out.length
+    ensures result <= sites_out.length
+    terminates by expression_count - expression_index
+{
+    transition expression_index < expression_count {
+        false -> site_count,
+        true -> {
+            let row: ExpressionScanRow = expressions[expression_index];
+            let next_count: u64 = match {
+                row.kind == EXPR_KIND_CALL && site_count < sites_out.length -> {
+                    sites_out[site_count] = SiteDescriptor { kind: SITE_KIND_EXPRESSION, handle: row.handle };
+                    site_count + 1u64
+                },
+                row.kind == EXPR_KIND_MACHINE_VALUE && site_count < sites_out.length -> {
+                    let include_value: bool = row.has_application_arguments || is_finite_family_machine_value(
+                        type_nodes,
+                        row.carrier_type_index,
+                        row.carrier_valid,
+                        visited_scratch
+                    );
+                    match include_value {
+                        true -> {
+                            sites_out[site_count] = SiteDescriptor { kind: SITE_KIND_MACHINE_VALUE, handle: row.handle };
+                            site_count + 1u64
+                        },
+                        false -> site_count
+                    }
+                },
+                _ -> site_count
+            };
+            append_body_expression_sites_loop(expressions, expression_count, expression_index + 1u64, type_nodes, visited_scratch, sites_out, next_count)
+        }
+    }
+}
+
+machine find_machine_param_range_loop(
+    machines: @[MachineParameterRange],
+    machine_count: u64,
+    machine_index: u64,
+    target_machine: u64
+) -> u64
+    requires machine_index <= machine_count, machine_count <= machines.length
+    ensures result <= machine_count
+    terminates by machine_count - machine_index
+{
+    transition machine_index < machine_count {
+        false -> machine_count,
+        true ->
+            match machines[machine_index].machine_symbol == target_machine {
+                true -> machine_index,
+                false -> find_machine_param_range_loop(machines, machine_count, machine_index + 1u64, target_machine)
+            }
+    }
+}
+
+machine all_clause_params_computational_loop(
+    parameter_kinds: @[u8],
+    parameter_offset: u64,
+    parameter_count: u64,
+    parameter_index: u64
+) -> bool
+    requires parameter_offset <= parameter_kinds.length
+    requires parameter_count <= parameter_kinds.length - parameter_offset
+    requires parameter_index <= parameter_count
+    terminates by parameter_count - parameter_index
+{
+    transition parameter_index < parameter_count {
+        false -> true,
+        true -> {
+            let kind: u8 = parameter_kinds[parameter_offset + parameter_index];
+            match kind == PARAM_KIND_TYPE || kind == PARAM_KIND_CONST_PRIMITIVE {
+                false -> false,
+                true -> all_clause_params_computational_loop(parameter_kinds, parameter_offset, parameter_count, parameter_index + 1u64)
+            }
+        }
+    }
+}
+
+// Append contract-clause calls targeting machines whose static binders are all
+// computational types or primitive constants. Mirrors `sites::clause_sites`.
+public machine append_clause_sites(
+    expressions: @[ExpressionScanRow],
+    expression_count: u64,
+    symbols: @[SymbolEntry],
+    machines: @[MachineParameterRange],
+    machine_count: u64,
+    parameter_kinds: @[u8],
+    sites_out: @mutable [SiteDescriptor],
+    site_count: u64
+) -> u64
+    requires expression_count <= expressions.length, machine_count <= machines.length, site_count <= sites_out.length
+    ensures result <= sites_out.length
+{
+    append_clause_sites_loop(expressions, expression_count, 0u64, symbols, machines, machine_count, parameter_kinds, sites_out, site_count)
+}
+
+machine append_clause_sites_loop(
+    expressions: @[ExpressionScanRow],
+    expression_count: u64,
+    expression_index: u64,
+    symbols: @[SymbolEntry],
+    machines: @[MachineParameterRange],
+    machine_count: u64,
+    parameter_kinds: @[u8],
+    sites_out: @mutable [SiteDescriptor],
+    site_count: u64
+) -> u64
+    requires expression_index <= expression_count, expression_count <= expressions.length, machine_count <= machines.length, site_count <= sites_out.length
+    ensures result <= sites_out.length
+    terminates by expression_count - expression_index
+{
+    transition expression_index < expression_count {
+        false -> site_count,
+        true -> {
+            let row: ExpressionScanRow = expressions[expression_index];
+            let next_count: u64 = match row.kind == EXPR_KIND_CALL && site_count < sites_out.length {
+                false -> site_count,
+                true -> {
+                    let entered: EnteredMachineResult = entered_machine(symbols, row.target_symbol, true);
+                    match entered.found {
+                        false -> site_count,
+                        true -> {
+                            let machine_slot: u64 = find_machine_param_range_loop(machines, machine_count, 0u64, entered.machine_symbol);
+                            match machine_slot < machine_count {
+                                false -> site_count,
+                                true -> {
+                                    let range: MachineParameterRange = machines[machine_slot];
+                                    let eligible: bool = range.parameter_count > 0u64 && range.parameter_offset <= parameter_kinds.length && range.parameter_count <= parameter_kinds.length - range.parameter_offset
+                                        && all_clause_params_computational_loop(parameter_kinds, range.parameter_offset, range.parameter_count, 0u64);
+                                    match eligible {
+                                        true -> {
+                                            sites_out[site_count] = SiteDescriptor { kind: SITE_KIND_EXPRESSION, handle: row.handle };
+                                            site_count + 1u64
+                                        },
+                                        false -> site_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            append_clause_sites_loop(
+                expressions,
+                expression_count,
+                expression_index + 1u64,
+                symbols,
+                machines,
+                machine_count,
+                parameter_kinds,
+                sites_out,
+                next_count
+            )
+        }
+    }
+}
+
+machine count_runtime_bindings_loop(
+    bindings: @[ApplicationBindingRow],
+    binding_count: u64,
+    binding_index: u64,
+    found_count: u64
+) -> u64
+    requires binding_index <= binding_count, binding_count <= bindings.length, found_count <= binding_index
+    ensures result <= binding_count
+    terminates by binding_count - binding_index
+{
+    transition binding_index < binding_count {
+        false -> found_count,
+        true -> {
+            let next_found: u64 = match bindings[binding_index].kind == BINDING_KIND_RUNTIME_VALUE {
+                true -> found_count + 1u64,
+                false -> found_count
+            };
+            count_runtime_bindings_loop(bindings, binding_count, binding_index + 1u64, next_found)
+        }
+    }
+}
+
+machine write_runtime_prefix_loop(
+    bindings: @[ApplicationBindingRow],
+    binding_count: u64,
+    binding_index: u64,
+    merged_arguments: @mutable [u64],
+    write_count: u64,
+    synthesized_count: u64
+) -> EnterRuntimeOutcome
+    requires binding_index <= binding_count, binding_count <= bindings.length, write_count <= merged_arguments.length
+    ensures result.new_argument_count <= merged_arguments.length
+    terminates by binding_count - binding_index
+{
+    transition binding_index < binding_count {
+        false -> EnterRuntimeOutcome {
+                rewritten: true,
+                new_argument_count: write_count,
+                synthesized_name_count: synthesized_count
+            },
+        true -> {
+            let binding: ApplicationBindingRow = bindings[binding_index];
+            match binding.kind == BINDING_KIND_RUNTIME_VALUE && write_count < merged_arguments.length {
+                false -> write_runtime_prefix_loop(bindings, binding_count, binding_index + 1u64, merged_arguments, write_count, synthesized_count),
+                true -> {
+                    let arg_handle: u64 = match binding.expression_valid {
+                        true -> binding.expression_handle,
+                        false -> binding.subject_symbol
+                    };
+                    let next_synthesized: u64 = match !binding.expression_valid && synthesized_count < 1000000000u64 {
+                        true -> synthesized_count + 1u64,
+                        false -> synthesized_count
+                    };
+                    merged_arguments[write_count] = arg_handle;
+                    write_runtime_prefix_loop(bindings, binding_count, binding_index + 1u64, merged_arguments, write_count + 1u64, next_synthesized)
+                }
+            }
+        }
+    }
+}
+
+machine append_existing_arguments_loop(
+    existing_arguments: @[u64],
+    existing_count: u64,
+    existing_index: u64,
+    merged_arguments: @mutable [u64],
+    write_count: u64
+) -> u64
+    requires existing_index <= existing_count, existing_count <= existing_arguments.length, write_count <= merged_arguments.length
+    ensures result <= merged_arguments.length
+    terminates by existing_count - existing_index
+{
+    transition existing_index < existing_count {
+        false -> write_count,
+        true -> {
+            let next_write: u64 = match write_count < merged_arguments.length {
+                true -> {
+                    merged_arguments[write_count] = existing_arguments[existing_index];
+                    write_count + 1u64
+                },
+                false -> write_count
+            };
+            append_existing_arguments_loop(existing_arguments, existing_count, existing_index + 1u64, merged_arguments, next_write)
+        }
+    }
+}
+
+// Single-buffer argument merge for `Site::enter_with_runtime_arguments`:
+// writes runtime-value prefix bindings followed directly by existing arguments
+// into `merged_arguments` without allocating a second copy of existing arguments.
+public machine build_runtime_entered_arguments(
+    site_kind: u8,
+    bindings: @[ApplicationBindingRow],
+    binding_count: u64,
+    existing_arguments: @[u64],
+    existing_count: u64,
+    merged_arguments: @mutable [u64]
+) -> EnterRuntimeOutcome
+    requires binding_count <= bindings.length, existing_count <= existing_arguments.length
+    ensures result.new_argument_count <= merged_arguments.length
+{
+    let runtime_count: u64 = count_runtime_bindings_loop(bindings, binding_count, 0u64, 0u64);
+    match runtime_count == 0u64 || site_kind == SITE_KIND_MACHINE_VALUE {
+        true -> EnterRuntimeOutcome {
+                rewritten: false,
+                new_argument_count: 0u64,
+                synthesized_name_count: 0u64
+            },
+        false -> {
+            let prefix_outcome: EnterRuntimeOutcome = write_runtime_prefix_loop(bindings, binding_count, 0u64, merged_arguments, 0u64, 0u64);
+            let total_count: u64 = append_existing_arguments_loop(existing_arguments, existing_count, 0u64, merged_arguments, prefix_outcome.new_argument_count);
+            EnterRuntimeOutcome {
+                rewritten: true,
+                new_argument_count: total_count,
+                synthesized_name_count: prefix_outcome.synthesized_name_count
+            }
+        }
+    }
+}
