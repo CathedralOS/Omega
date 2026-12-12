@@ -1,0 +1,85 @@
+use cli/command_spec.omg as cli;
+use cli/executable_output.omg as output;
+use cli/live_runner_helpers.omg as helpers;
+use cli/saved_psi_input.omg as input;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/filesystem_authority.omg as fa;
+use {system}/virtual_memory.omg as vm;
+use {system}/filesystem_host.omg as paths;
+
+// Derive the expected bytes only after the inspector has closed the graph.
+// The largest scalar profile has 1,024 six-byte inputs plus 116 fixed bytes.
+public machine apply(
+    arguments: @|cli|::CliArgv,
+    plan: @|cli|::SpecCliPlan,
+    program: @|inspect|::ScalarProgram,
+    parameters: @[|scalar|::ScalarValue]
+) -> bool
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+    terminates?
+{
+    let start: u64 = plan.profile_start as u64;
+    let length: u64 = plan.profile_len as u64;
+    transition {
+        length == 0 -> true,
+        start > arguments.buf.length || length > arguments.buf.length - start -> false,
+        _ -> blocks? process(@arguments.buf[start..start + length], plan, program, parameters)
+    }
+}
+
+machine process(
+    path: @[u8],
+    plan: @|cli|::SpecCliPlan,
+    program: @|inspect|::ScalarProgram,
+    parameters: @[|scalar|::ScalarValue]
+) -> bool
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+    terminates?
+{
+    mutable profile: [u8; 6260];
+    let size: u64 = |inspect|::observation_profile(program, parameters, @mutable profile[..]);
+    transition size > 0 && size <= profile.length && |bytes|::no_nul(path) {
+        true -> blocks? file_action(path, plan, @profile[0..size]),
+        _ -> false
+    }
+}
+
+machine file_action(
+    path: @[u8],
+    plan: @|cli|::SpecCliPlan,
+    expected: @[u8]
+) -> bool
+    requires |bytes|::no_nul(path)
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+    terminates?
+{
+    transition {
+        !plan.verify_obs_profile -> blocks? |output|::write_new_record(path as + |paths|::Path, expected),
+        plan.has_max_psi_in && expected.length > plan.max_psi_input_bytes -> false,
+        _ -> {
+            // The canonical form is unique. Bound the read by that exact
+            // length and require EOF, including for pipes and growing files.
+            match blocks? |input|::read_file(path as + |paths|::Path, true, expected.length) {
+                |input|::ReadResult::Loaded { buffer, used } -> {
+                    let data: @[u8] = |run|::Run::as_slice::<u8 in |input|::FileBytes, u8>(@buffer);
+                    let valid: bool = used == expected.length && used <= data.length && |helpers|::slice_eq(expected, @data [0..used]);
+                    |input|::release(move buffer);
+                    valid
+                },
+                _ -> false
+            }
+        }
+    }
+}

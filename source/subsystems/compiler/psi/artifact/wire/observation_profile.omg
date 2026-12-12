@@ -5,6 +5,10 @@
 // observation_profile/{model.rs, derive.rs, wire.rs, observation_profile.rs}` 1:1.
 
 use loading_and_sections.omg as wire;
+use scalar_machine_body.omg as scalar;
+use {psi_declaration_encoding}/wire.omg as record;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/error.omg as err;
 
 // "omega.terminal.observation-profile.v2" (37 bytes).
 public const OBS_DOMAIN_LEN: u64 = 37u64;
@@ -245,6 +249,87 @@ public machine obs_encode_header(
                     OBS_OK
                 }
             }
+    }
+}
+
+// The scalar inspector accepts only effect-free bodies. The entry and its
+// ordered signature carry all observable information beyond the identity.
+// A zero length signals refusal, including insufficient output space.
+public machine encode_scalar_profile(
+    identity: |wire|::TerminalPsiIdentity,
+    entry: u64,
+    parameters: @[|scalar|::ScalarValue],
+    result: |scalar|::ScalarType,
+    output: @mutable [u8]
+) -> u64 {
+    mutable writer: |record|::WireWriter = |record|::writer_new();
+    writer.offset = OBS_HEADER_LEN;
+    transition {
+        output.length < OBS_HEADER_LEN || obs_encode_header(identity, output) != OBS_OK -> 0,
+        |record|::write_u32(@mutable writer, output, 1) != |err|::CODEC_OK -> 0,
+        |record|::write_u8(@mutable writer, output, OBS_GROUP_ENTRY) != |err|::CODEC_OK -> 0,
+        |record|::write_id(@mutable writer, output, entry) != |err|::CODEC_OK -> 0,
+        |record|::write_len(@mutable writer, output, parameters.length) != |err|::CODEC_OK -> 0,
+        !inputs(@mutable writer, output, parameters, 0) -> 0,
+        !write_result(@mutable writer, output, result) -> 0,
+        // Empty crash edges, boundary crashes, traps, events and external exits.
+        !empty_groups(@mutable writer, output, 5) -> 0,
+        _ -> writer.offset
+    }
+
+    machine inputs(
+        writer: @mutable |record|::WireWriter,
+        output: @mutable [u8],
+        parameters: @[|scalar|::ScalarValue],
+        index: u64
+    ) -> bool
+        requires index <= parameters.length
+        terminates by parameters.length - index
+    {
+        transition {
+            index == parameters.length -> true,
+            |record|::write_u8(writer, output, 1) != |err|::CODEC_OK -> false,
+            !exact_scalar(writer, output, parameters[index].scalar_type) -> false,
+            _ -> inputs(writer, output, parameters, index + 1)
+        }
+    }
+
+    machine write_result(
+        writer: @mutable |record|::WireWriter,
+        output: @mutable [u8],
+        result: |scalar|::ScalarType
+    ) -> bool {
+        transition |scalar|::same_type(result, |scalar|::unit_result_type()) {
+            true -> |record|::write_u8(writer, output, 1) == |err|::CODEC_OK,
+            _ -> |record|::write_u8(writer, output, 2) == |err|::CODEC_OK && exact_scalar(writer, output, result)
+        }
+    }
+
+    machine exact_scalar(
+        writer: @mutable |record|::WireWriter,
+        output: @mutable [u8],
+        value: |scalar|::ScalarType
+    ) -> bool {
+        let valid: bool = |scalar|::same_type(value, |scalar|::boolean_type()) || (value.tag == |places|::SCALAR_INTEGER && value.width > 0 && value.width <= 64);
+        valid && |record|::write_u8(writer, output, 1) == |err|::CODEC_OK && |places|::encode_scalar_type_wire(
+            writer,
+            output,
+            |scalar|::scalar_type_to_wire(value)
+        ) == |err|::CODEC_OK
+    }
+
+    machine empty_groups(
+        writer: @mutable |record|::WireWriter,
+        output: @mutable [u8],
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            |record|::write_u32(writer, output, 0) != |err|::CODEC_OK -> false,
+            _ -> empty_groups(writer, output, remaining - 1)
+        }
     }
 }
 

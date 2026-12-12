@@ -1239,7 +1239,7 @@ machine run_project(
                     prog
                 ),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
-                |lr_pol|::os_handle_psi_inspect_machine_loaded(path, plan, src, @av.buf[ms..me], ts, prog),
+                |lr_pol|::os_handle_psi_inspect_machine_loaded(path, src, @av.buf[ms..me], ts, prog),
             _ -> 64
         }
     }
@@ -1385,7 +1385,7 @@ public machine run_os_argv(
         };
         transition {
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && art_l > 0 && art_s <= art_e && art_e <= 2048 ->
-                blocks? finish(blocks? |lr_pol|::os_handle_psi_inspect_artifact(@av.buf[art_s..art_e], plan)),
+                blocks? finish(blocks? |lr_pol|::os_handle_psi_inspect_artifact(@av.buf[art_s..art_e], av, plan)),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && plan.inspect_machine_len == 0 ->
                 fail_usage(2, "usage: omega psi inspect --artifact <file.psi> | --machine <name> <root.omg>"),
             _ -> blocks? dispatch_file_cmd(av, plan)
@@ -1403,7 +1403,9 @@ public machine run_os_argv(
         |console|::Console::write_line("  omega check | --check [<root.omg|build.omg>]");
         |console|::Console::write_line("  omega run [options] <root.omg|build.omg|file.psi>");
         |console|::Console::write_line("  omega batch-check | scan-list <manifest.txt>");
-        |console|::Console::write_line("  omega psi inspect (--artifact <file.psi> | --machine <name> <root.omg>)");
+        |console|::Console::write_line("  omega psi inspect --machine <name> <root.omg>");
+        |console|::Console::write_line("  omega psi inspect --artifact <file.psi> [--max-psi-input-bytes <bytes>]");
+        |console|::Console::write_line("    [--emit-observation-profile <new-file> | --verify-observation-profile <file>]");
         |console|::Console::write_line("  omega source parse [--] <file.omg>");
         |console|::Console::write_line("  omega source format [--check] [--] <path>...");
         |console|::Console::write_line("  omega packages <install|update|audit|help> [options]");

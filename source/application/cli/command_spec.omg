@@ -10,8 +10,7 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
   - Retired flat commands (`install`, `update`, `audit`, `inspect-terminal`)
     rejected with `64`.
   - `omega psi inspect` (`--machine`, `--artifact`, `--emit-observation-profile`,
-    `--verify-observation-profile` with `TerminalTraceV1` SHA-256 fingerprint
-    and row groups).
+    `--verify-observation-profile` for a saved artifact and a profile file).
   - `omega source parse` (syntax-only, exit `0/1/2`) & `omega source rewrite`
     (explicit refusal, exit `64`).
   - Full `omega packages` (`install`, `update`, `audit --project/--kind`,
@@ -138,7 +137,8 @@ public data SpecCliPlan [copy] {
     inspect_machine_len: u16;
     inspect_artifact_start: u16;
     inspect_artifact_len: u16;
-    emit_obs_profile: bool;
+    profile_start: u16;
+    profile_len: u16;
     verify_obs_profile: bool;
 
     // `omega packages`
@@ -172,15 +172,6 @@ public data SpecCliPlan [copy] {
     program_read_count: u8;
     program_write_count: u8;
     program_timeout_ms: u64;
-}
-
-public data TerminalTraceProfile [copy] {
-    digest: |pkey|::Digest32;
-    header_rows: u64;
-    machine_rows: u64;
-    block_rows: u64;
-    op_rows: u64;
-    ok: bool;
 }
 
 public data BatchTsvOut {
@@ -505,7 +496,8 @@ public machine reset_spec_cli_plan(
     p.inspect_machine_len = 0;
     p.inspect_artifact_start = 0;
     p.inspect_artifact_len = 0;
-    p.emit_obs_profile = false;
+    p.profile_start = 0;
+    p.profile_len = 0;
     p.verify_obs_profile = false;
     p.pkg_project_start = 0;
     p.pkg_project_len = 0;
@@ -842,14 +834,8 @@ machine try_psi_trust_flag(
     let f_eop: [u8; 26] = "--emit-observation-profile";
     let f_vop: [u8; 28] = "--verify-observation-profile";
     transition {
-        arg_eq(av, i, @f_eop[..]) -> {
-            p.emit_obs_profile = true;
-            1
-        },
-        arg_eq(av, i, @f_vop[..]) -> {
-            p.verify_obs_profile = true;
-            1
-        },
+        arg_eq(av, i, @f_eop[..]) -> profile_path(av, i + 1, p, false),
+        arg_eq(av, i, @f_vop[..]) -> profile_path(av, i + 1, p, true),
         arg_eq(av, i, @f_ep[..]) -> parse_ep(av, i + 1, p),
         arg_eq(av, i, @f_tr[..]) -> parse_tr(av, i + 1, p),
         arg_eq(av, i, @f_mi[..]) -> parse_mi(av, i + 1, p),
@@ -857,6 +843,22 @@ machine try_psi_trust_flag(
         arg_eq(av, i, @f_mch[..]) -> parse_mch(av, i + 1, p),
         arg_eq(av, i, @f_art[..]) -> parse_art(av, i + 1, p),
         _ -> 0
+    }
+    machine profile_path(
+        arguments: @CliArgv,
+        index: u64,
+        plan: @mutable SpecCliPlan,
+        verify: bool
+    ) -> u8 {
+        transition plan.profile_len == 0 && index < arguments.argc && index < 32 && arguments.arg_len[index] > 0 && !arg_starts_with_dash(arguments, index) {
+            true -> {
+                plan.profile_start = arguments.arg_start[index];
+                plan.profile_len = arguments.arg_len[index];
+                plan.verify_obs_profile = verify;
+                2
+            },
+            _ -> 255
+        }
     }
     machine parse_ep(
         av: @CliArgv,
@@ -914,7 +916,7 @@ machine try_psi_trust_flag(
         ni: u64,
         p: @mutable SpecCliPlan
     ) -> u8 {
-        transition ni < av.argc && ni < 32 {
+        transition ni < av.argc && ni < 32 && !p.has_max_psi_in {
             true -> do_mi(av, ni, p),
             _ -> 255
         }
@@ -991,7 +993,7 @@ machine try_psi_trust_flag(
         ni: u64,
         p: @mutable SpecCliPlan
     ) -> u8 {
-        transition ni < av.argc && ni < 32 {
+        transition ni < av.argc && ni < 32 && av.arg_len[ni] > 0 && !arg_starts_with_dash(av, ni) && p.inspect_artifact_len == 0 {
             true -> wr_art(av, ni, p),
             _ -> 255
         }
@@ -1602,6 +1604,15 @@ machine validate_plan_constraints(
     let bad_test_mode: bool = (p.compare_tests && p.cmd != SCMD_BUILD) || (test_mode && (p.emit_psi || (p.cmd != SCMD_BUILD && p.cmd != SCMD_RUN)
         || arg_span_is_psi(av, p.input_start as u64, p.input_len as u64))) || (has_test_selectors && !test_mode);
     transition {
+        p.cmd == SCMD_PSI_INSPECT && p.has_max_psi_in && p.inspect_artifact_len == 0 -> {
+            p.exit_code = EXIT_USAGE_ERROR;
+        },
+        p.profile_len > 0 && (p.cmd != SCMD_PSI_INSPECT || p.inspect_artifact_len == 0) -> {
+            p.exit_code = EXIT_USAGE_ERROR;
+        },
+        p.cmd == SCMD_PSI_INSPECT && p.inspect_artifact_len > 0 && (p.input_len > 0 || p.inspect_machine_len > 0 || p.target_mask != 0 || p.output_len > 0) -> {
+            p.exit_code = EXIT_USAGE_ERROR;
+        },
         bad_net -> {
             p.exit_code = EXIT_USAGE_ERROR;
         },
@@ -1887,78 +1898,6 @@ public machine parse_spec_cli(
     ) -> u8 {
         validate_plan_constraints(av, p);
         p.exit_code
-    }
-}
-
-// --- `omega psi inspect`: `TerminalTraceV1` BLAKE3 Observation Profile ---
-
-public machine psi_inspect_emit_profile(
-    m: @|pw_cod|::PsiModule,
-    out_prof: @mutable TerminalTraceProfile
-) -> u8 {
-    mutable ctx: |pkey|::Blake3Ctx;
-    |pkey|::blake3_init(@mutable ctx);
-    let magic: [u8; 15] = "TerminalTraceV1";
-    |pkey|::blake3_update_bytes(@mutable ctx, @magic[..]);
-    |pkey|::blake3_update_u64_be(@mutable ctx, m.entry_machine_id);
-    |pkey|::blake3_update_u64_be(@mutable ctx, m.machine_count);
-    |pkey|::blake3_update_u64_be(@mutable ctx, m.blk_count);
-    |pkey|::blake3_update_u64_be(@mutable ctx, m.op_count);
-    hash_ops(m, @mutable ctx, 1);
-    out_prof.digest = |pkey|::blake3_final(@mutable ctx);
-    out_prof.header_rows = 1;
-    out_prof.machine_rows = m.machine_count;
-    out_prof.block_rows = m.blk_count;
-    out_prof.op_rows = m.op_count;
-    out_prof.ok = m.ok;
-    transition m.ok {
-        true -> EXIT_COMPLETE,
-        _ -> EXIT_REJECT
-    }
-
-    machine hash_ops(
-        m: @|pw_cod|::PsiModule,
-        ctx: @mutable |pkey|::Blake3Ctx,
-        oi: u64
-    )
-        requires oi <= 2048
-        terminates by ((2048u64 - oi) * 2u64 + 1u64)
-    {
-        transition oi <= m.op_count && oi < 2048 {
-            true -> step_op(m, ctx, oi),
-            _ -> {
-            }
-        }
-    }
-    machine step_op(
-        m: @|pw_cod|::PsiModule,
-        ctx: @mutable |pkey|::Blake3Ctx,
-        oi: u64
-    )
-        requires oi < 2048
-        terminates by ((2048u64 - oi) * 2u64)
-    {
-        |pkey|::blake3_update_byte(ctx, m.op_tag[oi]);
-        |pkey|::blake3_update_u64_be(ctx, m.op_arg0[oi]);
-        |pkey|::blake3_update_u64_be(ctx, m.op_arg1[oi]);
-        |pkey|::blake3_update_u64_be(ctx, m.op_imm[oi]);
-        transition {
-            _ -> hash_ops(m, ctx, oi + 1)
-        }
-    }
-}
-
-public machine psi_inspect_verify_profile(
-    m: @|pw_cod|::PsiModule,
-    expected: @TerminalTraceProfile
-) -> u8 {
-    mutable actual: TerminalTraceProfile;
-    let rc: u8 = psi_inspect_emit_profile(m, @mutable actual);
-    let same: bool = rc == EXIT_COMPLETE && actual.machine_rows == expected.machine_rows && actual.block_rows == expected.block_rows && actual.op_rows == expected.op_rows
-        && |pkey|::digest_eq(actual.digest, expected.digest);
-    transition same {
-        true -> EXIT_COMPLETE,
-        _ -> EXIT_REJECT
     }
 }
 

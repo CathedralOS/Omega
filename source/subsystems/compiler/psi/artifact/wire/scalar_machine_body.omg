@@ -271,7 +271,7 @@ public machine reset_blocks(
     table.param_count = 0;
 }
 
-machine scalar_type_to_wire(
+public machine scalar_type_to_wire(
     scalar_type: ScalarType
 ) -> |places|::ScalarTypeWire {
     transition is_boolean(scalar_type) {

@@ -9,7 +9,6 @@ use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
 use {omega_interpreter}/psi_wire.omg;
-use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/lockfile.omg as plock;
 use {omega_package_manager}/graph.omg as pgraph;
@@ -1587,60 +1586,6 @@ public machine verify_direct_excl_and_unsafe(
         match rc_un != 0 {
             true -> |arena|::CHK_UNSAFE_NOT_ADMITTED,
             _ -> 0
-        }
-    }
-}
-
-public machine emit_or_verify_obs_profile(
-    plan: @|cli_spec|::SpecCliPlan,
-    pm: @|pw_cod|::PsiModule
-) -> i32
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-    terminates?
-{
-    transition plan.emit_obs_profile || plan.verify_obs_profile {
-        true -> run_prof(plan, pm),
-        _ -> 0
-    }
-    machine run_prof(
-        plan: @|cli_spec|::SpecCliPlan,
-        pm: @|pw_cod|::PsiModule
-    ) -> i32
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
-    {
-        mutable prof: |cli_spec|::TerminalTraceProfile;
-        let rc: u8 = |cli_spec|::psi_inspect_emit_profile(pm, @mutable prof);
-        let vrc: u8 = match rc == |cli_spec|::EXIT_COMPLETE && plan.verify_obs_profile {
-            true -> |cli_spec|::psi_inspect_verify_profile(pm, @prof),
-            _ -> rc
-        };
-        transition vrc == |cli_spec|::EXIT_COMPLETE {
-            true -> {
-                |console|::Console::write_line("observation_profile: TerminalTraceV1");
-                |console|::Console::write("profile_blake3: ");
-                write_hex_digest(prof.digest);
-                |console|::Console::write_line("");
-                |console|::Console::write("profile_rows: header=");
-                write_u64(prof.header_rows);
-                |console|::Console::write(" machines=");
-                write_u64(prof.machine_rows);
-                |console|::Console::write(" blocks=");
-                write_u64(prof.block_rows);
-                |console|::Console::write(" ops=");
-                write_u64(prof.op_rows);
-                |console|::Console::write_line("");
-                match plan.verify_obs_profile {
-                    true -> |console|::Console::write_line("profile_verify: ok"),
-                    _ -> {
-                    }
-                };
-                0
-            },
-            _ -> {
-                report_err_simple("psi inspect", "observation-profile", "observation profile verification failed");
-                1
-            }
         }
     }
 }

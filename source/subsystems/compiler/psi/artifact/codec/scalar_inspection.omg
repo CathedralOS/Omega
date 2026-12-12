@@ -6,6 +6,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
 use inspection_records.omg as records;
 use closed_module.omg as closed;
+use {psi_artifact_wire}/observation_profile.omg as profile;
 
 public data MachineSummary [copy] {
     id: u64;
@@ -15,6 +16,7 @@ public data MachineSummary [copy] {
 }
 
 public data ScalarProgram {
+    identity: |loading|::TerminalPsiIdentity;
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
     count: u64;
@@ -22,7 +24,7 @@ public data ScalarProgram {
 }
 
 public data Inspection {
-    case Program(summary: ScalarProgram, fingerprint: [u8; 32]);
+    case Program(summary: ScalarProgram);
     case RecordRefusal(reason: |records|::InspectionRecords);
     case UnsupportedShape;
 }
@@ -88,6 +90,7 @@ machine close_scalar(
             Inspection::UnsupportedShape,
         graph.count > summary.machines.length || graph.count > known.length -> Inspection::UnsupportedShape,
         _ -> {
+            summary.identity = layout.semantic_identity;
             summary.entry = layout.entry;
             summary.count = graph.count;
             transition {
@@ -95,10 +98,39 @@ machine close_scalar(
                     Inspection::UnsupportedShape,
                 !linked(@graph, @summary, parameters, operations, arguments, 0) || !reachable(@graph, layout.entry) -> Inspection::UnsupportedShape,
                 !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-                _ -> Inspection::Program {
-                        summary: move summary,
-                        fingerprint: layout.semantic_identity.program_fingerprint
-                    }
+                _ -> Inspection::Program { summary: move summary }
+            }
+        }
+    }
+}
+
+// The linked scalar graph admits only internal operations and unranked
+// returns, branches and jumps. Only the selected signature contributes rows.
+public machine observation_profile(
+    program: @ScalarProgram,
+    parameters: @[|scalar|::ScalarValue],
+    output: @mutable [u8]
+) -> u64 {
+    transition program.entry {
+        |prefix|::CallableEntry::Machine { id } -> selected(program, id, parameters, output),
+        _ -> 0
+    }
+    machine selected(
+        program: @ScalarProgram,
+        id: u64,
+        parameters: @[|scalar|::ScalarValue],
+        output: @mutable [u8]
+    ) -> u64 {
+        transition {
+            id == 0 || id > program.count || id > program.machines.length -> 0,
+            _ -> {
+                let entry: MachineSummary = program.machines[id - 1];
+                let first: u64 = entry.first_parameter;
+                let count: u64 = entry.body.parameter_count;
+                transition entry.body.ok && entry.id == id && first <= parameters.length && count <= parameters.length - first {
+                    true -> |profile|::encode_scalar_profile(program.identity, id, @parameters[first..first + count], entry.body.result.scalar_type, output),
+                    _ -> 0
+                }
             }
         }
     }
@@ -276,8 +308,11 @@ machine check_calls(
     transition {
         operation_index == caller.body.operation_count -> true,
         operation_index >= caller_ops.length -> false,
-        caller_ops[operation_index].kind != |scalar|::SCALAR_CALL ->
+        // Tags 1 through 20 are internal scalar leaves. A new observable
+        // operation needs its own profile rows before it can be admitted.
+        caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN ->
             check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
+        caller_ops[operation_index].kind != |scalar|::SCALAR_CALL -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
             let target: u64 = |scope|::machine_index(graph, op.callee);
