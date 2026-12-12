@@ -409,6 +409,39 @@ pub fn analyze(
                 ),
             };
             let _ = writeln!(output, "{message} at {}", analysis.chain);
+            output.push_str(&analysis.notes);
+            // A failed walk can leave an active loop or caller on its stack.
+            // Each helper gets fresh facts and a share of the *remaining*
+            // entry fuel. No inferred reachability or invocation count.
+            let mut partial = String::new();
+            let mut left = module.machines.len().saturating_sub(1);
+            for machine in &module.machines {
+                if machine.id == entry {
+                    continue;
+                }
+                if analysis.fuel.pay(1).is_err() || partial.len() >= NOTE_LIMIT {
+                    partial.push_str("  further helpers omitted\n");
+                    break;
+                }
+                let share = analysis.fuel.0 / (left.max(1) as u64);
+                left = left.saturating_sub(1);
+                let mut helper = start(share, INLINE_DEPTH);
+                helper.chain = helper.name(machine.id);
+                let bound = helper
+                    .invoke(machine.id, &[], &[], 0)
+                    .and_then(Paths::total);
+                analysis.fuel.0 -= share - helper.fuel.0;
+                if let Ok(bound) = bound
+                    && !helper.unresolved_input
+                    && let Some(maximum) = bound.maximum
+                {
+                    let _ = writeln!(partial, "  {} ≤ {maximum} units", helper.chain);
+                }
+            }
+            if !partial.is_empty() {
+                output.push_str("Partial evidence · published helpers with numeric bounds per independent invocation · reachability and call counts unknown\n");
+                output.push_str(&partial);
+            }
         }
     }
     let evidence_end = output.len();

@@ -159,6 +159,34 @@ fn unknowns_stay_unknown_and_budgets_are_opt_in() {
     assert!(!inspect("cleanup").contains("Budget"));
 }
 
+#[test]
+fn failing_call_keeps_later_helper_without_claiming_a_total() {
+    let scratch = TemporaryDirectory::create("partial-work", false).unwrap();
+    let root = scratch.path();
+    let fixture = Path::new(FIXTURE);
+    fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
+    let definitions = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let (helpers, _) = definitions.split_once("machine main()").unwrap();
+    fs::write(
+        root.join("main.omg"),
+        format!("{helpers}machine main() {{ missing(); pairs(16); }}\n"),
+    )
+    .unwrap();
+    let report = omega(root, &["source", "complexity", "--budget", "999999"]);
+    assert!(report.contains("missing foreign summary"), "{report}");
+    assert!(
+        report.contains("Partial evidence") && report.contains("::pairs["),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("≤ {} units", ceiling(&inspect("pairs")))),
+        "{report}"
+    );
+    assert!(!report.contains("Work ceiling") && !report.contains("covered by ceiling"));
+    let limited = omega(root, &["source", "complexity", "--analysis-limit", "1"]);
+    assert!(!limited.contains("::pairs["), "{limited}");
+}
+
 fn compare(body: &str, exact: bool) -> u64 {
     let scratch = TemporaryDirectory::create("complexity", false).unwrap();
     let root = scratch.path();
