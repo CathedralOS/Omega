@@ -370,25 +370,52 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
     require_true(out_block[7].concrete);
 }
 
-public machine test_union_sorted_u64_and_validate_callback_arguments()
+public machine test_short_union_preserves_output()
+    satisfies StaticReachTests::run
+    crashes? Trap
+{
+    let left: [u64; 3] = [2u64, 5u64, 9u64];
+    let right: [u64; 3] = [1u64, 5u64, 12u64];
+    mutable output: [u64; 4] = [77u64, 88u64, 99u64, 100u64];
+    let short: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @right[..], 3u64, @mutable output[..]);
+    require_true(short.capacity_error && short.written == 0u64);
+    require_true(output[0] == 77u64 && output[1] == 88u64 && output[2] == 99u64 && output[3] == 100u64);
+
+    let undersized: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @right[..], 3u64, @mutable output[0u64..2u64]);
+    require_true(undersized.capacity_error && undersized.written == 0u64);
+    require_true(output[0] == 77u64 && output[1] == 88u64);
+}
+
+public machine test_union_sorted_u64()
     satisfies StaticReachTests::run
     crashes? Trap
 {
     let left: [u64; 3] = [2u64, 5u64, 9u64];
     let subset_right: [u64; 2] = [2u64, 9u64];
     let mixed_right: [u64; 3] = [1u64, 5u64, 12u64];
-    mutable merged: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable merged: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    // Subset fast path preserves left unchanged.
-    let subset_len: u64 = |sr|::union_sorted_u64(@left[..], 3u64, @subset_right[..], 2u64, @mutable merged[..]);
-    require_true(subset_len == 3u64 && merged[0u64] == 2u64 && merged[1u64] == 5u64 && merged[2u64] == 9u64);
+    let empty: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 0u64, @mixed_right[..], 0u64, @mutable merged[0u64..0u64]);
+    require_true(!empty.capacity_error && empty.written == 0u64);
 
-    // Mixed merge deduplicates 5 and produces [1, 2, 5, 9, 12].
-    let merged_len: u64 = |sr|::union_sorted_u64(@left[..], 3u64, @mixed_right[..], 3u64, @mutable merged[..]);
-    require_true(merged_len == 5u64);
-    require_true(merged[0u64] == 1u64 && merged[1u64] == 2u64 && merged[2u64] == 5u64);
-    require_true(merged[3u64] == 9u64 && merged[4u64] == 12u64);
+    let append: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 2u64, @mixed_right[2u64..], 1u64, @mutable merged[..]);
+    require_true(!append.capacity_error && append.written == 3u64);
+    require_true(merged[0] == 2u64 && merged[1] == 5u64 && merged[2] == 12u64 && merged[3] == 0u64);
 
+    let subset: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @subset_right[..], 2u64, @mutable merged[0u64..3u64]);
+    require_true(!subset.capacity_error && subset.written == 3u64);
+    require_true(merged[0] == 2u64 && merged[1] == 5u64 && merged[2] == 9u64);
+
+    let mixed: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @mixed_right[..], 3u64, @mutable merged[..]);
+    require_true(!mixed.capacity_error && mixed.written == 5u64);
+    require_true(merged[0] == 1u64 && merged[1] == 2u64 && merged[2] == 5u64);
+    require_true(merged[3] == 9u64 && merged[4] == 12u64);
+}
+
+public machine test_validate_callback_arguments()
+    satisfies StaticReachTests::run
+    crashes? Trap
+{
     // Callback actuals validation (dense and sparse machine tables).
     let dense_machines: [u64; 3] = [1u64, 2u64, 3u64];
     let catalog: [|sr|::StaticParamSpec; 2] = [

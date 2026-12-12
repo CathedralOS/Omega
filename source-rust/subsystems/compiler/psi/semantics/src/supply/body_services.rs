@@ -292,7 +292,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     for (position, machine) in module.machines.iter().enumerate() {
         for operation in machine.operations() {
             let required = crate::storage::native_borrows::required_services(module, operation)?;
-            union(&mut rows[position], &required);
+            union_sorted_services(&mut rows[position], &required);
         }
         let body = program.body(machine.id)?;
         if let Some(reason) = body
@@ -316,7 +316,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         .callables
                         .contract(contract)
                         .ok_or("body service invocation names a missing callable contract")?;
-                    union(&mut rows[position], &contract.envelope.service_reach);
+                    union_sorted_services(&mut rows[position], &contract.envelope.service_reach);
                 }
                 CallableInvocationTarget::Opaque => {
                     let boundary = invocation
@@ -352,7 +352,10 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                     {
                         callers.record(position, callee_position(installed[index].1)?);
                     } else {
-                        union(&mut rows[position], &boundary.published_service_ceiling);
+                        union_sorted_services(
+                            &mut rows[position],
+                            &boundary.published_service_ceiling,
+                        );
                     }
                 }
             }
@@ -364,7 +367,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                 operation.kind.external_reach()
             {
                 let start = service_parents.position(service)?;
-                union(&mut rows[position], closure.expand(&service_parents, start));
+                union_sorted_services(&mut rows[position], closure.expand(&service_parents, start));
             }
         }
     }
@@ -455,10 +458,10 @@ impl ServiceCallers {
                 link = previous;
                 let changed = if caller < callee {
                     let (left, right) = rows.split_at_mut(callee);
-                    union(&mut left[caller], &right[0])
+                    union_sorted_services(&mut left[caller], &right[0])
                 } else {
                     let (left, right) = rows.split_at_mut(caller);
-                    union(&mut right[0], &left[callee])
+                    union_sorted_services(&mut right[0], &left[callee])
                 };
                 if changed && self.slots[caller].first_caller != 0 {
                     self.enqueue(caller);
@@ -470,7 +473,7 @@ impl ServiceCallers {
 
 // Both rows are canonical. Count only absent IDs before growing the
 // destination, then merge from the back until the unread prefix is in place.
-fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
+pub(crate) fn union_sorted_services(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
     let Some(&first) = source.first() else {
         return false;
     };
@@ -553,7 +556,7 @@ mod tests {
             for (source, additions) in rows.iter().enumerate() {
                 services.clear();
                 services.extend_from_slice(initial);
-                let changed = union(&mut services, additions);
+                let changed = union_sorted_services(&mut services, additions);
                 assert_eq!(changed, source & !destination != 0);
                 assert_eq!(services, rows[destination | source]);
                 assert_eq!(services.as_ptr(), allocation);

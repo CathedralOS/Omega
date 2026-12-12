@@ -1433,9 +1433,6 @@ public machine derive_static_reach(
     }
 }
 
-// 1:1 Omega mirror of Rust's `union` (sorted set union with subset/append fast paths)
-// and `validate_arguments` (`static_reach.rs` lines 154–273).
-
 machine binary_search_u64(
     sorted: @[u64],
     count: u64,
@@ -1472,150 +1469,81 @@ machine binary_search_u64(
     }
 }
 
-machine all_present_in_sorted(
-    target: @[u64],
-    target_count: u64,
-    source: @[u64],
-    source_count: u64,
-    source_cursor: u64
-) -> bool
-    requires target_count <= target.length
-    requires source_count <= source.length
-    requires source_cursor <= source_count
-    terminates by source_count - source_cursor
-{
-    transition source_cursor >= source_count {
-        true -> true,
-        false ->
-            match binary_search_u64(target, target_count, source[source_cursor], 0u64, target_count, target_count) {
-                true -> all_present_in_sorted(target, target_count, source, source_count, source_cursor + 1u64),
-                false -> false
-            }
-    }
+public data UnionResult [copy] {
+    written: u64;
+    capacity_error: bool;
 }
 
-machine copy_u64_range(
-    src: @[u64],
-    src_cursor: u64,
-    src_end: u64,
-    out_buf: @mutable [u64],
-    out_cursor: u64
-) -> u64
-    requires src_cursor <= src_end
-    requires src_end <= src.length
-    requires out_cursor <= out_buf.length
-    ensures result <= out_buf.length
-    terminates by src_end - src_cursor
-{
-    transition src_cursor >= src_end || out_cursor >= out_buf.length {
-        true -> out_cursor,
-        false -> {
-            out_buf[out_cursor] = src[src_cursor];
-            copy_u64_range(src, src_cursor + 1u64, src_end, out_buf, out_cursor + 1u64)
-        }
-    }
-}
-
-machine merge_sorted_u64_loop(
+// Advance both cursors on equal IDs. The capacity probe uses the same
+// traversal as the write pass so the two agree even for overlapping rows.
+machine merge_service_rows(
     left: @[u64],
-    left_count: u64,
-    left_cursor: u64,
     right: @[u64],
-    right_count: u64,
+    output: @mutable [u64],
+    left_cursor: u64,
     right_cursor: u64,
-    out_buf: @mutable [u64],
-    out_cursor: u64
-) -> u64
-    requires left_count <= left.length
-    requires right_count <= right.length
-    requires left_cursor <= left_count
-    requires right_cursor <= right_count
-    requires out_cursor <= out_buf.length
-    ensures result <= out_buf.length
-    terminates by out_buf.length - out_cursor
+    written: u64,
+    write: bool
+) -> UnionResult
+    requires left_cursor <= left.length && right_cursor <= right.length
+    requires written <= output.length
+    ensures result.written <= output.length
+    terminates by output.length - written
 {
-    transition out_cursor >= out_buf.length {
-        true -> out_cursor,
-        false -> {
-            transition left_cursor >= left_count {
-                true -> copy_u64_range(right, right_cursor, right_count, out_buf, out_cursor),
-                false -> {
-                    transition right_cursor >= right_count {
-                        true -> copy_u64_range(left, left_cursor, left_count, out_buf, out_cursor),
+    transition left_cursor == left.length && right_cursor == right.length {
+        true -> UnionResult { written: written, capacity_error: false },
+        _ -> {
+            transition written < output.length {
+                false -> UnionResult { written: 0u64, capacity_error: true },
+                true -> {
+                    let service: u64 = match left_cursor < left.length && (right_cursor == right.length || left[left_cursor] <= right[right_cursor]) {
+                        true -> left[left_cursor],
+                        false -> right[right_cursor]
+                    };
+                    let next_left: u64 = match left_cursor < left.length && left[left_cursor] == service {
+                        true -> left_cursor + 1u64,
+                        false -> left_cursor
+                    };
+                    let next_right: u64 = match right_cursor < right.length && right[right_cursor] == service {
+                        true -> right_cursor + 1u64,
+                        false -> right_cursor
+                    };
+                    match write {
+                        true -> {
+                            output[written] = service;
+                        },
                         false -> {
-                            let left_val: u64 = left[left_cursor];
-                            let right_val: u64 = right[right_cursor];
-                            transition left_val < right_val {
-                                true -> {
-                                    out_buf[out_cursor] = left_val;
-                                    merge_sorted_u64_loop(left, left_count, left_cursor + 1u64, right, right_count, right_cursor, out_buf, out_cursor + 1u64)
-                                },
-                                false -> {
-                                    transition right_val < left_val {
-                                        true -> {
-                                            out_buf[out_cursor] = right_val;
-                                            merge_sorted_u64_loop(
-                                                left,
-                                                left_count,
-                                                left_cursor,
-                                                right,
-                                                right_count,
-                                                right_cursor + 1u64,
-                                                out_buf,
-                                                out_cursor + 1u64
-                                            )
-                                        },
-                                        false -> {
-                                            out_buf[out_cursor] = left_val;
-                                            merge_sorted_u64_loop(
-                                                left,
-                                                left_count,
-                                                left_cursor + 1u64,
-                                                right,
-                                                right_count,
-                                                right_cursor + 1u64,
-                                                out_buf,
-                                                out_cursor + 1u64
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
-                    }
+                    };
+                    merge_service_rows(left, right, output, next_left, next_right, written + 1u64, write)
                 }
             }
         }
     }
 }
 
-// Sorted-set union mirroring `static_reach::union`: fast-paths empty source,
-// small-subset containment, and strictly-greater tail appends before O(N+M) merge.
+// Both active prefixes are strictly ascending. Leave a short output intact.
+// Only probe when the rows need to overlap for the union to fit.
 public machine union_sorted_u64(
     left: @[u64],
     left_count: u64,
     right: @[u64],
     right_count: u64,
-    out_buf: @mutable [u64]
-) -> u64
+    output: @mutable [u64]
+) -> UnionResult
     requires left_count <= left.length
     requires right_count <= right.length
-    ensures result <= out_buf.length
+    ensures result.written <= output.length
 {
-    transition right_count == 0u64 {
-        true -> copy_u64_range(left, 0u64, left_count, out_buf, 0u64),
-        false -> {
-            transition left_count == 0u64 {
-                true -> copy_u64_range(right, 0u64, right_count, out_buf, 0u64),
-                false -> {
-                    let small_subset: bool = right_count <= 4u64 && all_present_in_sorted(left, left_count, right, right_count, 0u64);
-                    transition small_subset {
-                        true -> copy_u64_range(left, 0u64, left_count, out_buf, 0u64),
-                        false -> merge_sorted_u64_loop(left, left_count, 0u64, right, right_count, 0u64, out_buf, 0u64)
-                    }
-                }
-            }
-        }
+    let left_row: @[u64] = @left[0u64..left_count];
+    let right_row: @[u64] = @right[0u64..right_count];
+    let fits: bool = match left_count <= output.length && right_count <= output.length {
+        false -> false,
+        true -> right_count <= output.length - left_count || !merge_service_rows(left_row, right_row, output, 0u64, 0u64, 0u64, false).capacity_error
+    };
+    match fits {
+        false -> UnionResult { written: 0u64, capacity_error: true },
+        true -> merge_service_rows(left_row, right_row, output, 0u64, 0u64, 0u64, true)
     }
 }
 
