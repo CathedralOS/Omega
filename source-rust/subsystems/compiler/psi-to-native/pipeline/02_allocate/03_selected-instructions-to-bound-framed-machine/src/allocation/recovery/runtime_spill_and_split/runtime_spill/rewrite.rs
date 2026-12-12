@@ -186,25 +186,25 @@ pub(crate) fn apply_runtime_spills_batch(
         let (register, admitted) = batch.pop().expect("single batch item");
         return apply_runtime_spill(transformed, function_index, register, admitted);
     }
-    let block_count = batch[0].1.block_count;
     let max_victim_id = batch
         .iter()
         .map(|(reg, _)| reg.0 as usize)
         .max()
         .unwrap_or(0);
     let mut victim_to_spill = vec![u32::MAX; max_victim_id + 1];
-    let mut block_spills: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    let mut block_spill_pairs: Vec<(usize, usize)> = Vec::new();
     for (spill_idx, (reg, admitted)) in batch.iter().enumerate() {
         victim_to_spill[reg.0 as usize] = spill_idx as u32;
-        let mut touched_blocks: Vec<usize> = admitted.use_blocks.clone();
+        for &block_index in &admitted.use_blocks {
+            block_spill_pairs.push((block_index, spill_idx));
+        }
         for def in &admitted.definitions {
-            touched_blocks.push(def.block_index);
+            block_spill_pairs.push((def.block_index, spill_idx));
         }
-        touched_blocks.sort_unstable();
-        touched_blocks.dedup();
-        for b in touched_blocks {
-            block_spills[b].push(spill_idx);
-        }
+    }
+    if block_spill_pairs.len() > 1 {
+        block_spill_pairs.sort_unstable();
+        block_spill_pairs.dedup();
     }
     let mut next_instruction = batch[0].1.first_instruction;
     let mut next_register = batch[0].1.first_register;
@@ -228,11 +228,17 @@ pub(crate) fn apply_runtime_spills_batch(
             let mut open_reloads: Vec<Option<VirtualRegisterId>> = vec![None; batch.len()];
             let mut after_defs: Vec<(usize, usize, usize)> = Vec::new();
             let mut span_close_events: Vec<(usize, usize)> = Vec::new();
-            for (block_index, active_spills) in block_spills.iter().enumerate() {
-                if active_spills.is_empty() {
-                    continue;
+            let mut pair_cursor = 0usize;
+            while pair_cursor < block_spill_pairs.len() {
+                let block_index = block_spill_pairs[pair_cursor].0;
+                let run_start = pair_cursor;
+                while pair_cursor < block_spill_pairs.len()
+                    && block_spill_pairs[pair_cursor].0 == block_index
+                {
+                    pair_cursor += 1;
                 }
-                for &s_idx in active_spills {
+                let active_spills = &block_spill_pairs[run_start..pair_cursor];
+                for &(_, s_idx) in active_spills {
                     open_reloads[s_idx] = None;
                 }
                 let (block_id, old_instructions, mut terminator) =
@@ -247,7 +253,7 @@ pub(crate) fn apply_runtime_spills_batch(
                     (Vec::with_capacity(cap), Vec::with_capacity(cap));
                 after_defs.clear();
                 span_close_events.clear();
-                for &s_idx in active_spills {
+                for &(_, s_idx) in active_spills {
                     let admitted = &batch[s_idx].1;
                     for (def_idx, definition) in admitted.definitions.iter().enumerate() {
                         if definition.block_index != block_index {
