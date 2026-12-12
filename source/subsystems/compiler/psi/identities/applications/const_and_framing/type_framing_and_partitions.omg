@@ -12,43 +12,47 @@ public machine normalize_lifetime_partition(
 ) -> bool {
     match raw.length > out.length {
         true -> false,
-        false -> {
-            mutable reps: [u32; 32] = [
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32
-            ];
-            walk(raw, out, @mutable reps, 0u64, raw.length)
-        }
+        false ->
+            match raw.length == 0u64 {
+                true -> true,
+                false -> {
+                    mutable reps: [u32; 32] = [
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32
+                    ];
+                    walk(raw, out, @mutable reps, 0u64, 0u64)
+                }
+            }
     }
 
     machine walk(
@@ -56,24 +60,23 @@ public machine normalize_lifetime_partition(
         out: @mutable [u32],
         reps: @mutable [u32; 32],
         rep_len: u64,
-        remaining: u64
+        idx: u64
     ) -> bool
         requires raw.length <= out.length
-        requires remaining <= raw.length
+        requires idx <= raw.length
         requires rep_len <= 32u64
-        terminates by remaining
+        terminates by raw.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < raw.length {
             false -> true,
             true -> {
-                let idx: u64 = raw.length - remaining;
                 let ord: u32 = raw[idx];
                 let found: u64 = find_rep(reps, ord, rep_len);
                 match found < rep_len {
                     true -> {
                         let class_u32: u32 = found as u32;
                         out[idx] = class_u32;
-                        walk(raw, out, reps, rep_len, remaining - 1u64)
+                        walk(raw, out, reps, rep_len, idx + 1u64)
                     },
                     false ->
                         match rep_len >= 32u64 {
@@ -82,7 +85,7 @@ public machine normalize_lifetime_partition(
                                 reps[rep_len] = ord;
                                 let class_u32: u32 = rep_len as u32;
                                 out[idx] = class_u32;
-                                walk(raw, out, reps, rep_len + 1u64, remaining - 1u64)
+                                walk(raw, out, reps, rep_len + 1u64, idx + 1u64)
                             }
                         }
                 }
@@ -98,28 +101,26 @@ public machine normalize_lifetime_partition(
         requires len <= 32u64
         ensures result <= len
     {
-        scan(reps, needle, len, len)
+        scan(reps, needle, len, 0u64)
 
         machine scan(
             reps: @[u32; 32],
             needle: u32,
             len: u64,
-            remaining: u64
+            pos: u64
         ) -> u64
             requires len <= 32u64
-            requires remaining <= len
+            requires pos <= len
             ensures result <= len
-            terminates by remaining
+            terminates by len - pos
         {
-            transition remaining > 0u64 {
+            transition pos < len {
                 false -> len,
-                true -> {
-                    let pos: u64 = len - remaining;
+                true ->
                     match reps[pos] == needle {
                         true -> pos,
-                        false -> scan(reps, needle, len, remaining - 1u64)
+                        false -> scan(reps, needle, len, pos + 1u64)
                     }
-                }
             }
         }
     }
@@ -150,7 +151,7 @@ public machine scan_raw_framed_value(
             },
         false -> {
             let start: u64 = pos + 1u64;
-            scan(bytes, start, start, 0u64, bytes.length - start)
+            scan(bytes, start, start, 0u64)
         }
     }
 
@@ -158,12 +159,12 @@ public machine scan_raw_framed_value(
         bytes: @[u8],
         start: u64,
         cur: u64,
-        decoded: u64,
-        budget: u64
+        decoded: u64
     ) -> RawFramedScanResult
-        terminates by budget
+        requires cur <= bytes.length
+        terminates by bytes.length - cur
     {
-        transition budget > 0u64 {
+        transition cur < bytes.length {
             false -> RawFramedScanResult {
                     ok: false,
                     raw_start: 0u64,
@@ -171,68 +172,58 @@ public machine scan_raw_framed_value(
                     decoded_len: 0u64,
                     next_pos: 0u64
                 },
-            true ->
-                match cur >= bytes.length {
+            true -> {
+                let b: u8 = bytes[cur];
+                match b == 41u8 {
                     true -> RawFramedScanResult {
-                            ok: false,
-                            raw_start: 0u64,
-                            raw_end: 0u64,
-                            decoded_len: 0u64,
-                            next_pos: 0u64
+                            ok: true,
+                            raw_start: start,
+                            raw_end: cur,
+                            decoded_len: decoded,
+                            next_pos: cur + 1u64
                         },
-                    false -> {
-                        let b: u8 = bytes[cur];
-                        match b == 41u8 {
-                            true -> RawFramedScanResult {
-                                    ok: true,
-                                    raw_start: start,
-                                    raw_end: cur,
-                                    decoded_len: decoded,
-                                    next_pos: cur + 1u64
-                                },
+                    false ->
+                        match b == 92u8 {
+                            true -> {
+                                let next_cur: u64 = cur + 1u64;
+                                match next_cur >= bytes.length {
+                                    true -> RawFramedScanResult {
+                                            ok: false,
+                                            raw_start: 0u64,
+                                            raw_end: 0u64,
+                                            decoded_len: 0u64,
+                                            next_pos: 0u64
+                                        },
+                                    false -> {
+                                        let esc: u8 = bytes[next_cur];
+                                        let ok_esc: bool = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
+                                        match !ok_esc || decoded == 18446744073709551615u64 {
+                                            true -> RawFramedScanResult {
+                                                    ok: false,
+                                                    raw_start: 0u64,
+                                                    raw_end: 0u64,
+                                                    decoded_len: 0u64,
+                                                    next_pos: 0u64
+                                                },
+                                            false -> scan(bytes, start, next_cur + 1u64, decoded + 1u64)
+                                        }
+                                    }
+                                }
+                            },
                             false ->
-                                match b == 92u8 {
-                                    true -> {
-                                        let next_cur: u64 = cur + 1u64;
-                                        match next_cur >= bytes.length {
-                                            true -> RawFramedScanResult {
-                                                    ok: false,
-                                                    raw_start: 0u64,
-                                                    raw_end: 0u64,
-                                                    decoded_len: 0u64,
-                                                    next_pos: 0u64
-                                                },
-                                            false -> {
-                                                let esc: u8 = bytes[next_cur];
-                                                let ok_esc: bool = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
-                                                match !ok_esc || decoded == 18446744073709551615u64 {
-                                                    true -> RawFramedScanResult {
-                                                            ok: false,
-                                                            raw_start: 0u64,
-                                                            raw_end: 0u64,
-                                                            decoded_len: 0u64,
-                                                            next_pos: 0u64
-                                                        },
-                                                    false -> scan(bytes, start, next_cur + 1u64, decoded + 1u64, budget - 1u64)
-                                                }
-                                            }
-                                        }
-                                    },
-                                    false ->
-                                        match b == 40u8 || b == 44u8 || decoded == 18446744073709551615u64 {
-                                            true -> RawFramedScanResult {
-                                                    ok: false,
-                                                    raw_start: 0u64,
-                                                    raw_end: 0u64,
-                                                    decoded_len: 0u64,
-                                                    next_pos: 0u64
-                                                },
-                                            false -> scan(bytes, start, cur + 1u64, decoded + 1u64, budget - 1u64)
-                                        }
+                                match b == 40u8 || b == 44u8 || decoded == 18446744073709551615u64 {
+                                    true -> RawFramedScanResult {
+                                            ok: false,
+                                            raw_start: 0u64,
+                                            raw_end: 0u64,
+                                            decoded_len: 0u64,
+                                            next_pos: 0u64
+                                        },
+                                    false -> scan(bytes, start, cur + 1u64, decoded + 1u64)
                                 }
                         }
-                    }
                 }
+            }
         }
     }
 }
@@ -253,7 +244,7 @@ public machine validate_hex_byte_atom(
     let raw: RawFramedScanResult = scan_raw_framed_value(bytes, pos);
     match !raw.ok || raw.raw_end > bytes.length || raw.raw_start > raw.raw_end {
         true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
-        false -> parse_prefix(bytes, raw.raw_start, raw.raw_start, raw.raw_end, raw.next_pos, 0u64, raw.raw_end - raw.raw_start)
+        false -> parse_prefix(bytes, raw.raw_start, raw.raw_start, raw.raw_end, raw.next_pos, 0u64)
     }
 
     machine parse_prefix(
@@ -262,82 +253,74 @@ public machine validate_hex_byte_atom(
         cur: u64,
         end: u64,
         next_pos: u64,
-        acc: u64,
-        remaining: u64
+        acc: u64
     ) -> HexAtomResult
-        requires end <= bytes.length
-        terminates by remaining
+        requires cur <= end && end <= bytes.length
+        terminates by end - cur
     {
-        transition remaining > 0u64 {
+        transition cur < end {
             false -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
-            true ->
-                match cur >= end {
-                    true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
-                    false -> {
-                        let b: u8 = bytes[cur];
-                        match b == 58u8 {
-                            true ->
-                                match cur == origin {
+            true -> {
+                let b: u8 = bytes[cur];
+                match b == 58u8 {
+                    true ->
+                        match cur == origin {
+                            true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
+                            false -> {
+                                let hex_start: u64 = cur + 1u64;
+                                let hex_len: u64 = end - hex_start;
+                                match acc > 4294967295u64 || acc * 2u64 != hex_len {
                                     true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
-                                    false -> {
-                                        let hex_start: u64 = cur + 1u64;
-                                        let hex_len: u64 = end - hex_start;
-                                        match acc > 4294967295u64 || acc * 2u64 != hex_len {
-                                            true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
-                                            false ->
-                                                match all_lower_hex(bytes, hex_start, hex_len) {
-                                                    false -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
-                                                    true -> HexAtomResult {
-                                                            ok: true,
-                                                            hex_start: hex_start,
-                                                            hex_len: hex_len,
-                                                            next_pos: next_pos
-                                                        }
+                                    false ->
+                                        match all_lower_hex(bytes, hex_start, end) {
+                                            false -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
+                                            true -> HexAtomResult {
+                                                    ok: true,
+                                                    hex_start: hex_start,
+                                                    hex_len: hex_len,
+                                                    next_pos: next_pos
                                                 }
                                         }
-                                    }
-                                },
-                            false ->
-                                match b < 48u8 || b > 57u8 {
+                                }
+                            }
+                        },
+                    false ->
+                        match b < 48u8 || b > 57u8 {
+                            true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
+                            false -> {
+                                let leading_zero: bool = (cur > origin) && (acc == 0u64);
+                                match leading_zero || acc > 429496729u64 {
                                     true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
                                     false -> {
-                                        let leading_zero: bool = (cur > origin) && (acc == 0u64);
-                                        match leading_zero || acc > 429496729u64 {
-                                            true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
-                                            false -> {
-                                                let d: u64 = (b - 48u8) as u64;
-                                                parse_prefix(bytes, origin, cur + 1u64, end, next_pos, acc * 10u64 + d, remaining - 1u64)
-                                            }
-                                        }
+                                        let d: u64 = (b - 48u8) as u64;
+                                        parse_prefix(bytes, origin, cur + 1u64, end, next_pos, acc * 10u64 + d)
                                     }
                                 }
+                            }
                         }
-                    }
                 }
+            }
         }
     }
 
     machine all_lower_hex(
         bytes: @[u8],
         cur: u64,
-        remaining: u64
+        end: u64
     ) -> bool
-        terminates by remaining
+        requires cur <= end && end <= bytes.length
+        terminates by end - cur
     {
-        transition remaining > 0u64 {
+        transition cur < end {
             false -> true,
-            true ->
-                match cur < bytes.length {
-                    false -> false,
-                    true -> {
-                        let b: u8 = bytes[cur];
-                        let ok: bool = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8);
-                        match !ok {
-                            true -> false,
-                            false -> all_lower_hex(bytes, cur + 1u64, remaining - 1u64)
-                        }
-                    }
+            true -> {
+                let b: u8 = bytes[cur];
+                let ok: bool = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8);
+                match !ok {
+                    true -> false,
+                    false -> all_lower_hex(bytes, cur + 1u64, end)
                 }
+            }
         }
     }
 }
