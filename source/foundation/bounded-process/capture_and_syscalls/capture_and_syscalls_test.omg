@@ -1,0 +1,136 @@
+use capture_and_syscalls.omg as cas;
+
+public trait CaptureAndSyscallsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_capture_limits_deadlines_and_stream_modes()
+    satisfies CaptureAndSyscallsTests::run
+    crashes? Trap
+    reaches none
+{
+    require_true(|cas|::validate_capture_limits(1000u64, 200u64, 10u64));
+    require_true(!|cas|::validate_capture_limits(0u64, 200u64, 10u64));
+    require_true(!|cas|::validate_capture_limits(1000u64, 0u64, 10u64));
+    require_true(!|cas|::validate_capture_limits(1000u64, 200u64, 0u64));
+
+    // Cleanup reserve is min(cleanup_timeout, timeout / 4).
+    require_true(|cas|::compute_execution_budget_ns(1000u64, 500u64) == 750u64);
+    require_true(|cas|::compute_execution_budget_ns(1000u64, 100u64) == 900u64);
+
+    // Strict mode rejects stream overflow; truncating mode drains up to aggregate budget.
+    mutable strict_s: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+        captured_bytes: 0u64,
+        stream_limit: 16u64,
+        aggregate_used: 0u64,
+        aggregate_ceiling: 64u64,
+        truncate: false,
+        truncated: false
+    };
+    let s1: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable strict_s, 10u64);
+    require_true(s1.code == |cas|::CAPTURE_OK && s1.kept_bytes == 10u64 && strict_s.captured_bytes == 10u64);
+    let s2: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable strict_s, 7u64);
+    require_true(s2.code == |cas|::CAPTURE_OVERFLOW);
+
+    mutable trunc_s: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+        captured_bytes: 0u64,
+        stream_limit: 16u64,
+        aggregate_used: 0u64,
+        aggregate_ceiling: 32u64,
+        truncate: true,
+        truncated: false
+    };
+    let t1: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable trunc_s, 24u64);
+    require_true(t1.code == |cas|::CAPTURE_OK && t1.kept_bytes == 16u64 && trunc_s.truncated && trunc_s.aggregate_used == 24u64);
+    let t2: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable trunc_s, 10u64);
+    require_true(t2.code == |cas|::CAPTURE_AGGREGATE_OVERFLOW);
+
+    // Poll state invariants: complete only when status + input + stdout + stderr all ready.
+    require_true(|cas|::classify_poll_state(100u64, 1000u64, 800u64, true, true, true, true, false) == |cas|::POLL_COMPLETE);
+    require_true(|cas|::classify_poll_state(100u64, 1000u64, 800u64, false, true, true, false, true) == |cas|::POLL_WORKERS_ENDED_EARLY);
+    require_true(|cas|::classify_poll_state(800u64, 1000u64, 800u64, false, true, true, false, false) == |cas|::POLL_TIMED_OUT);
+}
+
+public machine test_seccomp_policy_and_descriptor_closure()
+    satisfies CaptureAndSyscallsTests::run
+    crashes? Trap
+    reaches none
+{
+    require_true(!|cas|::purpose_requires_seccomp(|cas|::PURPOSE_NATIVE_TEST));
+    require_true(|cas|::purpose_requires_seccomp(|cas|::PURPOSE_REVIEWED_PROGRAM));
+    require_true(|cas|::purpose_requires_seccomp(|cas|::PURPOSE_ADMISSION_PROBE));
+    require_true(!|cas|::purpose_uses_synthetic_argv0(|cas|::PURPOSE_NATIVE_TEST));
+    require_true(|cas|::purpose_uses_synthetic_argv0(|cas|::PURPOSE_REVIEWED_PROGRAM));
+
+    // Seccomp BPF filter: wrong arch -> KILL_PROCESS, allowed nr -> ALLOW, other -> ENOSYS.
+    let allowed: [u32; 16] = [
+        0u32,
+        1u32,
+        60u32,
+        231u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    require_true(|cas|::evaluate_seccomp_filter(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_AARCH64, @allowed, 4u64, 1u32) == |cas|::SECCOMP_KILL_PROCESS);
+    require_true(|cas|::evaluate_seccomp_filter(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_X86_64, @allowed, 4u64, 231u32) == |cas|::SECCOMP_ALLOW);
+    require_true(|cas|::evaluate_seccomp_filter(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_X86_64, @allowed, 4u64, 41u32) == |cas|::SECCOMP_ERRNO_ENOSYS);
+
+    // Ambient descriptors >= 3 closed unless explicitly retained.
+    let retained: [u32; 16] = [
+        5u32,
+        9u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    require_true(|cas|::descriptor_survives_exec(0u32, @retained, 2u64));
+    require_true(|cas|::descriptor_survives_exec(2u32, @retained, 2u64));
+    require_true(!|cas|::descriptor_survives_exec(3u32, @retained, 2u64));
+    require_true(|cas|::descriptor_survives_exec(5u32, @retained, 2u64));
+    require_true(!|cas|::descriptor_survives_exec(7u32, @retained, 2u64));
+}

@@ -269,17 +269,19 @@ pub(super) mod linux {
                     }
                 }
             }
-            if !parents.is_sorted() {
-                parents.sort_unstable();
+            if parents.len() > 1 {
+                if !parents.is_sorted() {
+                    parents.sort_unstable();
+                }
+                parents.dedup();
             }
-            parents.dedup();
             let directories = parents
                 .into_iter()
                 .map(CString::new)
                 .collect::<Result<_, _>>()?;
             let sorted_outputs: Vec<&[u8]> = if protect_inputs && !outputs.is_empty() {
                 let mut sorted: Vec<&[u8]> = outputs.iter().map(Vec::as_slice).collect();
-                if !sorted.is_sorted() {
+                if sorted.len() > 1 && !sorted.is_sorted() {
                     sorted.sort_unstable();
                 }
                 sorted

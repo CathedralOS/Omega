@@ -641,7 +641,7 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
             unsafe {
                 std::slice::from_raw_parts(
                     root.seccomp_filter.as_ptr().cast::<u8>(),
-                    root.seccomp_filter.len() * size_of::<libc::sock_filter>(),
+                    std::mem::size_of_val(root.seccomp_filter),
                 )
             }
         };
