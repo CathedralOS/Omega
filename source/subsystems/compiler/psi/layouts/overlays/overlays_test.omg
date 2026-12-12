@@ -133,12 +133,20 @@ public machine group_lookup_test(
     bufs.ov_members[1u64] = |ov|::OverlayMemberRow { record: 1u32, field: 5u32, group_idx: 1u64 };
     bufs.ov_members[2u64] = |ov|::OverlayMemberRow { record: 3u32, field: 1u32, group_idx: 2u64 };
 
+    require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 1u32, 2u32) == 0u64);
     require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 1u32, 5u32) == 1u64);
     require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 3u32, 1u32) == 2u64);
+    require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 0u32, 1u32) == |ov|::GROUP_NOT_FOUND);
     require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 1u32, 4u32) == |ov|::GROUP_NOT_FOUND);
+    require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 9u32, 1u32) == |ov|::GROUP_NOT_FOUND);
+    require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 0u64, 1u32, 2u32) == |ov|::GROUP_NOT_FOUND);
 
     bufs.target_members[0u64] = |tl|::TargetOverlayMember { field: 2u32, group: 10u64 };
     bufs.target_members[1u64] = |tl|::TargetOverlayMember { field: 7u32, group: 20u64 };
+    require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 2u32) == 10u64);
     require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 7u32) == 20u64);
+    require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 1u32) == |tl|::TARGET_GROUP_NOT_FOUND);
     require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 4u32) == |tl|::TARGET_GROUP_NOT_FOUND);
+    require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 9u32) == |tl|::TARGET_GROUP_NOT_FOUND);
+    require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 0u64, 2u32) == |tl|::TARGET_GROUP_NOT_FOUND);
 }

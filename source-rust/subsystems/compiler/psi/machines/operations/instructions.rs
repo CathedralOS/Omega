@@ -22,17 +22,24 @@ impl DenseMachineSet {
             }
             self.dense[index] = true;
             true
-        } else if self.sparse.last().is_some_and(|&last| last < id) {
-            self.sparse.push(id);
-            true
-        } else {
-            match self.sparse.binary_search(&id) {
-                Ok(_) => false,
-                Err(slot) => {
-                    self.sparse.insert(slot, id);
-                    true
+        } else if let Some(&last) = self.sparse.last() {
+            if id > last {
+                self.sparse.push(id);
+                true
+            } else if id == last {
+                false
+            } else {
+                match self.sparse.binary_search(&id) {
+                    Ok(_) => false,
+                    Err(slot) => {
+                        self.sparse.insert(slot, id);
+                        true
+                    }
                 }
             }
+        } else {
+            self.sparse.push(id);
+            true
         }
     }
 
@@ -41,6 +48,22 @@ impl DenseMachineSet {
         if raw < DENSE_MACHINE_LIMIT as u64 {
             self.dense.get(raw as usize).copied().unwrap_or(false)
         } else {
+            let Some(&first) = self.sparse.first() else {
+                return false;
+            };
+            if id < first {
+                return false;
+            }
+            if id == first {
+                return true;
+            }
+            let last = self.sparse[self.sparse.len() - 1];
+            if id > last {
+                return false;
+            }
+            if id == last {
+                return true;
+            }
             self.sparse.binary_search(&id).is_ok()
         }
     }
@@ -85,7 +108,9 @@ impl Psi {
                 .iter()
                 .map(|row| (row.boundary, row.candidate))
                 .collect();
-            pairs.sort_unstable_by_key(|&(boundary, _)| boundary);
+            if !pairs.is_sorted_by_key(|&(boundary, _)| boundary) {
+                pairs.sort_unstable_by_key(|&(boundary, _)| boundary);
+            }
             Some(pairs)
         } else {
             None
@@ -120,8 +145,16 @@ impl Psi {
             if has_providers {
                 for call in machine.boundary_invocations() {
                     if let Some(pairs) = &sorted_providers {
-                        let start =
-                            pairs.partition_point(|&(boundary, _)| boundary < call.boundary);
+                        let first_boundary = pairs[0].0;
+                        let last_boundary = pairs[pairs.len() - 1].0;
+                        if call.boundary < first_boundary || call.boundary > last_boundary {
+                            continue;
+                        }
+                        let start = if call.boundary == first_boundary {
+                            0
+                        } else {
+                            pairs.partition_point(|&(boundary, _)| boundary < call.boundary)
+                        };
                         for &(boundary, candidate) in &pairs[start..] {
                             if boundary != call.boundary {
                                 break;
