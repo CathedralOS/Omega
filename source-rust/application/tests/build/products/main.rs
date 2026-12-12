@@ -4,6 +4,7 @@ mod project;
 mod support;
 
 mod build_product_queries;
+mod optimization_policy;
 
 #[path = "outputs/build_output_directory.rs"]
 mod build_output_directory;
