@@ -1,0 +1,415 @@
+// Stage 03 equality operator preparation: visible Equatable conformance
+// selection, operand comparison strategy dispatch, synthesized equality field
+// validation, and expanded-equality operator selection finalization.
+// Mirrors `expressions/equality_preparation.rs` in the Rust compiler.
+
+public const EQ_SELECT_UNIQUE: u32 = 0u32;
+public const EQ_SELECT_NOT_IMPLEMENTED: u32 = 1u32;
+public const EQ_SELECT_NOT_VISIBLE: u32 = 2u32;
+public const EQ_SELECT_AMBIGUOUS: u32 = 3u32;
+
+public const EQ_STRATEGY_BUILTIN_BINARY: u32 = 0u32;
+public const EQ_STRATEGY_CALL_CONFORMANCE: u32 = 1u32;
+public const EQ_STRATEGY_INLINE_STRUCTURAL: u32 = 2u32;
+public const EQ_STRATEGY_REFUSE_QUOTIENT: u32 = 3u32;
+public const EQ_STRATEGY_REFUSE_ALL_ERASED: u32 = 4u32;
+public const EQ_STRATEGY_REFUSE_SELECTION: u32 = 5u32;
+
+public const EQ_VALIDATE_OK: u32 = 0u32;
+public const EQ_VALIDATE_RECURSIVE_CYCLE: u32 = 1u32;
+public const EQ_VALIDATE_REFUSE_QUOTIENT: u32 = 2u32;
+public const EQ_VALIDATE_FLOAT_FIELD: u32 = 3u32;
+public const EQ_VALIDATE_FIELD_NOT_EQUATABLE: u32 = 4u32;
+public const EQ_VALIDATE_FIELD_AMBIGUOUS: u32 = 5u32;
+
+public const EQ_FIELD_KIND_OTHER: u32 = 0u32;
+public const EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT: u32 = 1u32;
+public const EQ_FIELD_KIND_FLOAT: u32 = 2u32;
+public const EQ_FIELD_KIND_TEXT: u32 = 3u32;
+public const EQ_FIELD_KIND_IMPLICIT_ENUM: u32 = 4u32;
+
+public const EQ_SEL_TARGET_BUILTIN_OPERATOR: u32 = 0u32;
+public const EQ_SEL_TARGET_LATE_BOUND_CHECKED_OPERATOR: u32 = 1u32;
+public const EQ_SEL_TARGET_OTHER: u32 = 2u32;
+
+public const EQ_FINALIZE_OK: u32 = 0u32;
+public const EQ_FINALIZE_ERR_MISSING: u32 = 1u32;
+public const EQ_FINALIZE_ERR_CONFLICT: u32 = 2u32;
+
+public data EqualitySelectionRow [copy] {
+    type_identity: u64;
+    conformance_symbol: u32;
+    requirement_symbol: u32;
+    is_synthesized: bool;
+    is_public: bool;
+    same_source_package: bool;
+    source_may_select: bool;
+}
+
+public data EqualitySelectionOutcome [copy] {
+    status: u32;
+    conformance_symbol: u32;
+    requirement_symbol: u32;
+    is_synthesized: bool;
+}
+
+public data EqualityOperandProfile [copy] {
+    is_quotient: bool;
+    is_primitive: bool;
+    is_text: bool;
+    is_implicit_enum: bool;
+    own_synthesis_matches: bool;
+    selection_status: u32;
+    selection_is_synthesized: bool;
+    field_count: u32;
+    non_erased_field_count: u32;
+}
+
+public data SynthesizedFieldRow [copy] {
+    field_kind: u32;
+    selection_status: u32;
+    selection_is_synthesized: bool;
+}
+
+public data EqualityValidationOutcome [copy] {
+    status: u32;
+    failing_field_index: u32;
+    synthesized_child_count: u32;
+}
+
+public data ExpandedSelectionRow [copy] {
+    present: bool;
+    is_operator_kind: bool;
+    span_matches: bool;
+    target_kind: u32;
+}
+
+public data ExpandedFinalizationPlan [copy] {
+    status: u32;
+    late_bound_count: u32;
+    first_late_bound_index: u32;
+}
+
+// Mirrors `Preparation::is_visible` and `Preparation::selection`:
+// scans `family` for entries matching `target_identity` and applies the
+// package/import visibility rule (`(is_public || same_source_package) && source_may_select`).
+public machine select_visible_equality_conformance(
+    family: @[EqualitySelectionRow],
+    target_identity: u64
+) -> EqualitySelectionOutcome {
+    scan_family(family, target_identity, 0u64, false, false, 0u32, 0u32, false)
+
+    machine scan_family(
+        family: @[EqualitySelectionRow],
+        target_identity: u64,
+        cursor: u64,
+        saw_declared: bool,
+        saw_visible: bool,
+        chosen_conformance: u32,
+        chosen_requirement: u32,
+        chosen_synthesized: bool
+    ) -> EqualitySelectionOutcome
+        requires cursor <= family.length
+        terminates by family.length - cursor
+    {
+        transition cursor >= family.length {
+            true ->
+                match saw_visible {
+                    true ->
+                        EqualitySelectionOutcome {
+                            status: EQ_SELECT_UNIQUE,
+                            conformance_symbol: chosen_conformance,
+                            requirement_symbol: chosen_requirement,
+                            is_synthesized: chosen_synthesized
+                        },
+                    false ->
+                        match saw_declared {
+                            true ->
+                                EqualitySelectionOutcome {
+                                    status: EQ_SELECT_NOT_VISIBLE,
+                                    conformance_symbol: 0u32,
+                                    requirement_symbol: 0u32,
+                                    is_synthesized: false
+                                },
+                            false ->
+                                EqualitySelectionOutcome {
+                                    status: EQ_SELECT_NOT_IMPLEMENTED,
+                                    conformance_symbol: 0u32,
+                                    requirement_symbol: 0u32,
+                                    is_synthesized: false
+                                }
+                        }
+                },
+            false -> {
+                let row: EqualitySelectionRow = family[cursor];
+                match row.type_identity == target_identity {
+                    false ->
+                        scan_family(
+                            family,
+                            target_identity,
+                            cursor + 1u64,
+                            saw_declared,
+                            saw_visible,
+                            chosen_conformance,
+                            chosen_requirement,
+                            chosen_synthesized
+                        ),
+                    true -> {
+                        let visible: bool = (row.is_public || row.same_source_package) && row.source_may_select;
+                        match visible {
+                            false ->
+                                scan_family(
+                                    family,
+                                    target_identity,
+                                    cursor + 1u64,
+                                    true,
+                                    saw_visible,
+                                    chosen_conformance,
+                                    chosen_requirement,
+                                    chosen_synthesized
+                                ),
+                            true ->
+                                match saw_visible {
+                                    true ->
+                                        EqualitySelectionOutcome {
+                                            status: EQ_SELECT_AMBIGUOUS,
+                                            conformance_symbol: 0u32,
+                                            requirement_symbol: 0u32,
+                                            is_synthesized: false
+                                        },
+                                    false ->
+                                        scan_family(
+                                            family,
+                                            target_identity,
+                                            cursor + 1u64,
+                                            true,
+                                            true,
+                                            row.conformance_symbol,
+                                            row.requirement_symbol,
+                                            row.is_synthesized
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Preparation::compare` dispatch: refuses quotients and all-erased
+// structural records, routes primitives/text/implicit enums to builtin binary
+// equality, non-synthesized conformances to `equals` calls, and synthesized
+// or self-synthesizing types to inline structural comparison.
+public machine classify_equality_operand_strategy(
+    profile: EqualityOperandProfile
+) -> u32 {
+    match profile.is_quotient {
+        true -> EQ_STRATEGY_REFUSE_QUOTIENT,
+        false ->
+            match profile.is_primitive || profile.is_text || profile.is_implicit_enum {
+                true -> EQ_STRATEGY_BUILTIN_BINARY,
+                false ->
+                    match profile.own_synthesis_matches {
+                        true ->
+                            match profile.field_count > 0u32 && profile.non_erased_field_count == 0u32 {
+                                true -> EQ_STRATEGY_REFUSE_ALL_ERASED,
+                                false -> EQ_STRATEGY_INLINE_STRUCTURAL
+                            },
+                        false ->
+                            match profile.selection_status != EQ_SELECT_UNIQUE {
+                                true -> EQ_STRATEGY_REFUSE_SELECTION,
+                                false ->
+                                    match !profile.selection_is_synthesized {
+                                        true -> EQ_STRATEGY_CALL_CONFORMANCE,
+                                        false ->
+                                            match profile.field_count > 0u32 && profile.non_erased_field_count == 0u32 {
+                                                true -> EQ_STRATEGY_REFUSE_ALL_ERASED,
+                                                false -> EQ_STRATEGY_INLINE_STRUCTURAL
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `Preparation::validate`: rejects recursive type cycles, quotient
+// data types, float fields under synthesized equality evidence, and fields
+// lacking a unique visible Equatable implementation.
+public machine validate_synthesized_equality_fields(
+    application_identity: u64,
+    is_quotient: bool,
+    is_evidence: bool,
+    visiting_identities: @[u64],
+    fields: @[SynthesizedFieldRow]
+) -> EqualityValidationOutcome
+    requires fields.length <= 1048576u64
+{
+    match contains_identity(visiting_identities, application_identity, 0u64) {
+        true -> EqualityValidationOutcome {
+                status: EQ_VALIDATE_RECURSIVE_CYCLE,
+                failing_field_index: 0u32,
+                synthesized_child_count: 0u32
+            },
+        false ->
+            match is_quotient {
+                true -> EqualityValidationOutcome {
+                        status: EQ_VALIDATE_REFUSE_QUOTIENT,
+                        failing_field_index: 0u32,
+                        synthesized_child_count: 0u32
+                    },
+                false -> scan_fields(is_evidence, fields, 0u64, 0u32)
+            }
+    }
+
+    machine contains_identity(
+        visiting: @[u64],
+        target: u64,
+        cursor: u64
+    ) -> bool
+        requires cursor <= visiting.length
+        terminates by visiting.length - cursor
+    {
+        transition cursor >= visiting.length {
+            true -> false,
+            false ->
+                match visiting[cursor] == target {
+                    true -> true,
+                    false -> contains_identity(visiting, target, cursor + 1u64)
+                }
+        }
+    }
+
+    machine scan_fields(
+        is_evidence: bool,
+        fields: @[SynthesizedFieldRow],
+        cursor: u64,
+        synthesized_children: u32
+    ) -> EqualityValidationOutcome
+        requires cursor <= fields.length
+        requires fields.length <= 1048576u64
+        requires synthesized_children <= 1048576u32
+        terminates by fields.length - cursor
+    {
+        transition cursor >= fields.length {
+            true -> EqualityValidationOutcome {
+                    status: EQ_VALIDATE_OK,
+                    failing_field_index: 0u32,
+                    synthesized_child_count: synthesized_children
+                },
+            false -> {
+                let row: SynthesizedFieldRow = fields[cursor];
+                match is_evidence && row.field_kind == EQ_FIELD_KIND_FLOAT {
+                    true ->
+                        EqualityValidationOutcome {
+                            status: EQ_VALIDATE_FLOAT_FIELD,
+                            failing_field_index: cursor as u32,
+                            synthesized_child_count: synthesized_children
+                        },
+                    false -> {
+                        let builtin_ok: bool = row.field_kind == EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT || row.field_kind == EQ_FIELD_KIND_FLOAT || row.field_kind == EQ_FIELD_KIND_TEXT
+                            || row.field_kind == EQ_FIELD_KIND_IMPLICIT_ENUM;
+                        match builtin_ok {
+                            true -> scan_fields(is_evidence, fields, cursor + 1u64, synthesized_children),
+                            false ->
+                                match row.selection_status == EQ_SELECT_AMBIGUOUS {
+                                    true ->
+                                        EqualityValidationOutcome {
+                                            status: EQ_VALIDATE_FIELD_AMBIGUOUS,
+                                            failing_field_index: cursor as u32,
+                                            synthesized_child_count: synthesized_children
+                                        },
+                                    false ->
+                                        match row.selection_status != EQ_SELECT_UNIQUE {
+                                            true ->
+                                                EqualityValidationOutcome {
+                                                    status: EQ_VALIDATE_FIELD_NOT_EQUATABLE,
+                                                    failing_field_index: cursor as u32,
+                                                    synthesized_child_count: synthesized_children
+                                                },
+                                            false -> {
+                                                let next_children: u32 = match row.selection_is_synthesized && synthesized_children < 1048576u32 {
+                                                    true -> synthesized_children + 1u32,
+                                                    false -> synthesized_children
+                                                };
+                                                scan_fields(is_evidence, fields, cursor + 1u64, next_children)
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `complete_expanded_equality`: validates operator selections on an
+// expanded `==`/`!=` expression in one zero-alloc scan, reporting how many
+// `LateBound::CheckedOperator` entries need finalization.
+public machine plan_expanded_equality_finalization(
+    rows: @[ExpandedSelectionRow]
+) -> ExpandedFinalizationPlan
+    requires rows.length <= 1048576u64
+{
+    scan_rows(rows, 0u64, 0u32, 0u32)
+
+    machine scan_rows(
+        rows: @[ExpandedSelectionRow],
+        cursor: u64,
+        late_bound_count: u32,
+        first_late_bound: u32
+    ) -> ExpandedFinalizationPlan
+        requires cursor <= rows.length
+        requires rows.length <= 1048576u64
+        requires late_bound_count <= 1048576u32
+        terminates by rows.length - cursor
+    {
+        transition cursor >= rows.length {
+            true -> ExpandedFinalizationPlan {
+                    status: EQ_FINALIZE_OK,
+                    late_bound_count: late_bound_count,
+                    first_late_bound_index: first_late_bound
+                },
+            false -> {
+                let row: ExpandedSelectionRow = rows[cursor];
+                match !row.present {
+                    true -> ExpandedFinalizationPlan {
+                            status: EQ_FINALIZE_ERR_MISSING,
+                            late_bound_count: 0u32,
+                            first_late_bound_index: 0u32
+                        },
+                    false ->
+                        match !row.is_operator_kind || !row.span_matches {
+                            true -> scan_rows(rows, cursor + 1u64, late_bound_count, first_late_bound),
+                            false ->
+                                match row.target_kind == EQ_SEL_TARGET_BUILTIN_OPERATOR {
+                                    true -> scan_rows(rows, cursor + 1u64, late_bound_count, first_late_bound),
+                                    false ->
+                                        match row.target_kind == EQ_SEL_TARGET_LATE_BOUND_CHECKED_OPERATOR {
+                                            true -> {
+                                                let next_first: u32 = match late_bound_count == 0u32 {
+                                                    true -> cursor as u32,
+                                                    false -> first_late_bound
+                                                };
+                                                let next_count: u32 = match late_bound_count < 1048576u32 {
+                                                    true -> late_bound_count + 1u32,
+                                                    false -> late_bound_count
+                                                };
+                                                scan_rows(rows, cursor + 1u64, next_count, next_first)
+                                            },
+                                            false ->
+                                                ExpandedFinalizationPlan {
+                                                    status: EQ_FINALIZE_ERR_CONFLICT,
+                                                    late_bound_count: 0u32,
+                                                    first_late_bound_index: 0u32
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
