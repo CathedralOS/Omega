@@ -956,3 +956,22 @@ public machine compute_cfg_rpo_and_loop_headers(
         }
     }
 }
+
+// Mirrors the single-block acyclic fast path in `scoped_ranges.rs::ScopedValueRanges::analyze`:
+// when only the entry block is reachable and it has no self-loop backedge, no edge tables,
+// block refinements, or operation-to-block map are needed.
+public machine can_use_single_block_fast_path(
+    reachable_block_count: u64,
+    any_loop_header: bool
+) -> bool {
+    reachable_block_count == 1u64 && !any_loop_header
+}
+
+// Mirrors the sparse `op_blocks` construction gate in `scoped_ranges.rs`:
+// only build the operation-to-block index when at least one reachable block carries
+// non-empty branch-guard refinements.
+public machine should_build_operation_block_map(
+    refined_block_count: u64
+) -> bool {
+    refined_block_count > 0u64
+}
