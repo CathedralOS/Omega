@@ -1,0 +1,8 @@
+use native_execution_scope_test.omg as nestest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "target_bound_program_native_execution_scope" };
+    _ = builder.tests.group::<|nestest|::NativeExecutionScopeTests::run>();
+}

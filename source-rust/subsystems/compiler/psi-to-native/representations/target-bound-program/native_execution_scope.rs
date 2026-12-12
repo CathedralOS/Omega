@@ -316,24 +316,32 @@ impl<'a> NativeScopeBinding<'a> {
         mut assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
         mut prepared_workers: Vec<crate::PreparedWorker>,
     ) -> Result<NativeExecutionScope, String> {
-        if assembly_returns.len() > 1 {
+        if assembly_returns.len() > 1 && !assembly_returns.is_sorted_by_key(|plan| plan.machine) {
             assembly_returns.sort_unstable_by_key(|plan| plan.machine);
         }
-        if assembly_hardware_entries.len() > 1 {
+        if assembly_hardware_entries.len() > 1
+            && !assembly_hardware_entries.is_sorted_by_key(|plan| plan.machine)
+        {
             assembly_hardware_entries.sort_unstable_by_key(|plan| plan.machine);
         }
-        if prepared_workers.len() > 1 {
-            prepared_workers.sort_unstable_by_key(|worker| worker.shape().selected.preparation);
-        }
-        if prepared_workers.iter().any(|worker| {
-            let selected = worker.shape().selected;
-            !worker.matches(self.artifact.identity())
-                || !emitted.contains_boundary(selected.preparation)
-                || !emitted.contains_machine(selected.entry_machine)
-        }) || prepared_workers.windows(2).any(|pair| {
-            pair[0].shape().selected.preparation == pair[1].shape().selected.preparation
-        }) {
-            return Err("native preparation does not belong to the reached program".into());
+        if !prepared_workers.is_empty() {
+            if prepared_workers.len() > 1
+                && !prepared_workers.is_sorted_by_key(|worker| worker.shape().selected.preparation)
+            {
+                prepared_workers.sort_unstable_by_key(|worker| worker.shape().selected.preparation);
+            }
+            if prepared_workers.iter().any(|worker| {
+                let selected = worker.shape().selected;
+                !worker.matches(self.artifact.identity())
+                    || !emitted.contains_boundary(selected.preparation)
+                    || !emitted.contains_machine(selected.entry_machine)
+            }) || (prepared_workers.len() > 1
+                && prepared_workers.windows(2).any(|pair| {
+                    pair[0].shape().selected.preparation == pair[1].shape().selected.preparation
+                }))
+            {
+                return Err("native preparation does not belong to the reached program".into());
+            }
         }
         let reach = TargetBoundReach::bind(
             self.artifact,
