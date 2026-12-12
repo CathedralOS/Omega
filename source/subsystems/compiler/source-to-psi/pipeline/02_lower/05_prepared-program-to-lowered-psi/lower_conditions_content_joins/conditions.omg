@@ -105,7 +105,8 @@ machine chain_loop(
     path_len: @mutable u64,
     selected_emitted: @mutable bool
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < op_count) && (idx < 8u64) {
         false -> true,
@@ -159,9 +160,7 @@ public machine lower_match_condition(
     required: bool,
     initial_path_len: u64,
     next_value_id: u64
-) -> ChainLoweringResult
-    terminates?
-{
+) -> ChainLoweringResult {
     match (op_count == 0u64) || (op_count > 8u64) || (initial_path_len > 500u64) {
         true ->
             ChainLoweringResult {

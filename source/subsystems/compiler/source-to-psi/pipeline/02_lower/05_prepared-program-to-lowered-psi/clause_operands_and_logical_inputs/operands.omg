@@ -188,7 +188,8 @@ public machine find_slot_by_symbol_loop(
     index: u64,
     symbol: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     // Returns slot index, or 8 if not found.
     match index >= slot_count || index >= 8u64 {
@@ -209,9 +210,7 @@ public machine resolve_formal_operand(
     expected_is_rigid: bool,
     expected_is_callable: bool,
     require_borrowed: bool
-) -> FormalResolveResult
-    terminates?
-{
+) -> FormalResolveResult {
     let pos: u64 = find_slot_by_symbol_loop(slots, slot_count, 0u64, symbol);
     match pos >= 8u64 {
         true -> FormalResolveResult {
@@ -296,7 +295,8 @@ public machine fill_struct_fields_loop(
     filled: @mutable [bool; 8],
     out_terms: @mutable [u64; 8]
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     // Returns 0 = ok, 10 = wrong case/out-of-range, 11 = duplicate field.
     match index >= authored_count || index >= 8u64 {
@@ -325,7 +325,8 @@ public machine count_filled_fields_loop(
     index: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= declared_count || index >= 8u64 {
         true -> acc,
@@ -346,9 +347,7 @@ public machine lower_clause_struct_literal(
     authored: @[AuthoredField; 8],
     authored_count: u64,
     out_terms: @mutable [u64; 8]
-) -> StructLiteralResult
-    terminates?
-{
+) -> StructLiteralResult {
     match has_omitted_or_hidden || has_erased_fields {
         true -> StructLiteralResult { status: op_unserved(), error_code: 20u64, filled_count: 0u64 },
         false -> {
@@ -382,7 +381,8 @@ public machine applied_table_contains_loop(
     index: u64,
     candidate: AppliedOpRecord
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> false,
@@ -398,9 +398,7 @@ public machine record_applied_identity_op(
     table: @mutable [AppliedOpRecord; 8],
     count: @mutable u64,
     candidate: AppliedOpRecord
-) -> DedupResult
-    terminates?
-{
+) -> DedupResult {
     let cur: u64 = $count;
     // Check existence before committing/allocating a new domain list.
     match applied_table_contains_loop(@$table, cur, 0u64, candidate) {

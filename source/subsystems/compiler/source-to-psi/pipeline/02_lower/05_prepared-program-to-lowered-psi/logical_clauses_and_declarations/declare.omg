@@ -42,15 +42,16 @@ public data BinarySearchResult [copy] {
     index: u64;
 }
 
-public machine binary_search_u64(
+machine binary_search_u64_loop(
     sorted: @[u64; 16],
     lo: u64,
     hi: u64,
-    target: u64
+    target: u64,
+    remaining_steps: u64
 ) -> BinarySearchResult
-    terminates?
+    terminates by remaining_steps
 {
-    match (lo < hi) && (hi <= 16u64) {
+    match (remaining_steps > 0u64) && (lo < hi) && (hi <= 16u64) {
         false -> BinarySearchResult { found: false, index: lo },
         true -> {
             let span: u64 = hi - lo;
@@ -64,14 +65,23 @@ public machine binary_search_u64(
                         true -> BinarySearchResult { found: true, index: mid },
                         false ->
                             match val < target {
-                                true -> binary_search_u64(sorted, mid + 1u64, hi, target),
-                                false -> binary_search_u64(sorted, lo, mid, target)
+                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, remaining_steps - 1u64),
+                                false -> binary_search_u64_loop(sorted, lo, mid, target, remaining_steps - 1u64)
                             }
                     }
                 }
             }
         }
     }
+}
+
+public machine binary_search_u64(
+    sorted: @[u64; 16],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> BinarySearchResult {
+    binary_search_u64_loop(sorted, lo, hi, target, 16u64)
 }
 
 machine reach_within_limit_loop(
@@ -81,7 +91,8 @@ machine reach_within_limit_loop(
     upper_len: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < reach_len) && (pos < 16u64) {
         false -> true,
@@ -103,9 +114,7 @@ public machine callback_bounds_admits(
     crashes_0: bool,
     crashes_1: bool,
     terminates: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     let reach_ok: bool = match bounds.has_reach_limit {
         false -> true,
         true -> reach_within_limit_loop(reach, reach_len, upper_sorted, bounds.reach_limit_len, 0u64)
@@ -145,7 +154,8 @@ machine resolve_services_loop(
     pos: u64,
     id_sum: u64
 ) -> ServiceResolveResult
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < row_len) && (pos < 16u64) {
         false -> ServiceResolveResult {
@@ -192,9 +202,7 @@ public machine resolve_service_identities(
     service_count: u64,
     row: @[u64; 16],
     row_len: u64
-) -> ServiceResolveResult
-    terminates?
-{
+) -> ServiceResolveResult {
     // Empty row fast path (most machines have no service reach or sync entries).
     match row_len == 0u64 {
         true -> ServiceResolveResult {
@@ -273,7 +281,8 @@ machine count_non_req_loop(
     skipped: u64,
     searches: u64
 ) -> DeclarePassPlan
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < machine_count) && (pos < 16u64) && (declared < 1000u64) && (skipped < 1000u64) && (searches < 1000u64) {
         false ->
@@ -309,9 +318,7 @@ public machine plan_declaration_pass(
     has_decl_contracts: bool,
     all_applied_self: bool,
     has_direct_conformers: bool
-) -> DeclarePassPlan
-    terminates?
-{
+) -> DeclarePassPlan {
     let counts: DeclarePassPlan = count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, 0u64, 0u64, 0u64, 0u64);
     let early_exit: bool = !has_decl_contracts && all_applied_self && !has_direct_conformers;
     DeclarePassPlan {

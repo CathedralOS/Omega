@@ -35,9 +35,7 @@ public data ResidentStorageCall [copy] {
 }
 
 public machine default_resident_call(
-) -> ResidentStorageCall
-    terminates?
-{
+) -> ResidentStorageCall {
     ResidentStorageCall {
         authored_arg_count: 1u64,
         is_specialized: false,
@@ -65,9 +63,7 @@ public machine default_resident_call(
 machine check_resident_layout_and_index(
     call: ResidentStorageCall,
     tbl: @|ridx|::TypeRefTable
-) -> u64
-    terminates?
-{
+) -> u64 {
     match call.has_layout_storage {
         false ->
             match call.storage_is_ordinary_type {
@@ -101,9 +97,7 @@ machine check_resident_layout_and_index(
 public machine check_resident_storage(
     call: ResidentStorageCall,
     tbl: @|ridx|::TypeRefTable
-) -> u64
-    terminates?
-{
+) -> u64 {
     match (call.authored_arg_count == 0u64) || call.is_specialized {
         true -> 0u64,
         false ->

@@ -140,7 +140,8 @@ machine count_non_exact_loop(
     pos: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires pos <= 8u64
+    terminates by 8u64 - pos
 {
     match (pos < count) && (pos < 8u64) && (acc < 1000u64) {
         false -> acc,
@@ -161,7 +162,8 @@ machine expanding_contains(
     sym: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < len) && (pos < 16u64) {
         false -> false,
@@ -188,7 +190,7 @@ machine unwrap_carrier_loop(
     exp_len: u64,
     fuel: u64
 ) -> UnwrapCarrierResult
-    terminates?
+    terminates by fuel
 {
     match (fuel > 0u64) && (current < node_count) && (current < 16u64) {
         false -> UnwrapCarrierResult {
@@ -258,9 +260,7 @@ public machine validate_arithmetic_policies(
     nodes: @[LogicalTypeNode; 16],
     node_count: u64,
     base_type: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let non_exact: u64 = count_non_exact_loop(policies, policy_count, 0u64, 0u64);
     match non_exact == 0u64 {
         true -> policy_ok(),
@@ -386,7 +386,8 @@ machine find_leaf_loop(
     field_sym: u64,
     pos: u64
 ) -> u64
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < leaf_count) && (pos < 16u64) {
         false -> 16u64,
@@ -407,9 +408,7 @@ public machine resolve_logical_input(
     explicit_old: bool,
     root_sym: u64,
     field_sym: u64
-) -> LogicalInputLookup
-    terminates?
-{
+) -> LogicalInputLookup {
     let idx: u64 = find_leaf_loop(leaves, leaf_count, root_sym, field_sym, 0u64);
     match idx < 16u64 {
         false -> LogicalInputLookup { status: input_absent(), value_id: 0u64, scalar_type: 0u64 },
@@ -437,7 +436,8 @@ machine has_dup_in_slice_loop(
     target: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < len) && (pos < 16u64) {
         false -> false,
@@ -454,7 +454,8 @@ machine check_pairwise_dups_loop(
     len: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < len) && (pos < 16u64) {
         false -> false,
@@ -473,7 +474,8 @@ machine check_cross_dups_loop(
     right_len: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < left_len) && (pos < 16u64) {
         false -> false,
@@ -492,9 +494,7 @@ public machine formals_have_duplicate(
     abstract_len: u64,
     leaf_roots: @[u64; 16],
     leaf_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     check_pairwise_dups_loop(type_args, type_len, 0u64) || check_pairwise_dups_loop(abstract_vals, abstract_len, 0u64) || check_pairwise_dups_loop(
         leaf_roots,
         leaf_len,

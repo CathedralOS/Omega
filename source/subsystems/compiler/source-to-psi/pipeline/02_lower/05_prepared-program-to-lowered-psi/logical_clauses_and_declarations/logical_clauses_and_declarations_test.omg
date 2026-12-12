@@ -3,8 +3,7 @@ use logical.omg as l;
 
 public trait Stage05LogicalClausesAndDeclarationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_arithmetic_policy_validation_and_access()
     satisfies Stage05LogicalClausesAndDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     // Reference access merge and mutability.
     assert_true(|l|::merge_reference_access(|l|::access_mutable(), |l|::access_shared()) == |l|::access_mutable());
@@ -105,7 +103,6 @@ public machine test_arithmetic_policy_validation_and_access()
 public machine test_address_context_and_logical_observation()
     satisfies Stage05LogicalClausesAndDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let ord: |l|::AddressCarrierResult = |l|::resolve_address_carrier(|l|::addr_ctx_ordinary(), 32u64, false, false, 0u64);
     assert_true((ord.status == |l|::addr_ok()) && (ord.carrier_bits == 64u64));
@@ -161,7 +158,6 @@ public machine test_address_context_and_logical_observation()
 public machine test_callback_bounds_and_service_binary_search()
     satisfies Stage05LogicalClausesAndDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable upper: [u64; 16];
     upper[0u64] = 10u64;
@@ -215,7 +211,6 @@ public machine test_callback_bounds_and_service_binary_search()
 public machine test_identity_remap_and_declaration_pass_fast_paths()
     satisfies Stage05LogicalClausesAndDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable remap: [u64; 16];
     remap[0u64] = 0u64;

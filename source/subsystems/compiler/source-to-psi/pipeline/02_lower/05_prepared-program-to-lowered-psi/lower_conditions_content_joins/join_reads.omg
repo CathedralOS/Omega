@@ -77,7 +77,8 @@ machine has_post_split_selector(
     before_values: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < step_count) && (idx < 4u64) {
         false -> false,
@@ -95,7 +96,8 @@ machine block_has_non_constant_op(
     info: @JoinBlockInfo,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < info.op_count) && (idx < 4u64) {
         false -> false,
@@ -117,7 +119,8 @@ machine slice_contains_place(
     target: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < end) && (idx < 8u64) && (idx >= start) {
         false -> false,
@@ -139,12 +142,13 @@ machine ancestor_written_in_branches(
     leaf: u64,
     steps: u64
 ) -> bool
-    terminates?
+    requires steps <= 8u64
+    terminates by 8u64 - steps
 {
     match (steps < 8u64) && (leaf > 0u64) && (leaf <= place_count) && (leaf <= 8u64) {
         false -> false,
         true ->
-            match slice_contains_place(writes, writes_before, writes_total, leaf, writes_before) {
+            match (writes_before < 8u64) && slice_contains_place(writes, writes_before, writes_total, leaf, writes_before) {
                 true -> true,
                 false -> {
                     let row: PlaceRow = places[leaf - 1u64];
@@ -162,7 +166,8 @@ machine append_arrival_reads_loop(
     idx: u64,
     splits_done: @mutable u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match (idx < join.arrival_count) && (idx < 4u64) {
         false -> true,
@@ -216,9 +221,7 @@ public machine incoming_read(
     place_count: u64,
     writes: @[u64; 8],
     writes_total: u64
-) -> IncomingReadResult
-    terminates?
-{
+) -> IncomingReadResult {
     match (!join.active) || (!is_integer_carrier) || (current_block != join.block_id) || (root_place > join.before.roots) || (join.before.writes >= writes_total)
             || has_post_split_selector(steps, step_count, join.before.values, 0u64) {
         true -> IncomingReadResult {

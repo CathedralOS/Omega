@@ -62,9 +62,7 @@ public data ActivationOutcome [copy] {
 }
 
 public machine empty_backing_cache(
-) -> BackingCache
-    terminates?
-{
+) -> BackingCache {
     let e: BackingEntry = BackingEntry { bound: 0u64, record_id: 0u64 };
     BackingCache {
         entries: [e, e, e, e, e, e, e, e],
@@ -75,9 +73,7 @@ public machine empty_backing_cache(
 
 public machine default_activation_call(
     operation: u64
-) -> ActivationCallSpec
-    terminates?
-{
+) -> ActivationCallSpec {
     ActivationCallSpec {
         operation: operation,
         has_evidence_args: false,
@@ -109,11 +105,12 @@ machine backing_bsearch(
     cache: @mutable BackingCache,
     bound: u64,
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining_steps: u64
 ) -> BackingLookup
-    terminates?
+    terminates by remaining_steps
 {
-    match (lo >= hi) || (hi > 8u64) {
+    match (remaining_steps == 0u64) || (lo >= hi) || (hi > 8u64) {
         true -> BackingLookup { found: false, pos: lo, record_id: 0u64 },
         false -> {
             let diff: u64 = hi - lo;
@@ -128,10 +125,10 @@ machine backing_bsearch(
                             match entry.bound < bound {
                                 true ->
                                     match mid < 7u64 {
-                                        true -> backing_bsearch(cache, bound, mid + 1u64, hi),
+                                        true -> backing_bsearch(cache, bound, mid + 1u64, hi, remaining_steps - 1u64),
                                         false -> BackingLookup { found: false, pos: 8u64, record_id: 0u64 }
                                     },
-                                false -> backing_bsearch(cache, bound, lo, mid)
+                                false -> backing_bsearch(cache, bound, lo, mid, remaining_steps - 1u64)
                             }
                     }
                 }
@@ -145,7 +142,7 @@ machine shift_backings_right(
     pos: u64,
     idx: u64
 ) -> bool
-    terminates?
+    terminates by idx
 {
     match (idx > pos) && (idx < 8u64) {
         false -> true,
@@ -160,13 +157,11 @@ machine shift_backings_right(
 public machine activation_backing_record(
     cache: @mutable BackingCache,
     bound: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let cur_len: u64 = cache.len;
     let lk: BackingLookup = match (cur_len == 0u64) || (cur_len > 8u64) {
         true -> BackingLookup { found: false, pos: 0u64, record_id: 0u64 },
-        false -> backing_bsearch(cache, bound, 0u64, cur_len)
+        false -> backing_bsearch(cache, bound, 0u64, cur_len, 8u64)
     };
     match lk.found {
         true -> lk.record_id,
@@ -194,9 +189,7 @@ public machine activation_backing_record(
 machine lower_activation_op(
     cache: @mutable BackingCache,
     call: ActivationCallSpec
-) -> ActivationOutcome
-    terminates?
-{
+) -> ActivationOutcome {
     match call.operation == 1u64 {
         true ->
             match !call.only_scalar_bound || !call.bound_is_u64 || !call.committed_is_plain_u64 {
@@ -233,9 +226,7 @@ machine lower_activation_op(
 public machine activation_claim(
     cache: @mutable BackingCache,
     call: ActivationCallSpec
-) -> ActivationOutcome
-    terminates?
-{
+) -> ActivationOutcome {
     match (call.operation == 0u64) || (call.operation > 3u64) {
         true -> ActivationOutcome { status: 0u64, backing_record_id: 0u64 },
         false ->
