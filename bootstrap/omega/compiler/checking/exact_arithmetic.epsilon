@@ -49,12 +49,16 @@ machine OmegaScalarCompiler::derived_below_max(
     }
     machine dispatch(origin: i32) {
         transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> sub_below_max(self.parser.binary_expressions[self.value_payloads[origin]])
             OmegaCheckedValueKind::WordOperation -> word_op(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::ExactAddition -> midpoint_add(origin, self.parser.binary_expressions[self.value_payloads[origin]])
             OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             _ -> return 0
         }
+    }
+    machine sub_below_max(row: OmegaBinaryExpressionSyntax) {
+        return self.interval_literal(row.right) >= low;
     }
     machine word_op(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {

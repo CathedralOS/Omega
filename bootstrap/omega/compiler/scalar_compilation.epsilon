@@ -2006,8 +2006,46 @@ machine OmegaScalarCompiler::check_value(
     machine match_expr(row: OmegaExpressionSyntax) {
         transition row.payload2 >= 0 {
             true -> subject_match(row, self.expression_type(source, owner, state_index, before, row.payload2))
-            _ -> match_arm(row.payload0, row.payload1, -1, 0)
+            _ -> guarded_match(row.payload0, row.payload1, self.value_guard, self.first_operand_fact, self.operand_fact_count)
         }
+    }
+    machine guarded_match(first_arm: i32, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        transition true { true -> guarded_arm(first_arm, fallback, -1, outer, first, count) }
+    }
+    machine guarded_arm(index: i32, fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        transition index >= 0 {
+            true -> guarded_check(self.parser.match_arms[index], fallback, outer, first, count)
+            _ -> guarded_fallback(fallback, last_condition, outer, first, count)
+        }
+    }
+    machine guarded_check(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        transition (self.check_value(source, owner, state_index, before, arm.condition, 1) == 1) &&
+            (self.check_match_value(source, owner, state_index, before, arm.value, expected, arm.condition, 1) == 1) {
+            true -> guarded_advance(arm, fallback, outer, first, count)
+            _ -> guarded_fail(outer, first, count)
+        }
+    }
+    machine guarded_advance(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        transition arm.next_arm >= 0 {
+            true -> guarded_push_negated(arm, fallback, outer, first, count)
+            _ -> guarded_fallback(fallback, arm.condition, outer, first, count)
+        }
+    }
+    machine guarded_push_negated(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        self.enter_branch_outcome(state_index, arm.condition, 0, 0);
+        transition true { true -> guarded_arm(arm.next_arm, fallback, -1, outer, first, count) }
+    }
+    machine guarded_fallback(fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        let ok: i32 = self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0);
+        self.restore_branch_scope(outer, first, count);
+        transition ok {
+            1 -> retain(OmegaCheckedValueKind::MatchExpr, expression)
+            _ -> return 0
+        }
+    }
+    machine guarded_fail(outer: OmegaBranchFact, first: i32, count: i32) {
+        self.restore_branch_scope(outer, first, count);
+        return 0;
     }
     machine subject_match(row: OmegaExpressionSyntax, kind: i32) {
         transition (omega_unsigned_width(kind) > 0) || (kind == 9) || (kind == 17) || (kind == 33) {
@@ -2849,6 +2887,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine subtract_bounds(row: OmegaBinaryExpressionSyntax) {
         transition (self.interval_literal(row.right) == 0) ||
+            (self.is_unsigned_carrier_max(row.left, omega_unsigned_width(expected)) == 1) ||
             (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, self.value_guard.condition, self.value_guard.truth, 0) == 1) {
             true -> retain(OmegaCheckedValueKind::ExactSubtraction, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)

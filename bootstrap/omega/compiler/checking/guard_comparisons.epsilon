@@ -324,7 +324,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 ((depth > 0) && (self.guard_slice_term_subject(state, term, bindings, width, subject) == 1) &&
                     (self.transitive_guard_ordered(other, slice, slice_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                 ((depth > 0) && (self.guard_slice_term_from_diff(state, term, slice, slice_offset, bindings, width, strength,
-                    subject, other, strict, scope, scope_truth, use_active, stable_only) == 1))
+                    subject, other, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                ((depth > 0) && (strict >= strength) && (self.guard_slice_term_monotone(state, term, slice, slice_offset, bindings, width,
+                    subject, other, scope, scope_truth, use_active, stable_only) == 1))
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
         OmegaGuardGoal::OrderedCells{left, left_offset, right, right_offset, strength} ->
@@ -1599,6 +1601,81 @@ machine OmegaScalarCompiler::guard_slice_term_from_diff(
     machine check_upper(v: i32, hi: i32, k: i32, gap_strict: i32) {
         return ((gap_strict >= strength) && (self.extent_endpoint_operand(hi, slice, slice_offset) == 1)) ||
             (self.transitive_guard_ordered(hi, slice, slice_offset, strength, gap_strict, scope, scope_truth, use_active, stable_only) == 1);
+    }
+}
+
+// Monotone substitution on residual capacity: when `subject <=/< slice - second`
+// and the guard scope proves `arg <= subject` (including `arg == subject`), then
+// `arg + second <=/< slice`.
+machine OmegaScalarCompiler::guard_slice_term_monotone(
+    @mutable self, state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings,
+    width: i32, subject: i32, other: i32,
+    scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
+) -> i32 {
+    let diff: i32 = self.immutable_value_source(other);
+    transition width == 64 {
+        true -> diff_kind(diff)
+        _ -> return 0
+    }
+    machine diff_kind(diff: i32) {
+        transition self.value_kinds[diff] {
+            OmegaCheckedValueKind::ExactSubtraction -> diff_stable(diff, self.parser.binary_expressions[self.value_payloads[diff]])
+            _ -> return 0
+        }
+    }
+    machine diff_stable(diff: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((diff == other) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+            (self.extent_endpoint_operand(row.left, slice, slice_offset) == 1) {
+            true -> term_add(row.right)
+            _ -> return 0
+        }
+    }
+    machine term_add(second: i32) {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Addition{a, b} -> try_side(a, b, second, 1)
+            _ -> return 0
+        }
+    }
+    machine try_side(bound_term: i32, match_term: i32, second: i32, retry: i32) {
+        transition self.match_equation_term(state, match_term, OmegaEquationValue::Checked(second), bindings) {
+            1 -> resolve_bound(bound_term, match_term, second, retry)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine resolve_bound(bound_term: i32, match_term: i32, second: i32, retry: i32) {
+        transition self.equation_terms[bound_term] {
+            OmegaEquationTerm::Parameter{slot} -> resolve_arg(slot, bound_term, match_term, second, retry)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine resolve_arg(slot: i32, bound_term: i32, match_term: i32, second: i32, retry: i32) {
+        transition bindings {
+            OmegaEquationBindings::Call{first, count, target} -> check_order(
+                self.equation_argument(slot, first, count, target), bound_term, match_term, second, retry)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine check_order(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32) {
+        transition (arg >= 0) && (self.stable_predicate(state, arg) == 1) && (self.stable_predicate(state, subject) == 1) {
+            true -> query_order(arg, bound_term, match_term, second, retry)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine query_order(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32) {
+        let sub: OmegaGuardGoal = OmegaGuardGoal::ValueOrder(state, arg, subject, 0);
+        transition (self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) == 1) ||
+            ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) {
+            true -> return 1
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine fallback(bound_term: i32, match_term: i32, second: i32, retry: i32) {
+        transition retry {
+            1 -> try_side(match_term, bound_term, second, 0)
+            _ -> return 0
+        }
     }
 }
 

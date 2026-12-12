@@ -7,7 +7,20 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         transition (self.inhabited_sum(kind) == 1) && (self.type_copy(source, kind) == 1) &&
             (self.type_copy(source, expected) == 1) {
             true -> checked(kind)
+            _ -> wildcard_only(kind)
+        }
+    }
+    machine wildcard_only(kind: i32) {
+        transition (row.payload0 < 0) && (row.payload1 >= 0) && (kind > 0) && (kind != 2) &&
+            (self.type_copy(source, kind) == 1) && (self.type_copy(source, expected) == 1) {
+            true -> checked_wildcard(kind)
             _ -> unsupported()
+        }
+    }
+    machine checked_wildcard(kind: i32) {
+        transition self.check_value(source, owner, state, before, row.payload2, kind) {
+            1 -> otherwise()
+            _ -> return 0
         }
     }
     machine checked(kind: i32) {
