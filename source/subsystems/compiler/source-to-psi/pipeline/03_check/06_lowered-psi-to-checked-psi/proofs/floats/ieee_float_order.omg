@@ -333,20 +333,19 @@ machine clear_seen(
 machine count_chain_steps(
     slot: u64,
     steps: u64,
-    budget: u64,
     reached: @[BfsNode]
 ) -> u64
-    terminates by budget
+    terminates by slot
 {
-    match budget == 0u64 || slot >= reached.length {
+    match slot >= reached.length {
         true -> steps,
         false -> {
             let n: BfsNode = reached[slot];
             match !n.has_prev {
                 true -> steps,
                 false ->
-                    match steps < 18446744073709551615u64 {
-                        true -> count_chain_steps(n.prev_slot, steps + 1u64, budget - 1u64, reached),
+                    match n.prev_slot < slot && steps < 18446744073709551615u64 {
+                        true -> count_chain_steps(n.prev_slot, steps + 1u64, reached),
                         false -> steps
                     }
             }
@@ -390,7 +389,7 @@ machine expand_order_edges(
                     let next_strict: bool = cur_strict || e.strict;
                     match e.to_term == target_term && (!want_strict || next_strict) {
                         true -> {
-                            let prev_len: u64 = count_chain_steps(pos, 0u64, reached.length, reached);
+                            let prev_len: u64 = count_chain_steps(pos, 0u64, reached);
                             let total: u64 = match prev_len < 18446744073709551615u64 {
                                 true -> prev_len + 1u64,
                                 false -> prev_len
@@ -456,7 +455,6 @@ machine expand_order_edges(
 machine bfs_order_loop(
     q_head: u64,
     q_tail: u64,
-    budget: u64,
     target_term: u64,
     want_strict: bool,
     term_count: u64,
@@ -468,9 +466,9 @@ machine bfs_order_loop(
     requires q_head <= q_tail
     requires q_tail <= reached.length
     requires edge_count <= edges.length
-    terminates by budget
+    terminates by reached.length - q_head
 {
-    match q_head >= q_tail || budget == 0u64 {
+    match q_head >= q_tail {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
             let cur: BfsNode = reached[q_head];
@@ -492,7 +490,7 @@ machine bfs_order_loop(
                 true -> ChainResult { proved: true, step_count: exp.chain_len },
                 false ->
                     match q_head + 1u64 <= exp.q_tail && exp.q_tail <= reached.length {
-                        true -> bfs_order_loop(q_head + 1u64, exp.q_tail, budget - 1u64, target_term, want_strict, term_count, edge_count, edges, seen, reached),
+                        true -> bfs_order_loop(q_head + 1u64, exp.q_tail, target_term, want_strict, term_count, edge_count, edges, seen, reached),
                         false -> ChainResult { proved: false, step_count: 0u64 }
                     }
             }
@@ -533,7 +531,7 @@ public machine prove_order_from_graph(
                         step_kind: 0u8,
                         fact_index: 0u64
                     };
-                    bfs_order_loop(0u64, 1u64, reached.length, right_term, want_strict, term_count, edge_count, edges, seen, reached)
+                    bfs_order_loop(0u64, 1u64, right_term, want_strict, term_count, edge_count, edges, seen, reached)
                 },
                 false -> ChainResult { proved: false, step_count: 0u64 }
             }

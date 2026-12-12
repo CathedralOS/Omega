@@ -103,20 +103,25 @@ impl Prover<'_> {
         if indexed.is_empty() {
             return Vec::new();
         }
-        let mut pending: VecDeque<_> = roots.cloned().collect();
-        let mut visited: Vec<ScalarTerm> = Vec::new();
+        let mut visited = Vec::new();
+        let mut pending: VecDeque<usize> = VecDeque::new();
+        for root in roots {
+            if let Ok(index_pos) = indexed.binary_search_by(|(existing, _)| existing.cmp(root)) {
+                if visited.is_empty() {
+                    visited.resize(indexed.len(), false);
+                }
+                if !visited[index_pos] {
+                    visited[index_pos] = true;
+                    pending.push_back(index_pos);
+                }
+            }
+        }
+        if pending.is_empty() {
+            return Vec::new();
+        }
         let mut selected = vec![false; self.facts.len()];
         let mut equations = Vec::new();
-        while let Some(subject) = pending.pop_front() {
-            let Err(visit_pos) = visited.binary_search(&subject) else {
-                continue;
-            };
-            let Ok(index_pos) = indexed.binary_search_by(|(existing, _)| existing.cmp(&subject))
-            else {
-                visited.insert(visit_pos, subject);
-                continue;
-            };
-            visited.insert(visit_pos, subject);
+        while let Some(index_pos) = pending.pop_front() {
             for &index in &indexed[index_pos].1 {
                 if std::mem::replace(&mut selected[index], true) {
                     continue;
@@ -126,10 +131,20 @@ impl Prover<'_> {
                 else {
                     unreachable!("indexed meaning equation")
                 };
-                pending.extend(subjects(clause).cloned());
+                for source in subjects(clause) {
+                    if let Ok(next_pos) =
+                        indexed.binary_search_by(|(existing, _)| existing.cmp(source))
+                        && !visited[next_pos]
+                    {
+                        visited[next_pos] = true;
+                        pending.push_back(next_pos);
+                    }
+                }
             }
         }
-        equations.sort_unstable();
+        if equations.len() > 1 && !equations.is_sorted() {
+            equations.sort_unstable();
+        }
         equations
     }
 

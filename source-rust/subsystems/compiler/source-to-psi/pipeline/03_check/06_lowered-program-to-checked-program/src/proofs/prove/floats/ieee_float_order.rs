@@ -228,18 +228,29 @@ impl Prover<'_> {
         if formats.is_empty() {
             return None;
         }
-        formats.sort();
-        formats.dedup();
+        if formats.len() > 1 {
+            if !formats.is_sorted() {
+                formats.sort();
+            }
+            formats.dedup();
+        }
         // The fixed fact roster is indexed and each format's graph prepared
         // once; all complement and literal-cycle queries reuse those indexes.
+        // Only float comparisons can ever match `prove_positive`.
         let mut exact: Vec<(&Proposition, usize)> = self
             .facts
             .iter()
             .enumerate()
-            .map(|(index, fact)| (fact.proposition(), index))
+            .filter_map(|(index, fact)| {
+                let proposition = fact.proposition();
+                matches!(proposition, Proposition::ScalarIeeeFloatComparison { .. })
+                    .then_some((proposition, index))
+            })
             .collect();
-        exact.sort_by(|left, right| left.0.cmp(right.0).then(right.1.cmp(&left.1)));
-        exact.dedup_by(|left, right| left.0 == right.0);
+        if exact.len() > 1 {
+            exact.sort_unstable_by(|left, right| left.0.cmp(right.0).then(right.1.cmp(&left.1)));
+            exact.dedup_by(|left, right| left.0 == right.0);
+        }
         let graphs: Vec<(IeeeFloatFormat, OrderGraph)> = formats
             .into_iter()
             .filter_map(|format| {
@@ -263,16 +274,16 @@ impl Prover<'_> {
                 .map(|(_, graph)| graph)?;
             self.ieee_order_from_graph(positive, graph)
         };
-        let mut attempted_cycles: Vec<(IeeeFloatFormat, ScalarTerm)> = Vec::new();
+        let mut attempted_cycles: Vec<(IeeeFloatFormat, &ScalarTerm)> = Vec::new();
         for index in 0..self.facts.len() {
             if self.facts[index].axiom.is_some() {
                 continue;
             }
-            let fact = self.facts[index].proposition().clone();
+            let fact = self.facts[index].proposition();
             if let Proposition::Implication {
                 premise,
                 conclusion,
-            } = &fact
+            } = fact
                 && **conclusion == Proposition::Falsehood
                 && matches!(**premise, Proposition::ScalarIeeeFloatComparison { .. })
                 && let Some(premise) = prove_positive(premise)
@@ -291,7 +302,7 @@ impl Prover<'_> {
                 format,
                 left,
                 right,
-            } = &fact
+            } = fact
             else {
                 continue;
             };
@@ -327,7 +338,7 @@ impl Prover<'_> {
                     return Some(ex_falso(absurd, goal));
                 }
             }
-            for edge in order_edges(&fact, *format) {
+            for edge in order_edges(fact, *format) {
                 let endpoint = if matches!(edge.left, ScalarTerm::IeeeFloatLiteral(_)) {
                     edge.left
                 } else if matches!(edge.right, ScalarTerm::IeeeFloatLiteral(_)) {
@@ -335,10 +346,9 @@ impl Prover<'_> {
                 } else {
                     continue;
                 };
-                let cycle_key = (*format, endpoint.clone());
-                match attempted_cycles.binary_search(&cycle_key) {
+                match attempted_cycles.binary_search(&(*format, endpoint)) {
                     Ok(_) => continue,
-                    Err(pos) => attempted_cycles.insert(pos, cycle_key),
+                    Err(pos) => attempted_cycles.insert(pos, (*format, endpoint)),
                 }
                 let cycle = relation(*format, endpoint.clone(), endpoint.clone(), true);
                 let negation = Proposition::Implication {
@@ -405,50 +415,58 @@ impl Prover<'_> {
                 );
             }
         }
-        literals.sort();
-        literals.dedup();
-        // Sort only literals whose self-order the kernel decides. This excludes
-        // NaNs without inventing a total IEEE order. Adjacent bridges suffice
-        // for all literal bounds, avoiding a quadratic comparison table.
-        let mut literals: Vec<_> = literals
-            .into_iter()
-            .filter(|term| self.ieee_literal_bridge(format, term, term).is_some())
-            .collect();
-        literals.sort_by(
-            |left, right| match self.ieee_literal_bridge(format, left, right) {
-                Some((_, true)) => std::cmp::Ordering::Less,
-                Some((_, false))
-                    if self
-                        .ieee_literal_bridge(format, right, left)
-                        .is_some_and(|(_, strict)| strict) =>
-                {
-                    std::cmp::Ordering::Greater
+        if literals.len() > 1 {
+            if !literals.is_sorted() {
+                literals.sort();
+            }
+            literals.dedup();
+            // Sort only literals whose self-order the kernel decides. This excludes
+            // NaNs without inventing a total IEEE order. Adjacent bridges suffice
+            // for all literal bounds, avoiding a quadratic comparison table.
+            let mut literals: Vec<_> = literals
+                .into_iter()
+                .filter(|term| self.ieee_literal_bridge(format, term, term).is_some())
+                .collect();
+            if literals.len() > 1 {
+                literals.sort_by(|left, right| {
+                    match self.ieee_literal_bridge(format, left, right) {
+                        Some((_, true)) => std::cmp::Ordering::Less,
+                        Some((_, false))
+                            if self
+                                .ieee_literal_bridge(format, right, left)
+                                .is_some_and(|(_, strict)| strict) =>
+                        {
+                            std::cmp::Ordering::Greater
+                        }
+                        Some((_, false)) => left.cmp(right),
+                        None => std::cmp::Ordering::Greater,
+                    }
+                });
+                for pair in literals.windows(2) {
+                    let (proposition, strict) =
+                        self.ieee_literal_bridge(format, &pair[0], &pair[1])?;
+                    edges.push_edge(
+                        pair[0].clone(),
+                        Edge {
+                            endpoint: pair[1].clone(),
+                            strict,
+                            step: Step::Closed(proposition),
+                        },
+                    );
+                    // Distinct presented zeros compare equal in either direction.
+                    if !strict {
+                        let (proposition, strict) =
+                            self.ieee_literal_bridge(format, &pair[1], &pair[0])?;
+                        edges.push_edge(
+                            pair[1].clone(),
+                            Edge {
+                                endpoint: pair[0].clone(),
+                                strict,
+                                step: Step::Closed(proposition),
+                            },
+                        );
+                    }
                 }
-                Some((_, false)) => left.cmp(right),
-                None => std::cmp::Ordering::Greater,
-            },
-        );
-        for pair in literals.windows(2) {
-            let (proposition, strict) = self.ieee_literal_bridge(format, &pair[0], &pair[1])?;
-            edges.push_edge(
-                pair[0].clone(),
-                Edge {
-                    endpoint: pair[1].clone(),
-                    strict,
-                    step: Step::Closed(proposition),
-                },
-            );
-            // Distinct presented zeros compare equal in either direction.
-            if !strict {
-                let (proposition, strict) = self.ieee_literal_bridge(format, &pair[1], &pair[0])?;
-                edges.push_edge(
-                    pair[1].clone(),
-                    Edge {
-                        endpoint: pair[0].clone(),
-                        strict,
-                        step: Step::Closed(proposition),
-                    },
-                );
             }
         }
         Some(edges)
@@ -531,22 +549,29 @@ impl Prover<'_> {
                 }
             }
         }
-        literals.sort();
-        literals.dedup();
-        for (position, &first) in literals.iter().enumerate() {
-            for &second in &literals[position + 1..] {
-                let bridge = equality(first, second);
-                if decide_primitive(
-                    self.context,
-                    &bridge,
-                    PrimitiveJudgment::ClosedIeeeFloatRelation,
-                )
-                .is_ok()
-                {
-                    push_edge(&mut graph, first, second, Step::Closed(bridge.clone()));
-                    push_edge(&mut graph, second, first, Step::Closed(bridge));
+        if literals.len() > 1 {
+            if !literals.is_sorted() {
+                literals.sort();
+            }
+            literals.dedup();
+            for (position, &first) in literals.iter().enumerate() {
+                for &second in &literals[position + 1..] {
+                    let bridge = equality(first, second);
+                    if decide_primitive(
+                        self.context,
+                        &bridge,
+                        PrimitiveJudgment::ClosedIeeeFloatRelation,
+                    )
+                    .is_ok()
+                    {
+                        push_edge(&mut graph, first, second, Step::Closed(bridge.clone()));
+                        push_edge(&mut graph, second, first, Step::Closed(bridge));
+                    }
                 }
             }
+        }
+        if graph.is_empty() {
+            return None;
         }
         // Breadth-first from `left`; each reached term keeps the step that
         // reached it, so the chain reads from `left` to `right`.
@@ -607,28 +632,32 @@ impl Prover<'_> {
         }];
         let mut pending = VecDeque::from([0]);
         let mut seen = vec![(desired.left.clone(), false)];
+        let clone_step = |step: &Step| match step {
+            Step::Fact(index) => Step::Fact(*index),
+            Step::Closed(proposition) => Step::Closed(proposition.clone()),
+        };
         while let Some(position) = pending.pop_front() {
             let Some(outgoing) = edges.get(&reached[position].endpoint) else {
                 continue;
             };
             for edge in outgoing {
                 let strict = reached[position].strict || edge.strict;
-                let steps = vec![match &edge.step {
-                    Step::Fact(index) => Step::Fact(*index),
-                    Step::Closed(proposition) => Step::Closed(proposition.clone()),
-                }];
                 if edge.endpoint == *desired.right && (!desired.strict || strict) {
-                    return Some(self.ieee_chain_proof(goal, &reached, position, &steps));
+                    let step = [clone_step(&edge.step)];
+                    return Some(self.ieee_chain_proof(goal, &reached, position, &step));
                 }
-                let seen_key = (edge.endpoint.clone(), strict);
-                if let Err(pos) = seen.binary_search(&seen_key) {
-                    seen.insert(pos, seen_key);
+                if let Err(pos) = seen.binary_search_by(|(endpoint, seen_strict)| {
+                    endpoint
+                        .cmp(&edge.endpoint)
+                        .then_with(|| seen_strict.cmp(&strict))
+                }) {
+                    seen.insert(pos, (edge.endpoint.clone(), strict));
                     let next = reached.len();
                     reached.push(Reached {
                         endpoint: edge.endpoint.clone(),
                         strict,
                         previous: Some(position),
-                        steps,
+                        steps: vec![clone_step(&edge.step)],
                     });
                     pending.push_back(next);
                 }
