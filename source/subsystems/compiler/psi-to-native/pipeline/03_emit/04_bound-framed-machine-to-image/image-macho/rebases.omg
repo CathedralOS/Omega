@@ -115,7 +115,7 @@ public machine build_macho_rebase_info(
                 byte_len: 0u64
             },
         false -> {
-            let collected: CollectSites = collect(relocs, data_len, sites_out, 0u64, 0u64);
+            let collected: CollectSites = collect(relocs, data_len, sites_out, 0u64, 0u64, 0u64, true);
             match collected.status != REBASE_OK {
                 true -> MachoRebaseResult { status: collected.status, site_count: 0u64, byte_len: 0u64 },
                 false ->
@@ -123,8 +123,14 @@ public machine build_macho_rebase_info(
                         true -> MachoRebaseResult { status: REBASE_OK, site_count: 0u64, byte_len: 0u64 },
                         false -> {
                             let n: u64 = collected.count;
-                            sort_sites(@mutable sites_out[0..n], 1u64);
-                            match has_duplicate(@sites_out[0..n], 1u64) {
+                            let duplicate: bool = match collected.strictly_increasing {
+                                true -> false,
+                                false -> {
+                                    sort_sites(@mutable sites_out[0..n], 1u64);
+                                    has_duplicate(@sites_out[0..n], 1u64)
+                                }
+                            };
+                            match duplicate {
                                 true -> MachoRebaseResult {
                                         status: REBASE_ERR_DUPLICATE_SITE,
                                         site_count: 0u64,
@@ -165,7 +171,9 @@ public machine build_macho_rebase_info(
         data_len: u64,
         out: @mutable [MachoRebaseSite],
         idx: u64,
-        count: u64
+        count: u64,
+        prev_offset: u64,
+        strictly_increasing: bool
     ) -> CollectSites
         requires idx <= relocs.length && count <= out.length
         ensures result.count <= out.length
@@ -173,37 +181,67 @@ public machine build_macho_rebase_info(
         terminates by relocs.length - idx
     {
         transition idx < relocs.length {
-            false -> CollectSites { status: REBASE_OK, count: count },
+            false -> CollectSites {
+                    status: REBASE_OK,
+                    count: count,
+                    strictly_increasing: strictly_increasing
+                },
             true -> {
                 let r: RelocationInput = relocs[idx];
                 match r.kind != RELOC_ABSOLUTE64 {
-                    true -> collect(relocs, data_len, out, idx + 1u64, count),
+                    true -> collect(relocs, data_len, out, idx + 1u64, count, prev_offset, strictly_increasing),
                     false ->
                         match r.section != SECTION_DATA {
-                            true -> CollectSites { status: REBASE_ERR_BAD_SECTION, count: 0u64 },
+                            true -> CollectSites {
+                                    status: REBASE_ERR_BAD_SECTION,
+                                    count: 0u64,
+                                    strictly_increasing: false
+                                },
                             false ->
                                 match r.byte_width != POINTER_WIDTH {
-                                    true -> CollectSites { status: REBASE_ERR_BAD_WIDTH, count: 0u64 },
+                                    true -> CollectSites {
+                                            status: REBASE_ERR_BAD_WIDTH,
+                                            count: 0u64,
+                                            strictly_increasing: false
+                                        },
                                     false ->
                                         match (r.offset % POINTER_WIDTH) != 0u64 {
-                                            true -> CollectSites { status: REBASE_ERR_UNALIGNED, count: 0u64 },
+                                            true -> CollectSites {
+                                                    status: REBASE_ERR_UNALIGNED,
+                                                    count: 0u64,
+                                                    strictly_increasing: false
+                                                },
                                             false ->
                                                 match r.offset > data_len || data_len - r.offset < POINTER_WIDTH {
-                                                    true -> CollectSites { status: REBASE_ERR_OUT_OF_DATA, count: 0u64 },
+                                                    true -> CollectSites {
+                                                            status: REBASE_ERR_OUT_OF_DATA,
+                                                            count: 0u64,
+                                                            strictly_increasing: false
+                                                        },
                                                     false ->
                                                         match !r.symbol_valid || r.symbol_section == SECTION_NONE {
-                                                            true -> CollectSites { status: REBASE_ERR_BAD_SYMBOL, count: 0u64 },
+                                                            true -> CollectSites {
+                                                                    status: REBASE_ERR_BAD_SYMBOL,
+                                                                    count: 0u64,
+                                                                    strictly_increasing: false
+                                                                },
                                                             false ->
                                                                 match count < out.length {
-                                                                    false -> CollectSites { status: REBASE_ERR_BUFFER_TOO_SMALL, count: 0u64 },
+                                                                    false ->
+                                                                        CollectSites {
+                                                                            status: REBASE_ERR_BUFFER_TOO_SMALL,
+                                                                            count: 0u64,
+                                                                            strictly_increasing: false
+                                                                        },
                                                                     true -> {
+                                                                        let next_strict: bool = strictly_increasing && (count == 0u64 || r.offset > prev_offset);
                                                                         out[count] = MachoRebaseSite {
                                                                             offset: r.offset,
                                                                             symbol_section: r.symbol_section,
                                                                             symbol_offset: r.symbol_offset,
                                                                             addend: r.addend
                                                                         };
-                                                                        collect(relocs, data_len, out, idx + 1u64, count + 1u64)
+                                                                        collect(relocs, data_len, out, idx + 1u64, count + 1u64, r.offset, next_strict)
                                                                     }
                                                                 }
                                                         }
@@ -316,6 +354,7 @@ public machine build_macho_rebase_info(
 data CollectSites [copy] {
     status: u8;
     count: u64;
+    strictly_increasing: bool;
 }
 
 // Verifies that every 64-bit little-endian pointer patched into `data_bytes`
