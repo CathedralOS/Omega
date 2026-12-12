@@ -1,0 +1,292 @@
+// Stage 01 domain name/policy rules, proposition declaration retirement, and package path scanning.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/{domains.rs,propositions.rs,namespaces.rs,traits.rs}.
+
+public const PATH_TOKEN_OTHER: u32 = 0u32;
+public const PATH_TOKEN_IDENTIFIER: u32 = 1u32;
+public const PATH_TOKEN_DOT: u32 = 2u32;
+public const PATH_TOKEN_COLON_COLON: u32 = 3u32;
+public const PATH_TOKEN_SEMICOLON: u32 = 4u32;
+
+public const DOMAIN_ACCESS_OK_SEMICOLON: u32 = 0u32;
+public const DOMAIN_ACCESS_OK_POLICY: u32 = 1u32;
+public const DOMAIN_ACCESS_OK_TERMINATED_AFTER_REQUIRES: u32 = 2u32;
+public const DOMAIN_ACCESS_ERR_EMPTY_BODY: u32 = 3u32;
+public const DOMAIN_ACCESS_ERR_LEGACY_ROUTE_BODY: u32 = 4u32;
+public const DOMAIN_ACCESS_ERR_OPERATOR_IN_BODY: u32 = 5u32;
+public const DOMAIN_ACCESS_ERR_PREDICATE_BODY: u32 = 6u32;
+public const DOMAIN_ACCESS_ERR_LATE_SATISFIES: u32 = 7u32;
+public const DOMAIN_ACCESS_ERR_RETIRED_ESTABLISHED: u32 = 8u32;
+public const DOMAIN_ACCESS_ERR_EXPECTED_END: u32 = 9u32;
+
+public const DOMAIN_HEAD_SEMICOLON: u32 = 0u32;
+public const DOMAIN_HEAD_LEFT_BRACE: u32 = 1u32;
+public const DOMAIN_HEAD_ACCESS: u32 = 2u32;
+public const DOMAIN_HEAD_SATISFIES: u32 = 3u32;
+public const DOMAIN_HEAD_ESTABLISHED: u32 = 4u32;
+public const DOMAIN_HEAD_OTHER: u32 = 5u32;
+
+public const DOMAIN_BODY_RIGHT_BRACE: u32 = 0u32;
+public const DOMAIN_BODY_LEGACY_ROUTE: u32 = 1u32;
+public const DOMAIN_BODY_OPERATOR_OR_BOUNDARY: u32 = 2u32;
+public const DOMAIN_BODY_OTHER: u32 = 3u32;
+
+public const PROPOSITION_STATUS_OK_PRIMITIVE: u32 = 0u32;
+public const PROPOSITION_STATUS_ERR_LIFETIMES: u32 = 1u32;
+public const PROPOSITION_STATUS_ERR_RETIRED_EVIDENCE: u32 = 2u32;
+public const PROPOSITION_STATUS_ERR_RETIRED_DECLARATION: u32 = 3u32;
+
+public const DOMAIN_CLASSIFICATION_UNKNOWN: u32 = 0u32;
+public const DOMAIN_CLASSIFICATION_PROGRESS_PROFILE: u32 = 1u32;
+
+public data PackagePathScanResult [copy] {
+    valid: bool;
+    segment_count: u64;
+    end_index: u64;
+    consumed_semicolon: bool;
+}
+
+// Mirrors `domains.rs`: decide whether the declaring file exposes `Carrier::Domain`
+// (`include_target = parameters_empty || fixed_name`) and whether the single-segment
+// generic-carrier fast path can reuse `first_segment` without heap allocation.
+public machine should_include_domain_target_label(
+    type_parameter_count: u64,
+    is_file_carrier: bool,
+    carrier_matches_type_parameter: bool
+) -> bool {
+    let fixed_name: bool = is_file_carrier || !carrier_matches_type_parameter;
+    type_parameter_count == 0u64 || fixed_name
+}
+
+public machine can_reuse_single_domain_segment_identifier(
+    include_target: bool,
+    extra_segment_count: u64
+) -> bool {
+    !include_target && extra_segment_count == 0u64
+}
+
+// Mirrors `domains.rs::parse_domain_classification`: only `ProgressProfile` is compiler-owned.
+public machine classify_domain_classification_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 15u64 {
+        false -> DOMAIN_CLASSIFICATION_UNKNOWN,
+        true -> {
+            let is_progress_profile: bool = word_bytes[0u64] == 80u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 103u8
+                && word_bytes[4u64] == 114u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8 && word_bytes[7u64] == 115u8 && word_bytes[8u64] == 80u8
+                && word_bytes[9u64] == 114u8 && word_bytes[10u64] == 111u8 && word_bytes[11u64] == 102u8 && word_bytes[12u64] == 105u8 && word_bytes[13u64] == 108u8
+                && word_bytes[14u64] == 101u8;
+            match is_progress_profile {
+                true -> DOMAIN_CLASSIFICATION_PROGRESS_PROFILE,
+                false -> DOMAIN_CLASSIFICATION_UNKNOWN
+            }
+        }
+    }
+}
+
+// Mirrors `domains.rs::parse_domain_access_policy` status dispatch.
+public machine classify_domain_access_tail(
+    head_kind: u32,
+    body_kind: u32,
+    requires_consumed: bool,
+    at_requires_terminator: bool
+) -> u32 {
+    match head_kind {
+        0u32 -> DOMAIN_ACCESS_OK_SEMICOLON, // DOMAIN_HEAD_SEMICOLON
+        1u32 -> { // DOMAIN_HEAD_LEFT_BRACE
+            match body_kind {
+                0u32 -> DOMAIN_ACCESS_ERR_EMPTY_BODY, // DOMAIN_BODY_RIGHT_BRACE
+                1u32 -> DOMAIN_ACCESS_ERR_LEGACY_ROUTE_BODY, // DOMAIN_BODY_LEGACY_ROUTE
+                2u32 -> DOMAIN_ACCESS_ERR_OPERATOR_IN_BODY, // DOMAIN_BODY_OPERATOR_OR_BOUNDARY
+                _ -> DOMAIN_ACCESS_ERR_PREDICATE_BODY
+            }
+        },
+        2u32 -> DOMAIN_ACCESS_OK_POLICY, // DOMAIN_HEAD_ACCESS
+        3u32 -> DOMAIN_ACCESS_ERR_LATE_SATISFIES, // DOMAIN_HEAD_SATISFIES
+        4u32 -> DOMAIN_ACCESS_ERR_RETIRED_ESTABLISHED, // DOMAIN_HEAD_ESTABLISHED
+        _ -> {
+            match requires_consumed && at_requires_terminator {
+                true -> DOMAIN_ACCESS_OK_TERMINATED_AFTER_REQUIRES,
+                false -> DOMAIN_ACCESS_ERR_EXPECTED_END
+            }
+        }
+    }
+}
+
+machine legacy_route_tail_loop(
+    tokens: @[u32],
+    token_index: u64,
+    member_count: u64
+) -> bool
+    requires token_index <= tokens.length
+    requires member_count <= token_index
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    transition token_index < token_count {
+        false -> false,
+        true -> {
+            let current: u32 = tokens[token_index];
+            match current == PATH_TOKEN_COLON_COLON {
+                true -> {
+                    let member_index: u64 = token_index + 1u64;
+                    transition member_index < token_count {
+                        false -> false,
+                        true -> {
+                            match tokens[member_index] == PATH_TOKEN_IDENTIFIER {
+                                false -> false,
+                                true -> legacy_route_tail_loop(tokens, member_index + 1u64, member_count + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> member_count >= 2u64 && current == PATH_TOKEN_SEMICOLON
+            }
+        }
+    }
+}
+
+// Mirrors `domains.rs::at_legacy_authored_route`: checks `Ident (:: Ident)+ ;` with guarded head.
+public machine is_legacy_authored_route(
+    tokens: @[u32],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    transition start_index < token_count {
+        false -> false,
+        true -> {
+            match tokens[start_index] == PATH_TOKEN_IDENTIFIER {
+                false -> false,
+                true -> legacy_route_tail_loop(tokens, start_index + 1u64, 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `propositions.rs::parse_proposition_definition` check order:
+// lifetimes -> retired evidence/`{` -> semicolon & toolchain & compiler-known vocabulary.
+public machine validate_proposition_declaration(
+    has_lifetime_parameters: bool,
+    at_evidence_or_left_brace: bool,
+    at_semicolon: bool,
+    is_toolchain_file: bool,
+    is_compiler_known_vocabulary: bool
+) -> u32 {
+    match has_lifetime_parameters {
+        true -> PROPOSITION_STATUS_ERR_LIFETIMES,
+        false -> {
+            match at_evidence_or_left_brace {
+                true -> PROPOSITION_STATUS_ERR_RETIRED_EVIDENCE,
+                false -> {
+                    match at_semicolon && is_toolchain_file && is_compiler_known_vocabulary {
+                        true -> PROPOSITION_STATUS_OK_PRIMITIVE,
+                        false -> PROPOSITION_STATUS_ERR_RETIRED_DECLARATION
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_package_path_tail_loop(
+    tokens: @[u32],
+    token_index: u64,
+    segment_count: u64
+) -> PackagePathScanResult
+    requires token_index <= tokens.length
+    requires segment_count <= token_index
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    transition token_index < token_count {
+        false -> PackagePathScanResult {
+                valid: true,
+                segment_count: segment_count,
+                end_index: token_index,
+                consumed_semicolon: false
+            },
+        true -> {
+            let current: u32 = tokens[token_index];
+            match current == PATH_TOKEN_DOT || current == PATH_TOKEN_COLON_COLON {
+                true -> {
+                    let member_index: u64 = token_index + 1u64;
+                    transition member_index < token_count {
+                        false -> PackagePathScanResult {
+                                valid: false,
+                                segment_count: segment_count,
+                                end_index: member_index,
+                                consumed_semicolon: false
+                            },
+                        true -> {
+                            match tokens[member_index] == PATH_TOKEN_IDENTIFIER {
+                                false ->
+                                    PackagePathScanResult {
+                                        valid: false,
+                                        segment_count: segment_count,
+                                        end_index: member_index,
+                                        consumed_semicolon: false
+                                    },
+                                true -> scan_package_path_tail_loop(tokens, member_index + 1u64, segment_count + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    match current == PATH_TOKEN_SEMICOLON {
+                        true -> PackagePathScanResult {
+                                valid: true,
+                                segment_count: segment_count,
+                                end_index: token_index + 1u64,
+                                consumed_semicolon: true
+                            },
+                        false -> PackagePathScanResult {
+                                valid: true,
+                                segment_count: segment_count,
+                                end_index: token_index,
+                                consumed_semicolon: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `namespaces.rs::parse_package_declaration` and `parse_dot_or_colon_path`.
+public machine scan_package_declaration_path(
+    tokens: @[u32],
+    start_index: u64
+) -> PackagePathScanResult
+    requires start_index <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    transition start_index < token_count {
+        false -> PackagePathScanResult {
+                valid: false,
+                segment_count: 0u64,
+                end_index: start_index,
+                consumed_semicolon: false
+            },
+        true -> {
+            match tokens[start_index] == PATH_TOKEN_IDENTIFIER {
+                false -> PackagePathScanResult {
+                        valid: false,
+                        segment_count: 0u64,
+                        end_index: start_index,
+                        consumed_semicolon: false
+                    },
+                true -> scan_package_path_tail_loop(tokens, start_index + 1u64, 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `traits.rs::parse_trait_definition` single-check `requires` gate and
+// `parse_refinement_clause` empty-span guards.
+public machine allows_trait_header_requires(
+    is_refinement: bool,
+    at_requires: bool
+) -> bool {
+    !at_requires || !is_refinement
+}

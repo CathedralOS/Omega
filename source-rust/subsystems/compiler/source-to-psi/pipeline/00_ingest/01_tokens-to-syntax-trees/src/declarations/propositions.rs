@@ -28,18 +28,19 @@ pub(crate) fn parse_proposition_definition<'tokens, 'source>(
     // and carry a witness in ordinary constrained data. Only the core
     // library's compiler-known assembly effects stay formula-less, and an
     // authored file may not declare even those names.
-    let compiler_known = input.file.is_none_or(|file| file.toolchain != Some(false))
-        && language_core::core_vocabulary::CoreVocabularyCatalog::classify_bundled(
-            language_core::bundled_files::BundledFile::CoreAssemblyModel,
-            name.as_str(syntax_trees),
-        )
-        .is_some();
     if input.at_contextual("evidence") || input.at_punctuation(PunctuationKind::LeftBrace) {
         return Err(input.error_here(
             "`proposition` evidence is retired; carry the witness in ordinary constrained data or a theorem parameter",
         ));
     }
-    if !compiler_known || !input.at_punctuation(PunctuationKind::Semicolon) {
+    let compiler_known = input.at_punctuation(PunctuationKind::Semicolon)
+        && input.file.is_none_or(|file| file.toolchain != Some(false))
+        && language_core::core_vocabulary::CoreVocabularyCatalog::classify_bundled(
+            language_core::bundled_files::BundledFile::CoreAssemblyModel,
+            name.as_str(syntax_trees),
+        )
+        .is_some();
+    if !compiler_known {
         return Err(input.error_here(
             "`proposition` declarations are retired; name the formula with `let name(...): |proof|::Strict<0> = formula;`",
         ));
