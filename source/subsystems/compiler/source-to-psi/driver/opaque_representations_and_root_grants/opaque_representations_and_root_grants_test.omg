@@ -1,0 +1,172 @@
+use opaque_representations.omg as opaque;
+use root_grants.omg as grants;
+
+public trait CompilerDriverOpaqueRepresentationsAndRootGrantsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_inert_carrier_validation_and_negative_twins()
+    satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
+    crashes? Trap
+{
+    // Node 0: unrestricted CheckedShape record with children [1 (FixedArray of 2), 2 (Primitive)]
+    // Node 3: Affine CheckedShape record (valid for PlacementOnly, rejected for CheckedSemanticCopy)
+    // Node 4: Recursive record referencing itself (node 4)
+    // Node 5: Constrained domain with cleanup/alias (rejected)
+    let nodes: [|opaque|::CarrierTypeNode; 6] = [
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_DATA_RECORD,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: true,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+            runtime_child_count: 2u64,
+            runtime_child_indices: [1u64, 2u64, 0u64, 0u64]
+        },
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_FIXED_ARRAY,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: true,
+            element_type_index: 2u64,
+            is_closed_checked_shape: false,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+            runtime_child_count: 0u64,
+            runtime_child_indices: [0u64, 0u64, 0u64, 0u64]
+        },
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_PRIMITIVE,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: false,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+            runtime_child_count: 0u64,
+            runtime_child_indices: [0u64, 0u64, 0u64, 0u64]
+        },
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_DATA_RECORD,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: true,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_AFFINE,
+            runtime_child_count: 1u64,
+            runtime_child_indices: [2u64, 0u64, 0u64, 0u64]
+        },
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_DATA_RECORD,
+            domain_is_plain_no_cleanup_no_alias: true,
+            base_type_index: 0u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: true,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+            runtime_child_count: 1u64,
+            runtime_child_indices: [4u64, 0u64, 0u64, 0u64]
+        },
+        |opaque|::CarrierTypeNode {
+            is_valid: true,
+            node_kind: |opaque|::NODE_CONSTRAINED,
+            domain_is_plain_no_cleanup_no_alias: false,
+            base_type_index: 2u64,
+            fixed_array_has_closed_length: false,
+            element_type_index: 0u64,
+            is_closed_checked_shape: false,
+            has_cleanup_selection: false,
+            multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+            runtime_child_count: 0u64,
+            runtime_child_indices: [0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+
+    let copy_kind: u8 = |opaque|::copy_disposition_for_opaque(|opaque|::MULTIPLICITY_UNRESTRICTED);
+    let place_kind: u8 = |opaque|::copy_disposition_for_opaque(|opaque|::MULTIPLICITY_AFFINE);
+    require_true(|opaque|::validate_inert_carrier(nodes[0u64..6u64], 0u64, copy_kind) == |opaque|::CARRIER_OK);
+    require_true(|opaque|::validate_inert_carrier(nodes[0u64..6u64], 3u64, place_kind) == |opaque|::CARRIER_OK);
+    require_true(|opaque|::validate_inert_carrier(nodes[0u64..6u64], 3u64, copy_kind) == |opaque|::CARRIER_NOT_STRUCTURALLY_COPYABLE);
+    require_true(|opaque|::validate_inert_carrier(nodes[0u64..6u64], 4u64, copy_kind) == |opaque|::CARRIER_RECURSIVE);
+    require_true(|opaque|::validate_inert_carrier(nodes[0u64..6u64], 5u64, copy_kind) == |opaque|::CARRIER_DOMAIN_CLEANUP_OR_ALIAS);
+}
+
+public machine test_root_grant_classification_and_target_narrowing()
+    satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
+    crashes? Trap
+{
+    require_true(|grants|::classify_root_grant_subject(|grants|::RootGrantSubjectInput {
+        kind: |grants|::SUBJECT_KIND_CONFORMANCE,
+        has_application: false,
+        has_generic_parameters: true,
+        has_complete_callable_identity: false
+    }) == |grants|::GRANT_SUBJECT_INVALID);
+    require_true(|grants|::classify_root_grant_subject(|grants|::RootGrantSubjectInput {
+        kind: |grants|::SUBJECT_KIND_CONFORMANCE,
+        has_application: true,
+        has_generic_parameters: true,
+        has_complete_callable_identity: false
+    }) == |grants|::GRANT_SUBJECT_PROVIDER);
+
+    // Target-keyed selections narrow the grant to sorted unique targets [1, 3]
+    let keyed_selections: [|grants|::ProviderSelectionTargetRow; 4] = [
+        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 3u64 },
+        |grants|::ProviderSelectionTargetRow {
+            provider_symbol_id: 99u64,
+            has_target: false,
+            target_id: 0u64
+        },
+        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 1u64 },
+        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 3u64 }
+    ];
+    mutable targets: |grants|::GrantSelectedTargets;
+    let count: u64 = |grants|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 42u64, keyed_selections[0u64..4u64], @mutable targets);
+    require_true(count == 2u64 && !targets.overflowed);
+    require_true(targets.target_ids[0u64] == 1u64 && targets.target_ids[1u64] == 3u64);
+
+    // Any target-agnostic selection for the same provider clears to universal (count == 0)
+    let universal_selections: [|grants|::ProviderSelectionTargetRow; 2] = [
+        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 3u64 },
+        |grants|::ProviderSelectionTargetRow {
+            provider_symbol_id: 42u64,
+            has_target: false,
+            target_id: 0u64
+        }
+    ];
+    mutable universal_out: |grants|::GrantSelectedTargets;
+    let u_count: u64 = |grants|::collect_grant_selected_targets(
+        |grants|::GRANT_SUBJECT_PROVIDER,
+        42u64,
+        universal_selections[0u64..2u64],
+        @mutable universal_out
+    );
+    require_true(u_count == 0u64 && universal_out.count == 0u64);
+}

@@ -34,6 +34,13 @@ struct CarrierChoice {
     copy: OpaqueRepresentationCopyDisposition,
 }
 
+#[derive(Default)]
+struct InertCarrierScratch {
+    pending: Vec<(TypeReferenceHandle, bool)>,
+    active: Vec<TypeReferenceHandle>,
+    checked: Vec<TypeReferenceHandle>,
+}
+
 /// Every runtime field and every case can own storage, even if a particular
 /// handler never inspects it. Independently owned cleanup cannot migrate
 /// from the carrier to the opaque value.
@@ -41,17 +48,19 @@ fn inert_carrier(
     typed: &TypedTrees,
     root: TypeReferenceHandle,
     copy: OpaqueRepresentationCopyDisposition,
+    scratch: &mut InertCarrierScratch,
 ) -> Result<(), &'static str> {
-    let mut pending = vec![(root, false)];
-    let mut active = Vec::new();
-    let mut checked = Vec::new();
-    while let Some((reference, leaving)) = pending.pop() {
+    scratch.pending.clear();
+    scratch.active.clear();
+    scratch.checked.clear();
+    scratch.pending.push((root, false));
+    while let Some((reference, leaving)) = scratch.pending.pop() {
         if leaving {
-            active.pop();
-            checked.push(reference);
+            scratch.active.pop();
+            scratch.checked.push(reference);
             continue;
         }
-        if checked.contains(&reference) {
+        if scratch.checked.contains(&reference) {
             continue;
         }
         if !typed
@@ -60,11 +69,11 @@ fn inert_carrier(
         {
             return Err("opaque type has an unresolved field type");
         }
-        if active.contains(&reference) {
+        if scratch.active.contains(&reference) {
             return Err("opaque type cannot contain recursive by-value storage");
         }
-        active.push(reference);
-        pending.push((reference, true));
+        scratch.active.push(reference);
+        scratch.pending.push((reference, true));
         match typed.type_reference_table.type_reference(reference) {
             TypeReferenceNode::Unit => {}
             TypeReferenceNode::Constrained {
@@ -89,12 +98,12 @@ fn inert_carrier(
                         }
                     }
                 }
-                pending.push((*base_type, false));
+                scratch.pending.push((*base_type, false));
             }
             TypeReferenceNode::FixedArray { element_type, .. }
                 if typed.closed_fixed_array_length(reference).is_some() =>
             {
-                pending.push((*element_type, false))
+                scratch.pending.push((*element_type, false))
             }
             TypeReferenceNode::Named { .. }
                 if typed.primitive_type_reference(reference).is_some() => {}
@@ -120,9 +129,9 @@ fn inert_carrier(
                 for member in typed.data_members(data) {
                     match member {
                         DataMember::Field(field) if !field.relevance.is_erased() => {
-                            pending.push((field.type_reference, false))
+                            scratch.pending.push((field.type_reference, false))
                         }
-                        DataMember::Variant(case) => pending.extend(
+                        DataMember::Variant(case) => scratch.pending.extend(
                             typed
                                 .data_payload_fields(case)
                                 .iter()
@@ -148,6 +157,7 @@ fn form(
     declarations: &ProductDeclarationLookup<'_>,
     sources: &[(source_text::SourceId, [u8; 32])],
     request: &ProductDeclarationRequest,
+    scratch: &mut InertCarrierScratch,
 ) -> Result<CarrierChoice, String> {
     request.validate_shape()?;
     let [subject, implementation] = request.operands.as_ref() else {
@@ -220,7 +230,7 @@ fn form(
     } else {
         OpaqueRepresentationCopyDisposition::PlacementOnly
     };
-    inert_carrier(typed, *carrier_type, copy)?;
+    inert_carrier(typed, *carrier_type, copy, scratch)?;
     let nominal = |symbol| {
         typed
             .exact_owner_nominal_identity(symbol, sources)
@@ -286,16 +296,24 @@ pub fn collect_opaque_representations(
         .symbols
         .toolchain_source_identities()
         .map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
-        ]
-    })?;
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+            ]
+        })?;
+    let mut carrier_scratch = InertCarrierScratch::default();
     let formations = authored
         .rows
         .iter()
         .map(|row| {
-            form(typed, &declarations, sources, row.request).map_err(|reason| {
+            form(
+                typed,
+                &declarations,
+                sources,
+                row.request,
+                &mut carrier_scratch,
+            )
+            .map_err(|reason| {
                 refusal(
                     row.request,
                     DriverRefusalKind::BuildRequestOperandInvalid,

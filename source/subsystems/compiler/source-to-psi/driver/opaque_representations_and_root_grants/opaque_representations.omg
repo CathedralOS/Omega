@@ -1,0 +1,461 @@
+/*
+source-to-psi/driver/opaque_representations_and_root_grants/opaque_representations.omg:
+1:1 Omega port of inert-carrier DFS validation (cycle detection, constrained-domain
+cleanup checks, multiplicity & copy disposition checks) from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/opaque_representations.rs`
+
+Zero `terminates?`: every stack traversal and membership check carries a proved
+`terminates by` bound.
+*/
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const COPY_CHECKED_SEMANTIC: u8 = 0u8;
+public const COPY_PLACEMENT_ONLY: u8 = 1u8;
+
+public const NODE_UNIT: u8 = 0u8;
+public const NODE_PRIMITIVE: u8 = 1u8;
+public const NODE_CONSTRAINED: u8 = 2u8;
+public const NODE_FIXED_ARRAY: u8 = 3u8;
+public const NODE_DATA_RECORD: u8 = 4u8;
+public const NODE_OTHER_UNSUPPORTED: u8 = 5u8;
+
+public const CARRIER_OK: u8 = 0u8;
+public const CARRIER_UNRESOLVED: u8 = 1u8;
+public const CARRIER_RECURSIVE: u8 = 2u8;
+public const CARRIER_DOMAIN_CLEANUP_OR_ALIAS: u8 = 3u8;
+public const CARRIER_FIELD_OWNERSHIP_OR_CLEANUP: u8 = 4u8;
+public const CARRIER_NOT_STRUCTURALLY_COPYABLE: u8 = 5u8;
+public const CARRIER_UNSUPPORTED_STORAGE: u8 = 6u8;
+public const CARRIER_CAPACITY_EXCEEDED: u8 = 7u8;
+
+public const MAX_CHILD_FIELDS: u64 = 4u64;
+public const MAX_DFS_STACK: u64 = 32u64;
+
+public data CarrierTypeNode [copy] {
+    is_valid: bool;
+    node_kind: u8;
+    // For NODE_CONSTRAINED:
+    domain_is_plain_no_cleanup_no_alias: bool;
+    base_type_index: u64;
+    // For NODE_FIXED_ARRAY:
+    fixed_array_has_closed_length: bool;
+    element_type_index: u64;
+    // For NODE_DATA_RECORD:
+    is_closed_checked_shape: bool;
+    has_cleanup_selection: bool;
+    multiplicity: u8;
+    runtime_child_count: u64;
+    runtime_child_indices: [u64; 4];
+}
+
+public machine copy_disposition_for_opaque(
+    opaque_multiplicity: u8
+) -> u8
+    reaches none
+{
+    match opaque_multiplicity == MULTIPLICITY_UNRESTRICTED {
+        true -> COPY_CHECKED_SEMANTIC,
+        false -> COPY_PLACEMENT_ONLY
+    }
+}
+
+public machine validate_inert_carrier(
+    nodes: @[CarrierTypeNode],
+    root_node_index: u64,
+    copy_disposition: u8
+) -> u8
+    reaches none
+{
+    mutable pending_nodes: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable pending_leaving: [bool; 32] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable active_nodes: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable checked_nodes: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    pending_nodes[0u64] = root_node_index;
+    pending_leaving[0u64] = false;
+    dfs(nodes, copy_disposition, @mutable pending_nodes, @mutable pending_leaving, 1u64, @mutable active_nodes, 0u64, @mutable checked_nodes, 0u64, 256u64)
+
+    machine list_contains(
+        items: @[u64; 32],
+        remaining: u64,
+        target_value: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_DFS_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match items[item_index] == target_value {
+                    true -> true,
+                    false -> list_contains(items, item_index, target_value)
+                }
+            }
+        }
+    }
+
+    machine push_children(
+        node: CarrierTypeNode,
+        child_index: u64,
+        bounded_children: u64,
+        pending_nodes: @mutable [u64; 32],
+        pending_leaving: @mutable [bool; 32],
+        pending_len: u64
+    ) -> u64
+        reaches none
+        requires bounded_children <= MAX_CHILD_FIELDS
+        requires child_index <= bounded_children
+        requires pending_len <= MAX_DFS_STACK
+        ensures result <= MAX_DFS_STACK
+        terminates by bounded_children - child_index
+    {
+        match child_index == bounded_children || pending_len >= MAX_DFS_STACK {
+            true -> pending_len,
+            false -> {
+                pending_nodes[pending_len] = node.runtime_child_indices[child_index];
+                pending_leaving[pending_len] = false;
+                push_children(node, child_index + 1u64, bounded_children, pending_nodes, pending_leaving, pending_len + 1u64)
+            }
+        }
+    }
+
+    machine dfs(
+        nodes: @[CarrierTypeNode],
+        copy_disposition: u8,
+        pending_nodes: @mutable [u64; 32],
+        pending_leaving: @mutable [bool; 32],
+        pending_len: u64,
+        active_nodes: @mutable [u64; 32],
+        active_len: u64,
+        checked_nodes: @mutable [u64; 32],
+        checked_len: u64,
+        steps_remaining: u64
+    ) -> u8
+        reaches none
+        requires pending_len <= MAX_DFS_STACK
+        requires active_len <= MAX_DFS_STACK
+        requires checked_len <= MAX_DFS_STACK
+        terminates by steps_remaining
+    {
+        match pending_len == 0u64 {
+            true -> CARRIER_OK,
+            false ->
+                match steps_remaining == 0u64 {
+                    true -> CARRIER_CAPACITY_EXCEEDED,
+                    false -> {
+                        let popped_len: u64 = pending_len - 1u64;
+                        let current_index: u64 = pending_nodes[popped_len];
+                        let is_leaving: bool = pending_leaving[popped_len];
+                        match is_leaving {
+                            true -> {
+                                let next_active_len: u64 = match active_len > 0u64 {
+                                    true -> active_len - 1u64,
+                                    false -> 0u64
+                                };
+                                match checked_len >= MAX_DFS_STACK {
+                                    true -> CARRIER_CAPACITY_EXCEEDED,
+                                    false -> {
+                                        checked_nodes[checked_len] = current_index;
+                                        dfs(
+                                            nodes,
+                                            copy_disposition,
+                                            pending_nodes,
+                                            pending_leaving,
+                                            popped_len,
+                                            active_nodes,
+                                            next_active_len,
+                                            checked_nodes,
+                                            checked_len + 1u64,
+                                            steps_remaining - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            false ->
+                                match list_contains(checked_nodes, checked_len, current_index) {
+                                    true ->
+                                        dfs(
+                                            nodes,
+                                            copy_disposition,
+                                            pending_nodes,
+                                            pending_leaving,
+                                            popped_len,
+                                            active_nodes,
+                                            active_len,
+                                            checked_nodes,
+                                            checked_len,
+                                            steps_remaining - 1u64
+                                        ),
+                                    false ->
+                                        match current_index >= nodes.length || !nodes[current_index].is_valid {
+                                            true -> CARRIER_UNRESOLVED,
+                                            false ->
+                                                match list_contains(active_nodes, active_len, current_index) {
+                                                    true -> CARRIER_RECURSIVE,
+                                                    false ->
+                                                        match active_len >= MAX_DFS_STACK || popped_len >= MAX_DFS_STACK {
+                                                            true -> CARRIER_CAPACITY_EXCEEDED,
+                                                            false -> {
+                                                                active_nodes[active_len] = current_index;
+                                                                pending_nodes[popped_len] = current_index;
+                                                                pending_leaving[popped_len] = true;
+                                                                let base_pending_len: u64 = popped_len + 1u64;
+                                                                let node: CarrierTypeNode = nodes[current_index];
+                                                                match node.node_kind {
+                                                                    0u8 ->
+                                                                        dfs(
+                                                                            nodes,
+                                                                            copy_disposition,
+                                                                            pending_nodes,
+                                                                            pending_leaving,
+                                                                            base_pending_len,
+                                                                            active_nodes,
+                                                                            active_len + 1u64,
+                                                                            checked_nodes,
+                                                                            checked_len,
+                                                                            steps_remaining - 1u64
+                                                                        ),
+                                                                    1u8 ->
+                                                                        dfs(
+                                                                            nodes,
+                                                                            copy_disposition,
+                                                                            pending_nodes,
+                                                                            pending_leaving,
+                                                                            base_pending_len,
+                                                                            active_nodes,
+                                                                            active_len + 1u64,
+                                                                            checked_nodes,
+                                                                            checked_len,
+                                                                            steps_remaining - 1u64
+                                                                        ),
+                                                                    2u8 ->
+                                                                        match !node.domain_is_plain_no_cleanup_no_alias {
+                                                                            true -> CARRIER_DOMAIN_CLEANUP_OR_ALIAS,
+                                                                            false ->
+                                                                                match base_pending_len >= MAX_DFS_STACK {
+                                                                                    true -> CARRIER_CAPACITY_EXCEEDED,
+                                                                                    false -> {
+                                                                                        pending_nodes[base_pending_len] = node.base_type_index;
+                                                                                        pending_leaving[base_pending_len] = false;
+                                                                                        dfs(
+                                                                                            nodes,
+                                                                                            copy_disposition,
+                                                                                            pending_nodes,
+                                                                                            pending_leaving,
+                                                                                            base_pending_len + 1u64,
+                                                                                            active_nodes,
+                                                                                            active_len + 1u64,
+                                                                                            checked_nodes,
+                                                                                            checked_len,
+                                                                                            steps_remaining - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                        },
+                                                                    3u8 ->
+                                                                        match !node.fixed_array_has_closed_length {
+                                                                            true -> CARRIER_UNSUPPORTED_STORAGE,
+                                                                            false ->
+                                                                                match base_pending_len >= MAX_DFS_STACK {
+                                                                                    true -> CARRIER_CAPACITY_EXCEEDED,
+                                                                                    false -> {
+                                                                                        pending_nodes[base_pending_len] = node.element_type_index;
+                                                                                        pending_leaving[base_pending_len] = false;
+                                                                                        dfs(
+                                                                                            nodes,
+                                                                                            copy_disposition,
+                                                                                            pending_nodes,
+                                                                                            pending_leaving,
+                                                                                            base_pending_len + 1u64,
+                                                                                            active_nodes,
+                                                                                            active_len + 1u64,
+                                                                                            checked_nodes,
+                                                                                            checked_len,
+                                                                                            steps_remaining - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                        },
+                                                                    4u8 ->
+                                                                        match !node.is_closed_checked_shape || node.has_cleanup_selection || node.multiplicity == MULTIPLICITY_LINEAR {
+                                                                            true -> CARRIER_FIELD_OWNERSHIP_OR_CLEANUP,
+                                                                            false ->
+                                                                                match copy_disposition == COPY_CHECKED_SEMANTIC && node.multiplicity != MULTIPLICITY_UNRESTRICTED {
+                                                                                    true -> CARRIER_NOT_STRUCTURALLY_COPYABLE,
+                                                                                    false -> {
+                                                                                        let bounded_children: u64 = match node.runtime_child_count <= MAX_CHILD_FIELDS {
+                                                                                            true -> node.runtime_child_count,
+                                                                                            false -> MAX_CHILD_FIELDS
+                                                                                        };
+                                                                                        let next_pending_len: u64 = push_children(
+                                                                                            node,
+                                                                                            0u64,
+                                                                                            bounded_children,
+                                                                                            pending_nodes,
+                                                                                            pending_leaving,
+                                                                                            base_pending_len
+                                                                                        );
+                                                                                        dfs(
+                                                                                            nodes,
+                                                                                            copy_disposition,
+                                                                                            pending_nodes,
+                                                                                            pending_leaving,
+                                                                                            next_pending_len,
+                                                                                            active_nodes,
+                                                                                            active_len + 1u64,
+                                                                                            checked_nodes,
+                                                                                            checked_len,
+                                                                                            steps_remaining - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                        },
+                                                                    _ -> CARRIER_UNSUPPORTED_STORAGE
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}

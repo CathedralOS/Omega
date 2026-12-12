@@ -1,0 +1,10 @@
+use opaque_representations_and_root_grants_test.omg as opaque_grant_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "compiler_driver_opaque_representations_and_root_grants"
+    };
+    _ = builder.tests.group::<|opaque_grant_tests|::CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run>();
+}

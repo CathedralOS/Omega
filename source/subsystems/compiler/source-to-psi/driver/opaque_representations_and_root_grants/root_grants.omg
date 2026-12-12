@@ -1,0 +1,193 @@
+/*
+source-to-psi/driver/opaque_representations_and_root_grants/root_grants.omg:
+1:1 Omega port of product root-grant subject classification and target-scoped vs
+universal provider grant narrowing from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/root_grants.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const SUBJECT_KIND_CONFORMANCE: u8 = 0u8;
+public const SUBJECT_KIND_TRAIT_REQUIREMENT: u8 = 1u8;
+public const SUBJECT_KIND_ADMISSION_CLAIM_MACHINE: u8 = 2u8;
+public const SUBJECT_KIND_MACHINE_REQUIREMENT: u8 = 3u8;
+public const SUBJECT_KIND_UNKNOWN: u8 = 4u8;
+
+public const GRANT_SUBJECT_PROVIDER: u8 = 0u8;
+public const GRANT_SUBJECT_BOUNDARY_REQUIREMENT: u8 = 1u8;
+public const GRANT_SUBJECT_ACCEPTED_MACHINE: u8 = 2u8;
+public const GRANT_SUBJECT_INVALID: u8 = 3u8;
+
+public const MAX_GRANT_TARGETS: u64 = 16u64;
+
+public data RootGrantSubjectInput [copy] {
+    kind: u8;
+    has_application: bool;
+    has_generic_parameters: bool;
+    has_complete_callable_identity: bool;
+}
+
+public data ProviderSelectionTargetRow [copy] {
+    provider_symbol_id: u64;
+    has_target: bool;
+    target_id: u64;
+}
+
+public data GrantSelectedTargets [copy] {
+    count: u64;
+    overflowed: bool;
+    target_ids: [u64; 16];
+}
+
+public machine classify_root_grant_subject(
+    input: RootGrantSubjectInput
+) -> u8
+    reaches none
+{
+    match input.kind {
+        0u8 ->
+            match !input.has_application && input.has_generic_parameters {
+                true -> GRANT_SUBJECT_INVALID,
+                false -> GRANT_SUBJECT_PROVIDER
+            },
+        1u8 -> GRANT_SUBJECT_BOUNDARY_REQUIREMENT,
+        2u8 -> GRANT_SUBJECT_ACCEPTED_MACHINE,
+        3u8 ->
+            match input.has_complete_callable_identity {
+                true -> GRANT_SUBJECT_BOUNDARY_REQUIREMENT,
+                false -> GRANT_SUBJECT_INVALID
+            },
+        _ -> GRANT_SUBJECT_INVALID
+    }
+}
+
+machine insert_sorted_unique_target(
+    items: @mutable [u64; 16],
+    current_count: u64,
+    value: u64
+) -> u64
+    reaches none
+    requires current_count <= 16u64
+    ensures result <= 17u64
+{
+    let insert_pos: u64 = find_pos(items, current_count, 0u64, value);
+    match insert_pos < current_count && items[insert_pos] == value {
+        true -> current_count,
+        false ->
+            match current_count >= 16u64 {
+                true -> 17u64,
+                false -> {
+                    shift_right(items, current_count, insert_pos);
+                    items[insert_pos] = value;
+                    current_count + 1u64
+                }
+            }
+    }
+
+    machine find_pos(
+        items: @[u64; 16],
+        count: u64,
+        scan_index: u64,
+        value: u64
+    ) -> u64
+        reaches none
+        requires count <= 16u64
+        requires scan_index <= count
+        ensures result <= count
+        terminates by count - scan_index
+    {
+        match scan_index == count {
+            true -> count,
+            false ->
+                match items[scan_index] >= value {
+                    true -> scan_index,
+                    false -> find_pos(items, count, scan_index + 1u64, value)
+                }
+        }
+    }
+
+    machine shift_right(
+        items: @mutable [u64; 16],
+        write_index: u64,
+        stop_index: u64
+    )
+        reaches none
+        requires write_index < 16u64
+        requires stop_index <= write_index
+        terminates by write_index - stop_index
+    {
+        match write_index == stop_index {
+            true -> {
+            },
+            false -> {
+                let prev_index: u64 = write_index - 1u64;
+                items[write_index] = items[prev_index];
+                shift_right(items, prev_index, stop_index)
+            }
+        }
+    }
+}
+
+public machine collect_grant_selected_targets(
+    grant_subject_kind: u8,
+    provider_declaration_id: u64,
+    selections: @[ProviderSelectionTargetRow],
+    output: @mutable GrantSelectedTargets
+) -> u64
+    reaches none
+{
+    output.count = 0u64;
+    output.overflowed = false;
+    match grant_subject_kind != GRANT_SUBJECT_PROVIDER {
+        true -> 0u64,
+        false -> {
+            walk(provider_declaration_id, selections, 0u64, output);
+            output.count
+        }
+    }
+
+    machine walk(
+        provider_declaration_id: u64,
+        selections: @[ProviderSelectionTargetRow],
+        selection_index: u64,
+        output: @mutable GrantSelectedTargets
+    )
+        reaches none
+        requires selection_index <= selections.length
+        terminates by selections.length - selection_index
+    {
+        match selection_index == selections.length {
+            true -> {
+            },
+            false -> {
+                let row: ProviderSelectionTargetRow = selections[selection_index];
+                match row.provider_symbol_id != provider_declaration_id {
+                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, output),
+                    false ->
+                        match !row.has_target {
+                            // Any target-agnostic selection makes the grant universal (empty target list).
+                            true -> {
+                                output.count = 0u64;
+                            },
+                            false -> {
+                                let bounded_count: u64 = match output.count <= MAX_GRANT_TARGETS {
+                                    true -> output.count,
+                                    false -> MAX_GRANT_TARGETS
+                                };
+                                let next_count: u64 = insert_sorted_unique_target(@mutable output.target_ids, bounded_count, row.target_id);
+                                match next_count > MAX_GRANT_TARGETS {
+                                    true -> {
+                                        output.overflowed = true;
+                                    },
+                                    false -> {
+                                        output.count = next_count;
+                                        walk(provider_declaration_id, selections, selection_index + 1u64, output)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

@@ -174,6 +174,7 @@ pub fn collect_product_root_grants(
         .map(|row| subject(typed, &declarations, row.request, row.author, None))
         .collect::<Result<Vec<_>, _>>()?;
     let mut grants = Vec::new();
+    let mut target_names: Vec<&'static str> = Vec::new();
     for event in executed
         .iter()
         .filter(|event| event.request.operation == BuildOperation::BoundaryAcceptance)
@@ -202,21 +203,22 @@ pub fn collect_product_root_grants(
                 "executed root grant has no complete subject application",
             )
         })?;
-        let mut selected_targets = Vec::new();
+        target_names.clear();
         if matches!(selector.subject, RootGrantSubject::Provider { .. }) {
             for selection in selections
                 .iter()
                 .filter(|selection| selection.provider_type.symbol == selector.declaration)
             {
                 let Some(target) = selection.target else {
-                    selected_targets.clear();
+                    target_names.clear();
                     break;
                 };
-                selected_targets.push(target.canonical_name().to_owned());
+                target_names.push(target.canonical_name());
             }
-            selected_targets.sort_unstable();
-            selected_targets.dedup();
+            target_names.sort_unstable();
+            target_names.dedup();
         }
+        let selected_targets = target_names.iter().map(|name| (*name).to_owned()).collect();
         grants.push(AuthoredRootGrant {
             selector: selector.selector,
             subject: selector.subject,
