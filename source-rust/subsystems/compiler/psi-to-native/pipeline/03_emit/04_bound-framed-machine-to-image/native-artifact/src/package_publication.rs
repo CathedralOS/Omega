@@ -163,14 +163,14 @@ impl NativePackagePublicationReceipt {
                 .iter()
                 .zip(&contract_members)
                 .all(|(component, expected)| component.relative_path == *expected);
-        let root_matches = self.package_root.file_name()
-            == Some(std::ffi::OsStr::new(&format!(
-                "{}.app",
-                self.application_name
-            )));
-        let executable_matches = self
-            .executable_component()
-            .is_some_and(|component| component.byte_count == self.executable_byte_count);
+        let root_matches = self
+            .package_root
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .and_then(|file_name| file_name.strip_suffix(".app"))
+            == Some(self.application_name.as_str());
+        let executable_matches =
+            members_match && self.components[1].byte_count == self.executable_byte_count;
         members_match
             && root_matches
             && executable_matches
@@ -395,23 +395,27 @@ fn publish_package_with_observers(
         if package_tree_entries(&app_root)? != expected_shape {
             return Err("installed macOS package shape is not the exact contract tree".to_owned());
         }
-        for (relative, bytes) in &members {
-            let installed = std::fs::read(app_root.join(relative)).map_err(|error| {
+        let installed_plist = std::fs::read(app_root.join(&members[0].0)).map_err(|error| {
+            format!(
+                "failed to replay {}: {error}",
+                app_root.join(&members[0].0).display()
+            )
+        })?;
+        if installed_plist != members[0].1 {
+            return Err("installed package member failed exact replay".to_owned());
+        }
+        let installed_executable =
+            std::fs::read(app_root.join(&members[1].0)).map_err(|error| {
                 format!(
                     "failed to replay {}: {error}",
-                    app_root.join(relative).display()
+                    app_root.join(&members[1].0).display()
                 )
             })?;
-            if installed != *bytes {
-                return Err("installed package member failed exact replay".to_owned());
-            }
+        if installed_executable != members[1].1 {
+            return Err("installed package member failed exact replay".to_owned());
         }
-        let installed_plist = std::fs::read(app_root.join("Contents").join("Info.plist"))
-            .map_err(|error| format!("failed to replay installed Info.plist: {error}"))?;
         let plist_identifier = plist_identifier(&installed_plist)
             .ok_or_else(|| "installed Info.plist carries no CFBundleIdentifier".to_owned())?;
-        let installed_executable = std::fs::read(app_root.join(&executable_leaf))
-            .map_err(|error| format!("failed to replay installed executable: {error}"))?;
         let installed_identifier = image_macho::code_signature_identifier(&installed_executable)
             .ok_or_else(|| {
                 "installed executable carries no readable CodeDirectory identifier".to_owned()

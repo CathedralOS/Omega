@@ -3,6 +3,7 @@ use {wire}/digest_encoder.omg as de;
 use evidence.omg as ev;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;
+use package_wasm_and_dynamic_elf.omg as pwd;
 
 public data NaTestBufs {
     enc: |de|::DomainDigestEncoder;
@@ -339,4 +340,98 @@ public machine test_provider_execution_report_validation(
     let partial_req: [|ev|::ProviderExecutionRow; 1] = [exec_a];
     require_ok(|ev|::validate_provider_execution_reports(@plans[..], @good_execs[..], @partial_req[..]) == |ev|::EVIDENCE_REPORT_MISMATCH);
     require_ok(bufs.seen_buf.length == 16u64);
+}
+
+public machine test_package_wasm_dynamic_elf_and_stack_obligation(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // 1. WebAssembly binary/component header validation & identity digest.
+    let mod_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let comp_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x0du8, 0x00u8, 0x01u8, 0x00u8];
+    let file_name: [u8; 8] = "app.wasm";
+    let empty_name: [u8; 0] = [];
+    require_ok(|pwd|::validate_wasm_artifact_contents(true, false, @file_name[..], @mod_hdr[..]) == |pwd|::WASM_VALID);
+    require_ok(|pwd|::validate_wasm_artifact_contents(true, true, @file_name[..], @comp_hdr[..]) == |pwd|::WASM_VALID);
+    require_ok(|pwd|::validate_wasm_artifact_contents(true, true, @file_name[..], @mod_hdr[..]) == |pwd|::WASM_ERR_INVALID_COMPONENT_HEADER);
+    require_ok(|pwd|::validate_wasm_artifact_contents(false, false, @file_name[..], @mod_hdr[..]) == |pwd|::WASM_ERR_NOT_WASM_PROFILE);
+    require_ok(|pwd|::validate_wasm_artifact_contents(true, false, @empty_name[..], @mod_hdr[..]) == |pwd|::WASM_ERR_EMPTY_FILE_NAME);
+
+    let target_name: [u8; 11] = "wasm32_wasi";
+    let w_id_a: [u8; 32] = |pwd|::wasm_native_artifact_identity(@mutable bufs.enc, @target_name[..], @file_name[..], @mod_hdr[..]);
+    let w_id_b: [u8; 32] = |pwd|::wasm_native_artifact_identity(@mutable bufs.enc, @target_name[..], @file_name[..], @comp_hdr[..]);
+    require_ok(!|pi|::bytes32_eq(w_id_a, w_id_b));
+
+    // 2. Dynamic-ELF custody checks and domain-separated identity wrapping.
+    let dyn_id: [u8; 32] = |pwd|::dynamic_elf_native_artifact_identity(@mutable bufs.enc, w_id_a);
+    require_ok(!|pi|::bytes32_eq(dyn_id, w_id_a));
+    let good_dyn: |pwd|::DynamicElfCustodyCheck = |pwd|::DynamicElfCustodyCheck {
+        semantic_matches_object: true,
+        object_target_matches: true,
+        image_target_matches: true,
+        image_retains_object: true,
+        closure_receipt_matches: true,
+        provider_closure_report_id: 42u64,
+        identity_matches: true
+    };
+    require_ok(|pwd|::validate_dynamic_elf_custody(good_dyn) == |pwd|::DYN_ELF_OK);
+    let zero_dyn: |pwd|::DynamicElfCustodyCheck = |pwd|::DynamicElfCustodyCheck {
+        semantic_matches_object: true,
+        object_target_matches: true,
+        image_target_matches: true,
+        image_retains_object: true,
+        closure_receipt_matches: true,
+        provider_closure_report_id: 0u64,
+        identity_matches: true
+    };
+    require_ok(|pwd|::validate_dynamic_elf_custody(zero_dyn) == |pwd|::DYN_ELF_ERR_ZERO_PROVIDER_CLOSURE);
+
+    // 3. macOS `.app` application name, basename matching, plist extraction, and package evidence digest.
+    let good_app: [u8; 9] = "Demo_App1";
+    let bad_app: [u8; 8] = "Demo.App";
+    let bundle_base: [u8; 13] = "Demo_App1.app";
+    require_ok(|pwd|::is_valid_application_name(@good_app[..]));
+    require_ok(!|pwd|::is_valid_application_name(@bad_app[..]));
+    require_ok(|pwd|::root_basename_matches_app_bundle(@bundle_base[..], @good_app[..]));
+
+    let plist: [u8; 64] = "<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>org.demo</string>";
+    let span: |pwd|::PlistIdentifierSpan = |pwd|::extract_plist_bundle_identifier(@plist[..]);
+    require_ok(span.found && span.start_offset == 47u64 && span.byte_length == 8u64);
+
+    let comp_dig: [u8; 32] = |pwd|::package_component_digest(@mutable bufs.enc, @plist[..]);
+    let rel_pool: [u8; 19] = "Contents/Info.plist";
+    let comps: [|pwd|::PackageComponentEntry; 1] = [|pwd|::PackageComponentEntry { path_start: 0u64, path_length: 19u64, byte_count: 64u64, digest: comp_dig }];
+    let app_ident: [u8; 8] = "org.demo";
+    let ev_a: [u8; 32] = |pwd|::native_package_evidence_digest(
+        @mutable bufs.enc,
+        @bundle_base[..],
+        @good_app[..],
+        @app_ident[..],
+        w_id_a,
+        @rel_pool[..],
+        @comps[..]
+    );
+    let ev_b: [u8; 32] = |pwd|::native_package_evidence_digest(
+        @mutable bufs.enc,
+        @bundle_base[..],
+        @good_app[..],
+        @app_ident[..],
+        w_id_b,
+        @rel_pool[..],
+        @comps[..]
+    );
+    require_ok(!|pi|::bytes32_eq(ev_a, ev_b));
+
+    // 4. Stack-provision obligation identity formatting (hosted == 0 and hosted > 0).
+    let res_plain: |pi|::EncodeResult = |pwd|::format_stack_provision_identity(7u64, 4096u64, 16u32, 0u64, @mutable bufs.id_buf[..]);
+    // "stack-provision:7:4096:16" -> length 25
+    require_ok(res_plain.ok && res_plain.len == 25u64);
+    require_ok(bufs.id_buf[16u64] == 55u8 && bufs.id_buf[23u64] == 49u8 && bufs.id_buf[24u64] == 54u8);
+
+    let res_hosted: |pi|::EncodeResult = |pwd|::format_stack_provision_identity(7u64, 4096u64, 16u32, 2u64, @mutable bufs.id_buf[..]);
+    // "stack-provision:7:4096:16:hosted-2" -> length 34
+    require_ok(res_hosted.ok && res_hosted.len == 34u64);
+    require_ok(bufs.id_buf[25u64] == 58u8 && bufs.id_buf[32u64] == 45u8 && bufs.id_buf[33u64] == 50u8);
 }

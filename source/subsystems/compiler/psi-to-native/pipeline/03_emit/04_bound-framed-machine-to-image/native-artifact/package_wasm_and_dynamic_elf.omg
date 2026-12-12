@@ -1,0 +1,497 @@
+/*
+package_wasm_and_dynamic_elf.omg:
+1:1 Omega port of:
+- `native_artifact/wasm.rs`: WebAssembly artifact header & profile validation
+  and domain-separated BLAKE3 identity derivation
+- `native_artifact/dynamic_elf.rs`: Dynamic-ELF domain-separated BLAKE3
+  identity wrapping and custody validation checks
+- `package_publication.rs`: macOS `.app` bundle application-name validation,
+  component & evidence BLAKE3 digests, Info.plist `CFBundleIdentifier`
+  extraction, and receipt consistency verification
+- `component_description.rs`: `StackDemandFacts::obligation` identity formatting
+  (`stack-provision:<entry>:<ceiling>:<align>[:hosted-<n>]`)
+
+Zero `terminates?`: every loop carries a proved `terminates by` bound.
+*/
+
+use {wire}/digest_encoder.omg as de;
+use publication_and_identities.omg as pi;
+
+// ---------------------------------------------------------------------------
+// 1. WebAssembly native artifact validation & identity (`native_artifact/wasm.rs`)
+// ---------------------------------------------------------------------------
+
+public const WASM_VALID: u8 = 0u8;
+public const WASM_ERR_NOT_WASM_PROFILE: u8 = 1u8;
+public const WASM_ERR_INVALID_COMPONENT_HEADER: u8 = 2u8;
+public const WASM_ERR_INVALID_MODULE_HEADER: u8 = 3u8;
+public const WASM_ERR_EMPTY_FILE_NAME: u8 = 4u8;
+
+public machine validate_wasm_artifact_contents(
+    is_wasm_profile: bool,
+    is_wasi_p2_component: bool,
+    file_name: @[u8],
+    wasm_bytes: @[u8]
+) -> u8 {
+    match is_wasm_profile {
+        false -> WASM_ERR_NOT_WASM_PROFILE,
+        true -> {
+            transition wasm_bytes.length >= 8u64 {
+                false ->
+                    match is_wasi_p2_component {
+                        true -> WASM_ERR_INVALID_COMPONENT_HEADER,
+                        _ -> WASM_ERR_INVALID_MODULE_HEADER
+                    },
+                true -> {
+                    let magic_ok: bool = wasm_bytes[0u64] == 0x00u8 && wasm_bytes[1u64] == 0x61u8 && wasm_bytes[2u64] == 0x73u8 && wasm_bytes[3u64] == 0x6du8;
+                    let header_ok: bool = match is_wasi_p2_component {
+                        true -> magic_ok && wasm_bytes[4u64] == 0x0du8 && wasm_bytes[5u64] == 0x00u8 && wasm_bytes[6u64] == 0x01u8 && wasm_bytes[7u64] == 0x00u8,
+                        false ->
+                            magic_ok && wasm_bytes[4u64] == 0x01u8 && wasm_bytes[5u64] == 0x00u8 && wasm_bytes[6u64] == 0x00u8 && wasm_bytes[7u64] == 0x00u8
+                    };
+                    match header_ok {
+                        false ->
+                            match is_wasi_p2_component {
+                                true -> WASM_ERR_INVALID_COMPONENT_HEADER,
+                                _ -> WASM_ERR_INVALID_MODULE_HEADER
+                            },
+                        true ->
+                            match file_name.length == 0u64 {
+                                true -> WASM_ERR_EMPTY_FILE_NAME,
+                                _ -> WASM_VALID
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine wasm_native_artifact_identity(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    target_name: @[u8],
+    file_name: @[u8],
+    wasm_bytes: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 37] = "omega.wasm-native-artifact.blake3.v1\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_bytes(encoder, target_name);
+    |de|::dde_bytes(encoder, file_name);
+    |de|::dde_bytes(encoder, wasm_bytes);
+    |de|::dde_finish(encoder)
+}
+
+// ---------------------------------------------------------------------------
+// 2. Dynamic-ELF native artifact identity & custody (`native_artifact/dynamic_elf.rs`)
+// ---------------------------------------------------------------------------
+
+public const DYN_ELF_OK: u8 = 0u8;
+public const DYN_ELF_ERR_SEMANTIC_MISMATCH: u8 = 1u8;
+public const DYN_ELF_ERR_TARGET_MISMATCH: u8 = 2u8;
+public const DYN_ELF_ERR_OBJECT_SUBSTITUTED: u8 = 3u8;
+public const DYN_ELF_ERR_CLOSURE_DRIFT: u8 = 4u8;
+public const DYN_ELF_ERR_ZERO_PROVIDER_CLOSURE: u8 = 5u8;
+public const DYN_ELF_ERR_IDENTITY_MISMATCH: u8 = 6u8;
+
+public data DynamicElfCustodyCheck [copy] {
+    semantic_matches_object: bool;
+    object_target_matches: bool;
+    image_target_matches: bool;
+    image_retains_object: bool;
+    closure_receipt_matches: bool;
+    provider_closure_report_id: u64;
+    identity_matches: bool;
+}
+
+public machine validate_dynamic_elf_custody(
+    check: DynamicElfCustodyCheck
+) -> u8 {
+    match check.semantic_matches_object {
+        false -> DYN_ELF_ERR_SEMANTIC_MISMATCH,
+        true ->
+            match check.object_target_matches && check.image_target_matches {
+                false -> DYN_ELF_ERR_TARGET_MISMATCH,
+                true ->
+                    match check.image_retains_object {
+                        false -> DYN_ELF_ERR_OBJECT_SUBSTITUTED,
+                        true ->
+                            match check.closure_receipt_matches {
+                                false -> DYN_ELF_ERR_CLOSURE_DRIFT,
+                                true ->
+                                    match check.provider_closure_report_id == 0u64 {
+                                        true -> DYN_ELF_ERR_ZERO_PROVIDER_CLOSURE,
+                                        false ->
+                                            match check.identity_matches {
+                                                false -> DYN_ELF_ERR_IDENTITY_MISMATCH,
+                                                true -> DYN_ELF_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine dynamic_elf_native_artifact_identity(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    base_native_identity: [u8; 32]
+) -> [u8; 32] {
+    let domain: [u8; 44] = "omega.dynamic-elf-native-artifact.blake3.v1\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_raw(encoder, @base_native_identity[..]);
+    |de|::dde_finish(encoder)
+}
+
+// ---------------------------------------------------------------------------
+// 3. macOS `.app` package publication (`package_publication.rs`)
+// ---------------------------------------------------------------------------
+
+public data PackageComponentEntry [copy] {
+    path_start: u64;
+    path_length: u64;
+    byte_count: u64;
+    digest: [u8; 32];
+}
+
+public data PlistIdentifierSpan [copy] {
+    found: bool;
+    start_offset: u64;
+    byte_length: u64;
+}
+
+public machine is_valid_application_name(
+    name_bytes: @[u8]
+) -> bool {
+    match name_bytes.length == 0u64 {
+        true -> false,
+        false -> check_bytes(name_bytes, 0u64)
+    }
+
+    machine check_bytes(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            false -> true,
+            true -> {
+                let byte: u8 = bytes[byte_index];
+                let is_digit: bool = byte >= 48u8 && byte <= 57u8;
+                let is_upper: bool = byte >= 65u8 && byte <= 90u8;
+                let is_lower: bool = byte >= 97u8 && byte <= 122u8;
+                let is_sep: bool = byte == 95u8 || byte == 45u8;
+                match is_digit || is_upper || is_lower || is_sep {
+                    false -> false,
+                    true -> check_bytes(bytes, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine package_component_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    component_bytes: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 44] = "omega.published-package-component.blake3.v1\0";
+    |de|::dde_content(encoder, @domain[..], component_bytes)
+}
+
+public machine native_package_evidence_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    package_root: @[u8],
+    application_name: @[u8],
+    application_identifier: @[u8],
+    executable_container_digest: [u8; 32],
+    path_pool: @[u8],
+    components: @[PackageComponentEntry]
+) -> [u8; 32] {
+    let domain: [u8; 40] = "omega.native-package-evidence.blake3.v1\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_bytes(encoder, package_root);
+    |de|::dde_bytes(encoder, application_name);
+    |de|::dde_bytes(encoder, application_identifier);
+    |de|::dde_raw(encoder, @executable_container_digest[..]);
+    |de|::dde_u64(encoder, components.length);
+    feed_components(encoder, path_pool, components, 0u64);
+    |de|::dde_finish(encoder)
+
+    machine feed_path(
+        enc: @mutable |de|::DomainDigestEncoder,
+        pool: @[u8],
+        path_start: u64,
+        path_length: u64
+    ) {
+        transition path_start <= pool.length && path_length <= pool.length - path_start {
+            true -> |de|::dde_bytes(enc, @pool[path_start..path_start + path_length]),
+            false -> |de|::dde_u64(enc, 0u64)
+        }
+    }
+
+    machine feed_components(
+        enc: @mutable |de|::DomainDigestEncoder,
+        pool: @[u8],
+        entries: @[PackageComponentEntry],
+        entry_index: u64
+    )
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        transition entry_index < entries.length {
+            false -> {
+            },
+            true -> {
+                let entry: PackageComponentEntry = entries[entry_index];
+                feed_path(enc, pool, entry.path_start, entry.path_length);
+                |de|::dde_u64(enc, entry.byte_count);
+                |de|::dde_raw(enc, @entry.digest[..]);
+                feed_components(enc, pool, entries, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+machine slice_matches_at(
+    haystack: @[u8],
+    offset: u64,
+    needle: @[u8],
+    needle_index: u64
+) -> bool
+    requires offset <= haystack.length
+    requires needle.length <= haystack.length - offset
+    requires needle_index <= needle.length
+    terminates by needle.length - needle_index
+{
+    transition needle_index < needle.length {
+        false -> true,
+        true ->
+            match haystack[offset + needle_index] == needle[needle_index] {
+                false -> false,
+                true -> slice_matches_at(haystack, offset, needle, needle_index + 1u64)
+            }
+    }
+}
+
+machine find_subslice(
+    haystack: @[u8],
+    needle: @[u8],
+    scan_offset: u64
+) -> u64
+    requires scan_offset <= haystack.length
+    terminates by haystack.length - scan_offset
+{
+    transition needle.length <= haystack.length - scan_offset {
+        false -> haystack.length,
+        true ->
+            match slice_matches_at(haystack, scan_offset, needle, 0u64) {
+                true -> scan_offset,
+                false -> {
+                    transition scan_offset < haystack.length {
+                        true -> find_subslice(haystack, needle, scan_offset + 1u64),
+                        false -> haystack.length
+                    }
+                }
+            }
+    }
+}
+
+public machine extract_plist_bundle_identifier(
+    plist_bytes: @[u8]
+) -> PlistIdentifierSpan {
+    let open_tag: [u8; 39] = "<key>CFBundleIdentifier</key>\n\t<string>";
+    let close_tag: [u8; 9] = "</string>";
+    let open_pos: u64 = find_subslice(plist_bytes, @open_tag[..], 0u64);
+    transition open_pos < plist_bytes.length && 39u64 <= plist_bytes.length - open_pos {
+        false -> PlistIdentifierSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
+        true -> {
+            let value_start: u64 = open_pos + 39u64;
+            let close_pos: u64 = find_subslice(plist_bytes, @close_tag[..], value_start);
+            transition close_pos < plist_bytes.length && close_pos >= value_start {
+                false -> PlistIdentifierSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
+                true -> PlistIdentifierSpan {
+                        found: true,
+                        start_offset: value_start,
+                        byte_length: close_pos - value_start
+                    }
+            }
+        }
+    }
+}
+
+public machine root_basename_matches_app_bundle(
+    basename: @[u8],
+    application_name: @[u8]
+) -> bool {
+    let suffix: [u8; 4] = ".app";
+    transition basename.length >= 4u64 && basename.length - 4u64 == application_name.length {
+        false -> false,
+        true -> {
+            let prefix_ok: bool = slice_matches_at(basename, 0u64, application_name, 0u64);
+            let suffix_ok: bool = slice_matches_at(basename, application_name.length, @suffix[..], 0u64);
+            prefix_ok && suffix_ok
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Component description stack-provision obligation formatting
+//    (`component_description.rs::StackDemandFacts::obligation`)
+// ---------------------------------------------------------------------------
+
+machine write_decimal_u64(
+    value: u64,
+    out_bytes: @mutable [u8],
+    write_offset: u64
+) -> |pi|::EncodeResult
+    requires write_offset <= out_bytes.length
+{
+    mutable digits: [u8; 20];
+    let digit_count: u64 = extract_digits(value, @mutable digits[..], 0u64);
+    transition digit_count <= 20u64 && digit_count <= out_bytes.length - write_offset {
+        false -> |pi|::EncodeResult { ok: false, len: write_offset },
+        true -> {
+            copy_reversed(@digits[..], digit_count, out_bytes, write_offset, 0u64);
+            |pi|::EncodeResult { ok: true, len: write_offset + digit_count }
+        }
+    }
+
+    machine extract_digits(
+        remaining: u64,
+        buf: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires buf.length == 20u64 && written <= 20u64
+        terminates by 20u64 - written
+    {
+        transition written < 20u64 {
+            false -> written,
+            true -> {
+                let digit: u8 = (48u64 + (remaining % 10u64)) as u8;
+                buf[written] = digit;
+                let quotient: u64 = remaining / 10u64;
+                match quotient == 0u64 {
+                    true -> written + 1u64,
+                    false -> extract_digits(quotient, buf, written + 1u64)
+                }
+            }
+        }
+    }
+
+    machine copy_reversed(
+        src: @[u8],
+        count: u64,
+        dst: @mutable [u8],
+        dst_off: u64,
+        digit_index: u64
+    )
+        requires count <= src.length
+        requires dst_off <= dst.length && count <= dst.length - dst_off
+        requires digit_index <= count
+        terminates by count - digit_index
+    {
+        transition digit_index < count {
+            false -> {
+            },
+            true -> {
+                let src_idx: u64 = (count - 1u64) - digit_index;
+                dst[dst_off + digit_index] = src[src_idx];
+                copy_reversed(src, count, dst, dst_off, digit_index + 1u64)
+            }
+        }
+    }
+}
+
+machine append_literal(
+    literal: @[u8],
+    out_bytes: @mutable [u8],
+    write_offset: u64
+) -> |pi|::EncodeResult
+    requires write_offset <= out_bytes.length
+{
+    transition literal.length <= out_bytes.length - write_offset {
+        false -> |pi|::EncodeResult { ok: false, len: write_offset },
+        true -> {
+            copy_lit(literal, out_bytes, write_offset, 0u64);
+            |pi|::EncodeResult { ok: true, len: write_offset + literal.length }
+        }
+    }
+
+    machine copy_lit(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_off: u64,
+        byte_index: u64
+    )
+        requires dst_off <= dst.length && src.length <= dst.length - dst_off
+        requires byte_index <= src.length
+        terminates by src.length - byte_index
+    {
+        transition byte_index < src.length {
+            false -> {
+            },
+            true -> {
+                dst[dst_off + byte_index] = src[byte_index];
+                copy_lit(src, dst, dst_off, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine format_stack_provision_identity(
+    entry_machine_id: u64,
+    ceiling_bytes: u64,
+    stack_alignment: u32,
+    hosted_foreign_frames: u64,
+    out_bytes: @mutable [u8]
+) -> |pi|::EncodeResult {
+    let prefix: [u8; 16] = "stack-provision:";
+    let colon: [u8; 1] = ":";
+    let hosted_tag: [u8; 8] = ":hosted-";
+    let r0: |pi|::EncodeResult = append_literal(@prefix[..], out_bytes, 0u64);
+    transition r0.ok && r0.len <= out_bytes.length {
+        false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+        true -> {
+            let r1: |pi|::EncodeResult = write_decimal_u64(entry_machine_id, out_bytes, r0.len);
+            transition r1.ok && r1.len <= out_bytes.length {
+                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                true -> {
+                    let r2: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, r1.len);
+                    transition r2.ok && r2.len <= out_bytes.length {
+                        false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                        true -> {
+                            let r3: |pi|::EncodeResult = write_decimal_u64(ceiling_bytes, out_bytes, r2.len);
+                            transition r3.ok && r3.len <= out_bytes.length {
+                                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                                true -> {
+                                    let r4: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, r3.len);
+                                    transition r4.ok && r4.len <= out_bytes.length {
+                                        false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                                        true -> {
+                                            let r5: |pi|::EncodeResult = write_decimal_u64(stack_alignment as u64, out_bytes, r4.len);
+                                            transition r5.ok && r5.len <= out_bytes.length {
+                                                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                                                true ->
+                                                    match hosted_foreign_frames == 0u64 {
+                                                        true -> r5,
+                                                        false -> {
+                                                            let r6: |pi|::EncodeResult = append_literal(@hosted_tag[..], out_bytes, r5.len);
+                                                            transition r6.ok && r6.len <= out_bytes.length {
+                                                                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                                                                true -> write_decimal_u64(hosted_foreign_frames, out_bytes, r6.len)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
