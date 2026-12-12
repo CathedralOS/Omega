@@ -16,6 +16,27 @@ public const SNAPSHOT_ROUTE_STORED_COPY: u64 = 1u64;
 public const SNAPSHOT_ROUTE_EMPTY_STORED_COPY: u64 = 2u64;
 public const SNAPSHOT_ROUTE_MALFORMED: u64 = 3u64;
 
+public const PACKED_INPUT_DIRECT_CELLS: u64 = 0u64;
+public const PACKED_INPUT_STORED_STREAM: u64 = 1u64;
+public const PACKED_INPUT_MALFORMED: u64 = 2u64;
+
+public data PackedInputReadCheck [copy] {
+    argument_access: u64;
+    require_exact_lane_count: bool;
+    required_lane_count: u64;
+    snapshot_check: DirectSnapshotCheck;
+}
+
+public data PackedOutputPublishCheck [copy] {
+    result_is_unrestricted_plain: bool;
+    has_extra_qualifications: bool;
+    has_existing_structural_value: bool;
+    has_existing_array_binding: bool;
+    has_retired_binding: bool;
+    element_count: u64;
+    expected_leaf_count: u64;
+}
+
 public data DomainDeclaration [copy] {
     domain_identity: u64;
     carrier_type: u64;
@@ -264,4 +285,42 @@ public machine decompose_scalar_array_leaf_coordinates(
         false -> false,
         true -> decompose_leaf_coordinates_step(dimensions, output_coordinates, 0u64, leaf_index, total_leaf_count)
     }
+}
+
+public machine classify_packed_input_read_route(
+    read_check: PackedInputReadCheck,
+    binding_element_scalar_types: @[u64],
+    resolved_path_type_matches: bool,
+    empty_array_initialized: bool
+) -> u64 {
+    let lane_count_valid: bool = match read_check.require_exact_lane_count {
+        true -> read_check.snapshot_check.expected_leaf_count == read_check.required_lane_count,
+        false -> read_check.snapshot_check.expected_leaf_count <= read_check.required_lane_count
+    };
+    match read_check.argument_access == ACCESS_SHARED && lane_count_valid {
+        false -> PACKED_INPUT_MALFORMED,
+        true -> {
+            let route: u64 = classify_scalar_array_snapshot_route(
+                read_check.snapshot_check,
+                binding_element_scalar_types,
+                resolved_path_type_matches,
+                empty_array_initialized
+            );
+            match route == SNAPSHOT_ROUTE_DIRECT_BINDING {
+                true -> PACKED_INPUT_DIRECT_CELLS,
+                false ->
+                    match route == SNAPSHOT_ROUTE_STORED_COPY || route == SNAPSHOT_ROUTE_EMPTY_STORED_COPY {
+                        true -> PACKED_INPUT_STORED_STREAM,
+                        false -> PACKED_INPUT_MALFORMED
+                    }
+            }
+        }
+    }
+}
+
+public machine publish_packed_output_admitted(
+    publish_check: PackedOutputPublishCheck
+) -> bool {
+    publish_check.result_is_unrestricted_plain && !publish_check.has_extra_qualifications && !publish_check.has_existing_structural_value && !publish_check.has_existing_array_binding
+        && !publish_check.has_retired_binding && publish_check.element_count == publish_check.expected_leaf_count
 }

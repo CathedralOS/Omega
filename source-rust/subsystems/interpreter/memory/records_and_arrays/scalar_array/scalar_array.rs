@@ -326,6 +326,153 @@ impl TerminalExecution<'_> {
         value.snapshot()
     }
 
+    pub(crate) fn publish_packed_scalar_array(
+        &mut self,
+        place: semantic_vocabulary::PlaceId,
+        structural_type: StructuralTypeId,
+        count: u64,
+        values: impl IntoIterator<Item = Result<TerminalScalarValue, TerminalInterpretError>>,
+    ) -> Result<(), TerminalInterpretError> {
+        let packed = PackedScalarArrayValue::collect(
+            structural_type,
+            Vec::new(),
+            count,
+            values,
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish_packed(place, packed)
+    }
+
+    /// Stream elements of a scalar array directly from packed runtime cells or
+    /// stored leaf storage without allocating an intermediate `TerminalScalarArrayValue`
+    /// snapshot (`Arc` + `Vec` + cloned qualification lists).
+    pub(crate) fn visit_scalar_array_elements(
+        &self,
+        argument: &StructuralArgument,
+        structural_type: StructuralTypeId,
+        expected_len: Option<usize>,
+        mut visit: impl FnMut(usize, TerminalScalarValue) -> Result<(), TerminalInterpretError>,
+    ) -> Result<usize, TerminalInterpretError> {
+        let (scalar_type, count) = self
+            .structural_types()
+            .scalar_array_leaf_shape(structural_type)
+            .ok_or(malformed())?;
+        let leaf_count = usize::try_from(count).map_err(|_| malformed())?;
+        if let Some(required_len) = expected_len
+            && leaf_count != required_len
+        {
+            return Err(malformed());
+        }
+        if argument.path.is_empty()
+            && let Some(value) = self.scalar_array_values.get(&argument.place)
+        {
+            if value.structural_type != structural_type
+                || value.len() != leaf_count
+                || value
+                    .cells()
+                    .iter()
+                    .any(|cell| cell.scalar_type() != scalar_type)
+                || crate::engine::custody::place_is_claimed(&self.live_claims, argument.place)
+                || self.structural_values.contains_key(&argument.place)
+            {
+                return Err(malformed());
+            }
+            for (element_index, cell) in value.cells().iter().enumerate() {
+                visit(element_index, cell.read()?)?;
+            }
+            return Ok(leaf_count);
+        }
+        self.visit_stored_scalar_array_elements(
+            argument,
+            structural_type,
+            scalar_type,
+            count,
+            visit,
+        )?;
+        Ok(leaf_count)
+    }
+
+    fn verify_stored_empty_scalar_array(
+        &self,
+        argument: &StructuralArgument,
+        root_type: StructuralTypeId,
+        structural_type: StructuralTypeId,
+    ) -> Result<(), TerminalInterpretError> {
+        let types = self.structural_types();
+        let initialized = if let Some(array) = self.scalar_array_values.get(&argument.place) {
+            array.structural_type == root_type
+                && types
+                    .scalar_array_leaf_shape(root_type)
+                    .is_some_and(|(_, count)| count == 0 && array.is_empty())
+        } else {
+            let selected = self.resolve_live_storage_projection(
+                argument.place,
+                &argument.path,
+                StructuralAccess::SharedBorrow,
+            )?;
+            if let Some(loan) = selected.array_loan {
+                loan.initialized_empty_scalar_array(self, &[], structural_type)?
+            } else {
+                if selected.value.structural_type != structural_type {
+                    return Err(malformed());
+                }
+                self.initialized_empty_scalar_array(
+                    &crate::boundary::values::StructuralRuntimePlace::from(&selected.value),
+                    structural_type,
+                )?
+            }
+        };
+        if !initialized {
+            return Err(malformed());
+        }
+        Ok(())
+    }
+
+    fn visit_stored_scalar_array_elements(
+        &self,
+        argument: &StructuralArgument,
+        structural_type: StructuralTypeId,
+        scalar_type: ScalarType,
+        count: u64,
+        mut visit: impl FnMut(usize, TerminalScalarValue) -> Result<(), TerminalInterpretError>,
+    ) -> Result<(), TerminalInterpretError> {
+        let types = self.structural_types();
+        let root_type = self.live_structural_type(argument.place)?;
+        if crate::engine::custody::resolve_structural_path_type(&types, root_type, &argument.path)?
+            != structural_type
+        {
+            return Err(malformed());
+        }
+        if count == 0 {
+            return self.verify_stored_empty_scalar_array(argument, root_type, structural_type);
+        }
+        let mut dimensions = Vec::new();
+        let mut current = structural_type;
+        while let Some(StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        }) = types.get(&current).map(|declaration| &declaration.shape)
+        {
+            dimensions.push(*length);
+            current = *element;
+        }
+        let mut path = argument.path.clone();
+        let prefix = path.len();
+        for leaf in 0..count {
+            path.truncate(prefix);
+            let mut remainder = leaf;
+            let mut stride = count;
+            for length in &dimensions {
+                stride /= length;
+                path.push(StructuralPathSegment::FixedIndex(remainder / stride));
+                remainder %= stride;
+            }
+            let value = self.read_primitive_place(argument.place, &path, scalar_type)?;
+            visit(usize::try_from(leaf).map_err(|_| malformed())?, value)?;
+        }
+        Ok(())
+    }
+
     fn stored_scalar_array_copy(
         &self,
         argument: &StructuralArgument,
@@ -341,32 +488,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if count == 0 {
-            let initialized = if let Some(array) = self.scalar_array_values.get(&argument.place) {
-                array.structural_type == root_type
-                    && types
-                        .scalar_array_leaf_shape(root_type)
-                        .is_some_and(|(_, count)| count == 0 && array.is_empty())
-            } else {
-                let selected = self.resolve_live_storage_projection(
-                    argument.place,
-                    &argument.path,
-                    StructuralAccess::SharedBorrow,
-                )?;
-                if let Some(loan) = selected.array_loan {
-                    loan.initialized_empty_scalar_array(self, &[], structural_type)?
-                } else {
-                    if selected.value.structural_type != structural_type {
-                        return Err(malformed());
-                    }
-                    self.initialized_empty_scalar_array(
-                        &crate::boundary::values::StructuralRuntimePlace::from(&selected.value),
-                        structural_type,
-                    )?
-                }
-            };
-            if !initialized {
-                return Err(malformed());
-            }
+            self.verify_stored_empty_scalar_array(argument, root_type, structural_type)?;
             return TerminalScalarArrayValue::collect(
                 structural_type,
                 Vec::new(),
@@ -435,14 +557,10 @@ impl TerminalExecution<'_> {
             &source.path,
         )?;
         let integer = valid_type(source_type).ok_or(malformed())?;
-        let snapshot = self.scalar_array_snapshot(source, source_type)?;
-        let actual = snapshot.elements();
         let mut lanes = [0_i16; N];
-        if actual.len() > lanes.len() {
-            return Err(malformed());
-        }
-        for (lane, value) in lanes.iter_mut().zip(actual) {
-            let TerminalScalarValue::Integer { scalar_type, value } = *value else {
+        self.visit_scalar_array_elements(source, source_type, None, |lane_index, value| {
+            let lane = lanes.get_mut(lane_index).ok_or(malformed())?;
+            let TerminalScalarValue::Integer { scalar_type, value } = value else {
                 return Err(malformed());
             };
             if scalar_type != integer {
@@ -459,7 +577,8 @@ impl TerminalExecution<'_> {
                 ) => i16::from(u8::try_from(value).map_err(|_| malformed())?),
                 _ => return Err(malformed()),
             };
-        }
+            Ok(())
+        })?;
         Ok(lanes)
     }
 
@@ -478,14 +597,9 @@ impl TerminalExecution<'_> {
             &source.path,
         )?;
         let integer = valid_type(source_type).ok_or(malformed())?;
-        let snapshot = self.scalar_array_snapshot(source, source_type)?;
-        let actual = snapshot.elements();
         let mut lanes = [0_u64; N];
-        if actual.len() != lanes.len() {
-            return Err(malformed());
-        }
-        for (lane, value) in lanes.iter_mut().zip(actual) {
-            let TerminalScalarValue::Integer { scalar_type, value } = *value else {
+        self.visit_scalar_array_elements(source, source_type, Some(N), |lane_index, value| {
+            let TerminalScalarValue::Integer { scalar_type, value } = value else {
                 return Err(malformed());
             };
             if scalar_type != integer {
@@ -494,8 +608,9 @@ impl TerminalExecution<'_> {
             let semantic_vocabulary::IntegerValue::Unsigned(v) = value else {
                 return Err(malformed());
             };
-            *lane = u64::try_from(v).map_err(|_| malformed())?;
-        }
+            lanes[lane_index] = u64::try_from(v).map_err(|_| malformed())?;
+            Ok(())
+        })?;
         Ok(lanes)
     }
 
@@ -515,20 +630,22 @@ impl TerminalExecution<'_> {
             &source.path,
         )?;
         valid_type(source_type).ok_or(malformed())?;
-        let snapshot = self.scalar_array_snapshot(source, source_type)?;
-        let actual = snapshot.elements();
-        if actual.len() != expected_len {
-            return Err(malformed());
-        }
         let mut lanes = Vec::with_capacity(expected_len);
-        for value in actual {
-            let TerminalScalarValue::IeeeFloat(semantic_vocabulary::IeeeFloatValue::Binary32(bits)) =
-                *value
-            else {
-                return Err(malformed());
-            };
-            lanes.push(f32::from_bits(bits));
-        }
+        self.visit_scalar_array_elements(
+            source,
+            source_type,
+            Some(expected_len),
+            |_, value| {
+                let TerminalScalarValue::IeeeFloat(
+                    semantic_vocabulary::IeeeFloatValue::Binary32(bits),
+                ) = value
+                else {
+                    return Err(malformed());
+                };
+                lanes.push(f32::from_bits(bits));
+                Ok(())
+            },
+        )?;
         Ok(lanes)
     }
 
@@ -536,11 +653,28 @@ impl TerminalExecution<'_> {
         &self,
         source: &StructuralArgument,
     ) -> Result<[f32; 4], TerminalInterpretError> {
-        let v = self.packed_input_f32_vec(source, 4, |ty| {
-            terminal_semantics::packed_float_array_type(self.structural_types(), ty)
-                .map(semantic_vocabulary::ScalarType::IeeeFloat)
+        if source.access != StructuralAccess::SharedBorrow {
+            return Err(malformed());
+        }
+        let root = self.live_structural_type(source.place)?;
+        let source_type = crate::engine::custody::resolve_structural_path_type(
+            &self.structural_types(),
+            root,
+            &source.path,
+        )?;
+        terminal_semantics::packed_float_array_type(self.structural_types(), source_type)
+            .ok_or(malformed())?;
+        let mut lanes = [0.0_f32; 4];
+        self.visit_scalar_array_elements(source, source_type, Some(4), |lane_index, value| {
+            let TerminalScalarValue::IeeeFloat(semantic_vocabulary::IeeeFloatValue::Binary32(bits)) =
+                value
+            else {
+                return Err(malformed());
+            };
+            lanes[lane_index] = f32::from_bits(bits);
+            Ok(())
         })?;
-        v.try_into().map_err(|_| malformed())
+        Ok(lanes)
     }
 
     fn packed_input_f64_lanes(
@@ -558,20 +692,16 @@ impl TerminalExecution<'_> {
             &source.path,
         )?;
         valid_type(source_type).ok_or(malformed())?;
-        let snapshot = self.scalar_array_snapshot(source, source_type)?;
-        let actual = snapshot.elements();
-        if actual.len() != 2 {
-            return Err(malformed());
-        }
         let mut lanes = [0.0_f64; 2];
-        for (lane, value) in lanes.iter_mut().zip(actual) {
+        self.visit_scalar_array_elements(source, source_type, Some(2), |lane_index, value| {
             let TerminalScalarValue::IeeeFloat(semantic_vocabulary::IeeeFloatValue::Binary64(bits)) =
-                *value
+                value
             else {
                 return Err(malformed());
             };
-            *lane = f64::from_bits(bits);
-        }
+            lanes[lane_index] = f64::from_bits(bits);
+            Ok(())
+        })?;
         Ok(lanes)
     }
 
@@ -590,14 +720,9 @@ impl TerminalExecution<'_> {
             &source.path,
         )?;
         let integer = valid_type(source_type).ok_or(malformed())?;
-        let snapshot = self.scalar_array_snapshot(source, source_type)?;
-        let actual = snapshot.elements();
         let mut lanes = [0_i64; N];
-        if actual.len() != lanes.len() {
-            return Err(malformed());
-        }
-        for (lane, value) in lanes.iter_mut().zip(actual) {
-            let TerminalScalarValue::Integer { scalar_type, value } = *value else {
+        self.visit_scalar_array_elements(source, source_type, Some(N), |lane_index, value| {
+            let TerminalScalarValue::Integer { scalar_type, value } = value else {
                 return Err(malformed());
             };
             if scalar_type != integer {
@@ -606,8 +731,9 @@ impl TerminalExecution<'_> {
             let semantic_vocabulary::IntegerValue::Signed(v) = value else {
                 return Err(malformed());
             };
-            *lane = i64::try_from(v).map_err(|_| malformed())?;
-        }
+            lanes[lane_index] = i64::try_from(v).map_err(|_| malformed())?;
+            Ok(())
+        })?;
         Ok(lanes)
     }
 
@@ -678,14 +804,12 @@ impl TerminalExecution<'_> {
                     semantic_vocabulary::IeeeFloatValue::Binary64(v.to_bits()),
                 ))
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 2,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedFloatBinary {
             operation:
@@ -722,14 +846,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(bits),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedFloatBinary {
             operation:
@@ -780,14 +902,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(bits),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 2,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let Some(outcome) = self.try_execute_packed_wave_z2_float(result, &operation.kind) {
             return outcome;
@@ -839,14 +959,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Signed(i128::from(lane)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 lanes as u64,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedFloatUnary {
             operation: op @ PackedFloatUnaryOperation::SqrtF64x2,
@@ -874,14 +992,12 @@ impl TerminalExecution<'_> {
                     semantic_vocabulary::IeeeFloatValue::Binary64(v.to_bits()),
                 ))
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 2,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedFloatTernary {
             operation: op @ PackedFloatTernaryOperation::FmaF64x2,
@@ -927,14 +1043,12 @@ impl TerminalExecution<'_> {
                     semantic_vocabulary::IeeeFloatValue::Binary64(v.to_bits()),
                 ))
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 2,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         let out_vals: Vec<f32> = match &operation.kind {
             OperationKind::PackedFloatBinary {
@@ -1154,26 +1268,27 @@ impl TerminalExecution<'_> {
                         else {
                             return Err(malformed());
                         };
-                        let snapshot = self.scalar_array_snapshot(source, source_type)?;
-                        let actual = snapshot.elements();
-                        if actual.len() != lanes {
-                            return Err(malformed());
-                        }
                         let mut out = Vec::with_capacity(lanes);
-                        for value in actual {
-                            let TerminalScalarValue::Integer {
-                                scalar_type,
-                                value: semantic_vocabulary::IntegerValue::Signed(raw),
-                            } = *value
-                            else {
-                                return Err(malformed());
-                            };
-                            if scalar_type != integer {
-                                return Err(malformed());
-                            }
-                            let lane = i32::try_from(raw).map_err(|_| malformed())?;
-                            out.push(lane as f32);
-                        }
+                        self.visit_scalar_array_elements(
+                            source,
+                            source_type,
+                            Some(lanes),
+                            |_, value| {
+                                let TerminalScalarValue::Integer {
+                                    scalar_type,
+                                    value: semantic_vocabulary::IntegerValue::Signed(raw),
+                                } = value
+                                else {
+                                    return Err(malformed());
+                                };
+                                if scalar_type != integer {
+                                    return Err(malformed());
+                                }
+                                let lane = i32::try_from(raw).map_err(|_| malformed())?;
+                                out.push(lane as f32);
+                                Ok(())
+                            },
+                        )?;
                         out
                     }
                     PackedFloatUnaryOperation::SqrtF64x2
@@ -1284,25 +1399,27 @@ impl TerminalExecution<'_> {
                         else {
                             return Err(malformed());
                         };
-                        let snapshot = self.scalar_array_snapshot(a, mask_type)?;
-                        let mask_elems = snapshot.elements();
-                        if mask_elems.len() != 4 {
-                            return Err(malformed());
-                        }
                         let mut mask_bits = [0u32; 4];
-                        for (slot, value) in mask_bits.iter_mut().zip(mask_elems.iter()) {
-                            let TerminalScalarValue::Integer {
-                                scalar_type,
-                                value: semantic_vocabulary::IntegerValue::Unsigned(raw),
-                            } = *value
-                            else {
-                                return Err(malformed());
-                            };
-                            if scalar_type != integer {
-                                return Err(malformed());
-                            }
-                            *slot = u32::try_from(raw).map_err(|_| malformed())?;
-                        }
+                        self.visit_scalar_array_elements(
+                            a,
+                            mask_type,
+                            Some(4),
+                            |lane_index, value| {
+                                let TerminalScalarValue::Integer {
+                                    scalar_type,
+                                    value: semantic_vocabulary::IntegerValue::Unsigned(raw),
+                                } = value
+                                else {
+                                    return Err(malformed());
+                                };
+                                if scalar_type != integer {
+                                    return Err(malformed());
+                                }
+                                mask_bits[lane_index] =
+                                    u32::try_from(raw).map_err(|_| malformed())?;
+                                Ok(())
+                            },
+                        )?;
                         let vt = self.packed_input_f32_lanes(b)?;
                         let vf = self.packed_input_f32_lanes(c)?;
                         let mut out = Vec::with_capacity(4);
@@ -1324,14 +1441,7 @@ impl TerminalExecution<'_> {
                 semantic_vocabulary::IeeeFloatValue::Binary32(v.to_bits()),
             ))
         });
-        let snapshot = TerminalScalarArrayValue::collect(
-            result.structural_type,
-            Vec::new(),
-            out_len,
-            elements,
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        self.publish_packed_scalar_array(result.place, result.structural_type, out_len, elements)
     }
 
     pub(crate) fn execute_packed_integer(
@@ -1878,14 +1988,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 count,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerBinary {
             operation: op @ PackedIntegerBinaryOperation::MulAddWordsToI32x4,
@@ -1920,14 +2028,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerBinary {
             operation:
@@ -1967,14 +2073,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 16,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerBinary {
             operation:
@@ -2064,14 +2168,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerBinary {
             operation: PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating,
@@ -2103,14 +2205,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Signed(i128::from(c)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 8,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerBinary {
             operation: op @ PackedIntegerBinaryOperation::ConcatU8x8,
@@ -2151,14 +2251,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 count,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerBinary {
             operation: PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating,
@@ -2191,14 +2289,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 16,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2273,14 +2369,12 @@ impl TerminalExecution<'_> {
                 scalar_type: result_int,
                 value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(mask)),
             })];
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 1,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2369,14 +2463,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(lane_value)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 count,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2405,14 +2497,12 @@ impl TerminalExecution<'_> {
                     )),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation: PackedIntegerUnaryOperation::LoadLeU32x4,
@@ -2444,14 +2534,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(word)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2496,14 +2584,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2542,14 +2628,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2584,14 +2668,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 2,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2644,14 +2726,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 16,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
@@ -2711,14 +2791,12 @@ impl TerminalExecution<'_> {
                     value: semantic_vocabulary::IntegerValue::Signed(v),
                 })
             });
-            let snapshot = TerminalScalarArrayValue::collect(
+            return self.publish_packed_scalar_array(
+                result.place,
                 result.structural_type,
-                Vec::new(),
                 4,
                 elements,
-                self.account.as_ref(),
-            )?;
-            return self.scalar_array_values.publish(result.place, snapshot);
+            );
         }
         let (integer, result_count, lanes): (_, usize, [i16; 16]) = match &operation.kind {
             OperationKind::PackedIntegerBinary {
@@ -2804,14 +2882,12 @@ impl TerminalExecution<'_> {
                 value,
             })
         });
-        let snapshot = TerminalScalarArrayValue::collect(
+        self.publish_packed_scalar_array(
+            result.place,
             result.structural_type,
-            Vec::new(),
             result_count as u64,
             elements,
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        )
     }
 
     pub(crate) fn execute_scalar_array_establishment(
@@ -2840,16 +2916,21 @@ impl TerminalExecution<'_> {
             }
             Ok(value)
         });
-        let mut snapshot = TerminalScalarArrayValue::collect(
+        let mut packed = PackedScalarArrayValue::collect(
             result.structural_type,
             result.qualifications.clone(),
             count,
             contents,
             self.account.as_ref(),
         )?;
-        snapshot.projected_qualifications = result.projected_qualifications.clone();
-        self.validate_scalar_array_qualifications(&snapshot, &result.qualifications)?;
-        self.scalar_array_values.publish(result.place, snapshot)?;
+        packed.projected_qualifications = result.projected_qualifications.clone();
+        self.validate_scalar_array_contents_qualifications(
+            packed.structural_type,
+            packed.cells().iter().map(ScalarCell::scalar_type),
+            &result.qualifications,
+        )?;
+        self.scalar_array_values
+            .publish_packed(result.place, packed)?;
         Ok(())
     }
 }

@@ -1,4 +1,3 @@
-use super::TerminalScalarArrayValue;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::TerminalExecution;
@@ -52,14 +51,7 @@ impl TerminalExecution<'_> {
                         value: IntegerValue::Unsigned(u128::from(lane_value)),
                     })
                 });
-                let snapshot = TerminalScalarArrayValue::collect(
-                    result.structural_type,
-                    Vec::new(),
-                    16,
-                    elements,
-                    self.account.as_ref(),
-                )?;
-                self.scalar_array_values.publish(result.place, snapshot)
+                self.publish_packed_scalar_array(result.place, result.structural_type, 16, elements)
             }
             PackedIntegerTernaryOperation::MulAddI16x8
             | PackedIntegerTernaryOperation::MulSubI16x8 => {
@@ -80,14 +72,7 @@ impl TerminalExecution<'_> {
                         value: IntegerValue::Signed(i128::from(v)),
                     })
                 });
-                let snapshot = TerminalScalarArrayValue::collect(
-                    result.structural_type,
-                    Vec::new(),
-                    8,
-                    elements,
-                    self.account.as_ref(),
-                )?;
-                self.scalar_array_values.publish(result.place, snapshot)
+                self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
             }
             PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => {
                 let third_check = |ty| {
@@ -110,14 +95,7 @@ impl TerminalExecution<'_> {
                         value: IntegerValue::Unsigned(u128::from(v)),
                     })
                 });
-                let snapshot = TerminalScalarArrayValue::collect(
-                    result.structural_type,
-                    Vec::new(),
-                    8,
-                    elements,
-                    self.account.as_ref(),
-                )?;
-                self.scalar_array_values.publish(result.place, snapshot)
+                self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
             }
             PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4 => {
                 let third_check = |ty| {
@@ -143,14 +121,7 @@ impl TerminalExecution<'_> {
                         value: IntegerValue::Unsigned(u128::from(sum)),
                     })
                 });
-                let snapshot = TerminalScalarArrayValue::collect(
-                    result.structural_type,
-                    Vec::new(),
-                    4,
-                    elements,
-                    self.account.as_ref(),
-                )?;
-                self.scalar_array_values.publish(result.place, snapshot)
+                self.publish_packed_scalar_array(result.place, result.structural_type, 4, elements)
             }
             PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4
             | PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => {
@@ -193,14 +164,7 @@ impl TerminalExecution<'_> {
                         value: IntegerValue::Signed(i128::from(sum)),
                     })
                 });
-                let snapshot = TerminalScalarArrayValue::collect(
-                    result.structural_type,
-                    Vec::new(),
-                    4,
-                    elements,
-                    self.account.as_ref(),
-                )?;
-                self.scalar_array_values.publish(result.place, snapshot)
+                self.publish_packed_scalar_array(result.place, result.structural_type, 4, elements)
             }
             PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16 => {
                 let unsigned_bytes = self.packed_input_u64_lanes::<64>(a, input_check)?;
@@ -231,14 +195,7 @@ impl TerminalExecution<'_> {
                             value: IntegerValue::Signed(i128::from(value)),
                         })
                     });
-                let snapshot = TerminalScalarArrayValue::collect(
-                    result.structural_type,
-                    Vec::new(),
-                    16,
-                    elements,
-                    self.account.as_ref(),
-                )?;
-                self.scalar_array_values.publish(result.place, snapshot)
+                self.publish_packed_scalar_array(result.place, result.structural_type, 16, elements)
             }
             PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
             | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
@@ -281,14 +238,7 @@ impl TerminalExecution<'_> {
                         value: IntegerValue::Signed(i128::from(sum)),
                     })
                 });
-                let snapshot = TerminalScalarArrayValue::collect(
-                    result.structural_type,
-                    Vec::new(),
-                    8,
-                    elements,
-                    self.account.as_ref(),
-                )?;
-                self.scalar_array_values.publish(result.place, snapshot)
+                self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
             }
         }
     }
@@ -335,14 +285,7 @@ impl TerminalExecution<'_> {
                 value: IntegerValue::Signed(i128::from(v)),
             })
         });
-        let snapshot = TerminalScalarArrayValue::collect(
-            result.structural_type,
-            Vec::new(),
-            8,
-            elements,
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
     }
 
     pub(super) fn execute_packed_widen_mul_u8x8_to_u16x8(
@@ -372,14 +315,7 @@ impl TerminalExecution<'_> {
                 value: IntegerValue::Unsigned(u128::from(v)),
             })
         });
-        let snapshot = TerminalScalarArrayValue::collect(
-            result.structural_type,
-            Vec::new(),
-            8,
-            elements,
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
     }
 
     pub(super) fn execute_packed_uqrshrn_u16x8_to_u8x8(
@@ -422,14 +358,7 @@ impl TerminalExecution<'_> {
                 value: IntegerValue::Unsigned(u128::from(v)),
             })
         });
-        let snapshot = TerminalScalarArrayValue::collect(
-            result.structural_type,
-            Vec::new(),
-            8,
-            elements,
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
     }
 
     pub(super) fn try_execute_packed_int256(
@@ -1088,14 +1017,12 @@ impl TerminalExecution<'_> {
             _ => return Err(malformed()),
         };
         let len = values.len() as u64;
-        let snapshot = TerminalScalarArrayValue::collect(
+        self.publish_packed_scalar_array(
+            result.place,
             result.structural_type,
-            Vec::new(),
             len,
             values.into_iter().map(Ok),
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        )
     }
 
     pub(super) fn execute_packed_int256_unary(
@@ -1302,14 +1229,12 @@ impl TerminalExecution<'_> {
             _ => return Err(malformed()),
         };
         let len = values.len() as u64;
-        let snapshot = TerminalScalarArrayValue::collect(
+        self.publish_packed_scalar_array(
+            result.place,
             result.structural_type,
-            Vec::new(),
             len,
             values.into_iter().map(Ok),
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        )
     }
 
     pub(super) fn try_execute_packed_wave_z2_float(
@@ -1582,14 +1507,12 @@ impl TerminalExecution<'_> {
             _ => return Err(malformed()),
         };
         let len = values.len() as u64;
-        let snapshot = TerminalScalarArrayValue::collect(
+        self.publish_packed_scalar_array(
+            result.place,
             result.structural_type,
-            Vec::new(),
             len,
             values.into_iter().map(Ok),
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        )
     }
 
     pub(super) fn try_execute_packed_wave_z2_integer(
@@ -1752,14 +1675,12 @@ impl TerminalExecution<'_> {
             _ => return Err(malformed()),
         };
         let len = values.len() as u64;
-        let snapshot = TerminalScalarArrayValue::collect(
+        self.publish_packed_scalar_array(
+            result.place,
             result.structural_type,
-            Vec::new(),
             len,
             values.into_iter().map(Ok),
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        )
     }
 
     fn execute_packed_wave_z2_unary(
@@ -1974,14 +1895,12 @@ impl TerminalExecution<'_> {
             _ => return Err(malformed()),
         };
         let len = values.len() as u64;
-        let snapshot = TerminalScalarArrayValue::collect(
+        self.publish_packed_scalar_array(
+            result.place,
             result.structural_type,
-            Vec::new(),
             len,
             values.into_iter().map(Ok),
-            self.account.as_ref(),
-        )?;
-        self.scalar_array_values.publish(result.place, snapshot)
+        )
     }
 }
 
