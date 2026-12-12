@@ -1,0 +1,1551 @@
+// Stage 02 structural type-equation constructor decomposition, head disjointness,
+// binder-mention checking, structural matching, and reconstruction.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/declarations/type_equations/type_structure/{type_structure.rs,applications.rs}.
+
+public const TE_ABSENT: u32 = 4294967295u32;
+
+public const TYPE_KIND_NAMED: u32 = 0u32;
+public const TYPE_KIND_FIXED_ARRAY: u32 = 1u32;
+public const TYPE_KIND_SLICE: u32 = 2u32;
+public const TYPE_KIND_REFERENCE: u32 = 3u32;
+public const TYPE_KIND_GENERIC: u32 = 4u32;
+public const TYPE_KIND_DOMAIN_CONSTRAINED: u32 = 5u32;
+public const TYPE_KIND_UNIT: u32 = 6u32;
+
+public const PARAM_KIND_TYPE: u32 = 0u32;
+public const PARAM_KIND_CONST_INT: u32 = 1u32;
+public const PARAM_KIND_CONST_BOOL: u32 = 2u32;
+
+public const ACCESS_SHARED: u32 = 0u32;
+public const ACCESS_MUTABLE: u32 = 1u32;
+
+public const HEAD_UNKNOWN: u32 = 0u32;
+public const HEAD_ARRAY: u32 = 1u32;
+public const HEAD_SLICE: u32 = 2u32;
+public const HEAD_REFERENCE: u32 = 3u32;
+public const HEAD_NOMINAL: u32 = 4u32;
+public const HEAD_INTEGER_FAMILY: u32 = 5u32;
+public const HEAD_QUALIFIED_DOMAIN: u32 = 6u32;
+public const HEAD_CLOSED: u32 = 7u32;
+
+public const BINDING_UNBOUND: u32 = 0u32;
+public const BINDING_TYPE: u32 = 1u32;
+public const BINDING_INT: u32 = 2u32;
+public const BINDING_BOOL: u32 = 3u32;
+
+public const MATCH_OK: u32 = 0u32;
+public const MATCH_ERR_CONSTRUCTOR: u32 = 1u32;
+public const MATCH_ERR_ACCESS: u32 = 2u32;
+public const MATCH_ERR_LIFETIME: u32 = 3u32;
+public const MATCH_ERR_KIND_MISMATCH: u32 = 4u32;
+public const MATCH_ERR_CONFLICT: u32 = 5u32;
+public const MATCH_ERR_ENVELOPE: u32 = 6u32;
+public const MATCH_ERR_ARITY: u32 = 7u32;
+public const MATCH_ERR_OPEN_LEAF: u32 = 8u32;
+
+public const CONSTRUCT_OK: u32 = 0u32;
+public const CONSTRUCT_PENDING: u32 = 1u32;
+public const CONSTRUCT_ERROR: u32 = 2u32;
+
+public const MATCH_WORK_TYPE: u32 = 0u32;
+public const MATCH_WORK_FIXED_LEN: u32 = 1u32;
+public const MATCH_WORK_CONST_INT: u32 = 2u32;
+public const MATCH_WORK_CONST_BOOL: u32 = 3u32;
+
+public const CONSTRUCT_STEP_VISIT: u32 = 0u32;
+public const CONSTRUCT_STEP_EMIT_SLICE: u32 = 1u32;
+public const CONSTRUCT_STEP_EMIT_REF: u32 = 2u32;
+public const CONSTRUCT_STEP_EMIT_ARRAY: u32 = 3u32;
+
+public data TemplateParam [copy] {
+    name_hash: u64;
+    kind: u32;
+    min_value: i64;
+    max_value: i64;
+}
+
+public data TypeNode [copy] {
+    kind: u32;
+    name_hash: u64;
+    decl_id: u32;
+    closed_identity: u32;
+    is_integer_family: bool;
+    integer_sign: u32;
+    element_or_carrier: u32;
+    access: u32;
+    has_lifetime: bool;
+    lifetime_hash: u64;
+    length_is_param: bool;
+    length_param_hash: u64;
+    length_value: i64;
+    bool_value: bool;
+    is_bool_literal: bool;
+    is_int_literal: bool;
+    arg_start: u32;
+    arg_count: u32;
+    param_spec_start: u32;
+    param_spec_count: u32;
+}
+
+public data ConstructorParamSpec [copy] {
+    kind: u32;
+    min_value: i64;
+    max_value: i64;
+}
+
+public data BindingSlot [copy] {
+    tag: u32;
+    type_handle: u32;
+    int_value: i64;
+    bool_value: bool;
+}
+
+public data ConstructorHead [copy] {
+    kind: u32;
+    detail: u32;
+}
+
+public data MatchWorkItem [copy] {
+    work_kind: u32;
+    pattern_handle: u32;
+    actual_handle: u32;
+    spec_index: u32;
+}
+
+public data ConstructStep [copy] {
+    step_kind: u32;
+    pattern_handle: u32;
+    access: u32;
+    has_lifetime: bool;
+    lifetime_hash: u64;
+    length_value: i64;
+}
+
+public data ConstructResult [copy] {
+    status: u32;
+    handle: u32;
+    next_arena_len: u64;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine find_template_param(
+    params: @[TemplateParam],
+    name_hash: u64
+) -> u32 {
+    scan(params, 0u64, name_hash)
+
+    machine scan(
+        params: @[TemplateParam],
+        idx: u64,
+        name_hash: u64
+    ) -> u32
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        match idx == params.length {
+            true -> TE_ABSENT,
+            false ->
+                match params[idx].name_hash == name_hash {
+                    true -> clamp_u64_to_u32(idx),
+                    false -> scan(params, idx + 1u64, name_hash)
+                }
+        }
+    }
+}
+
+machine is_invocation_lifetime(
+    lifetimes: @[u64],
+    lifetime_hash: u64
+) -> bool {
+    scan(lifetimes, 0u64, lifetime_hash)
+
+    machine scan(
+        lifetimes: @[u64],
+        idx: u64,
+        lifetime_hash: u64
+    ) -> bool
+        requires idx <= lifetimes.length
+        terminates by lifetimes.length - idx
+    {
+        match idx == lifetimes.length {
+            true -> false,
+            false ->
+                match lifetimes[idx] == lifetime_hash {
+                    true -> true,
+                    false -> scan(lifetimes, idx + 1u64, lifetime_hash)
+                }
+        }
+    }
+}
+
+machine push_u32(
+    stack: @mutable [u32],
+    stack_len: u64,
+    value: u32
+) -> u64
+    requires stack_len <= stack.length
+    ensures result <= stack.length
+{
+    match value != TE_ABSENT && stack_len < stack.length {
+        true -> {
+            stack[stack_len] = value;
+            stack_len + 1u64
+        },
+        false -> stack_len
+    }
+}
+
+machine push_arg_handles(
+    arg_handles: @[u32],
+    start: u64,
+    count: u64,
+    stack: @mutable [u32],
+    stack_len: u64
+) -> u64
+    requires stack_len <= stack.length
+    ensures result <= stack.length
+{
+    push_step(arg_handles, start, count, 0u64, stack, stack_len)
+
+    machine push_step(
+        arg_handles: @[u32],
+        start: u64,
+        count: u64,
+        offset: u64,
+        stack: @mutable [u32],
+        stack_len: u64
+    ) -> u64
+        requires offset <= count && stack_len <= stack.length
+        ensures result <= stack.length
+        terminates by count - offset
+    {
+        match offset == count {
+            true -> stack_len,
+            false -> {
+                let pos: u64 = start +% offset;
+                let next_len: u64 = match pos < arg_handles.length {
+                    true -> push_u32(stack, stack_len, arg_handles[pos]),
+                    false -> stack_len
+                };
+                push_step(arg_handles, start, count, offset + 1u64, stack, next_len)
+            }
+        }
+    }
+}
+
+// Zero-allocation short-circuiting iterative check whether any template binder
+// or lifetime is mentioned anywhere in a type tree.
+public machine has_binder_mention(
+    root: u32,
+    types: @[TypeNode],
+    arg_handles: @[u32],
+    params: @[TemplateParam],
+    invocation_lifetimes: @[u64],
+    work_stack: @mutable [u32],
+    step_budget: u64
+) -> bool {
+    let seeded: u64 = push_u32(work_stack, 0u64, root);
+    drain(types, arg_handles, params, invocation_lifetimes, work_stack, seeded, step_budget)
+
+    machine drain(
+        types: @[TypeNode],
+        arg_handles: @[u32],
+        params: @[TemplateParam],
+        invocation_lifetimes: @[u64],
+        work_stack: @mutable [u32],
+        stack_len: u64,
+        budget: u64
+    ) -> bool
+        requires stack_len <= work_stack.length
+        terminates by budget
+    {
+        match stack_len == 0u64 || budget == 0u64 {
+            true -> false,
+            false -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let handle: u32 = work_stack[top_idx];
+                let idx: u64 = handle as u64;
+                match idx >= types.length {
+                    true -> drain(types, arg_handles, params, invocation_lifetimes, work_stack, top_idx, budget - 1u64),
+                    false -> {
+                        let node: TypeNode = types[idx];
+                        match node.kind {
+                            0u32 ->
+                                match find_template_param(params, node.name_hash) != TE_ABSENT {
+                                    true -> true,
+                                    false -> drain(types, arg_handles, params, invocation_lifetimes, work_stack, top_idx, budget - 1u64)
+                                },
+                            1u32 ->
+                                match node.length_is_param && find_template_param(params, node.length_param_hash) != TE_ABSENT {
+                                    true -> true,
+                                    false -> {
+                                        let next_len: u64 = push_u32(work_stack, top_idx, node.element_or_carrier);
+                                        drain(types, arg_handles, params, invocation_lifetimes, work_stack, next_len, budget - 1u64)
+                                    }
+                                },
+                            2u32 -> {
+                                let next_len: u64 = push_u32(work_stack, top_idx, node.element_or_carrier);
+                                drain(types, arg_handles, params, invocation_lifetimes, work_stack, next_len, budget - 1u64)
+                            },
+                            3u32 -> {
+                                let lt_hit: bool = node.has_lifetime && (is_invocation_lifetime(invocation_lifetimes, node.lifetime_hash) || find_template_param(
+                                    params,
+                                    node.lifetime_hash
+                                ) != TE_ABSENT);
+                                match lt_hit {
+                                    true -> true,
+                                    false -> {
+                                        let next_len: u64 = push_u32(work_stack, top_idx, node.element_or_carrier);
+                                        drain(types, arg_handles, params, invocation_lifetimes, work_stack, next_len, budget - 1u64)
+                                    }
+                                }
+                            },
+                            4u32 ->
+                                match find_template_param(params, node.name_hash) != TE_ABSENT {
+                                    true -> true,
+                                    false -> {
+                                        let next_len: u64 = push_arg_handles(arg_handles, node.arg_start as u64, node.arg_count as u64, work_stack, top_idx);
+                                        drain(types, arg_handles, params, invocation_lifetimes, work_stack, next_len, budget - 1u64)
+                                    }
+                                },
+                            5u32 -> {
+                                let l1: u64 = push_arg_handles(arg_handles, node.arg_start as u64, node.arg_count as u64, work_stack, top_idx);
+                                let next_len: u64 = push_u32(work_stack, l1, node.element_or_carrier);
+                                drain(types, arg_handles, params, invocation_lifetimes, work_stack, next_len, budget - 1u64)
+                            },
+                            _ -> drain(types, arg_handles, params, invocation_lifetimes, work_stack, top_idx, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_constructor_head(
+    handle: u32,
+    types: @[TypeNode]
+) -> ConstructorHead {
+    let idx: u64 = handle as u64;
+    match idx >= types.length {
+        true -> ConstructorHead { kind: HEAD_UNKNOWN, detail: 0u32 },
+        false -> {
+            let node: TypeNode = types[idx];
+            match node.kind {
+                1u32 -> ConstructorHead { kind: HEAD_ARRAY, detail: 0u32 },
+                2u32 -> ConstructorHead { kind: HEAD_SLICE, detail: 0u32 },
+                3u32 -> ConstructorHead { kind: HEAD_REFERENCE, detail: node.access },
+                4u32 ->
+                    match node.is_integer_family {
+                        true -> ConstructorHead { kind: HEAD_INTEGER_FAMILY, detail: node.integer_sign },
+                        false ->
+                            match node.decl_id != TE_ABSENT {
+                                true -> ConstructorHead { kind: HEAD_NOMINAL, detail: node.decl_id },
+                                false -> ConstructorHead { kind: HEAD_UNKNOWN, detail: 0u32 }
+                            }
+                    },
+                5u32 -> ConstructorHead { kind: HEAD_QUALIFIED_DOMAIN, detail: 0u32 },
+                0u32 ->
+                    match node.is_integer_family {
+                        true -> ConstructorHead { kind: HEAD_INTEGER_FAMILY, detail: node.integer_sign },
+                        false ->
+                            match node.closed_identity != TE_ABSENT {
+                                true -> ConstructorHead { kind: HEAD_CLOSED, detail: node.closed_identity },
+                                false -> ConstructorHead { kind: HEAD_UNKNOWN, detail: 0u32 }
+                            }
+                    },
+                _ -> ConstructorHead { kind: HEAD_UNKNOWN, detail: 0u32 }
+            }
+        }
+    }
+}
+
+public machine distinct_constructors(
+    actual: u32,
+    pattern: u32,
+    types: @[TypeNode]
+) -> bool {
+    let ah: ConstructorHead = classify_constructor_head(actual, types);
+    let ph: ConstructorHead = classify_constructor_head(pattern, types);
+    match ah.kind == HEAD_UNKNOWN || ph.kind == HEAD_UNKNOWN {
+        true -> false,
+        false -> ah.kind != ph.kind || ah.detail != ph.detail
+    }
+}
+
+machine equal_closed_type(
+    left: u32,
+    right: u32,
+    types: @[TypeNode]
+) -> bool {
+    let li: u64 = left as u64;
+    let ri: u64 = right as u64;
+    match li < types.length && ri < types.length {
+        true -> {
+            let ln: TypeNode = types[li];
+            let rn: TypeNode = types[ri];
+            ln.closed_identity != TE_ABSENT && ln.closed_identity == rn.closed_identity
+        },
+        false -> false
+    }
+}
+
+machine push_match_item(
+    worklist: @mutable [MatchWorkItem],
+    work_len: u64,
+    item: MatchWorkItem
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    match work_len < worklist.length {
+        true -> {
+            worklist[work_len] = item;
+            work_len + 1u64
+        },
+        false -> work_len
+    }
+}
+
+machine push_app_arg_items(
+    p_start: u64,
+    a_start: u64,
+    spec_start: u64,
+    count: u64,
+    arg_handles: @[u32],
+    param_specs: @[ConstructorParamSpec],
+    worklist: @mutable [MatchWorkItem],
+    work_len: u64
+) -> u64
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+{
+    push_step(p_start, a_start, spec_start, count, count, arg_handles, param_specs, worklist, work_len)
+
+    machine push_step(
+        p_start: u64,
+        a_start: u64,
+        spec_start: u64,
+        count: u64,
+        remaining: u64,
+        arg_handles: @[u32],
+        param_specs: @[ConstructorParamSpec],
+        worklist: @mutable [MatchWorkItem],
+        work_len: u64
+    ) -> u64
+        requires remaining <= count && work_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> work_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let pi_pos: u64 = p_start +% offset;
+                let ai_pos: u64 = a_start +% offset;
+                let si_pos: u64 = spec_start +% offset;
+                let next_len: u64 = match pi_pos < arg_handles.length && ai_pos < arg_handles.length && si_pos < param_specs.length {
+                    true -> {
+                        let spec: ConstructorParamSpec = param_specs[si_pos];
+                        let wk: u32 = match spec.kind {
+                            0u32 -> MATCH_WORK_TYPE,
+                            1u32 -> MATCH_WORK_CONST_INT,
+                            _ -> MATCH_WORK_CONST_BOOL
+                        };
+                        push_match_item(
+                            worklist,
+                            work_len,
+                            MatchWorkItem {
+                                work_kind: wk,
+                                pattern_handle: arg_handles[pi_pos],
+                                actual_handle: arg_handles[ai_pos],
+                                spec_index: clamp_u64_to_u32(si_pos)
+                            }
+                        )
+                    },
+                    false -> work_len
+                };
+                push_step(p_start, a_start, spec_start, count, offset, arg_handles, param_specs, worklist, next_len)
+            }
+        }
+    }
+}
+
+machine bind_int_slot(
+    bindings: @mutable [BindingSlot],
+    pos_idx: u64,
+    value: i64
+) -> u32
+    requires pos_idx < bindings.length
+{
+    let existing: BindingSlot = bindings[pos_idx];
+    match existing.tag {
+        0u32 -> {
+            bindings[pos_idx] = BindingSlot {
+                tag: BINDING_INT,
+                type_handle: TE_ABSENT,
+                int_value: value,
+                bool_value: false
+            };
+            MATCH_OK
+        },
+        2u32 ->
+            match existing.int_value == value {
+                true -> MATCH_OK,
+                false -> MATCH_ERR_CONFLICT
+            },
+        _ -> MATCH_ERR_KIND_MISMATCH
+    }
+}
+
+machine bind_bool_slot(
+    bindings: @mutable [BindingSlot],
+    pos_idx: u64,
+    value: bool
+) -> u32
+    requires pos_idx < bindings.length
+{
+    let existing: BindingSlot = bindings[pos_idx];
+    match existing.tag {
+        0u32 -> {
+            bindings[pos_idx] = BindingSlot {
+                tag: BINDING_BOOL,
+                type_handle: TE_ABSENT,
+                int_value: 0i64,
+                bool_value: value
+            };
+            MATCH_OK
+        },
+        3u32 ->
+            match existing.bool_value == value {
+                true -> MATCH_OK,
+                false -> MATCH_ERR_CONFLICT
+            },
+        _ -> MATCH_ERR_KIND_MISMATCH
+    }
+}
+
+// Iterative structural type matcher mirroring type_structure.rs + applications.rs:
+// binds template type/int/bool parameters, checks repeated-binder consistency,
+// validates reference access & invocation lifetimes, and checks const envelopes.
+public machine match_type_structure(
+    pattern: u32,
+    actual: u32,
+    types: @[TypeNode],
+    arg_handles: @[u32],
+    param_specs: @[ConstructorParamSpec],
+    params: @[TemplateParam],
+    invocation_lifetimes: @[u64],
+    bindings: @mutable [BindingSlot],
+    worklist: @mutable [MatchWorkItem],
+    step_budget: u64
+) -> u32
+    requires params.length <= bindings.length
+{
+    let seeded: u64 = push_match_item(
+        worklist,
+        0u64,
+        MatchWorkItem {
+            work_kind: MATCH_WORK_TYPE,
+            pattern_handle: pattern,
+            actual_handle: actual,
+            spec_index: TE_ABSENT
+        }
+    );
+    drain_match(types, arg_handles, param_specs, params, invocation_lifetimes, bindings, worklist, seeded, step_budget)
+
+    machine drain_match(
+        types: @[TypeNode],
+        arg_handles: @[u32],
+        param_specs: @[ConstructorParamSpec],
+        params: @[TemplateParam],
+        invocation_lifetimes: @[u64],
+        bindings: @mutable [BindingSlot],
+        worklist: @mutable [MatchWorkItem],
+        work_len: u64,
+        budget: u64
+    ) -> u32
+        requires params.length <= bindings.length && work_len <= worklist.length
+        terminates by budget
+    {
+        match work_len == 0u64 {
+            true -> MATCH_OK,
+            false ->
+                match budget == 0u64 {
+                    true -> MATCH_ERR_OPEN_LEAF,
+                    false -> {
+                        let top_idx: u64 = work_len - 1u64;
+                        let item: MatchWorkItem = worklist[top_idx];
+                        let pi: u64 = item.pattern_handle as u64;
+                        let ai: u64 = item.actual_handle as u64;
+                        match pi >= types.length || ai >= types.length {
+                            true -> MATCH_ERR_OPEN_LEAF,
+                            false -> {
+                                let pnode: TypeNode = types[pi];
+                                let anode: TypeNode = types[ai];
+                                match item.work_kind {
+                                    1u32 -> {
+                                        // Fixed-array length binding/equality
+                                        let len_status: u32 = match pnode.length_is_param {
+                                            true -> {
+                                                let pos: u32 = find_template_param(params, pnode.length_param_hash);
+                                                let pos_idx: u64 = pos as u64;
+                                                match pos_idx < params.length {
+                                                    false -> MATCH_ERR_OPEN_LEAF,
+                                                    true -> {
+                                                        let p: TemplateParam = params[pos_idx];
+                                                        match p.kind == PARAM_KIND_CONST_INT {
+                                                            false -> MATCH_ERR_KIND_MISMATCH,
+                                                            true ->
+                                                                match anode.length_value < p.min_value || anode.length_value > p.max_value {
+                                                                    true -> MATCH_ERR_ENVELOPE,
+                                                                    false -> bind_int_slot(bindings, pos_idx, anode.length_value)
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false ->
+                                                match pnode.length_value == anode.length_value {
+                                                    true -> MATCH_OK,
+                                                    false -> MATCH_ERR_CONFLICT
+                                                }
+                                        };
+                                        match len_status != MATCH_OK {
+                                            true -> len_status,
+                                            false ->
+                                                drain_match(
+                                                    types,
+                                                    arg_handles,
+                                                    param_specs,
+                                                    params,
+                                                    invocation_lifetimes,
+                                                    bindings,
+                                                    worklist,
+                                                    top_idx,
+                                                    budget - 1u64
+                                                )
+                                        }
+                                    },
+                                    2u32 -> {
+                                        // Const int constructor argument
+                                        let si: u64 = item.spec_index as u64;
+                                        match si >= param_specs.length || !anode.is_int_literal {
+                                            true -> MATCH_ERR_OPEN_LEAF,
+                                            false -> {
+                                                let spec: ConstructorParamSpec = param_specs[si];
+                                                match anode.length_value < spec.min_value || anode.length_value > spec.max_value {
+                                                    true -> MATCH_ERR_ENVELOPE,
+                                                    false -> {
+                                                        let pos: u32 = find_template_param(params, pnode.name_hash);
+                                                        let pos_idx: u64 = pos as u64;
+                                                        let status: u32 = match pos_idx < params.length {
+                                                            true ->
+                                                                match params[pos_idx].kind == PARAM_KIND_CONST_INT {
+                                                                    false -> MATCH_ERR_KIND_MISMATCH,
+                                                                    true -> bind_int_slot(bindings, pos_idx, anode.length_value)
+                                                                },
+                                                            false ->
+                                                                match pnode.is_int_literal && pnode.length_value == anode.length_value {
+                                                                    true -> MATCH_OK,
+                                                                    false -> MATCH_ERR_CONFLICT
+                                                                }
+                                                        };
+                                                        match status != MATCH_OK {
+                                                            true -> status,
+                                                            false ->
+                                                                drain_match(
+                                                                    types,
+                                                                    arg_handles,
+                                                                    param_specs,
+                                                                    params,
+                                                                    invocation_lifetimes,
+                                                                    bindings,
+                                                                    worklist,
+                                                                    top_idx,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    3u32 -> {
+                                        // Const bool constructor argument
+                                        match !anode.is_bool_literal {
+                                            true -> MATCH_ERR_OPEN_LEAF,
+                                            false -> {
+                                                let pos: u32 = find_template_param(params, pnode.name_hash);
+                                                let pos_idx: u64 = pos as u64;
+                                                let status: u32 = match pos_idx < params.length {
+                                                    true ->
+                                                        match params[pos_idx].kind == PARAM_KIND_CONST_BOOL {
+                                                            false -> MATCH_ERR_KIND_MISMATCH,
+                                                            true -> bind_bool_slot(bindings, pos_idx, anode.bool_value)
+                                                        },
+                                                    false ->
+                                                        match pnode.is_bool_literal && pnode.bool_value == anode.bool_value {
+                                                            true -> MATCH_OK,
+                                                            false -> MATCH_ERR_CONFLICT
+                                                        }
+                                                };
+                                                match status != MATCH_OK {
+                                                    true -> status,
+                                                    false ->
+                                                        drain_match(
+                                                            types,
+                                                            arg_handles,
+                                                            param_specs,
+                                                            params,
+                                                            invocation_lifetimes,
+                                                            bindings,
+                                                            worklist,
+                                                            top_idx,
+                                                            budget - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ ->
+                                        match pnode.kind {
+                                            3u32 -> {
+                                                let lt_ok: bool = match pnode.has_lifetime {
+                                                    true -> is_invocation_lifetime(invocation_lifetimes, pnode.lifetime_hash),
+                                                    false -> true
+                                                };
+                                                match lt_ok {
+                                                    false -> MATCH_ERR_LIFETIME,
+                                                    true ->
+                                                        match anode.kind == TYPE_KIND_REFERENCE && !anode.has_lifetime {
+                                                            false -> MATCH_ERR_CONSTRUCTOR,
+                                                            true ->
+                                                                match pnode.access == anode.access {
+                                                                    false -> MATCH_ERR_ACCESS,
+                                                                    true -> {
+                                                                        let next_len: u64 = push_match_item(
+                                                                            worklist,
+                                                                            top_idx,
+                                                                            MatchWorkItem {
+                                                                                work_kind: MATCH_WORK_TYPE,
+                                                                                pattern_handle: pnode.element_or_carrier,
+                                                                                actual_handle: anode.element_or_carrier,
+                                                                                spec_index: TE_ABSENT
+                                                                            }
+                                                                        );
+                                                                        drain_match(
+                                                                            types,
+                                                                            arg_handles,
+                                                                            param_specs,
+                                                                            params,
+                                                                            invocation_lifetimes,
+                                                                            bindings,
+                                                                            worklist,
+                                                                            next_len,
+                                                                            budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            },
+                                            2u32 ->
+                                                match anode.kind == TYPE_KIND_SLICE {
+                                                    false -> MATCH_ERR_CONSTRUCTOR,
+                                                    true -> {
+                                                        let next_len: u64 = push_match_item(
+                                                            worklist,
+                                                            top_idx,
+                                                            MatchWorkItem {
+                                                                work_kind: MATCH_WORK_TYPE,
+                                                                pattern_handle: pnode.element_or_carrier,
+                                                                actual_handle: anode.element_or_carrier,
+                                                                spec_index: TE_ABSENT
+                                                            }
+                                                        );
+                                                        drain_match(
+                                                            types,
+                                                            arg_handles,
+                                                            param_specs,
+                                                            params,
+                                                            invocation_lifetimes,
+                                                            bindings,
+                                                            worklist,
+                                                            next_len,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            1u32 ->
+                                                match anode.kind == TYPE_KIND_FIXED_ARRAY && !anode.length_is_param {
+                                                    false -> MATCH_ERR_CONSTRUCTOR,
+                                                    true -> {
+                                                        let l1: u64 = push_match_item(
+                                                            worklist,
+                                                            top_idx,
+                                                            MatchWorkItem {
+                                                                work_kind: MATCH_WORK_FIXED_LEN,
+                                                                pattern_handle: item.pattern_handle,
+                                                                actual_handle: item.actual_handle,
+                                                                spec_index: TE_ABSENT
+                                                            }
+                                                        );
+                                                        let next_len: u64 = push_match_item(
+                                                            worklist,
+                                                            l1,
+                                                            MatchWorkItem {
+                                                                work_kind: MATCH_WORK_TYPE,
+                                                                pattern_handle: pnode.element_or_carrier,
+                                                                actual_handle: anode.element_or_carrier,
+                                                                spec_index: TE_ABSENT
+                                                            }
+                                                        );
+                                                        drain_match(
+                                                            types,
+                                                            arg_handles,
+                                                            param_specs,
+                                                            params,
+                                                            invocation_lifetimes,
+                                                            bindings,
+                                                            worklist,
+                                                            next_len,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                },
+                                            0u32 -> {
+                                                let pos: u32 = find_template_param(params, pnode.name_hash);
+                                                let pos_idx: u64 = pos as u64;
+                                                let status: u32 = match pos_idx < params.length {
+                                                    true ->
+                                                        match params[pos_idx].kind == PARAM_KIND_TYPE {
+                                                            false -> MATCH_ERR_KIND_MISMATCH,
+                                                            true -> {
+                                                                let existing: BindingSlot = bindings[pos_idx];
+                                                                match existing.tag {
+                                                                    0u32 ->
+                                                                        match anode.closed_identity != TE_ABSENT {
+                                                                            true -> {
+                                                                                bindings[pos_idx] = BindingSlot {
+                                                                                    tag: BINDING_TYPE,
+                                                                                    type_handle: item.actual_handle,
+                                                                                    int_value: 0i64,
+                                                                                    bool_value: false
+                                                                                };
+                                                                                MATCH_OK
+                                                                            },
+                                                                            false -> MATCH_ERR_OPEN_LEAF
+                                                                        },
+                                                                    1u32 ->
+                                                                        match equal_closed_type(existing.type_handle, item.actual_handle, types) {
+                                                                            true -> MATCH_OK,
+                                                                            false -> MATCH_ERR_CONFLICT
+                                                                        },
+                                                                    _ -> MATCH_ERR_KIND_MISMATCH
+                                                                }
+                                                            }
+                                                        },
+                                                    false ->
+                                                        match equal_closed_type(item.pattern_handle, item.actual_handle, types) {
+                                                            true -> MATCH_OK,
+                                                            false -> MATCH_ERR_CONFLICT
+                                                        }
+                                                };
+                                                match status != MATCH_OK {
+                                                    true -> status,
+                                                    false ->
+                                                        drain_match(
+                                                            types,
+                                                            arg_handles,
+                                                            param_specs,
+                                                            params,
+                                                            invocation_lifetimes,
+                                                            bindings,
+                                                            worklist,
+                                                            top_idx,
+                                                            budget - 1u64
+                                                        )
+                                                }
+                                            },
+                                            4u32 -> {
+                                                let actual_is_app: bool = anode.kind == TYPE_KIND_GENERIC || anode.kind == TYPE_KIND_DOMAIN_CONSTRAINED;
+                                                match actual_is_app && pnode.decl_id != TE_ABSENT && pnode.decl_id == anode.decl_id {
+                                                    false -> MATCH_ERR_CONSTRUCTOR,
+                                                    true ->
+                                                        match pnode.arg_count == anode.arg_count && pnode.arg_count == pnode.param_spec_count {
+                                                            false -> MATCH_ERR_ARITY,
+                                                            true -> {
+                                                                let l1: u64 = push_app_arg_items(
+                                                                    pnode.arg_start as u64,
+                                                                    anode.arg_start as u64,
+                                                                    pnode.param_spec_start as u64,
+                                                                    pnode.arg_count as u64,
+                                                                    arg_handles,
+                                                                    param_specs,
+                                                                    worklist,
+                                                                    top_idx
+                                                                );
+                                                                let next_len: u64 = match pnode.element_or_carrier != TE_ABSENT && anode.element_or_carrier != TE_ABSENT {
+                                                                    true ->
+                                                                        push_match_item(
+                                                                            worklist,
+                                                                            l1,
+                                                                            MatchWorkItem {
+                                                                                work_kind: MATCH_WORK_TYPE,
+                                                                                pattern_handle: pnode.element_or_carrier,
+                                                                                actual_handle: anode.element_or_carrier,
+                                                                                spec_index: TE_ABSENT
+                                                                            }
+                                                                        ),
+                                                                    false -> l1
+                                                                };
+                                                                drain_match(
+                                                                    types,
+                                                                    arg_handles,
+                                                                    param_specs,
+                                                                    params,
+                                                                    invocation_lifetimes,
+                                                                    bindings,
+                                                                    worklist,
+                                                                    next_len,
+                                                                    budget - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                            },
+                                            5u32 -> {
+                                                let actual_is_app: bool = anode.kind == TYPE_KIND_GENERIC || anode.kind == TYPE_KIND_DOMAIN_CONSTRAINED;
+                                                match actual_is_app && pnode.decl_id != TE_ABSENT && pnode.decl_id == anode.decl_id {
+                                                    false -> MATCH_ERR_CONSTRUCTOR,
+                                                    true ->
+                                                        match pnode.arg_count == anode.arg_count && pnode.arg_count == pnode.param_spec_count {
+                                                            false -> MATCH_ERR_ARITY,
+                                                            true -> {
+                                                                let l1: u64 = push_app_arg_items(
+                                                                    pnode.arg_start as u64,
+                                                                    anode.arg_start as u64,
+                                                                    pnode.param_spec_start as u64,
+                                                                    pnode.arg_count as u64,
+                                                                    arg_handles,
+                                                                    param_specs,
+                                                                    worklist,
+                                                                    top_idx
+                                                                );
+                                                                let next_len: u64 = match pnode.element_or_carrier != TE_ABSENT && anode.element_or_carrier != TE_ABSENT {
+                                                                    true ->
+                                                                        push_match_item(
+                                                                            worklist,
+                                                                            l1,
+                                                                            MatchWorkItem {
+                                                                                work_kind: MATCH_WORK_TYPE,
+                                                                                pattern_handle: pnode.element_or_carrier,
+                                                                                actual_handle: anode.element_or_carrier,
+                                                                                spec_index: TE_ABSENT
+                                                                            }
+                                                                        ),
+                                                                    false -> l1
+                                                                };
+                                                                drain_match(
+                                                                    types,
+                                                                    arg_handles,
+                                                                    param_specs,
+                                                                    params,
+                                                                    invocation_lifetimes,
+                                                                    bindings,
+                                                                    worklist,
+                                                                    next_len,
+                                                                    budget - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                            },
+                                            _ ->
+                                                match equal_closed_type(item.pattern_handle, item.actual_handle, types) {
+                                                    true ->
+                                                        drain_match(
+                                                            types,
+                                                            arg_handles,
+                                                            param_specs,
+                                                            params,
+                                                            invocation_lifetimes,
+                                                            bindings,
+                                                            worklist,
+                                                            top_idx,
+                                                            budget - 1u64
+                                                        ),
+                                                    false -> MATCH_ERR_OPEN_LEAF
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine push_construct_step(
+    steps: @mutable [ConstructStep],
+    step_len: u64,
+    step: ConstructStep
+) -> u64
+    requires step_len <= steps.length
+    ensures result <= steps.length
+{
+    match step_len < steps.length {
+        true -> {
+            steps[step_len] = step;
+            step_len + 1u64
+        },
+        false -> step_len
+    }
+}
+
+// Iterative bottom-up structural reconstruction into `out_types` using an explicit
+// step stack + value stack (100% tail-recursive, bounded by `step_budget`).
+public machine construct_type_structure(
+    pattern: u32,
+    types: @[TypeNode],
+    params: @[TemplateParam],
+    invocation_lifetimes: @[u64],
+    bindings: @[BindingSlot],
+    out_types: @mutable [TypeNode],
+    out_len: u64,
+    steps: @mutable [ConstructStep],
+    value_stack: @mutable [u32],
+    step_budget: u64
+) -> ConstructResult
+    requires params.length <= bindings.length && out_len <= out_types.length
+    ensures result.next_arena_len <= out_types.length
+{
+    let seeded: u64 = push_construct_step(
+        steps,
+        0u64,
+        ConstructStep {
+            step_kind: CONSTRUCT_STEP_VISIT,
+            pattern_handle: pattern,
+            access: ACCESS_SHARED,
+            has_lifetime: false,
+            lifetime_hash: 0u64,
+            length_value: 0i64
+        }
+    );
+    drain_construct(types, params, invocation_lifetimes, bindings, out_types, out_len, steps, seeded, value_stack, 0u64, step_budget)
+
+    machine drain_construct(
+        types: @[TypeNode],
+        params: @[TemplateParam],
+        invocation_lifetimes: @[u64],
+        bindings: @[BindingSlot],
+        out_types: @mutable [TypeNode],
+        out_len: u64,
+        steps: @mutable [ConstructStep],
+        step_len: u64,
+        value_stack: @mutable [u32],
+        val_len: u64,
+        budget: u64
+    ) -> ConstructResult
+        requires params.length <= bindings.length && out_len <= out_types.length && step_len <= steps.length && val_len <= value_stack.length
+        ensures result.next_arena_len <= out_types.length
+        terminates by budget
+    {
+        match step_len == 0u64 {
+            true ->
+                match val_len > 0u64 {
+                    true -> ConstructResult {
+                            status: CONSTRUCT_OK,
+                            handle: value_stack[val_len - 1u64],
+                            next_arena_len: out_len
+                        },
+                    false -> ConstructResult {
+                            status: CONSTRUCT_ERROR,
+                            handle: TE_ABSENT,
+                            next_arena_len: out_len
+                        }
+                },
+            false ->
+                match budget == 0u64 {
+                    true -> ConstructResult {
+                            status: CONSTRUCT_ERROR,
+                            handle: TE_ABSENT,
+                            next_arena_len: out_len
+                        },
+                    false -> {
+                        let top_idx: u64 = step_len - 1u64;
+                        let step: ConstructStep = steps[top_idx];
+                        match step.step_kind {
+                            1u32 -> {
+                                // EMIT_SLICE
+                                match val_len == 0u64 || out_len >= out_types.length {
+                                    true -> ConstructResult {
+                                            status: CONSTRUCT_ERROR,
+                                            handle: TE_ABSENT,
+                                            next_arena_len: out_len
+                                        },
+                                    false -> {
+                                        let elem: u32 = value_stack[val_len - 1u64];
+                                        out_types[out_len] = TypeNode {
+                                            kind: TYPE_KIND_SLICE,
+                                            name_hash: 0u64,
+                                            decl_id: TE_ABSENT,
+                                            closed_identity: TE_ABSENT,
+                                            is_integer_family: false,
+                                            integer_sign: 0u32,
+                                            element_or_carrier: elem,
+                                            access: ACCESS_SHARED,
+                                            has_lifetime: false,
+                                            lifetime_hash: 0u64,
+                                            length_is_param: false,
+                                            length_param_hash: 0u64,
+                                            length_value: 0i64,
+                                            bool_value: false,
+                                            is_bool_literal: false,
+                                            is_int_literal: false,
+                                            arg_start: 0u32,
+                                            arg_count: 0u32,
+                                            param_spec_start: 0u32,
+                                            param_spec_count: 0u32
+                                        };
+                                        value_stack[val_len - 1u64] = clamp_u64_to_u32(out_len);
+                                        drain_construct(
+                                            types,
+                                            params,
+                                            invocation_lifetimes,
+                                            bindings,
+                                            out_types,
+                                            out_len + 1u64,
+                                            steps,
+                                            top_idx,
+                                            value_stack,
+                                            val_len,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            2u32 -> {
+                                // EMIT_REF
+                                match val_len == 0u64 || out_len >= out_types.length {
+                                    true -> ConstructResult {
+                                            status: CONSTRUCT_ERROR,
+                                            handle: TE_ABSENT,
+                                            next_arena_len: out_len
+                                        },
+                                    false -> {
+                                        let elem: u32 = value_stack[val_len - 1u64];
+                                        out_types[out_len] = TypeNode {
+                                            kind: TYPE_KIND_REFERENCE,
+                                            name_hash: 0u64,
+                                            decl_id: TE_ABSENT,
+                                            closed_identity: TE_ABSENT,
+                                            is_integer_family: false,
+                                            integer_sign: 0u32,
+                                            element_or_carrier: elem,
+                                            access: step.access,
+                                            has_lifetime: step.has_lifetime,
+                                            lifetime_hash: step.lifetime_hash,
+                                            length_is_param: false,
+                                            length_param_hash: 0u64,
+                                            length_value: 0i64,
+                                            bool_value: false,
+                                            is_bool_literal: false,
+                                            is_int_literal: false,
+                                            arg_start: 0u32,
+                                            arg_count: 0u32,
+                                            param_spec_start: 0u32,
+                                            param_spec_count: 0u32
+                                        };
+                                        value_stack[val_len - 1u64] = clamp_u64_to_u32(out_len);
+                                        drain_construct(
+                                            types,
+                                            params,
+                                            invocation_lifetimes,
+                                            bindings,
+                                            out_types,
+                                            out_len + 1u64,
+                                            steps,
+                                            top_idx,
+                                            value_stack,
+                                            val_len,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            3u32 -> {
+                                // EMIT_ARRAY
+                                match val_len == 0u64 || out_len >= out_types.length {
+                                    true -> ConstructResult {
+                                            status: CONSTRUCT_ERROR,
+                                            handle: TE_ABSENT,
+                                            next_arena_len: out_len
+                                        },
+                                    false -> {
+                                        let elem: u32 = value_stack[val_len - 1u64];
+                                        out_types[out_len] = TypeNode {
+                                            kind: TYPE_KIND_FIXED_ARRAY,
+                                            name_hash: 0u64,
+                                            decl_id: TE_ABSENT,
+                                            closed_identity: TE_ABSENT,
+                                            is_integer_family: false,
+                                            integer_sign: 0u32,
+                                            element_or_carrier: elem,
+                                            access: ACCESS_SHARED,
+                                            has_lifetime: false,
+                                            lifetime_hash: 0u64,
+                                            length_is_param: false,
+                                            length_param_hash: 0u64,
+                                            length_value: step.length_value,
+                                            bool_value: false,
+                                            is_bool_literal: false,
+                                            is_int_literal: false,
+                                            arg_start: 0u32,
+                                            arg_count: 0u32,
+                                            param_spec_start: 0u32,
+                                            param_spec_count: 0u32
+                                        };
+                                        value_stack[val_len - 1u64] = clamp_u64_to_u32(out_len);
+                                        drain_construct(
+                                            types,
+                                            params,
+                                            invocation_lifetimes,
+                                            bindings,
+                                            out_types,
+                                            out_len + 1u64,
+                                            steps,
+                                            top_idx,
+                                            value_stack,
+                                            val_len,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            _ -> {
+                                // VISIT
+                                let pi: u64 = step.pattern_handle as u64;
+                                match pi >= types.length {
+                                    true -> ConstructResult {
+                                            status: CONSTRUCT_ERROR,
+                                            handle: TE_ABSENT,
+                                            next_arena_len: out_len
+                                        },
+                                    false -> {
+                                        let pnode: TypeNode = types[pi];
+                                        match pnode.kind {
+                                            0u32 -> {
+                                                let pos: u32 = find_template_param(params, pnode.name_hash);
+                                                let pos_idx: u64 = pos as u64;
+                                                match pos_idx < params.length {
+                                                    true ->
+                                                        match params[pos_idx].kind == PARAM_KIND_TYPE {
+                                                            false -> ConstructResult {
+                                                                    status: CONSTRUCT_ERROR,
+                                                                    handle: TE_ABSENT,
+                                                                    next_arena_len: out_len
+                                                                },
+                                                            true -> {
+                                                                let slot: BindingSlot = bindings[pos_idx];
+                                                                match slot.tag {
+                                                                    0u32 ->
+                                                                        ConstructResult {
+                                                                            status: CONSTRUCT_PENDING,
+                                                                            handle: TE_ABSENT,
+                                                                            next_arena_len: out_len
+                                                                        },
+                                                                    1u32 -> {
+                                                                        let next_val: u64 = push_u32(value_stack, val_len, slot.type_handle);
+                                                                        drain_construct(
+                                                                            types,
+                                                                            params,
+                                                                            invocation_lifetimes,
+                                                                            bindings,
+                                                                            out_types,
+                                                                            out_len,
+                                                                            steps,
+                                                                            top_idx,
+                                                                            value_stack,
+                                                                            next_val,
+                                                                            budget - 1u64
+                                                                        )
+                                                                    },
+                                                                    _ -> ConstructResult {
+                                                                            status: CONSTRUCT_ERROR,
+                                                                            handle: TE_ABSENT,
+                                                                            next_arena_len: out_len
+                                                                        }
+                                                                }
+                                                            }
+                                                        },
+                                                    false ->
+                                                        match pnode.closed_identity != TE_ABSENT {
+                                                            true -> {
+                                                                let next_val: u64 = push_u32(value_stack, val_len, step.pattern_handle);
+                                                                drain_construct(
+                                                                    types,
+                                                                    params,
+                                                                    invocation_lifetimes,
+                                                                    bindings,
+                                                                    out_types,
+                                                                    out_len,
+                                                                    steps,
+                                                                    top_idx,
+                                                                    value_stack,
+                                                                    next_val,
+                                                                    budget - 1u64
+                                                                )
+                                                            },
+                                                            false -> ConstructResult {
+                                                                    status: CONSTRUCT_ERROR,
+                                                                    handle: TE_ABSENT,
+                                                                    next_arena_len: out_len
+                                                                }
+                                                        }
+                                                }
+                                            },
+                                            2u32 -> {
+                                                let l1: u64 = push_construct_step(
+                                                    steps,
+                                                    top_idx,
+                                                    ConstructStep {
+                                                        step_kind: CONSTRUCT_STEP_EMIT_SLICE,
+                                                        pattern_handle: TE_ABSENT,
+                                                        access: ACCESS_SHARED,
+                                                        has_lifetime: false,
+                                                        lifetime_hash: 0u64,
+                                                        length_value: 0i64
+                                                    }
+                                                );
+                                                let next_steps: u64 = push_construct_step(
+                                                    steps,
+                                                    l1,
+                                                    ConstructStep {
+                                                        step_kind: CONSTRUCT_STEP_VISIT,
+                                                        pattern_handle: pnode.element_or_carrier,
+                                                        access: ACCESS_SHARED,
+                                                        has_lifetime: false,
+                                                        lifetime_hash: 0u64,
+                                                        length_value: 0i64
+                                                    }
+                                                );
+                                                drain_construct(
+                                                    types,
+                                                    params,
+                                                    invocation_lifetimes,
+                                                    bindings,
+                                                    out_types,
+                                                    out_len,
+                                                    steps,
+                                                    next_steps,
+                                                    value_stack,
+                                                    val_len,
+                                                    budget - 1u64
+                                                )
+                                            },
+                                            3u32 -> {
+                                                let lt_ok: bool = match pnode.has_lifetime {
+                                                    true -> is_invocation_lifetime(invocation_lifetimes, pnode.lifetime_hash),
+                                                    false -> true
+                                                };
+                                                match lt_ok {
+                                                    false -> ConstructResult {
+                                                            status: CONSTRUCT_ERROR,
+                                                            handle: TE_ABSENT,
+                                                            next_arena_len: out_len
+                                                        },
+                                                    true -> {
+                                                        let l1: u64 = push_construct_step(
+                                                            steps,
+                                                            top_idx,
+                                                            ConstructStep {
+                                                                step_kind: CONSTRUCT_STEP_EMIT_REF,
+                                                                pattern_handle: TE_ABSENT,
+                                                                access: pnode.access,
+                                                                has_lifetime: pnode.has_lifetime,
+                                                                lifetime_hash: pnode.lifetime_hash,
+                                                                length_value: 0i64
+                                                            }
+                                                        );
+                                                        let next_steps: u64 = push_construct_step(
+                                                            steps,
+                                                            l1,
+                                                            ConstructStep {
+                                                                step_kind: CONSTRUCT_STEP_VISIT,
+                                                                pattern_handle: pnode.element_or_carrier,
+                                                                access: ACCESS_SHARED,
+                                                                has_lifetime: false,
+                                                                lifetime_hash: 0u64,
+                                                                length_value: 0i64
+                                                            }
+                                                        );
+                                                        drain_construct(
+                                                            types,
+                                                            params,
+                                                            invocation_lifetimes,
+                                                            bindings,
+                                                            out_types,
+                                                            out_len,
+                                                            steps,
+                                                            next_steps,
+                                                            value_stack,
+                                                            val_len,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            1u32 -> {
+                                                match pnode.length_is_param {
+                                                    false -> {
+                                                        let l1: u64 = push_construct_step(
+                                                            steps,
+                                                            top_idx,
+                                                            ConstructStep {
+                                                                step_kind: CONSTRUCT_STEP_EMIT_ARRAY,
+                                                                pattern_handle: TE_ABSENT,
+                                                                access: ACCESS_SHARED,
+                                                                has_lifetime: false,
+                                                                lifetime_hash: 0u64,
+                                                                length_value: pnode.length_value
+                                                            }
+                                                        );
+                                                        let next_steps: u64 = push_construct_step(
+                                                            steps,
+                                                            l1,
+                                                            ConstructStep {
+                                                                step_kind: CONSTRUCT_STEP_VISIT,
+                                                                pattern_handle: pnode.element_or_carrier,
+                                                                access: ACCESS_SHARED,
+                                                                has_lifetime: false,
+                                                                lifetime_hash: 0u64,
+                                                                length_value: 0i64
+                                                            }
+                                                        );
+                                                        drain_construct(
+                                                            types,
+                                                            params,
+                                                            invocation_lifetimes,
+                                                            bindings,
+                                                            out_types,
+                                                            out_len,
+                                                            steps,
+                                                            next_steps,
+                                                            value_stack,
+                                                            val_len,
+                                                            budget - 1u64
+                                                        )
+                                                    },
+                                                    true -> {
+                                                        let pos: u32 = find_template_param(params, pnode.length_param_hash);
+                                                        let pos_idx: u64 = pos as u64;
+                                                        match pos_idx < params.length {
+                                                            false -> ConstructResult {
+                                                                    status: CONSTRUCT_ERROR,
+                                                                    handle: TE_ABSENT,
+                                                                    next_arena_len: out_len
+                                                                },
+                                                            true ->
+                                                                match params[pos_idx].kind == PARAM_KIND_CONST_INT {
+                                                                    false ->
+                                                                        ConstructResult {
+                                                                            status: CONSTRUCT_ERROR,
+                                                                            handle: TE_ABSENT,
+                                                                            next_arena_len: out_len
+                                                                        },
+                                                                    true -> {
+                                                                        let slot: BindingSlot = bindings[pos_idx];
+                                                                        match slot.tag {
+                                                                            0u32 ->
+                                                                                ConstructResult {
+                                                                                    status: CONSTRUCT_PENDING,
+                                                                                    handle: TE_ABSENT,
+                                                                                    next_arena_len: out_len
+                                                                                },
+                                                                            2u32 ->
+                                                                                match slot.int_value < 0i64 {
+                                                                                    true ->
+                                                                                        ConstructResult {
+                                                                                            status: CONSTRUCT_ERROR,
+                                                                                            handle: TE_ABSENT,
+                                                                                            next_arena_len: out_len
+                                                                                        },
+                                                                                    false -> {
+                                                                                        let l1: u64 = push_construct_step(
+                                                                                            steps,
+                                                                                            top_idx,
+                                                                                            ConstructStep {
+                                                                                                step_kind: CONSTRUCT_STEP_EMIT_ARRAY,
+                                                                                                pattern_handle: TE_ABSENT,
+                                                                                                access: ACCESS_SHARED,
+                                                                                                has_lifetime: false,
+                                                                                                lifetime_hash: 0u64,
+                                                                                                length_value: slot.int_value
+                                                                                            }
+                                                                                        );
+                                                                                        let next_steps: u64 = push_construct_step(
+                                                                                            steps,
+                                                                                            l1,
+                                                                                            ConstructStep {
+                                                                                                step_kind: CONSTRUCT_STEP_VISIT,
+                                                                                                pattern_handle: pnode.element_or_carrier,
+                                                                                                access: ACCESS_SHARED,
+                                                                                                has_lifetime: false,
+                                                                                                lifetime_hash: 0u64,
+                                                                                                length_value: 0i64
+                                                                                            }
+                                                                                        );
+                                                                                        drain_construct(
+                                                                                            types,
+                                                                                            params,
+                                                                                            invocation_lifetimes,
+                                                                                            bindings,
+                                                                                            out_types,
+                                                                                            out_len,
+                                                                                            steps,
+                                                                                            next_steps,
+                                                                                            value_stack,
+                                                                                            val_len,
+                                                                                            budget - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                },
+                                                                            _ ->
+                                                                                ConstructResult {
+                                                                                    status: CONSTRUCT_ERROR,
+                                                                                    handle: TE_ABSENT,
+                                                                                    next_arena_len: out_len
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> ConstructResult {
+                                                    status: CONSTRUCT_ERROR,
+                                                    handle: TE_ABSENT,
+                                                    next_arena_len: out_len
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}

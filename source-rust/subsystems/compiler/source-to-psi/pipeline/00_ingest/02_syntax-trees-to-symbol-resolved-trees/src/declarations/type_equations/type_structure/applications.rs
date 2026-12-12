@@ -87,12 +87,31 @@ impl Solver<'_, '_> {
             .type_references
             .generic_application_origin(reference);
         let reference = if origin.is_valid() { origin } else { reference };
-        let application = match self
-            .syntax
-            .type_references
-            .type_reference(reference)
-            .clone()
-        {
+        enum AppShape {
+            Generic {
+                name: Identifier,
+                constructor: Constructor,
+                parameters: Vec<TypeParameter>,
+                arguments: arena::HandleSpan<TypeReferenceHandle>,
+                domain: Option<DomainApplication>,
+            },
+            GenericInteger {
+                name: Identifier,
+                sign: IntegerSign,
+                arguments: arena::HandleSpan<TypeReferenceHandle>,
+            },
+            ConstrainedDomain {
+                base_type: TypeReferenceHandle,
+                name: Identifier,
+                arguments: arena::HandleSpan<TypeReferenceHandle>,
+            },
+            NamedInteger {
+                name: Identifier,
+                sign: IntegerSign,
+                width: u64,
+            },
+        }
+        let shape = match self.syntax.type_references.type_reference(reference) {
             TypeReferenceNode::Generic {
                 base_name,
                 lifetime_arguments,
@@ -108,15 +127,11 @@ impl Solver<'_, '_> {
                         span,
                     ));
                 }
-                let arguments = self
-                    .syntax
-                    .type_references
-                    .type_reference_handles(arguments)
-                    .to_vec();
-                let (name, constructor, parameters, domain) = match (
-                    closed_name_identity(self.syntax, self.selection, &base_name),
+                let arguments = *arguments;
+                match (
+                    closed_name_identity(self.syntax, self.selection, base_name),
                     self.selection
-                        .and_then(|selection| selection.integer_family(self.syntax, &base_name)),
+                        .and_then(|selection| selection.integer_family(self.syntax, base_name)),
                 ) {
                     (Some(ClosedArgumentIdentity::Nominal(declaration)), _) => {
                         let Some(definition) = self.syntax.root_item(declaration).as_data() else {
@@ -133,14 +148,15 @@ impl Solver<'_, '_> {
                                 span,
                             ));
                         }
-                        (
-                            base_name.clone(),
-                            Constructor::Declared(declaration),
-                            syntax_items(self.syntax)
+                        AppShape::Generic {
+                            name: base_name.clone(),
+                            constructor: Constructor::Declared(declaration),
+                            parameters: syntax_items(self.syntax)
                                 .type_parameters(definition.type_parameters)
                                 .to_vec(),
-                            None,
-                        )
+                            arguments,
+                            domain: None,
+                        }
                     }
                     (_, Some(sign)) => {
                         if !lifetime_arguments.is_empty() {
@@ -149,15 +165,14 @@ impl Solver<'_, '_> {
                                 span,
                             ));
                         }
-                        (
-                            base_name,
-                            Constructor::Integer(sign),
-                            self.width_parameters(),
-                            None,
-                        )
+                        AppShape::GenericInteger {
+                            name: base_name.clone(),
+                            sign,
+                            arguments,
+                        }
                     }
                     _ => {
-                        let Some(domain) = self.domain_head(&base_name) else {
+                        let Some(domain) = self.domain_head(base_name) else {
                             return Err(self.type_structure_error(
                                 "requires a selected application declaration",
                                 span,
@@ -169,53 +184,109 @@ impl Solver<'_, '_> {
                                 span,
                             ));
                         }
-                        (
-                            base_name.clone(),
-                            Constructor::Declared(domain.declaration),
-                            domain.index_parameters,
-                            Some(DomainApplication {
+                        AppShape::Generic {
+                            name: base_name.clone(),
+                            constructor: Constructor::Declared(domain.declaration),
+                            parameters: domain.index_parameters,
+                            arguments,
+                            domain: Some(DomainApplication {
                                 declared_name: domain.declared_name,
                                 carrier: domain.carrier,
                             }),
-                        )
+                        }
                     }
-                };
-                self.complete_application(name, constructor, parameters, arguments, domain, span)
+                }
             }
             TypeReferenceNode::Constrained {
                 base_type,
                 constraints,
             } => {
-                let constraints = self.syntax.type_references.constraints(constraints);
+                let constraints = self.syntax.type_references.constraints(*constraints);
                 let [TypeConstraintNode::Domain(constraint)] = constraints else {
                     return Err(
                         self.type_structure_error("requires an exact declared application", span)
                     );
                 };
-                self.domain_constraint_application(base_type, &constraint.clone(), span)
+                AppShape::ConstrainedDomain {
+                    base_type: *base_type,
+                    name: constraint.name.clone(),
+                    arguments: constraint.arguments,
+                }
             }
             TypeReferenceNode::Named(name) => {
                 let Some(ClosedArgumentIdentity::Builtin(BuiltinTypeAtom::Integer(carrier))) =
-                    closed_name_identity(self.syntax, self.selection, &name)
+                    closed_name_identity(self.syntax, self.selection, name)
                 else {
                     return Err(
                         self.type_structure_error("requires an exact declared application", span)
                     );
                 };
+                AppShape::NamedInteger {
+                    name: name.clone(),
+                    sign: carrier.sign(),
+                    width: carrier.width(),
+                }
+            }
+            _ => {
+                return Err(
+                    self.type_structure_error("requires an exact declared application", span)
+                );
+            }
+        };
+        let application = match shape {
+            AppShape::Generic {
+                name,
+                constructor,
+                parameters,
+                arguments,
+                domain,
+            } => {
+                let arguments = self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(arguments)
+                    .to_vec();
+                self.complete_application(name, constructor, parameters, arguments, domain, span)
+            }
+            AppShape::GenericInteger {
+                name,
+                sign,
+                arguments,
+            } => {
+                let arguments = self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(arguments)
+                    .to_vec();
+                let parameters = self.width_parameters();
+                self.complete_application(
+                    name,
+                    Constructor::Integer(sign),
+                    parameters,
+                    arguments,
+                    None,
+                    span,
+                )
+            }
+            AppShape::ConstrainedDomain {
+                base_type,
+                name,
+                arguments,
+            } => self.domain_constraint_application(base_type, name, arguments, span),
+            AppShape::NamedInteger { name, sign, width } => {
                 let width = self.syntax.type_references.insert(TypeReferenceNode::Named(
-                    Identifier::generated(carrier.width().to_string()),
+                    Identifier::generated(width.to_string()),
                 ));
                 let parameters = self.width_parameters();
                 self.complete_application(
                     name,
-                    Constructor::Integer(carrier.sign()),
+                    Constructor::Integer(sign),
                     parameters,
                     vec![width],
                     None,
                     span,
                 )
             }
-            _ => Err(self.type_structure_error("requires an exact declared application", span)),
         }?;
         if pattern {
             self.require_constructor_const_binder_carriers(&application, span)?;
@@ -330,17 +401,18 @@ impl Solver<'_, '_> {
     fn domain_constraint_application(
         &mut self,
         base_type: TypeReferenceHandle,
-        constraint: &DomainConstraint,
+        constraint_name: Identifier,
+        constraint_arguments: arena::HandleSpan<TypeReferenceHandle>,
         span: SourceSpan,
     ) -> Result<Application, Diagnostic> {
         let decline = || {
             self.type_structure_error(
                 "requires a selected domain application declaration",
-                constraint.name.source_span(),
+                constraint_name.source_span(),
             )
         };
         let declaration =
-            selected_domain_family(self.syntax, self.selection, &constraint.name, None)
+            selected_domain_family(self.syntax, self.selection, &constraint_name, None)
                 .ok_or_else(decline)?;
         let definition = self
             .syntax
@@ -355,10 +427,10 @@ impl Solver<'_, '_> {
         let arguments = self
             .syntax
             .type_references
-            .type_reference_handles(constraint.arguments)
+            .type_reference_handles(constraint_arguments)
             .to_vec();
         self.complete_application(
-            constraint.name.clone(),
+            constraint_name,
             Constructor::Declared(declaration),
             index_parameters,
             arguments,
@@ -449,7 +521,7 @@ impl Solver<'_, '_> {
         span: SourceSpan,
     ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
         let application = self.application(pattern, true, span)?;
-        let mut arguments = Vec::new();
+        let mut arguments = Vec::with_capacity(application.arguments.len());
         for (argument, parameter) in application
             .arguments
             .into_iter()
