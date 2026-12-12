@@ -56,22 +56,34 @@ pub(super) fn replay_installed_provider_calls(
     }
     let mut installed_by_boundary: Vec<_> =
         installed.iter().map(|row| (row.boundary, row)).collect();
-    installed_by_boundary.sort_by_key(|(id, _)| *id);
-    installed_by_boundary.dedup_by_key(|(id, _)| *id);
+    if installed_by_boundary.len() > 1 {
+        if !installed_by_boundary.is_sorted_by_key(|(id, _)| *id) {
+            installed_by_boundary.sort_by_key(|(id, _)| *id);
+        }
+        installed_by_boundary.dedup_by_key(|(id, _)| *id);
+    }
     let mut boundary_by_id: Vec<_> = plan
         .boundary_machines
         .iter()
         .map(|row| (row.id, row))
         .collect();
-    boundary_by_id.sort_by_key(|(id, _)| *id);
-    boundary_by_id.dedup_by_key(|(id, _)| *id);
+    if boundary_by_id.len() > 1 {
+        if !boundary_by_id.is_sorted_by_key(|(id, _)| *id) {
+            boundary_by_id.sort_by_key(|(id, _)| *id);
+        }
+        boundary_by_id.dedup_by_key(|(id, _)| *id);
+    }
     let mut function_by_id: Vec<_> = plan
         .functions
         .iter()
         .map(|row| (row.machine, row))
         .collect();
-    function_by_id.sort_by_key(|(id, _)| *id);
-    function_by_id.dedup_by_key(|(id, _)| *id);
+    if function_by_id.len() > 1 {
+        if !function_by_id.is_sorted_by_key(|(id, _)| *id) {
+            function_by_id.sort_by_key(|(id, _)| *id);
+        }
+        function_by_id.dedup_by_key(|(id, _)| *id);
+    }
     let mut calls = Vec::new();
     for caller in &plan.functions {
         for operation in caller.operations() {
@@ -116,15 +128,6 @@ pub(super) fn replay_installed_provider_calls(
                         }
                         _ => None,
                     });
-                let expected = terminal_psi::Terminator::ExternalCompletion {
-                    edge: *psi_edge,
-                    boundary: *boundary,
-                    kind: *kind,
-                    arguments: arguments.clone(),
-                    structural_arguments: structural_arguments.clone(),
-                    requirement_obligations: requirement_obligations.clone(),
-                    frontier_lower_bound: frontier_lower_bound.clone(),
-                };
                 external_completion_provider_result(
                     declaration.completion,
                     &declaration.result,
@@ -145,8 +148,30 @@ pub(super) fn replay_installed_provider_calls(
                         reason,
                     }
                 })?;
-                if edges.next() != Some(&expected)
-                    || edges.next().is_some()
+                let exact_edge = match (edges.next(), edges.next()) {
+                    (
+                        Some(terminal_psi::Terminator::ExternalCompletion {
+                            edge: term_edge,
+                            boundary: term_boundary,
+                            kind: term_kind,
+                            arguments: term_arguments,
+                            structural_arguments: term_structural_arguments,
+                            requirement_obligations: term_requirement_obligations,
+                            frontier_lower_bound: term_frontier_lower_bound,
+                        }),
+                        None,
+                    ) => {
+                        term_edge == psi_edge
+                            && term_boundary == boundary
+                            && term_kind == kind
+                            && term_arguments == arguments
+                            && term_structural_arguments == structural_arguments
+                            && term_requirement_obligations == requirement_obligations
+                            && term_frontier_lower_bound == frontier_lower_bound
+                    }
+                    _ => false,
+                };
+                if !exact_edge
                     || declaration.identity != provider.requirement_identity
                     || declaration.completion
                         != semantic_vocabulary::BoundaryCompletion::External(*kind)
@@ -280,82 +305,88 @@ pub(super) fn replay_installed_provider_calls(
                 return Err(malformed());
             }
 
-            let mut expected_claims = Vec::new();
-            for claim in &terminal_candidate.entry_claims {
-                let argument_index = terminal_psi::structural_parameter_position(
-                    &terminal_candidate.structural_parameters,
-                    claim.input,
-                )
-                .ok_or_else(malformed)? as u32;
-                expected_claims.push((argument_index, claim.path.as_slice(), claim.claim));
-            }
-            if completion_receipts.len() != expected_claims.len() {
+            if completion_receipts.len() != terminal_candidate.entry_claims.len() {
                 return Err(malformed());
             }
-            for receipt in completion_receipts {
-                let mut matches = expected_claims.iter().filter(|(position, path, _)| {
-                    *position == receipt.argument_index && *path == receipt.path.as_slice()
-                });
-                let (_, _, candidate_claim) = matches.next().ok_or_else(malformed)?;
-                if matches.next().is_some() {
+            if completion_receipts.is_empty() {
+                if !terminal_candidate.content_entry_claims.is_empty() {
                     return Err(malformed());
                 }
-                let source = completion_claim_sources
-                    .iter()
-                    .find(|source| source.claim == receipt.claim);
-                let content_mismatch =
-                    |reason| ProviderInstallationError::InstalledContentClaimMismatch {
-                        caller: caller.machine,
-                        operation: *psi_operation,
-                        boundary: *boundary,
-                        claim: receipt.claim,
-                        reason,
-                    };
-                let required_parameter = boundary_declaration
-                    .structural_parameters
-                    .get(receipt.argument_index as usize)
-                    .ok_or_else(malformed)?;
-                let required_projections =
-                    claim_content_projections(module, required_parameter, &receipt.path)
-                        .map_err(content_mismatch)?;
-                if let Some(candidate_content) = terminal_candidate
+            } else {
+                let mut expected_claims = Vec::with_capacity(terminal_candidate.entry_claims.len());
+                for claim in &terminal_candidate.entry_claims {
+                    let argument_index = terminal_psi::structural_parameter_position(
+                        &terminal_candidate.structural_parameters,
+                        claim.input,
+                    )
+                    .ok_or_else(malformed)? as u32;
+                    expected_claims.push((argument_index, claim.path.as_slice(), claim.claim));
+                }
+                for receipt in completion_receipts {
+                    let mut matches = expected_claims.iter().filter(|(position, path, _)| {
+                        *position == receipt.argument_index && *path == receipt.path.as_slice()
+                    });
+                    let (_, _, candidate_claim) = matches.next().ok_or_else(malformed)?;
+                    if matches.next().is_some() {
+                        return Err(malformed());
+                    }
+                    let source = completion_claim_sources
+                        .iter()
+                        .find(|source| source.claim == receipt.claim);
+                    let content_mismatch =
+                        |reason| ProviderInstallationError::InstalledContentClaimMismatch {
+                            caller: caller.machine,
+                            operation: *psi_operation,
+                            boundary: *boundary,
+                            claim: receipt.claim,
+                            reason,
+                        };
+                    let required_parameter = boundary_declaration
+                        .structural_parameters
+                        .get(receipt.argument_index as usize)
+                        .ok_or_else(malformed)?;
+                    let required_projections =
+                        claim_content_projections(module, required_parameter, &receipt.path)
+                            .map_err(content_mismatch)?;
+                    if let Some(candidate_content) = terminal_candidate
+                        .content_entry_claims
+                        .iter()
+                        .find(|content| content.claim == *candidate_claim)
+                    {
+                        if required_projections != candidate_content.projections {
+                            return Err(content_mismatch(
+                                "required and provider claims have different content projections",
+                            ));
+                        }
+                    } else if !required_projections.is_empty()
+                        || source.is_some_and(|source| source.content.is_some())
+                    {
+                        return Err(malformed());
+                    }
+                }
+                if expected_claims.iter().any(|(position, path, _)| {
+                    completion_receipts
+                        .iter()
+                        .filter(|receipt| {
+                            receipt.argument_index == *position && receipt.path.as_slice() == *path
+                        })
+                        .count()
+                        != 1
+                }) {
+                    return Err(malformed());
+                }
+                if terminal_candidate
                     .content_entry_claims
                     .iter()
-                    .find(|content| content.claim == *candidate_claim)
-                {
-                    if required_projections != candidate_content.projections {
-                        return Err(content_mismatch(
-                            "required and provider claims have different content projections",
-                        ));
-                    }
-                } else if !required_projections.is_empty()
-                    || source.is_some_and(|source| source.content.is_some())
+                    .any(|content| {
+                        !terminal_candidate
+                            .entry_claims
+                            .iter()
+                            .any(|entry| entry.claim == content.claim)
+                    })
                 {
                     return Err(malformed());
                 }
-            }
-            if expected_claims.iter().any(|(position, path, _)| {
-                completion_receipts
-                    .iter()
-                    .filter(|receipt| {
-                        receipt.argument_index == *position && receipt.path.as_slice() == *path
-                    })
-                    .count()
-                    != 1
-            }) {
-                return Err(malformed());
-            }
-            if terminal_candidate
-                .content_entry_claims
-                .iter()
-                .any(|content| {
-                    !terminal_candidate
-                        .entry_claims
-                        .iter()
-                        .any(|entry| entry.claim == content.claim)
-                })
-            {
-                return Err(malformed());
             }
             calls.push(InstalledProviderCallEvidence {
                 caller: caller.machine,
@@ -383,6 +414,9 @@ fn claim_content_projections(
         &parameter.projected_qualifications,
         path,
     );
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut projections = Vec::new();
     for domain in selected {
         let declaration = module
@@ -395,8 +429,12 @@ fn claim_content_projections(
             });
         }
     }
-    projections.sort();
-    projections.dedup();
+    if projections.len() > 1 {
+        if !projections.is_sorted() {
+            projections.sort();
+        }
+        projections.dedup();
+    }
     Ok(projections)
 }
 
