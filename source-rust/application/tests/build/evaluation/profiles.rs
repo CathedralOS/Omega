@@ -112,11 +112,12 @@ fn selection_and_arguments_stop_at_the_successor() {
     let next = r#"use main.omg as app;
     machine build(builder: @mutable BuildPlan) {
         transition builder.arguments.length == 0 {
-            true -> {
-                builder.product = BuildProduct::Application { name: "empty" };
-                Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-            },
+            true -> ready(builder),
             false -> { builder.product = BuildProduct::InterpretedBuild { entry: "leak.omg" }; }
+        }
+        machine ready(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Application { name: "empty" };
+            Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
         }
     }"#;
     let directory = project::stage(
@@ -140,4 +141,40 @@ fn selection_and_arguments_stop_at_the_successor() {
             "private",
         ],
     ));
+}
+#[test]
+fn only_free_profiles_in_the_entry_file_are_selectable() {
+    let source = r#"machine build(builder: @mutable BuildPlan) {
+        configure(builder)
+        machine configure(plan: @mutable BuildPlan) {}
+        machine build_profile_private(plan: @mutable BuildPlan) {}
+    }
+    // machine build_profile_comment(plan: @mutable BuildPlan) {}
+    machine build_profile_ci(plan: @mutable BuildPlan) { build(plan) }"#;
+    for (label, content) in [
+        ("nested", source.to_owned()),
+        (
+            "duplicate",
+            format!("{source}\nmachine build_profile_ci(plan: @mutable BuildPlan) {{}}"),
+        ),
+        (
+            "reserved",
+            format!("{source}\nmachine build_profile_default(plan: @mutable BuildPlan) {{}}"),
+        ),
+    ] {
+        let directory = project::stage(label, &[("build.omg", &content)]);
+        let listed = project::omega(directory.path(), &["build", "--list-profiles", "build.omg"]);
+        if label == "nested" {
+            assert_eq!(
+                success(listed).lines().collect::<Vec<_>>(),
+                ["default", "ci"]
+            );
+        } else {
+            let (ok, message) = project::status(&listed);
+            assert!(
+                !ok && message.contains("invalid or duplicate Build profile"),
+                "{message}"
+            );
+        }
+    }
 }

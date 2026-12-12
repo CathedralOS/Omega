@@ -100,7 +100,7 @@ impl PackageBuildEntries {
                 .map_err(|_| "stream did not contain valid UTF-8".to_owned())?;
             if tree.canonicalize(path).map_err(|error| error.to_string())? != path
                 || crate::digest_encoder::content_identity(bytes) != *digest
-                || source.get(span.start..span.end) != Some("build")
+                || !crate::source::matches_build_entry(path, source, *span)
             {
                 return Err(format!(
                     "entered Build declaration does not match {}",

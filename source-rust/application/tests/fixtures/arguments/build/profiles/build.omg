@@ -1,4 +1,5 @@
 use main.omg as app;
+use {omega}/build/storage.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/arguments.omg as options;
@@ -6,7 +7,7 @@ use {omega}/language/core/process/arguments.omg as options;
 machine build(
     builder: @mutable BuildPlan
 ) {
-    builder.product = BuildProduct::Application { name: "profile_test" };
+    builder.product = BuildProduct::Application { name: |storage|::copy(builder, "profile_test") };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let reach: [BoundaryServiceReference; 1] = [Build::service::<|process|::ProcessArguments>(builder)];
     _ = |dependency|::add(builder, system, @reach[..]);

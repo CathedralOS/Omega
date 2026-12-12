@@ -181,6 +181,25 @@ fn parse_entry(path: &Path, source: Arc<str>) -> Result<RetainedSourceParse, Vec
         })
 }
 
+/// A persisted entry must still name the exact free declaration in the
+/// captured file. A prefix in a comment or a nested machine is insufficient.
+pub(crate) fn matches_build_entry(path: &Path, source: &str, span: source_text::Span) -> bool {
+    let Some(name) = source.get(span.start..span.end) else {
+        return false;
+    };
+    if name == "build" {
+        return true;
+    }
+    let Ok(syntax) = parse_entry(path, source.into()) else {
+        return false;
+    };
+    build_profiles(&syntax, path).is_ok_and(|profiles| {
+        profiles
+            .iter()
+            .any(|(_, candidate)| *candidate == Some(span))
+    })
+}
+
 fn profile_error(message: String) -> Vec<Diagnostic> {
     vec![
         Diagnostic::error(message)
@@ -204,7 +223,9 @@ fn build_profiles<'source>(
     // A standalone Product may have arbitrary helper names.
     if default.is_some() {
         for (machine, span) in syntax.free_machine_declarations() {
-            let Some(name) = machine.strip_prefix("build_profile_") else {
+            let Some(name) =
+                machine.strip_prefix(source_compiler::BuildStageSource::PROFILE_PREFIX)
+            else {
                 continue;
             };
             if name.is_empty() || profiles.iter().any(|(prior, _)| *prior == name) {
@@ -362,4 +383,22 @@ fn same_file_spelling(left: &Path, right: &Path) -> bool {
     let left = left.as_os_str().as_encoded_bytes();
     let right = right.as_os_str().as_encoded_bytes();
     left.iter().map(portable).eq(right.iter().map(portable))
+}
+#[cfg(test)]
+mod tests {
+    use super::matches_build_entry;
+    use source_text::Span;
+    use std::path::Path;
+
+    #[test]
+    fn retained_profile_span_must_identify_the_free_declaration() {
+        let source = "// build_profile_ci\nmachine build(plan: @mutable BuildPlan) {}\nmachine build_profile_ci(plan: @mutable BuildPlan) {}";
+        for (start, name) in source.match_indices("build_profile_ci") {
+            let span = Span::new(start, start + name.len());
+            assert_eq!(
+                matches_build_entry(Path::new("build.omg"), source, span),
+                start == source.rfind(name).unwrap()
+            );
+        }
+    }
 }
