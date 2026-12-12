@@ -1,6 +1,9 @@
 //! Source operations on authored Omega files.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "complexity")]
+#[path = "complexity/complexity.rs"]
+pub mod complexity;
 #[path = "format/format.rs"]
 pub mod format;
 #[path = "rewrite/rewrite.rs"]

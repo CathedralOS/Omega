@@ -46,7 +46,7 @@ pub(crate) mod compile;
 pub(crate) mod inspect;
 pub(crate) mod packages;
 pub(crate) mod run;
-mod source;
+pub(crate) mod source;
 mod test_selection;
 
 pub(crate) use audit::SourceArguments;
@@ -79,6 +79,7 @@ pub(crate) enum Invocation {
         paths: Vec<std::path::PathBuf>,
         check: bool,
     },
+    Complexity(source::ComplexityArguments),
     RewriteSource(RewriteSourceArguments),
     InspectTerminal(InspectTerminalArguments),
     Package {

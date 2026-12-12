@@ -125,6 +125,10 @@ name = "checks"
 path = "tests/commands/checks/main.rs"
 
 [[test]]
+name = "source_complexity"
+path = "tests/commands/checks/source_complexity.rs"
+
+[[test]]
 name = "source_parse"
 path = "tests/commands/checks/source_parse.rs"
 

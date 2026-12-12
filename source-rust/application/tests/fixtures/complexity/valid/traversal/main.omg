@@ -1,0 +1,121 @@
+machine search(
+    remaining: u64,
+    key: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> false,
+        false -> {
+            transition remaining == key {
+                true -> true,
+                false -> search(remaining - 1, key)
+            }
+        }
+    }
+}
+
+machine lookup(
+    owners: u64,
+    record: u64
+) {
+    _ = search(owners, record);
+}
+
+machine repeated(
+    records: u64,
+    owners: u64
+)
+    requires records <= 16 && owners <= 32
+    terminates by records
+{
+    transition records == 0 {
+        true -> {
+        },
+        false -> {
+            lookup(owners, records);
+            repeated(records - 1, owners)
+        }
+    }
+}
+
+machine single(
+    records: u64,
+    owners: u64
+) {
+    lookup(owners, 0);
+    lookup(records, 0);
+}
+
+machine borrowed(
+    bytes: @[u8]
+) -> bool {
+    search(bytes.length, 0)
+}
+
+machine pairs(
+    items: u64
+)
+    requires items <= 16
+    terminates by items
+{
+    transition items == 0 {
+        true -> {
+        },
+        false -> {
+            lookup(items - 1, items);
+            pairs(items - 1)
+        }
+    }
+}
+
+data Ticket dropped by release {
+    value: u64;
+}
+machine release(
+    ticket: Ticket
+) {
+    let Ticket { value } = move ticket;
+}
+machine observe(
+    ticket: @Ticket
+) {
+}
+machine cleanup() {
+    observe(@Ticket { value: 7 });
+}
+
+machine clean_each(
+    count: u64
+)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {
+        },
+        false -> {
+            observe(@Ticket { value: count });
+            clean_each(count - 1)
+        }
+    }
+}
+
+machine branch(
+    select: bool
+) {
+    transition select {
+        true -> {
+            cleanup();
+        },
+        false -> {
+            cleanup();
+            cleanup();
+        }
+    }
+}
+
+machine main() {
+    repeated(4, 8);
+    pairs(16);
+    branch(false);
+}
