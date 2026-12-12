@@ -1,6 +1,31 @@
 use super::instructions::*;
 use super::*;
 
+fn matches_positional_unique<A, B, K: Ord>(
+    expected: &[A],
+    candidate: &[B],
+    expected_key: impl Fn(&A) -> K,
+    candidate_key: impl Fn(&B) -> K,
+) -> bool {
+    if expected.len() != candidate.len() {
+        return false;
+    }
+    let mut prev: Option<K> = None;
+    for (a, b) in expected.iter().zip(candidate) {
+        let key = candidate_key(b);
+        if expected_key(a) != key {
+            return false;
+        }
+        if let Some(prev_key) = &prev
+            && key <= *prev_key
+        {
+            return false;
+        }
+        prev = Some(key);
+    }
+    true
+}
+
 pub(crate) fn check_exits(
     program: &FunctionExitLayout<'_>,
 ) -> Result<WholeFunctionExitContract, WholeFunctionExitContractError> {
@@ -87,25 +112,49 @@ pub(crate) fn check_exits(
     };
 
     let encoded = &encoding.decoded;
-    let layout_rows = unique_layout_rows(layout)?;
-    let machine_functions = sorted_dedup_index(
-        program
-            .exit_requirements
-            .functions
-            .iter()
-            .map(|function| (function.machine, function)),
-    );
-    let layout_functions = sorted_dedup_index(
-        layout
-            .functions()
-            .iter()
-            .map(|function| (function.machine, function)),
-    );
-    if machine_functions.len() != selected_plan.functions.len()
-        || layout_functions.len() != selected_plan.functions.len()
-    {
-        return Err(RootMismatch);
-    }
+    let mut layout_rows = if layout_rows_strictly_increasing(layout) {
+        None
+    } else {
+        Some(unique_layout_rows(layout)?)
+    };
+    let machine_fns_slice = &program.exit_requirements.functions;
+    let layout_fns_slice = layout.functions();
+    let machine_functions = if matches_positional_unique(
+        &selected_plan.functions,
+        machine_fns_slice,
+        |f| f.machine,
+        |f| f.machine,
+    ) {
+        None
+    } else {
+        let index = sorted_dedup_index(
+            machine_fns_slice
+                .iter()
+                .map(|function| (function.machine, function)),
+        );
+        if index.len() != selected_plan.functions.len() {
+            return Err(RootMismatch);
+        }
+        Some(index)
+    };
+    let layout_functions = if matches_positional_unique(
+        &selected_plan.functions,
+        layout_fns_slice,
+        |f| f.machine,
+        |f| f.machine,
+    ) {
+        None
+    } else {
+        let index = sorted_dedup_index(
+            layout_fns_slice
+                .iter()
+                .map(|function| (function.machine, function)),
+        );
+        if index.len() != selected_plan.functions.len() {
+            return Err(RootMismatch);
+        }
+        Some(index)
+    };
 
     let callee_saved = UnitSet::from_slice(&convention.callee_saved);
     let stack_units = UnitSet::from_slice(&view(physical, stack_name)?.units);
@@ -114,70 +163,119 @@ pub(crate) fn check_exits(
         .transpose()?
         .unwrap_or_default();
 
-    let frame_functions = frame_inputs
-        .map(|(frame, _)| {
-            sorted_dedup_index(
+    let (frame_functions, protocol_functions) = if let Some((frame, protocol)) = frame_inputs {
+        let frame_idx = if matches_positional_unique(
+            &selected_plan.functions,
+            &frame.functions,
+            |f| f.machine,
+            |f| f.machine,
+        ) {
+            None
+        } else {
+            let index = sorted_dedup_index(
                 frame
                     .functions
                     .iter()
                     .map(|function| (function.machine, function)),
-            )
-        })
-        .unwrap_or_default();
-    let protocol_functions = frame_inputs
-        .map(|(_, protocol)| {
-            sorted_dedup_index(
+            );
+            if index.len() != selected_plan.functions.len() {
+                return Err(RootMismatch);
+            }
+            Some(index)
+        };
+        let protocol_idx = if matches_positional_unique(
+            &selected_plan.functions,
+            &protocol.functions,
+            |f| f.machine,
+            |f| f.machine,
+        ) {
+            None
+        } else {
+            let index = sorted_dedup_index(
                 protocol
                     .functions
                     .iter()
                     .map(|function| (function.machine, function)),
-            )
-        })
-        .unwrap_or_default();
-    if frame_inputs.is_some()
-        && (frame_functions.len() != selected_plan.functions.len()
-            || protocol_functions.len() != selected_plan.functions.len())
-    {
-        return Err(RootMismatch);
-    }
+            );
+            if index.len() != selected_plan.functions.len() {
+                return Err(RootMismatch);
+            }
+            Some(index)
+        };
+        (frame_idx, protocol_idx)
+    } else {
+        (None, None)
+    };
     let mut functions = Vec::with_capacity(selected_plan.functions.len());
-    for function in selected_plan.functions.iter() {
-        let function_frame = frame_inputs
-            .map(|_| {
-                lookup_sorted(&frame_functions, function.machine)
-                    .copied()
-                    .ok_or(FunctionRosterMismatch(function.machine))
-            })
-            .transpose()?;
-        if frame_inputs.is_some() && lookup_sorted(&protocol_functions, function.machine).is_none()
+    for (function_index, function) in selected_plan.functions.iter().enumerate() {
+        let function_frame = match frame_inputs {
+            None => None,
+            Some((frame, _)) => match &frame_functions {
+                None => Some(&frame.functions[function_index]),
+                Some(index) => Some(
+                    lookup_sorted(index, function.machine)
+                        .copied()
+                        .ok_or(FunctionRosterMismatch(function.machine))?,
+                ),
+            },
+        };
+        if let Some(index) = &protocol_functions
+            && lookup_sorted(index, function.machine).is_none()
         {
             return Err(FunctionRosterMismatch(function.machine));
         }
         let (allowed_callee_saved, allow_link_write) = frame_permissions(physical, function_frame)?;
         let mut modified_callee_saved = UnitSet::default();
-        let machine_function = lookup_sorted(&machine_functions, function.machine)
-            .copied()
-            .ok_or(FunctionRosterMismatch(function.machine))?;
-        let layout_function = lookup_sorted(&layout_functions, function.machine)
-            .copied()
-            .ok_or(FunctionRosterMismatch(function.machine))?;
-        let machine_blocks = sorted_dedup_index(
-            machine_function
-                .blocks
-                .iter()
-                .map(|block| (block.block, block)),
-        );
-        let layout_blocks = sorted_dedup_index(
-            layout_function
-                .blocks
-                .iter()
-                .map(|block| (block.block, block)),
-        );
-        if machine_blocks.len() != function.blocks.len()
-            || layout_blocks.len() != function.blocks.len()
-        {
-            return Err(FunctionRosterMismatch(function.machine));
-        }
+        let machine_function = match &machine_functions {
+            None => &machine_fns_slice[function_index],
+            Some(index) => lookup_sorted(index, function.machine)
+                .copied()
+                .ok_or(FunctionRosterMismatch(function.machine))?,
+        };
+        let layout_function = match &layout_functions {
+            None => &layout_fns_slice[function_index],
+            Some(index) => lookup_sorted(index, function.machine)
+                .copied()
+                .ok_or(FunctionRosterMismatch(function.machine))?,
+        };
+        let machine_blocks = if matches_positional_unique(
+            &function.blocks,
+            &machine_function.blocks,
+            |b| b.id,
+            |b| b.block,
+        ) {
+            None
+        } else {
+            let index = sorted_dedup_index(
+                machine_function
+                    .blocks
+                    .iter()
+                    .map(|block| (block.block, block)),
+            );
+            if index.len() != function.blocks.len() {
+                return Err(FunctionRosterMismatch(function.machine));
+            }
+            Some(index)
+        };
+        let layout_blocks = if matches_positional_unique(
+            &function.blocks,
+            &layout_function.blocks,
+            |b| b.id,
+            |b| b.block,
+        ) {
+            None
+        } else {
+            let index = sorted_dedup_index(
+                layout_function
+                    .blocks
+                    .iter()
+                    .map(|block| (block.block, block)),
+            );
+            if index.len() != function.blocks.len() {
+                return Err(FunctionRosterMismatch(function.machine));
+            }
+            Some(index)
+        };
 
         let exact_control_privileged_exit = function_frame
             .is_some_and(|frame| frame.frame_size_bytes == 0 && frame.callee_save_slots.is_empty())
@@ -198,18 +296,27 @@ pub(crate) fn check_exits(
         let mut returns = Vec::new();
         let mut process_exits = Vec::new();
         let mut crashes = Vec::new();
-        for block in &function.blocks {
-            let machine_block = lookup_sorted(&machine_blocks, block.id)
-                .copied()
-                .ok_or(BlockRosterMismatch(block.id))?;
-            let _layout_block = lookup_sorted(&layout_blocks, block.id)
-                .copied()
-                .ok_or(BlockRosterMismatch(block.id))?;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let machine_block = match &machine_blocks {
+                None => &machine_function.blocks[block_index],
+                Some(index) => lookup_sorted(index, block.id)
+                    .copied()
+                    .ok_or(BlockRosterMismatch(block.id))?,
+            };
+            let layout_block = match &layout_blocks {
+                None => &layout_function.blocks[block_index],
+                Some(index) => lookup_sorted(index, block.id)
+                    .copied()
+                    .ok_or(BlockRosterMismatch(block.id))?,
+            };
             if machine_block.instructions.len() != block.instructions.len() {
                 return Err(BlockRosterMismatch(block.id));
             }
-            for (origin, machine_instruction) in
-                block.instructions.iter().zip(&machine_block.instructions)
+            for (instruction_index, (origin, machine_instruction)) in block
+                .instructions
+                .iter()
+                .zip(&machine_block.instructions)
+                .enumerate()
             {
                 let instruction = &machine_instruction.source;
                 let control = origin.control().map_err(|_| RootMismatch)?;
@@ -223,10 +330,21 @@ pub(crate) fn check_exits(
                 if machine_instruction.instruction != instruction.id {
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
-                let instruction_key = (function.machine, instruction.id);
                 let encoding_row = &machine_instruction.encoding;
-                let &(resolved_block, resolved_row) = lookup_sorted(&layout_rows, instruction_key)
-                    .ok_or(MissingInstruction(instruction.id))?;
+                let (resolved_block, resolved_row) = if let Some(candidate) = layout_block
+                    .instructions
+                    .get(instruction_index)
+                    .filter(|row| row.instruction == instruction.id)
+                {
+                    (layout_block, candidate)
+                } else {
+                    let rows = match &mut layout_rows {
+                        Some(rows) => rows,
+                        None => layout_rows.insert(unique_layout_rows(layout)?),
+                    };
+                    *lookup_sorted(rows, (function.machine, instruction.id))
+                        .ok_or(MissingInstruction(instruction.id))?
+                };
                 let relaxed_less_than_alternative = layout_custody.relax_conditional_branches
                     && (instruction.comparison_branch()
                         == Some(machine_instruction.alternative.key.family))

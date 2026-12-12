@@ -198,6 +198,139 @@ public machine test_duplicate_instruction_and_stack_write_rejected()
     let sp_rows: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 12u32, control_kind: |ec|::CTRL_ORDINARY, eff_control: |ec|::EFF_CTRL_NONE, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: sp }];
     let r_sp: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_X86_64, false, false, empty, empty, empty, false, sp, @sp_rows[..], 1u64);
 
+    // Unsorted unique rows fall back cleanly and pass; non-adjacent duplicates are caught.
+    let unsorted_ok: [|ec|::ExitInstRow; 3] = [
+        |ec|::ExitInstRow {
+            instruction_id: 20u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 0u64,
+            byte_len: 2u64,
+            block_end: 6u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 10u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 2u64,
+            byte_len: 2u64,
+            block_end: 6u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 30u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 4u64,
+            byte_len: 2u64,
+            block_end: 6u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        }
+    ];
+    let non_adj_dup: [|ec|::ExitInstRow; 3] = [
+        |ec|::ExitInstRow {
+            instruction_id: 20u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 0u64,
+            byte_len: 2u64,
+            block_end: 6u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 10u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 2u64,
+            byte_len: 2u64,
+            block_end: 6u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 20u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 4u64,
+            byte_len: 2u64,
+            block_end: 6u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        }
+    ];
+    let r_unsorted: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_X86_64,
+        false,
+        false,
+        empty,
+        empty,
+        empty,
+        false,
+        sp,
+        @unsorted_ok[..],
+        3u64
+    );
+    let r_non_adj: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_X86_64,
+        false,
+        false,
+        empty,
+        empty,
+        empty,
+        false,
+        sp,
+        @non_adj_dup[..],
+        3u64
+    );
+
     require_ok(r_dup.status == |ec|::EXIT_ERR_DUPLICATE_INSTRUCTION && r_dup.bad_instruction == 9u32 && r_sp.status == |ec|::EXIT_ERR_NON_RETURN_STACK_EFFECT
-        && r_sp.bad_instruction == 12u32);
+        && r_sp.bad_instruction == 12u32 && !|ec|::rows_strictly_increasing_inst_ids(@unsorted_ok[..], 3u64) && r_unsorted.status == |ec|::EXIT_OK
+        && r_non_adj.status == |ec|::EXIT_ERR_DUPLICATE_INSTRUCTION && r_non_adj.bad_instruction == 20u32);
 }

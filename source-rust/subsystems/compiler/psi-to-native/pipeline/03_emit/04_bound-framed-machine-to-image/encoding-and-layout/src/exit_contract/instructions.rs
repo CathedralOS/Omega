@@ -449,6 +449,24 @@ pub(super) type UniqueLayoutRows<'a> = Vec<(
     ),
 )>;
 
+pub(super) fn layout_rows_strictly_increasing(layout: &ResolvedMachineLayout) -> bool {
+    let mut prev: Option<(MachineId, SelectedInstructionId)> = None;
+    for function in layout.functions() {
+        for block in &function.blocks {
+            for row in &block.instructions {
+                let key = (function.machine, row.instruction);
+                if let Some(prev_key) = prev
+                    && key <= prev_key
+                {
+                    return false;
+                }
+                prev = Some(key);
+            }
+        }
+    }
+    true
+}
+
 pub(super) fn unique_layout_rows(
     layout: &ResolvedMachineLayout,
 ) -> Result<UniqueLayoutRows<'_>, WholeFunctionExitContractError> {
@@ -468,7 +486,9 @@ pub(super) fn unique_layout_rows(
         }
     }
     if rows.len() > 1 {
-        rows.sort_unstable_by_key(|&(key, _)| key);
+        if !rows.is_sorted_by_key(|&(key, _)| key) {
+            rows.sort_unstable_by_key(|&(key, _)| key);
+        }
         if let Some(dup) = rows.windows(2).find(|pair| pair[0].0 == pair[1].0) {
             return Err(DuplicateInstruction(dup[0].0.1));
         }
