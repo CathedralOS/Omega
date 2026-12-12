@@ -16,7 +16,9 @@ use instructions/execution/execution.omg;
 public machine publication_error(
     program: @|pops|::ProgramArena,
     module: @|pw_cod|::PsiModule
-) -> u8 {
+) -> u8
+    ensures result != |pw_cod|::PSI_ERR_NONE || module.machine_count < |pw_cod|::PSI_MAX_MACHINES
+{
     transition {
         module.build_invocation -> |pw_cod|::PSI_ERR_INVOCATION_ONLY,
         !|progress|::live_layout(module) || !|pw_cod|::progress_entry_matches(module) -> |pw_cod|::PSI_ERR_UNCHECKED,
@@ -31,10 +33,13 @@ public machine encode_psi_module(
     out: @mutable |pw_cod|::PsiBuffer
 ) -> bool {
     |pw_cod|::reset_psi_buffer(out);
-    out.err_code = publication_error(prog, m);
-    transition out.err_code == |pw_cod|::PSI_ERR_NONE {
+    let error: u8 = publication_error(prog, m);
+    transition error == |pw_cod|::PSI_ERR_NONE {
         true -> write_hdr(prog, m, out),
-        _ -> false
+        _ -> {
+            out.err_code = error;
+            false
+        }
     }
     machine write_type_catalog(
         prog: @|pops|::ProgramArena,
