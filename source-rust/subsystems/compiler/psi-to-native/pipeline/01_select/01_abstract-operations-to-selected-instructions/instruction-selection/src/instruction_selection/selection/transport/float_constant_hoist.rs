@@ -1,6 +1,17 @@
 use super::*;
 
 pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction) {
+    let has_materialize_i64 = function.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }))
+    });
+    if !has_materialize_i64 {
+        return;
+    }
+
+    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
@@ -25,7 +36,7 @@ pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction)
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
                 || !inst_accesses.of(inst.id).is_empty()
-                || belongs_to_normalized_foreign_call(function, inst)
+                || inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
                 || !inst.provenance.edges.is_empty()
                 || (!term_accepts_prov
                     && (!inst.provenance.work.is_empty()
@@ -128,7 +139,9 @@ pub(super) fn hoist_loop_float_constants(
         for &u in &body {
             in_body[u] = false;
         }
-        body.sort_unstable();
+        if !body.is_sorted() {
+            body.sort_unstable();
+        }
         loops.push((h, body));
     }
     if loops.is_empty() {
@@ -136,38 +149,48 @@ pub(super) fn hoist_loop_float_constants(
     }
     loops.sort_unstable_by_key(|(h, body)| (body.len(), *h));
 
+    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let mut inst_accesses = InstructionAccessIndex::new(function);
     let mut usage = RegisterUsage::new(function);
     let mut edge_transported = collect_edge_transported_registers(function);
 
     // Build block-parameter membership per block for liveness analysis.
     let mut block_param_vregs: Vec<Vec<VirtualRegisterId>> = vec![Vec::new(); block_count];
-    let mut id_to_idx = vec![
-        usize::MAX;
-        function
-            .blocks
-            .iter()
-            .map(|b| b.id.0 as usize + 1)
-            .max()
-            .unwrap_or(0)
-    ];
-    for (idx, b) in function.blocks.iter().enumerate() {
-        id_to_idx[b.id.0 as usize] = idx;
-    }
-    for vr in &function.virtual_registers {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
-            && let Some(&b_idx) = id_to_idx.get(block.0 as usize)
-            && b_idx < block_count
-        {
-            block_param_vregs[b_idx].push(vr.id);
+    let has_block_params = function
+        .virtual_registers
+        .iter()
+        .any(|vr| matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. }));
+    if has_block_params {
+        let mut id_to_idx = vec![
+            usize::MAX;
+            function
+                .blocks
+                .iter()
+                .map(|b| b.id.0 as usize + 1)
+                .max()
+                .unwrap_or(0)
+        ];
+        for (idx, b) in function.blocks.iter().enumerate() {
+            id_to_idx[b.id.0 as usize] = idx;
         }
-    }
-    for params in &mut block_param_vregs {
-        params.sort_unstable();
+        for vr in &function.virtual_registers {
+            if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
+                && let Some(&b_idx) = id_to_idx.get(block.0 as usize)
+                && b_idx < block_count
+            {
+                block_param_vregs[b_idx].push(vr.id);
+            }
+        }
+        for params in &mut block_param_vregs {
+            if !params.is_sorted() {
+                params.sort_unstable();
+            }
+        }
     }
 
     let mut total_changed = false;
     let mut dirty = false;
+    let mut in_loop = vec![false; block_count];
 
     for (header, loop_blocks) in loops {
         if dirty {
@@ -179,25 +202,35 @@ pub(super) fn hoist_loop_float_constants(
         if header == entry_idx {
             continue;
         }
-        let mut in_loop = vec![false; block_count];
         for &b in &loop_blocks {
             in_loop[b] = true;
         }
-        let outside_preds: Vec<usize> = cfg.preds[header]
-            .iter()
-            .copied()
-            .filter(|&p| !in_loop[p] && cfg.idom[p] != usize::MAX)
-            .collect();
-        if outside_preds.len() != 1 {
-            continue;
+        let mut unique_preheader: Option<usize> = None;
+        let mut multiple_outside_preds = false;
+        for &p in &cfg.preds[header] {
+            if !in_loop[p] && cfg.idom[p] != usize::MAX {
+                if unique_preheader.is_some() {
+                    multiple_outside_preds = true;
+                    break;
+                }
+                unique_preheader = Some(p);
+            }
         }
-        let preheader = outside_preds[0];
+        let Some(preheader) = unique_preheader.filter(|_| !multiple_outside_preds) else {
+            for &b in &loop_blocks {
+                in_loop[b] = false;
+            }
+            continue;
+        };
         if cfg.succs[preheader].len() != 1
             || !matches!(
                 function.blocks[preheader].terminator,
                 selected_instructions::SelectedTerminator::Jump { .. }
             )
         {
+            for &b in &loop_blocks {
+                in_loop[b] = false;
+            }
             continue;
         }
 
@@ -206,18 +239,25 @@ pub(super) fn hoist_loop_float_constants(
         // callee-saved FP registers.
         let mut loop_has_machine_call = false;
         let mut loop_has_unsafe_barrier = false;
-        for &b in &loop_blocks {
+        'barrier_scan: for &b in &loop_blocks {
             for inst in &function.blocks[b].instructions {
                 if is_cse_call_barrier(inst) {
                     if inst.kind.call_target().is_some() {
                         loop_has_machine_call = true;
+                        if callee_saved_fp_regs == 0 {
+                            break 'barrier_scan;
+                        }
                     } else {
                         loop_has_unsafe_barrier = true;
+                        break 'barrier_scan;
                     }
                 }
             }
         }
         if loop_has_unsafe_barrier || (loop_has_machine_call && callee_saved_fp_regs == 0) {
+            for &b in &loop_blocks {
+                in_loop[b] = false;
+            }
             continue;
         }
 
@@ -236,7 +276,7 @@ pub(super) fn hoist_loop_float_constants(
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && inst_accesses.of(inst.id).is_empty()
-                && !belongs_to_normalized_foreign_call(function, inst)
+                && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
                 && inst.provenance.edges.is_empty()
                 && inst.provenance.obligations.is_empty()
                 && (term_accepts_prov
@@ -349,6 +389,9 @@ pub(super) fn hoist_loop_float_constants(
             }
         }
         if candidates.is_empty() {
+            for &b in &loop_blocks {
+                in_loop[b] = false;
+            }
             continue;
         }
 
@@ -523,6 +566,9 @@ pub(super) fn hoist_loop_float_constants(
                 .min(4)
         };
         if budget == 0 {
+            for &b in &loop_blocks {
+                in_loop[b] = false;
+            }
             continue;
         }
 
@@ -575,6 +621,9 @@ pub(super) fn hoist_loop_float_constants(
             }
         }
 
+        for &b in &loop_blocks {
+            in_loop[b] = false;
+        }
         if hoist_actions.is_empty() {
             continue;
         }
@@ -582,7 +631,14 @@ pub(super) fn hoist_loop_float_constants(
         let mut merged_term_prov: Vec<
             Option<selected_instructions::SelectedInstructionProvenanceData>,
         > = vec![None; block_count];
-        let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+        let needs_subst = hoist_actions
+            .iter()
+            .any(|&(_, _, _, reuse_reg)| reuse_reg.is_some());
+        let mut substitutions: Vec<Option<VirtualRegisterId>> = if needs_subst {
+            vec![None; vreg_count]
+        } else {
+            Vec::new()
+        };
         let mut any_sub = false;
         let mut to_preheader: Vec<SelectedInstruction> = Vec::new();
 
