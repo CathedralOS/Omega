@@ -24,7 +24,7 @@ impl PreparedInstalledInterruptHelpers {
         module: &TerminalModule,
         cohort: &AdmittedInstalledInterruptCohort,
     ) -> Self {
-        if cohort.helpers().is_empty() {
+        if cohort.helpers().is_empty() || psi != cohort.psi() {
             return Self {
                 psi,
                 cohort_psi: cohort.psi(),

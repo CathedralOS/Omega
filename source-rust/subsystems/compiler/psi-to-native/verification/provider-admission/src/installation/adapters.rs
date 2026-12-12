@@ -137,6 +137,9 @@ pub(crate) fn admission_call_graph<'module>(
     let Some(bridge) = entry_bridge else {
         return analyses.calls().with_boundary_calls(calls);
     };
+    if calls.is_empty() {
+        return analyses.calls().with_boundary_calls([bridge]);
+    }
     analyses
         .calls()
         .with_boundary_calls(calls.iter().copied())?;

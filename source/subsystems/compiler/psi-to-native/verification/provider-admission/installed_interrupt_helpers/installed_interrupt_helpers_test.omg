@@ -1,0 +1,184 @@
+use installed_interrupt_helpers.omg as iih;
+
+public trait InstalledInterruptHelpersTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_prepared_interrupt_helpers_and_refusals()
+    satisfies InstalledInterruptHelpersTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable ops: [|iih|::ModuleOperation; 16];
+    ops[0] = |iih|::ModuleOperation {
+        machine_id: 1,
+        op_id: 10,
+        kind: |iih|::OP_BOUNDARY_CALL,
+        boundary_id: 50,
+        boundary_interrupt_op: 3,
+        scalar_arg_count: 0,
+        structural_args_hash: 900
+    };
+    ops[1] = |iih|::ModuleOperation {
+        machine_id: 1,
+        op_id: 20,
+        kind: |iih|::OP_BOUNDARY_CALL,
+        boundary_id: 60,
+        boundary_interrupt_op: 1,
+        scalar_arg_count: 0,
+        structural_args_hash: 777
+    };
+
+    mutable regs: [|iih|::InterruptRegistration; 8];
+    regs[0] = |iih|::InterruptRegistration { machine_id: 1, op_id: 20, installer_boundary: 60 };
+
+    mutable cbs: [|iih|::InterruptCallback; 8];
+    cbs[0] = |iih|::InterruptCallback {
+        machine_id: 1,
+        op_id: 20,
+        application_index: 0,
+        entry_admitted: 1,
+        registrar_machine: 1,
+        registrar_op: 20,
+        static_machine_ordinal: 4,
+        requirement_id: 800,
+        contract_commitment: 12345
+    };
+
+    mutable helpers: [|iih|::CohortHelper; 8];
+    helpers[0] = |iih|::CohortHelper {
+        site_machine: 1,
+        site_op: 10,
+        interrupt_kind: 3,
+        scope_machine: 1,
+        scope_op: 20,
+        scope_boundary: 60,
+        scope_args_hash: 777,
+        callback_application: 0,
+        entry_static_ordinal: 4,
+        entry_requirement: 800,
+        entry_contract: 12345,
+        entry_caller_psi: 99,
+        entry_placement_index: 2,
+        entry_thunk_placement_index: 2,
+        has_thunk_placement: 1
+    };
+
+    let prep: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers, 1, @ops, 2, @regs, 1, @cbs, 1);
+    require_true(|iih|::verify_installed_interrupt_helper(@prep, 1, 10, 3) == |iih|::IIH_OK);
+    require_true(|iih|::verify_installed_interrupt_helper(@prep, 1, 10, 4) == |iih|::ERR_ANSWER_KIND_MISMATCH);
+    require_true(|iih|::verify_installed_interrupt_helper(@prep, 9, 9, 3) == |iih|::ERR_ANSWER_NOT_FOUND);
+
+    // Artifact mismatch short-circuits preparation and refuses verification.
+    let mismatch: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 100, @helpers, 1, @ops, 2, @regs, 1, @cbs, 1);
+    require_true(mismatch.answer_count == 0);
+    require_true(|iih|::verify_installed_interrupt_helper(@mismatch, 1, 10, 3) == |iih|::ERR_COHORT_PSI_MISMATCH);
+
+    // Tampered callback contract fails verification.
+    helpers[0].entry_contract = 99999;
+    let bad_cb: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers, 1, @ops, 2, @regs, 1, @cbs, 1);
+    require_true(|iih|::verify_installed_interrupt_helper(@bad_cb, 1, 10, 3) == |iih|::ERR_CALLBACK_IDENTITY_MISMATCH);
+}
+
+public machine test_reached_operations_and_sync_provider_adapters()
+    satisfies InstalledInterruptHelpersTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable raw: [|iih|::OperationSite; 16];
+    raw[0] = |iih|::OperationSite { machine_id: 3, op_id: 2 };
+    raw[1] = |iih|::OperationSite { machine_id: 1, op_id: 5 };
+    raw[2] = |iih|::OperationSite { machine_id: 3, op_id: 2 };
+    raw[3] = |iih|::OperationSite { machine_id: 1, op_id: 1 };
+
+    let reached: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw, 4);
+    require_true(reached.count == 3);
+    require_true(reached.sites[0].machine_id == 1 && reached.sites[0].op_id == 1);
+    require_true(reached.sites[1].machine_id == 1 && reached.sites[1].op_id == 5);
+    require_true(reached.sites[2].machine_id == 3 && reached.sites[2].op_id == 2);
+
+    // ProgramProviderContext checks.
+    let ctx: |iih|::ProgramProviderContext = |iih|::ProgramProviderContext { psi: 10, profile: 2, selected_plans_digest: 555 };
+    require_true(|iih|::require_program_provider_context(ctx, 10, 2, 555) == |iih|::IIH_OK);
+    require_true(|iih|::require_program_provider_context(ctx, 11, 2, 555) == |iih|::ERR_CTX_PSI_MISMATCH);
+    require_true(|iih|::require_program_provider_context(ctx, 10, 3, 555) == |iih|::ERR_CTX_PROFILE_MISMATCH);
+    require_true(|iih|::require_program_provider_context(ctx, 10, 2, 556) == |iih|::ERR_CTX_PLANS_MISMATCH);
+
+    // Synchronous provider calls with entry_bridge overriding boundary 100.
+    mutable target_machines: [u64; 8];
+    target_machines[0] = 7;
+    target_machines[1] = 8;
+    mutable installed: [|iih|::BoundaryCallPair; 8];
+    installed[0] = |iih|::BoundaryCallPair { boundary_id: 100, machine_id: 7 };
+    installed[1] = |iih|::BoundaryCallPair { boundary_id: 200, machine_id: 8 };
+    let bridge: |iih|::BoundaryCallPair = |iih|::BoundaryCallPair { boundary_id: 100, machine_id: 99 };
+
+    let graph: |iih|::SyncCallGraphResult = |iih|::build_synchronous_provider_calls(10, 2, 1, 10, 2, @target_machines, 2, 1, 10, @installed, 2, 1, bridge);
+    require_true(graph.status == |iih|::IIH_OK);
+    require_true(graph.call_count == 2);
+    require_true(graph.calls[0].boundary_id == 200 && graph.calls[0].machine_id == 8);
+    require_true(graph.calls[1].boundary_id == 100 && graph.calls[1].machine_id == 99);
+
+    // Empty installation with entry_bridge takes fast path.
+    let empty_with_bridge: |iih|::SyncCallGraphResult = |iih|::build_synchronous_provider_calls(
+        10,
+        2,
+        0,
+        0,
+        0,
+        @target_machines,
+        0,
+        0,
+        0,
+        @installed,
+        0,
+        1,
+        bridge
+    );
+    require_true(empty_with_bridge.status == |iih|::IIH_OK);
+    require_true(empty_with_bridge.call_count == 1);
+    require_true(empty_with_bridge.calls[0].machine_id == 99);
+
+    // Missing target member refused.
+    installed[1].machine_id = 404;
+    let missing_member: |iih|::SyncCallGraphResult = |iih|::build_synchronous_provider_calls(
+        10,
+        2,
+        1,
+        10,
+        2,
+        @target_machines,
+        2,
+        1,
+        10,
+        @installed,
+        2,
+        0,
+        bridge
+    );
+    require_true(missing_member.status == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
+}
