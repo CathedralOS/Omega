@@ -7,6 +7,103 @@ const SUBTRACT: &str = "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
+fn extension_proofs_respect_both_endpoints_and_opaque_carriers() {
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(1);
+    let unary = |algebra: &mut super::Algebra, name: &str, value: &super::Value| {
+        algebra.apply(name, std::slice::from_ref(value)).unwrap()
+    };
+    let masked = unary(&mut algebra, "AndMask(_,3)", &input);
+    for offset in [-1, 0, 2, 8, 9, 24, 25] {
+        let sum = unary(&mut algebra, &format!("AddImm(_,{offset})"), &masked);
+        for width in 3..=6 {
+            let narrow = unary(&mut algebra, &format!("AndMask(_,{width})"), &sum);
+            assert_eq!(narrow == sum, offset >= 0 && offset + 7 < 1 << width);
+        }
+    }
+    let byte = unary(&mut algebra, "Zext(_,8)", &input);
+    for scale in [256, 257, 258] {
+        let product = unary(&mut algebra, &format!("MulImm(_,{scale})"), &byte);
+        assert_eq!(
+            unary(&mut algebra, "Zext(_,16)", &product) == product,
+            scale <= 257
+        );
+    }
+    for count in [55, 56, 63] {
+        let signed = unary(&mut algebra, &format!("ShrSImm(_,{count})"), &input);
+        assert_eq!(
+            unary(&mut algebra, "Sext(_,8)", &signed) == signed,
+            count >= 56
+        );
+        assert_ne!(unary(&mut algebra, "Zext(_,8)", &signed), signed);
+    }
+    let shifted = unary(&mut algebra, "ShrUImm(_,24)", &input);
+    assert_ne!(unary(&mut algebra, "Zext(_,8)", &shifted), shifted);
+    algebra.range(1, 0, i128::from(u32::MAX));
+    assert_eq!(unary(&mut algebra, "Zext(_,8)", &shifted), shifted);
+}
+
+#[test]
+fn a_unique_mask_producer_bounds_the_carrier_across_regions() {
+    let registers = (0..3)
+        .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
+        .collect::<String>();
+    let read = |producer: &str, edges: &str| {
+        let mut coverage = Coverage::default();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,p1,t2, {registers}!{producer}~0,~1,~;BitwiseAndI64Mask{{width:8}}~1,~2,~;~~~;!u2,{edges}"
+        ));
+        coverage.read(
+            "DAGBYTES4 X86_64 1 0 1 1 3![]!!1~BitwiseAndI64Mask{width:8}~1.3.Use,2.3.Def,~1~5~[]~[]~[]~;!1,!= keep 5 5 0/,0 0 input~0@0",
+        );
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    read("BitwiseAndI64Mask{width:2}", "");
+    read("ZeroExtendU8", "");
+    for (producer, edges) in [
+        ("BitwiseAndI64Mask{width:9}", ""),
+        ("BitwiseAndI64Mask{width:0}", ""),
+        ("BitwiseAndI64Mask{width:64}", ""),
+        ("ZeroExtendU8", "d1,"),
+        ("SignExtendI8", ""),
+        ("CopyI64", ""),
+    ] {
+        assert!(std::panic::catch_unwind(|| read(producer, edges)).is_err());
+    }
+}
+
+#[test]
+fn a_failed_interval_proof_keeps_the_extension() {
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(1);
+    algebra.range(1, -1, 255);
+    let shifted = algebra
+        .apply("ShrUImm(_,8)", std::slice::from_ref(&input))
+        .unwrap();
+    let narrowed = |algebra: &mut super::Algebra, value: &super::Value| {
+        algebra
+            .apply("Zext(_,8)", std::slice::from_ref(value))
+            .unwrap()
+    };
+    assert_ne!(shifted, narrowed(&mut algebra, &shifted));
+    let wide = algebra.input(2);
+    algebra.range(2, 0, i128::from(u64::MAX));
+    let product = algebra
+        .apply("Mul(_,_)", &[wide.clone(), wide.clone()])
+        .unwrap();
+    assert_ne!(product, narrowed(&mut algebra, &product));
+    let selected = algebra
+        .apply("SelectI64{condition:Equal}", &[wide, input])
+        .unwrap();
+    assert_ne!(selected, narrowed(&mut algebra, &selected));
+    let negative = super::Value::literal(u64::MAX);
+    assert_eq!(
+        super::Value::literal(255),
+        narrowed(&mut algebra, &negative)
+    );
+}
+
+#[test]
 fn exact_masks_shifts_and_disjoint_lane_additions() {
     let mut algebra = super::Algebra::default();
     let input = algebra.input(1);

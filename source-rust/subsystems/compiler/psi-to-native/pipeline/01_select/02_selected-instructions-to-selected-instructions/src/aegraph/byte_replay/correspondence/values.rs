@@ -84,6 +84,50 @@ impl Algebra {
         self.1.push((register, min, max));
     }
 
+    // Only use a smaller logical shift dividend when the entire carrier
+    // is known nonnegative. A narrow declared type alone is insufficient.
+    fn unsigned_limit(&self, value: &Value) -> u64 {
+        if let [(symbols, 1)] = value.0.as_slice()
+            && let [index] = symbols.as_slice()
+        {
+            match self.0[*index] {
+                Symbol::Unary("mask", width, _) => return (1u64 << width) - 1,
+                Symbol::Input(register) => {
+                    if let Some(&(_, minimum, maximum)) =
+                        self.1.iter().find(|entry| entry.0 == register)
+                        && minimum >= 0
+                        && let Ok(limit) = u64::try_from(maximum)
+                    {
+                        return limit;
+                    }
+                }
+                Symbol::Select(..) | Symbol::Unary(..) | Symbol::Binary(..) => {}
+            }
+        }
+        u64::MAX
+    }
+
+    fn symbol_bounds(&self, symbol: &Symbol) -> Option<(i128, i128)> {
+        match symbol {
+            Symbol::Input(register) => self
+                .1
+                .iter()
+                .find_map(|&(source, low, high)| (source == *register).then_some((low, high))),
+            Symbol::Unary("mask", width, _) => Some((0, (1i128 << width) - 1)),
+            Symbol::Unary("sign", width, _) => {
+                let limit = 1i128 << (width - 1);
+                Some((-limit, limit - 1))
+            }
+            Symbol::Unary("arithmetic", count, _) => {
+                Some((i128::from(i64::MIN >> count), i128::from(i64::MAX >> count)))
+            }
+            Symbol::Unary("logical", count, inner) => {
+                Some((0, i128::from(self.unsigned_limit(inner) >> count)))
+            }
+            Symbol::Select(..) | Symbol::Unary(..) | Symbol::Binary(..) => None,
+        }
+    }
+
     // Bound a polynomial without using the production interval engine.
     // Signed representatives of the coefficients give the same low word.
     // Any wide arithmetic overflow leaves the proof open.
@@ -93,10 +137,7 @@ impl Algebra {
             let coefficient = i128::from(*bits as i64);
             let (mut low, mut high) = (coefficient, coefficient);
             for &index in symbols {
-                let Symbol::Input(register) = self.0[index] else {
-                    return None;
-                };
-                let &(_, min, max) = self.1.iter().find(|(source, _, _)| *source == register)?;
+                let (min, max) = self.symbol_bounds(&self.0[index])?;
                 let products = [
                     low.checked_mul(min)?,
                     low.checked_mul(max)?,
@@ -335,12 +376,14 @@ impl Algebra {
             && coefficient.is_power_of_two()
             && let [index] = symbols.as_slice()
         {
-            let bits = match self.0[*index] {
-                Symbol::Unary("mask", width, _) => (1u64 << width) - 1,
-                Symbol::Unary("logical", count, _) => u64::MAX >> count,
-                Symbol::Input(_) | Symbol::Select(..) | Symbol::Unary(..) | Symbol::Binary(..) => {
-                    u64::MAX
+            let bits = match self.symbol_bounds(&self.0[*index]) {
+                Some((0, 0)) => 0,
+                Some((minimum, maximum))
+                    if minimum >= 0 && maximum <= i128::from(u64::MAX) && maximum > 0 =>
+                {
+                    u64::MAX >> (maximum as u64).leading_zeros()
                 }
+                _ => u64::MAX,
             };
             return bits << coefficient.trailing_zeros();
         }
@@ -360,17 +403,7 @@ impl Algebra {
                 self.unary(operation, total, &inner.clone())
             };
         }
-        // A logical right shift has already cleared its high bits.
         if matches!(operation, "mask" | "sign")
-            && let [(symbols, 1)] = value.0.as_slice()
-            && let [index] = symbols.as_slice()
-            && let Symbol::Unary("logical", count, _) = &self.0[*index]
-            && 64 - *count + u8::from(operation == "sign") <= amount
-        {
-            return Ok(value.clone());
-        }
-        if !self.1.is_empty()
-            && matches!(operation, "mask" | "sign")
             && let Some((low, high)) = self.bounds(value)
         {
             let limit = 1i128 << (amount - u8::from(operation == "sign"));
@@ -378,18 +411,6 @@ impl Algebra {
             if low >= minimum && high < limit {
                 return Ok(value.clone());
             }
-        }
-        // An unsigned k-bit value shifted left by d has at most k+d
-        // significant bits. A sign extension needs one more zero bit.
-        if matches!(operation, "mask" | "sign")
-            && let [(symbols, coefficient)] = value.0.as_slice()
-            && coefficient.is_power_of_two()
-            && let [index] = symbols.as_slice()
-            && let Symbol::Unary("mask", width, _) = &self.0[*index]
-            && u32::from(*width) + coefficient.trailing_zeros() + u32::from(operation == "sign")
-                <= u32::from(amount)
-        {
-            return Ok(value.clone());
         }
         // A second extension reads only the low bits. Prior extension
         // above that width cannot influence any of those bits.
