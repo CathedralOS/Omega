@@ -173,7 +173,7 @@ public machine replace_sorted_subtrees(
                 output[written] = existing[prior];
                 merge(existing, replacements, SubtreeCoverage::None, output, prior + 1u64, update, written + 1u64)
             },
-            update < replacements.length -> {
+            _ -> {
                 let replacement: SubtreeReplacement = replacements[update];
                 transition replacement.row.key <= replacement.last_key {
                     true -> {
@@ -188,8 +188,7 @@ public machine replace_sorted_subtrees(
                     },
                     false -> SubtreeWrite::InvalidRange
                 }
-            },
-            _ -> SubtreeWrite::InvalidRange
+            }
         }
     }
 }
