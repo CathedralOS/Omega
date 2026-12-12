@@ -171,6 +171,10 @@ fn compare(body: &str, exact: bool) -> u64 {
         format!("{helpers}machine main() {{ {body} }}\n"),
     )
     .unwrap();
+    measure(root, body, exact)
+}
+
+fn measure(root: &Path, body: &str, exact: bool) -> u64 {
     fs::create_dir(root.join("inputs")).unwrap();
     fs::write(root.join("inputs/one.stdin"), []).unwrap();
     let report = omega(root, &["source", "complexity"]);
@@ -323,6 +327,8 @@ fn compare_roots_requires_complete_matching_evidence() {
     for (machine, reason) in [
         ("repeated", "work ceiling increased"),
         ("missing", "incomplete analysis"),
+        ("computed", "incomplete analysis"),
+        ("projected", "incomplete analysis"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_omega"))
             .current_dir(root)
@@ -345,4 +351,129 @@ fn compare_roots_requires_complete_matching_evidence() {
         );
         assert_eq!(text.matches("Advisory Psi").count(), 2, "{text}");
     }
+}
+
+#[test]
+fn comparison_follows_length_inputs_across_calls() {
+    let records = inspect("rotate");
+    assert!(
+        records.contains("Symbolic work") && !records.contains("Comparison incomplete"),
+        "{records}"
+    );
+    let fixture = Path::new(FIXTURE);
+    let definitions = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let (helpers, _) = definitions.split_once("machine main()").unwrap();
+    let baseline = TemporaryDirectory::create("independent-lengths", false).unwrap();
+    let current = TemporaryDirectory::create("repeated-length", false).unwrap();
+    let before = baseline.path();
+    let after = current.path();
+    for (root, second, work) in [(before, "second", 542), (after, "first", 3902)] {
+        let body = r#"runner("1234567890123456", "a");"#;
+        let helpers = helpers.replace(
+            "search_each(first.length, second.length)",
+            &format!("search_each(first.length, {second}.length)"),
+        );
+        fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
+        fs::write(
+            root.join("main.omg"),
+            format!("{helpers}machine main() {{ {body} }}"),
+        )
+        .unwrap();
+        assert_eq!(measure(root, body, false), work);
+    }
+    for (base, head, machine, status) in [
+        (before, before, "runner", 0),
+        (before, after, "runner", 1),
+        (after, before, "runner", 1),
+        (before, after, "forwarded", 1),
+        (before, after, "main", 1),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(head)
+            .args(["source", "complexity", "--machine", machine, "--compare"])
+            .arg(base.join("build.omg"))
+            .arg("build.omg")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{text} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = match (machine, status) {
+            (_, 0) => "Unchanged advisory evidence",
+            ("main", _) => "work ceiling increased",
+            _ => "entry, attribution or expression changed",
+        };
+        assert!(text.contains(expected), "{text}");
+        if machine == "forwarded" {
+            assert!(
+                text.contains("length(view2) × length(view1)")
+                    && text.contains("length(view2) × length(view2)"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn innermost_site_counts_all_enclosing_traversals() {
+    let report = inspect("nested_driver");
+    assert!(
+        report.contains("4 × 3 × 2") && report.contains("maximum 24 visits per site"),
+        "{report}"
+    );
+    assert_eq!(compare("outer(4);", true), 636);
+    let pairs = inspect("repeated_pairs");
+    assert!(
+        pairs.contains("arg1 × choose(16, 2)")
+            && pairs.contains("maximum 360 visits to unordered distinct index pairs"),
+        "{pairs}"
+    );
+    compare("repeated_pairs(3);", false);
+}
+
+#[test]
+fn deep_shared_calls_keep_a_single_budget_and_a_hard_nesting_limit() {
+    use std::fmt::Write;
+    let scratch = TemporaryDirectory::create("bounded-nesting", false).unwrap();
+    let root = scratch.path();
+    fs::copy(Path::new(FIXTURE).join("build.omg"), root.join("build.omg")).unwrap();
+    let mut source = String::from("machine layer_0(flag: bool) -> bool { flag }\n");
+    for depth in 1..=192 {
+        let previous = depth - 1;
+        writeln!(source,"machine layer_{depth}(flag: bool) -> bool {{ transition flag {{ true -> layer_{previous}(!flag), _ -> layer_{previous}(flag) }} }}").unwrap();
+    }
+    source.push_str("machine main() { _ = layer_192(false); }\n");
+    fs::write(root.join("main.omg"), source).unwrap();
+    let report = |depth, limit| {
+        omega(
+            root,
+            &[
+                "source",
+                "complexity",
+                "--machine",
+                &format!("layer_{depth}"),
+                "--analysis-limit",
+                limit,
+            ],
+        )
+    };
+    for depth in [32, 64, 128] {
+        let result = report(depth, "6000");
+        assert_eq!(ceiling(&result), 4 * depth + 1);
+    }
+    let low = report(128, "4600");
+    assert!(
+        low.contains("analysis limit exhausted") && !low.contains("Work ceiling"),
+        "{low}"
+    );
+    let deep = report(192, "2000000");
+    assert!(
+        deep.contains("analysis nesting limit exhausted") && !deep.contains("Work ceiling"),
+        "{deep}"
+    );
 }

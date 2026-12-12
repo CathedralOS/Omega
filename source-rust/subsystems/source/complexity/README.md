@@ -25,8 +25,17 @@ Their input ceilings give 16 × 32 potential visits. In `single`, both calls
 are outside any loop. In `pairs` the inner scan starts with one fewer item
 than the current outer counter. The resulting 15 + 14 + … + 1 visits give
 at most 120 unordered index pairs. This says nothing about equality of the
-items themselves. Borrowing a slice supplies no maximum length. A symbolic length refers to
-the greatest length at that operation over the invocation.
+items themselves. Borrowing a slice supplies no maximum length.
+
+For a whole shared input, `length(view2)` means the length of the second
+structural parameter in the published entry signature. These positions
+are separate from scalar argument numbers. Whole copies, calls and block
+transfers preserve the input position. In `runner`, switching the inner
+bound from the second input to the first changes the product from
+`length(view1) × length(view2)` to `length(view1) × length(view1)`.
+Holding the second input fixed makes the first product linear in the
+first length and the second quadratic. These are traversal ceilings.
+The executed work can be lower, for example after an early match.
 
 ## Comparing revisions
 
@@ -41,7 +50,10 @@ target/release/omega source complexity --machine repeated --compare "../previous
 The command publishes each root separately and prints both reports. Exit 0
 means identical numeric or symbolic evidence. Exit 1 with `Review required`
 indicates a change or incomplete evidence, including unsupported inputs,
-waits, estimates, exhaustion and truncated attribution. A failed publication
+waits, estimates, exhaustion, truncated attribution and traversal inputs
+whose origins could not be traced. An operation-local length or unknown
+callee scalar can still appear in a ceiling. Its local ID cannot establish
+that the same input supplied it on another revision. A failed publication
 keeps its own diagnostics. The comparison includes entry and local operation
 IDs, so renumbering can prompt review. It ignores exploration steps. A higher
 ceiling alone does not establish a runtime regression. Without `--compare`
@@ -59,7 +71,9 @@ Repetition of a successful call can therefore cost fewer analysis steps
 without changing the number of operations it represents.
 
 The `escape_lines` fixture forwards a two-byte escape to a general copy
-helper. An exact inner count is reported as a fixed inner traversal.
+helper. A constant upper bound is reported as a fixed inner traversal.
+The actual number of visits can vary. A per-site maximum includes every
+enclosing traversal along the reported call path.
 A variable length with an input ceiling still appears as a repeated
 traversal. Exact byte lengths follow whole shared borrows and leaf copies.
 A returning edge must preserve the known header lengths. Projected or
@@ -88,10 +102,14 @@ contract.
 
 The default `--analysis-limit` is 250000 steps, capped at 2000000. It
 covers graph rows, path visits, expression storage and copying facts
-after publication. Branches copy only known byte lengths. Inserting or
+after publication. Branches copy only recorded lengths and view origins. Inserting or
 removing a length charges for the entries shifted in the sorted table.
-There are separate limits for nesting, expression size and printed detail.
-Exhaustion or unrepresentable work produces no numeric ceiling. This option
+Calls and control-flow edges both consume nesting depth. A report crossing
+80 levels restarts once on a dedicated 64 MiB stack with the remaining
+steps and a hard limit of 512 levels. Exhausting that nesting limit has a
+distinct diagnostic. Increasing the step budget cannot raise it.
+Expression size and printed detail have separate limits. A truncated report
+can show a ceiling but always requires review. This option
 does not limit compilation or change a program's work budget.
 An upper bound above `--budget` leaves the comparison inconclusive.
 No result certifies elapsed time or discharges a proof obligation.

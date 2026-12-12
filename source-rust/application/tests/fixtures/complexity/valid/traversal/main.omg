@@ -225,6 +225,88 @@ machine changing_copy() {
     alternate(4, "a");
 }
 
+machine search_each(
+    records: u64,
+    owners: u64
+)
+    terminates by records
+{
+    transition records == 0 {
+        true -> {},
+        false -> {
+            lookup(owners, 0);
+            search_each(records - 1, owners)
+        }
+    }
+}
+
+machine runner(first: @[u8], second: @[u8]) {
+    search_each(first.length, second.length);
+}
+
+machine forwarded(first: @[u8], second: @[u8]) {
+    runner(second, first);
+}
+
+machine middle(items: u64)
+    terminates by items
+{
+    transition items == 0 {
+        true -> {},
+        false -> {
+            copy_bytes("ab", 0);
+            middle(items - 1)
+        }
+    }
+}
+
+machine outer(count: u64)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            middle(3);
+            outer(count - 1)
+        }
+    }
+}
+
+machine nested_driver() { outer(4); }
+
+machine repeated_pairs(count: u64)
+    requires count <= 3
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            pairs(16);
+            repeated_pairs(count - 1)
+        }
+    }
+}
+
+data Record { count: u64; }
+machine rotate(count: u64, first: @Record, second: @Record)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> rotate(count - 1, second, first)
+    }
+}
+
+machine computed(count: u64)
+    requires count <= 16
+{
+    lookup(count * 2, 0);
+}
+
+machine projected(text: @[u8]) {
+    append_bytes(text[0..text.length]);
+}
+
 machine main() {
     repeated(4, 8);
     pairs(16);
