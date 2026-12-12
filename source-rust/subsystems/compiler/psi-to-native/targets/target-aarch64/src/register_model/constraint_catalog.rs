@@ -2781,7 +2781,9 @@ pub fn aarch64_register_constraint_catalog(
             .iter()
             .flat_map(|name| view(name).units.iter().copied())
             .collect::<Vec<_>>();
-        clobbers.sort_unstable();
+        if !clobbers.is_sorted() {
+            clobbers.sort_unstable();
+        }
         clobbers.dedup();
         constraints.push(RegisterInstructionConstraint {
             clobbers,
@@ -2792,7 +2794,9 @@ pub fn aarch64_register_constraint_catalog(
             )
         });
     }
-    constraints.sort_by_key(|constraint| constraint.key);
+    if !constraints.is_sorted_by_key(|constraint| constraint.key) {
+        constraints.sort_by_key(|constraint| constraint.key);
+    }
     for (id, constraint) in constraints.iter_mut().enumerate() {
         constraint.id =
             RegisterConstraintId(u16::try_from(id).expect("constraint roster fits u16"));
@@ -2832,7 +2836,9 @@ pub fn aarch64_register_constraint_catalog(
             required.extend(aarch64_aapcs64_normalized_foreign_call_keys());
             required.extend(aarch64_darwin_normalized_foreign_call_keys());
             required.extend(super::system_calls::aarch64_linux_system_call_keys());
-            required.sort_unstable();
+            if !required.is_sorted() {
+                required.sort_unstable();
+            }
             required
         },
         constraints,

@@ -39,7 +39,9 @@ fn sorted_units_for(names: &[&str]) -> Box<[RegisterUnitId]> {
             .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"));
         units.extend(view.units.iter().copied());
     }
-    units.sort_unstable();
+    if !units.is_sorted() {
+        units.sort_unstable();
+    }
     units.dedup();
     units.into_boxed_slice()
 }

@@ -1191,7 +1191,9 @@ fn encoded_effects(
             effects.implicit_unit_uses = units("pc")?;
             if semantic != S::Jump {
                 effects.implicit_unit_uses.extend(units("nzcv")?);
-                effects.implicit_unit_uses.sort_unstable();
+                if !effects.implicit_unit_uses.is_sorted() {
+                    effects.implicit_unit_uses.sort_unstable();
+                }
                 effects.implicit_unit_uses.dedup();
             }
             effects.implicit_unit_defs = units("pc")?;
@@ -1308,7 +1310,9 @@ fn encoded_effects(
             );
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1330,7 +1334,9 @@ fn encoded_effects(
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
             clobbers.extend(units("q3")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1348,7 +1354,9 @@ fn encoded_effects(
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1386,7 +1394,9 @@ fn encoded_effects(
                 clobbers.extend(units("q3")?);
                 clobbers.extend(units("q4")?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1404,7 +1414,9 @@ fn encoded_effects(
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1420,7 +1432,9 @@ fn encoded_effects(
             );
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1525,7 +1539,9 @@ fn encoded_effects(
             for name in names {
                 clobbers.extend(units(name)?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1550,7 +1566,9 @@ fn encoded_effects(
             for name in ["q27", "q28", "q29", "q30", "q31"] {
                 clobbers.extend(units(name)?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1651,7 +1669,9 @@ fn encoded_effects(
             clobbers.extend(units("q29")?);
             clobbers.extend(units("q30")?);
             clobbers.extend(units("q31")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1667,7 +1687,9 @@ fn encoded_effects(
             for name in ["q28", "q29", "q30", "q31"] {
                 clobbers.extend(units(name)?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1683,7 +1705,9 @@ fn encoded_effects(
             for name in ["q26", "q27", "q28", "q29", "q30", "q31"] {
                 clobbers.extend(units(name)?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1699,7 +1723,9 @@ fn encoded_effects(
             for name in names {
                 clobbers.extend(units(name)?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1713,7 +1739,9 @@ fn encoded_effects(
             let mut effects = plain(vec![0], vec![1]);
             let mut clobbers = units("q30")?;
             clobbers.extend(units("q31")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1725,7 +1753,9 @@ fn encoded_effects(
             for name in ["q29", "q30", "q31"] {
                 clobbers.extend(units(name)?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1801,7 +1831,9 @@ fn encoded_effects(
             for name in ["q28", "q29", "q30", "q31"] {
                 clobbers.extend(units(name)?);
             }
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1813,7 +1845,9 @@ fn encoded_effects(
             let mut effects = plain(vec![0, 1], vec![2]);
             let mut clobbers = units("q30")?;
             clobbers.extend(units("q31")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1822,7 +1856,9 @@ fn encoded_effects(
             let mut effects = plain(vec![0], vec![1]);
             let mut clobbers = units("q30")?;
             clobbers.extend(units("q31")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
@@ -1838,7 +1874,9 @@ fn encoded_effects(
             );
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
-            clobbers.sort_unstable();
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
