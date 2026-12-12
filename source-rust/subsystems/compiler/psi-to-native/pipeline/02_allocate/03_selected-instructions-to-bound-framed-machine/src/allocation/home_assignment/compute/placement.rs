@@ -1,3 +1,5 @@
+mod recolor;
+
 use std::cmp::Reverse;
 
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
@@ -20,7 +22,7 @@ pub(crate) fn compute_function(
     physical: &ValidatedPhysicalRegisterModel,
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    compute_function_with_avoided_views(
+    super::compute_function_with_avoided_views(
         function,
         legality,
         ranges,
@@ -41,7 +43,7 @@ pub(crate) fn compute_function_with_avoided_views(
     physical: &ValidatedPhysicalRegisterModel,
     avoid_mask: u128,
     avoid_views: &[bool],
-    mut pressure: Option<&mut Vec<RegisterHomeError>>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     if legality.virtual_registers.len() != ranges.virtual_registers.len() {
         return Err(RegisterHomeError::FunctionMismatch { function });
@@ -110,6 +112,7 @@ pub(crate) fn compute_function_with_avoided_views(
             pressure,
         );
     }
+    let mut unplaced = recolor::Unplaced::new(pressure);
     let mut active = vec![true; domains.len()];
     let mut homes = vec![None::<RegisterViewId>; max_reg_id + 1];
     let mut used_preserved = vec![false; physical.model().views.len()];
@@ -143,14 +146,7 @@ pub(crate) fn compute_function_with_avoided_views(
             },
         );
         let Some(view) = view else {
-            let failure = RegisterHomeError::NoCompatibleHome {
-                function,
-                register: domains[domain_index].leader().0,
-            };
-            let Some(pressure) = pressure.as_deref_mut() else {
-                return Err(failure);
-            };
-            pressure.push(failure);
+            unplaced.record(function, &domains, domain_index)?;
             for remaining in conflicts.get_constrained_neighbors(domain_index) {
                 if active[remaining] {
                     degrees[remaining] -= 1;
@@ -189,9 +185,8 @@ pub(crate) fn compute_function_with_avoided_views(
             );
         }
     }
-    if let Some(first) = pressure.and_then(|pressure| pressure.first()).cloned() {
-        return Err(first);
-    }
+    unplaced.resolve(function, &domains, &conflicts, &mut homes)?;
+    recolor::coalesce(&domains, &conflicts, &mut homes, &affinities, &preference);
     Ok(assemble_homes(legality, &homes))
 }
 
@@ -693,11 +688,12 @@ fn place_packed<K: PackedSelectionKey>(
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
     preference: &PreservationPreference,
-    mut pressure: Option<&mut Vec<RegisterHomeError>>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
     mut viable_masks: Vec<u128>,
     mut degrees: Vec<usize>,
     static_keys: &[K],
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let mut unplaced = recolor::Unplaced::new(pressure);
     let mut active = vec![true; domains.len()];
     let mut homes = vec![None::<RegisterViewId>; max_reg_id + 1];
     let mut assigned_partner_mask = if affinities.is_empty() {
@@ -739,14 +735,7 @@ fn place_packed<K: PackedSelectionKey>(
             },
         );
         let Some(view) = view else {
-            let failure = RegisterHomeError::NoCompatibleHome {
-                function,
-                register: domains[domain_index].leader().0,
-            };
-            let Some(pressure) = pressure.as_deref_mut() else {
-                return Err(failure);
-            };
-            pressure.push(failure);
+            unplaced.record(function, domains, domain_index)?;
             if colorable_remaining > 0 {
                 for remaining in conflicts.get_constrained_neighbors(domain_index) {
                     if active[remaining] {
@@ -803,9 +792,8 @@ fn place_packed<K: PackedSelectionKey>(
             }
         }
     }
-    if let Some(first) = pressure.and_then(|pressure| pressure.first()).cloned() {
-        return Err(first);
-    }
+    unplaced.resolve(function, domains, conflicts, &mut homes)?;
+    recolor::coalesce(domains, conflicts, &mut homes, affinities, preference);
     Ok(assemble_homes(legality, &homes))
 }
 

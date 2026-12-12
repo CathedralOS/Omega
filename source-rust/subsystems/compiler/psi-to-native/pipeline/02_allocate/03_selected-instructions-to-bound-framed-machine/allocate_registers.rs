@@ -49,6 +49,15 @@ See wiki/spec/build/optimizations.md#phase-and-product-boundaries.
 #[macro_use]
 extern crate selected_instruction_analyses;
 
+#[cfg(feature = "allocation-research")]
+#[path = "src/measurements.rs"]
+mod measurements;
+#[cfg(feature = "allocation-research")]
+use measurements::record;
+#[cfg(feature = "allocation-research")]
+#[path = "src/traffic.rs"]
+mod traffic;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameRecipeOrigin(());
 
@@ -264,7 +273,30 @@ pub mod test_support {
 pub fn stage_register_allocation(
     input: selected_body::SelectedBody,
 ) -> Result<AllocationResult, RegisterAllocationError> {
+    #[cfg(feature = "allocation-research")]
+    let start = std::time::Instant::now();
+    let result = allocate(input);
+    #[cfg(feature = "allocation-research")]
+    record(
+        "stage.csv",
+        "success,elapsed_ns,capture",
+        &format!(
+            "{},{},{}",
+            result.is_ok(),
+            start.elapsed().as_nanos(),
+            measurements::enabled()
+        ),
+    );
+    result
+}
+
+fn allocate(
+    input: selected_body::SelectedBody,
+) -> Result<AllocationResult, RegisterAllocationError> {
     let (body, facts) = input.into_parts();
+    #[cfg(feature = "allocation-research")]
+    let initial =
+        measurements::enabled().then(|| traffic::initial_copies(&facts.parts().selected.plan));
     let recovery = selected_allocation_recovery_entry(
         &facts
             .parts()
@@ -304,6 +336,11 @@ pub fn stage_register_allocation(
     let retained =
         RetainedAllocation::admit(staged, recovery.map(|entry| entry.optimization()), body)
             .map_err(RegisterAllocationError::Admission)?;
+    #[cfg(feature = "allocation-research")]
+    if let Some(initial) = initial {
+        traffic::capture(&retained, &initial);
+        allocation::research::capture(&retained);
+    }
     retained.publish()
 }
 

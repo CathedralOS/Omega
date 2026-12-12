@@ -1,0 +1,31 @@
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// Every result crosses all subsequent calls before the reduction begins.
+machine mix(seed: u64, salt: u64) -> u64 {
+    let word: u64 in |numeric_policy|::Wrapping = (seed ^ salt) as + |numeric_policy|::Wrapping;
+    (word * (131u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+
+machine fold(seed: u64) -> u64 {
+    let value_1: u64 = mix(seed, 1u64);
+    let value_2: u64 = mix(seed, 2u64);
+    let value_3: u64 = mix(seed, 3u64);
+    let value_4: u64 = mix(seed, 4u64);
+    let value_5: u64 = mix(seed, 5u64);
+    let value_6: u64 = mix(seed, 6u64);
+    let value_7: u64 = mix(seed, 7u64);
+    let value_8: u64 = mix(seed, 8u64);
+    let value_9: u64 = mix(seed, 9u64);
+    let value_10: u64 = mix(seed, 10u64);
+    let value_11: u64 = mix(seed, 11u64);
+    let value_12: u64 = mix(seed, 12u64);
+    value_1 ^ value_2 ^ value_3 ^ value_4 ^ value_5 ^ value_6 ^ value_7 ^ value_8 ^ value_9 ^ value_10 ^ value_11 ^ value_12
+}
+
+public machine main() terminates? reaches |process_exit|::ProcessExit {
+    transition fold(37u64) == 2072u64 {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(17)
+    }
+}

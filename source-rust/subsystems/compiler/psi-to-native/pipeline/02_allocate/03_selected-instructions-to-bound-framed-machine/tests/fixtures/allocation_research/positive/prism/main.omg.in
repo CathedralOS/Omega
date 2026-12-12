@@ -1,0 +1,13 @@
+use {omega}/language/core/process/process_exit.omg;
+use vp8_predict.omg as predictor;
+
+public machine main() terminates? reaches |process_exit|::ProcessExit {
+    let above: [u8; 8] = [4u8, 8u8, 12u8, 16u8, 20u8, 24u8, 28u8, 32u8];
+    let left: [u8; 4] = [8u8, 12u8, 16u8, 20u8];
+    mutable tile: [u8; 16];
+    let valid: bool = |predictor|::predict_intra4(0u8, @above, @left, 5u8, @mutable tile);
+    transition valid && tile[0u64] == 12u8 && tile[15u64] == 12u8 {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(19)
+    }
+}
