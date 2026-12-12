@@ -2,6 +2,7 @@ use operand_unification_and_inference.omg;
 use package_construction_and_cohort.omg;
 use construction_destinations.omg;
 use call_selection.omg;
+use constructor_inference.omg;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
@@ -524,4 +525,112 @@ public machine test_duplicate_result_overloads_and_visible_trait_closure()
     assert_equal_u32(visited[0u64], 10u32);
     assert_equal_u32(visited[1u64], 20u32);
     assert_equal_u32(visited[2u64], 30u32);
+}
+
+// 11. Array literal carrier inference checks element homogeneity, receiving-slice promotion, and empty-literal fallback.
+public machine test_array_literal_carrier_inference()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let homogeneous: [u32; 3] = [32u32, 32u32, 32u32];
+    let fixed: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @homogeneous[..],
+        false,
+        false,
+        false,
+        |constructor_inference|::CTOR_INFER_ABSENT
+    );
+    assert_equal_u32(fixed.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
+    assert_equal_u32(fixed.element_type_identity, 32u32);
+    assert_equal_bool(fixed.fixed_length == 3u64, true);
+
+    // Slice destination promotes homogeneous literal to Slice carrier.
+    let slice_res: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@homogeneous[..], true, true, true, 32u32);
+    assert_equal_u32(slice_res.carrier_kind, |constructor_inference|::ARRAY_CARRIER_SLICE);
+    assert_equal_u32(slice_res.element_type_identity, 32u32);
+
+    // Mixed element identities fail closed.
+    let mixed: [u32; 2] = [32u32, 64u32];
+    let bad: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @mixed[..],
+        false,
+        false,
+        false,
+        |constructor_inference|::CTOR_INFER_ABSENT
+    );
+    assert_equal_u32(bad.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+}
+
+// 12. Call-result substitution eligibility fast-paths monomorphic calls and enforces arity and const literal checks.
+public machine test_call_result_substitution_eligibility()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let empty_params: [|constructor_inference|::CallResultParamRow; 0] = [];
+    let mono: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(77u32, @empty_params[..], 0u64);
+    assert_equal_u32(mono.status, |constructor_inference|::CALL_RESULT_MONOMORPHIC);
+    assert_equal_u32(mono.return_type, 77u32);
+
+    let ok_params: [|constructor_inference|::CallResultParamRow; 2] = [
+        |constructor_inference|::CallResultParamRow {
+            kind: |constructor_inference|::PARAM_KIND_TYPE,
+            operand_type_valid: true,
+            const_literal_valid: false
+        },
+        |constructor_inference|::CallResultParamRow {
+            kind: |constructor_inference|::PARAM_KIND_CONST,
+            operand_type_valid: true,
+            const_literal_valid: true
+        }
+    ];
+    let inst: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @ok_params[..], 2u64);
+    assert_equal_u32(inst.status, |constructor_inference|::CALL_RESULT_INSTANTIATE);
+
+    // Arity mismatch or invalid const literal returns NONE.
+    let bad_arity: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @ok_params[..], 1u64);
+    assert_equal_u32(bad_arity.status, |constructor_inference|::CALL_RESULT_NONE);
+}
+
+// 13. Locator inactive const defaulting fills only unused const params on external-binding locators, and operand binding skips bare lifetime data.
+public machine test_locator_const_defaults_and_operand_binding_source()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let params: [|constructor_inference|::LocatorParamRow; 3] = [
+        |constructor_inference|::LocatorParamRow {
+            symbol: 1u32,
+            is_const_param: true,
+            used_in_case_payload: true
+        },
+        |constructor_inference|::LocatorParamRow {
+            symbol: 2u32,
+            is_const_param: true,
+            used_in_case_payload: false
+        },
+        |constructor_inference|::LocatorParamRow {
+            symbol: 3u32,
+            is_const_param: false,
+            used_in_case_payload: false
+        }
+    ];
+    mutable slots: [u32; 3] = [
+        |constructor_inference|::CTOR_INFER_ABSENT,
+        |constructor_inference|::CTOR_INFER_ABSENT,
+        |constructor_inference|::CTOR_INFER_ABSENT
+    ];
+    let filled: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @params[..], @mutable slots[..], 999u32);
+    assert_equal_bool(filled == 1u64, true);
+    assert_equal_u32(slots[0u64], |constructor_inference|::CTOR_INFER_ABSENT);
+    assert_equal_u32(slots[1u64], 999u32);
+    assert_equal_u32(slots[2u64], |constructor_inference|::CTOR_INFER_ABSENT);
+
+    assert_equal_u32(
+        |constructor_inference|::classify_operand_binding_source(true, true, true, true, false, false),
+        |constructor_inference|::OPERAND_BIND_STRING_FIXED_ARRAY
+    );
+    assert_equal_u32(|constructor_inference|::classify_operand_binding_source(true, true, false, false, true, true), |constructor_inference|::OPERAND_BIND_SKIP);
+    assert_equal_u32(
+        |constructor_inference|::classify_operand_binding_source(true, true, false, false, true, false),
+        |constructor_inference|::OPERAND_BIND_UNIFY_ACTUAL
+    );
 }
