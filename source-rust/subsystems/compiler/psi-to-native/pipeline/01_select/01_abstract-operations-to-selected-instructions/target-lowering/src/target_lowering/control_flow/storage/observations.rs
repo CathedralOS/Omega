@@ -519,7 +519,9 @@ impl<'a> ScalarValues<'a> {
         {
             return Some(inserted_value.clone());
         }
-        if let Some((_, inserted_value)) = self.overflow.iter().find(|(id, _)| id == value) {
+        if !self.overflow.is_empty()
+            && let Some((_, inserted_value)) = self.overflow.iter().find(|(id, _)| id == value)
+        {
             return Some(inserted_value.clone());
         }
         if let Some(parameter) = self.live.scalar_block_parameters.get(value)
@@ -685,6 +687,9 @@ fn byte_sequence_operand_gate(
             field,
             length,
         } => {
+            if source.access != terminal_psi::StructuralAccess::SharedBorrow {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
             let authority = super::primitive_storage::byte_field_observation(
                 function,
                 structural_types,
@@ -695,9 +700,7 @@ fn byte_sequence_operand_gate(
                 *field,
                 terminal_semantics::SequenceFieldObservation::Contents,
             )?;
-            if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                || authority.access == terminal_psi::StructuralAccess::WriteOnlyBorrow
-            {
+            if authority.access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             let scalar = live

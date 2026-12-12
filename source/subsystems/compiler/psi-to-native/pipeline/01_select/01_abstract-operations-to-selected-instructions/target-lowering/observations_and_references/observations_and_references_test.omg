@@ -1,5 +1,6 @@
 use observations_and_references.omg as oar;
 use stored_calls.omg as sc;
+use views_and_backings.omg as vb;
 
 public trait ObservationsAndReferencesTests {
     machine run()
@@ -551,4 +552,105 @@ public machine test_stored_calls_catalog_and_staging_policies()
         previous_carrier_matches: false,
         previous_referent_matches: false
     }));
+}
+
+public machine test_byte_and_element_views_and_backings()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    let borrowed_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BorrowedView, 0u64);
+    require_true(borrowed_size.valid && borrowed_size.value == 16u64);
+    let bounded_view_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedView, 64u64);
+    require_true(bounded_view_size.valid && bounded_view_size.value == 8u64);
+    let bounded_owned_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedOwned, 32u64);
+    require_true(bounded_owned_size.valid && bounded_owned_size.value == 40u64);
+    let overflow_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedOwned, |vb|::U32_LIMIT);
+    require_true(!overflow_size.valid);
+
+    let len_fixed: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(true, 64u64, |vb|::ByteSequenceCarrierKind::FixedByteArray);
+    require_true(
+        match len_fixed {
+            |vb|::ByteLengthMode::ImmediateCapacity -> true,
+            _ -> false
+        }
+    );
+    let len_owned: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(true, 64u64, |vb|::ByteSequenceCarrierKind::BoundedOwned);
+    require_true(
+        match len_owned {
+            |vb|::ByteLengthMode::RuntimeAtOffsetZero -> true,
+            _ -> false
+        }
+    );
+    let len_borrowed: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(true, 64u64, |vb|::ByteSequenceCarrierKind::BorrowedView);
+    require_true(
+        match len_borrowed {
+            |vb|::ByteLengthMode::RuntimeAtOffsetEight -> true,
+            _ -> false
+        }
+    );
+    let len_bad: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(false, 64u64, |vb|::ByteSequenceCarrierKind::BorrowedView);
+    require_true(
+        match len_bad {
+            |vb|::ByteLengthMode::Rejected -> true,
+            _ -> false
+        }
+    );
+
+    require_true(|vb|::validate_byte_sequence_read_request(true, 8u64, true, 64u64, true, true));
+    require_true(|vb|::validate_byte_sequence_read_request(true, 64u64, true, 64u64, true, true));
+    require_true(!|vb|::validate_byte_sequence_read_request(true, 16u64, true, 64u64, true, true));
+    require_true(!|vb|::validate_byte_sequence_read_request(false, 8u64, true, 64u64, true, true));
+
+    let sub_shared: |vb|::SubsliceAccessResolution = |vb|::resolve_byte_subslice_access(|oar|::MULTIPLICITY_UNRESTRICTED, |oar|::ACCESS_MUTABLE_BORROW);
+    require_true(sub_shared.valid && sub_shared.access == |oar|::ACCESS_SHARED_BORROW);
+    let sub_mut: |vb|::SubsliceAccessResolution = |vb|::resolve_byte_subslice_access(|oar|::MULTIPLICITY_AFFINE, |oar|::ACCESS_MUTABLE_BORROW);
+    require_true(sub_mut.valid && sub_mut.access == |oar|::ACCESS_MUTABLE_BORROW);
+    let sub_bad: |vb|::SubsliceAccessResolution = |vb|::resolve_byte_subslice_access(|oar|::MULTIPLICITY_AFFINE, |oar|::ACCESS_SHARED_BORROW);
+    require_true(!sub_bad.valid);
+
+    let elem_ok: |vb|::SubsliceAccessResolution = |vb|::resolve_element_subslice_access(
+        |oar|::MULTIPLICITY_AFFINE,
+        |oar|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        |oar|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(elem_ok.valid && elem_ok.access == |oar|::ACCESS_MUTABLE_BORROW);
+    let elem_ceiling_reject: |vb|::SubsliceAccessResolution = |vb|::resolve_element_subslice_access(
+        |oar|::MULTIPLICITY_AFFINE,
+        |oar|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        |oar|::ACCESS_SHARED_BORROW
+    );
+    require_true(!elem_ceiling_reject.valid);
+
+    require_true(|vb|::validate_activation_claim_backing(true, |oar|::ACCESS_OWNED, true, true, true));
+    require_true(!|vb|::validate_activation_claim_backing(true, |oar|::ACCESS_MUTABLE_BORROW, true, true, true));
+    require_true(|vb|::validate_live_aggregate_backing(true, |oar|::ACCESS_OWNED, |oar|::MULTIPLICITY_AFFINE, false));
+    require_true(!|vb|::validate_live_aggregate_backing(true, |oar|::ACCESS_OWNED, |oar|::MULTIPLICITY_AFFINE, true));
+
+    // Single-pass producer precedence: duplicate owned producers (count = 2) fall through to next candidate.
+    let dup_owned: |vb|::ByteViewProducerKind = |vb|::select_byte_view_producer(false, 2u64, false, false, true, true);
+    require_true(
+        match dup_owned {
+            |vb|::ByteViewProducerKind::ArrivalParameter -> true,
+            _ -> false
+        }
+    );
+    let unique_owned: |vb|::ByteViewProducerKind = |vb|::select_byte_view_producer(false, 1u64, true, true, true, true);
+    require_true(
+        match unique_owned {
+            |vb|::ByteViewProducerKind::OwnedResult -> true,
+            _ -> false
+        }
+    );
+    let elem_prod: |vb|::ElementViewProducerKind = |vb|::select_element_view_producer(false, false, false, true, true);
+    require_true(
+        match elem_prod {
+            |vb|::ElementViewProducerKind::StructuralParameter -> true,
+            _ -> false
+        }
+    );
 }
