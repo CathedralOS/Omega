@@ -60,6 +60,39 @@ public machine test_copies_partition_and_meet()
     assert_true(m_empty.len == 0u64);
 }
 
+public machine test_copy_meet_interleaved_classes()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+{
+    let left: |cr|::Copies = |cr|::Copies {
+        len: 8u64,
+        groups: 2u64,
+        locs: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64],
+        labels: [1u64, 0u64, 1u64, 0u64, 1u64, 0u64, 1u64, 0u64]
+    };
+    let right: |cr|::Copies = |cr|::Copies {
+        len: 7u64,
+        groups: 2u64,
+        locs: [2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 9u64, 0u64],
+        labels: [0u64, 0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 0u64]
+    };
+    let expected: |cr|::Copies = |cr|::Copies {
+        len: 5u64,
+        groups: 2u64,
+        locs: [2u64, 3u64, 4u64, 5u64, 6u64, 0u64, 0u64, 0u64],
+        labels: [0u64, 1u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|cr|::copies_equal(|cr|::copies_meet(left, right), expected));
+    assert_true(|cr|::copies_equal(|cr|::copies_meet(right, left), expected));
+    let split: |cr|::Copies = |cr|::Copies {
+        len: 4u64,
+        groups: 2u64,
+        locs: [2u64, 3u64, 4u64, 5u64, 0u64, 0u64, 0u64, 0u64],
+        labels: [0u64, 0u64, 1u64, 1u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|cr|::copies_equal(|cr|::copies_meet(left, split), |cr|::copies_empty()));
+}
+
 public machine test_path_overwrites_tag_and_result_cases()
     satisfies PsiSemanticsReplayCaseFlowTests::run
     crashes? Trap
