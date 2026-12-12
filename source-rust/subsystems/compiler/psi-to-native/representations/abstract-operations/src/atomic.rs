@@ -104,31 +104,88 @@ pub struct AbstractAtomicLocation {
     pub path: Vec<PathSegment>,
 }
 
-fn contains_only_scalars<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
-    root: StructuralTypeId,
-) -> bool {
-    fn visit<'types>(
-        types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
-        root: StructuralTypeId,
-        active: &mut Vec<StructuralTypeId>,
-    ) -> bool {
-        if active.contains(&root) {
-            return false;
+/// Scalar containment depends only on this immutable declaration roster.
+/// Each machine lowering owns its own walk, so an active type identifies a
+/// cycle in the current query. No alias decision is shared between accesses.
+pub struct AtomicStorageTypes<'types> {
+    declarations: &'types [StructuralTypeDeclaration],
+    rows: std::cell::OnceCell<Vec<StorageType<'types>>>,
+    #[cfg(test)]
+    classified: std::cell::Cell<usize>,
+}
+
+struct StorageType<'types> {
+    declaration: &'types StructuralTypeDeclaration,
+    state: std::cell::Cell<ScalarContainment>,
+}
+
+#[derive(Clone, Copy)]
+enum ScalarContainment {
+    Unseen,
+    Visiting,
+    Known(bool),
+}
+
+impl<'types> AtomicStorageTypes<'types> {
+    pub fn new(declarations: &'types [StructuralTypeDeclaration]) -> Self {
+        Self {
+            declarations,
+            rows: Default::default(),
+            #[cfg(test)]
+            classified: Default::default(),
         }
-        let mut matching = types.clone().filter(|declaration| declaration.id == root);
-        let Some(declaration) = matching.next() else {
+    }
+
+    pub fn declarations(&self) -> &'types [StructuralTypeDeclaration] {
+        self.declarations
+    }
+
+    fn contains_only_scalars(&self, root: StructuralTypeId) -> bool {
+        // Most machines never ask an atomic alias question. Index only on
+        // demand and size by declaration count even for sparse identities.
+        let rows = self.rows.get_or_init(|| {
+            let mut rows: Vec<_> = self
+                .declarations
+                .iter()
+                .map(|declaration| StorageType {
+                    declaration,
+                    state: std::cell::Cell::new(ScalarContainment::Unseen),
+                })
+                .collect();
+            rows.sort_unstable_by_key(|row| row.declaration.id);
+            for pair in rows.windows(2) {
+                if pair[0].declaration.id == pair[1].declaration.id {
+                    pair[0].state.set(ScalarContainment::Known(false));
+                    pair[1].state.set(ScalarContainment::Known(false));
+                }
+            }
+            rows
+        });
+        let Ok(position) = rows.binary_search_by_key(&root, |row| row.declaration.id) else {
             return false;
         };
-        if matching.next().is_some()
-            || declaration.owns_linear_claim
+        let row = &rows[position];
+        match row.state.get() {
+            ScalarContainment::Known(answer) => return answer,
+            ScalarContainment::Visiting => return false,
+            ScalarContainment::Unseen => {}
+        }
+        row.state.set(ScalarContainment::Visiting);
+        #[cfg(test)]
+        self.classified.set(self.classified.get() + 1);
+        let answer = self.classify(row.declaration);
+        row.state.set(ScalarContainment::Known(answer));
+        answer
+    }
+
+    fn classify(&self, declaration: &StructuralTypeDeclaration) -> bool {
+        if declaration.owns_linear_claim
             || declaration.quotient_carrier.is_some()
             || declaration.scalar_restriction.is_some()
         {
             return false;
         }
-        active.push(root);
-        let mut field = |field: &terminal_psi::StructuralFieldDeclaration| {
+        let field = |field: &terminal_psi::StructuralFieldDeclaration| {
             if field.storage.is_some() {
                 return false;
             }
@@ -137,38 +194,33 @@ fn contains_only_scalars<'types>(
             }
             match field.field_type {
                 StructuralFieldType::Scalar(_) => true,
-                StructuralFieldType::Structural(child) => visit(types.clone(), child, active),
+                StructuralFieldType::Structural(child) => self.contains_only_scalars(child),
                 _ => false,
             }
         };
-        let result = match &declaration.shape {
+        match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(_) => true,
             StructuralTypeShape::Record {
                 fields,
                 storage: terminal_psi::StructuralRecordStorage::Packed,
-            } => fields.iter().all(&mut field),
+            } => fields.iter().all(field),
             StructuralTypeShape::Sum { cases } => {
-                cases.iter().flat_map(|case| &case.fields).all(&mut field)
+                cases.iter().flat_map(|case| &case.fields).all(field)
             }
             StructuralTypeShape::Mixed { fields, cases } => fields
                 .iter()
                 .chain(cases.iter().flat_map(|case| &case.fields))
-                .all(&mut field),
-            StructuralTypeShape::FixedArray { element, .. } => {
-                visit(types.clone(), *element, active)
-            }
+                .all(field),
+            StructuralTypeShape::FixedArray { element, .. } => self.contains_only_scalars(*element),
             _ => false,
-        };
-        active.pop();
-        result
+        }
     }
-    visit(types, root, &mut Vec::new())
 }
 
-pub fn atomic_projections_may_alias<'parameters, 'types>(
+pub fn atomic_projections_may_alias<'parameters>(
     places: &[terminal_psi::StructuralPlaceDeclaration],
     arrivals: impl Iterator<Item = &'parameters [terminal_psi::StructuralParameterDeclaration]>,
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: &AtomicStorageTypes<'_>,
     left: PlaceId,
     left_path: &[PathSegment],
     right: PlaceId,
@@ -187,7 +239,7 @@ pub fn atomic_projections_may_alias<'parameters, 'types>(
                     && match place.kind {
                         StructuralPlaceKind::OperationResult {
                             structural_type, ..
-                        } => contains_only_scalars(types.clone(), structural_type),
+                        } => types.contains_only_scalars(structural_type),
                         _ => false,
                     }
             })
@@ -218,7 +270,7 @@ pub fn atomic_projections_may_alias<'parameters, 'types>(
                                         | StructuralAccess::MutableBorrow
                                         | StructuralAccess::WriteOnlyBorrow
                                 )
-                                && contains_only_scalars(types.clone(), parameter.structural_type)
+                                && types.contains_only_scalars(parameter.structural_type)
                         })
                     };
                     let has_root =

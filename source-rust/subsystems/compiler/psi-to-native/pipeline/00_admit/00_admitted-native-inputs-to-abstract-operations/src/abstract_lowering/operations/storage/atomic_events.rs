@@ -1,4 +1,4 @@
-use abstract_operations::atomic::AbstractAtomicLocation;
+use abstract_operations::atomic::{AbstractAtomicLocation, AtomicStorageTypes};
 use abstract_operations::{
     AbstractAtomicEvent, AbstractOperation, AtomicResidencyEdge, AtomicResidencySource,
 };
@@ -13,8 +13,9 @@ use crate::abstract_lowering::operations::LoweringError;
 pub(crate) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    types: &AtomicStorageTypes<'_>,
 ) -> Result<AbstractOperation, LoweringError> {
+    let structural_types = types.declarations();
     let OperationKind::AtomicAccess {
         place,
         path,
@@ -125,7 +126,7 @@ pub(crate) fn lower(
     if !lowered.ordering_is_legal() || !lowered.custody_is_consistent() {
         return Err(malformed());
     }
-    let reached = reaching_fact(machine, operation.id, structural_types)?;
+    let reached = reaching_fact(machine, operation.id, types)?;
     let retained = if !lowered.observes_resident() && !lowered.joins_modification_order() {
         None
     } else {
@@ -228,7 +229,7 @@ fn build_predecessors(machine: &TerminalMachine) -> Vec<Vec<usize>> {
 fn reaching_fact(
     machine: &TerminalMachine,
     target: OperationId,
-    structural_types: &[StructuralTypeDeclaration],
+    types: &AtomicStorageTypes<'_>,
 ) -> Result<Vec<Reaching>, LoweringError> {
     let unsupported = || LoweringError::UnsupportedAtomicCoherence(target);
     let (target_block_index, target_block, target_operation_index, location) = machine
@@ -282,13 +283,7 @@ fn reaching_fact(
             .iter()
             .rev()
             .find_map(|operation| {
-                latest_write(
-                    operation,
-                    location.root,
-                    &location.path,
-                    machine,
-                    structural_types,
-                )
+                latest_write(operation, location.root, &location.path, machine, types)
             })
         {
             insert_unique_sorted(&mut reached, write);
@@ -356,7 +351,7 @@ fn latest_write(
     root: PlaceId,
     path: &[StructuralPathSegment],
     machine: &TerminalMachine,
-    structural_types: &[StructuralTypeDeclaration],
+    types: &AtomicStorageTypes<'_>,
 ) -> Option<Reaching> {
     let root = &root;
     if operation
@@ -375,7 +370,7 @@ fn latest_write(
                     .iter()
                     .map(|block| block.structural_parameters.as_slice()),
             ),
-            structural_types.iter(),
+            types,
             *root,
             path,
             other,
@@ -414,7 +409,7 @@ fn latest_write(
                 return Some(Reaching::Unknown);
             };
             let Some(declaration) = terminal_semantics::projected_field_declaration(
-                structural_types.iter(),
+                types.declarations().iter(),
                 other_type,
                 other_path,
                 *other_field,
