@@ -1,0 +1,1596 @@
+/*
+1:1 structurally total Omega port of
+`source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/bindings/settlements/source_imports.rs`.
+
+Covers:
+- `require_exact_native_declaration_abi` (signature & declared method identity check)
+- `join_import_coverage_rows` (guarded boundary identity sort & duplicate refusal,
+  guarded callback-site sort & dedup, ascending fast-path demanded insertion,
+  single-partition-point range joining across selected plans and external binding
+  rows with plan-fingerprint filtering, native-binding join, and native callback
+  registrar authentication for both selected-provider and native-binding paths)
+- `derive_source_evaluated_mechanisms` (ABI lookup, exact declaration check,
+  unique selected-row enforcement, legacy vtable/table-function refusal, syscall
+  and normalized import mechanism derivation with unanimous registrar-plan &
+  context check across callbacks, optional Darwin clock cohort row dedup, and
+  guarded output ordering)
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_BOUNDARIES: u64 = 16;
+public const MAX_OPS: u64 = 32;
+public const MAX_PLANS: u64 = 16;
+public const MAX_EXTERNALS: u64 = 16;
+public const MAX_NATIVE_BINDINGS: u64 = 16;
+public const MAX_CALLBACKS: u64 = 16;
+public const MAX_INSTALLED_CALLING: u64 = 16;
+
+// Plan operation kinds.
+public const OP_OTHER: u64 = 0;
+public const OP_BOUNDARY_CALL: u64 = 1;
+public const OP_EXTERNAL_COMPLETION: u64 = 2;
+
+// Provider binding kinds.
+public const BIND_OTHER: u64 = 0;
+public const BIND_IMPORT: u64 = 1;
+public const BIND_SYSCALL: u64 = 2;
+public const BIND_LEGACY_VTABLE: u64 = 3;
+
+// Status codes.
+public const SI_OK: u64 = 0;
+public const SI_ERR_BOUNDARY_NO_IDENTITY: u64 = 1;
+public const SI_ERR_DUPLICATE_BOUNDARY: u64 = 2;
+public const SI_ERR_ABSENT_BOUNDARY: u64 = 3;
+public const SI_ERR_CALLBACK_SITE_COUNT: u64 = 4;
+public const SI_ERR_CALLBACK_NO_REGISTRAR: u64 = 5;
+public const SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING: u64 = 6;
+public const SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS: u64 = 7;
+public const SI_ERR_CALLBACK_REGISTRAR_CONTRACT_CHANGED: u64 = 8;
+public const SI_ERR_CALLBACK_NO_CALLING_APP: u64 = 9;
+public const SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED: u64 = 10;
+public const SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR: u64 = 11;
+public const SI_ERR_CALLBACK_GEOMETRY_MISMATCH: u64 = 12;
+public const SI_ERR_ABI_MISSING: u64 = 13;
+public const SI_ERR_DECL_ABI_SIGNATURE_MISMATCH: u64 = 14;
+public const SI_ERR_DECL_ABI_METHOD_MISMATCH: u64 = 15;
+public const SI_ERR_MULTIPLE_SELECTED_ROWS: u64 = 16;
+public const SI_ERR_LEGACY_TABLE_BINDING: u64 = 17;
+public const SI_ERR_SYSCALL_CONTRACT_INVALID: u64 = 18;
+public const SI_ERR_EXTERNAL_COUNT_NOT_ONE: u64 = 19;
+public const SI_ERR_IMPORT_CALLBACK_MISMATCH: u64 = 20;
+
+public data BoundaryInfo [copy] {
+    boundary_id: u64;
+    has_identity: bool;
+    requirement_id: u64;
+    has_abi: bool;
+    abi_id: u64;
+    abi_requirement_id: u64;
+}
+
+public data PlanOp [copy] {
+    machine_id: u64;
+    site_id: u64;
+    kind: u64;
+    boundary_id: u64;
+}
+
+public data RequirementTarget [copy] {
+    source_requirement_id: u64;
+    expected_requirement_id: u64;
+    has_expected_fingerprint: bool;
+    expected_fingerprint: u64;
+}
+
+public data SelectedPlanRow [copy] {
+    plan_fingerprint: u64;
+    requirement_id: u64;
+    declared_requirement_id: u64;
+    has_calling_signature: bool;
+    calling_signature: u64;
+    binding_kind: u64;
+    syscall_ok: bool;
+    locator_hash: u64;
+    // Schema method match count for this row's declared_requirement_id (0, 1, or >1)
+    schema_method_matches: u64;
+    schema_calling_present: bool;
+    schema_calling_abi_id: u64;
+    schema_calling_report_fp: u64;
+    schema_calling_commitment: u64;
+    // Optional Darwin clock policy row id (0 = none)
+    darwin_clock_row_id: u64;
+}
+
+public data ExternalRow [copy] {
+    requirement_id: u64;
+    boundary_entry_plan_id: u64;
+}
+
+public data NativeBindingRow [copy] {
+    boundary_id: u64;
+}
+
+public data InstalledCallingRow [copy] {
+    abi_id: u64;
+    requirement_id: u64;
+    report_fingerprint: u64;
+    commitment: u64;
+    boundary_entry_plan_id: u64;
+    callback_context_closed: bool;
+    callback_context_hash: u64;
+}
+
+public data CallbackProposal [copy] {
+    registrar_machine: u64;
+    terminal_operation: u64;
+    app_abi_id: u64;
+    app_abi_requirement_id: u64;
+    app_requirement_id: u64;
+    app_report_fingerprint: u64;
+    app_commitment: u64;
+    app_plan_id: u64;
+    registrar_application_commitment: u64;
+    registrar_boundary_entry_plan: u64;
+    registrar_context_hash: u64;
+    expected_geometry_commitment: u64;
+    geometry_matches: bool;
+}
+
+public data AdmittedMechanismRow [copy] {
+    boundary_id: u64;
+    mechanism_hash: u64;
+}
+
+public data SourceImportsInput [copy] {
+    boundary_count: u64;
+    boundaries: [BoundaryInfo; 16];
+    op_count: u64;
+    ops: [PlanOp; 32];
+    target_count: u64;
+    targets: [RequirementTarget; 16];
+    plan_row_count: u64;
+    plan_rows: [SelectedPlanRow; 16];
+    external_count: u64;
+    externals: [ExternalRow; 16];
+    native_binding_count: u64;
+    native_bindings: [NativeBindingRow; 16];
+    installed_calling_count: u64;
+    installed_calling: [InstalledCallingRow; 16];
+    callback_count: u64;
+    callbacks: [CallbackProposal; 16];
+}
+
+public data SourceImportsResult [copy] {
+    status: u64;
+    mechanism_count: u64;
+    mechanisms: [AdmittedMechanismRow; 16];
+    darwin_clock_count: u64;
+    darwin_clock_rows: [u64; 16];
+}
+
+data DemandedRow [copy] {
+    boundary_id: u64;
+    requirement_id: u64;
+    selected_count: u64;
+    has_selected_external: bool;
+    selected_row_idx: u64;
+    selected_plan_fp: u64;
+    native_binding_count: u64;
+    has_external: bool;
+    external_idx: u64;
+    external_count: u64;
+    cb_count: u64;
+    cb_indices: [u64; 8];
+}
+
+data CallbackSiteEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    seen_count: u64;
+    boundary_id: u64;
+}
+
+data ExpectedReqKey [copy] {
+    expected_req: u64;
+    demanded_idx: u64;
+    has_fp: bool;
+    expected_fp: u64;
+}
+
+// =========================================================================
+// Pure helpers & comparators
+// =========================================================================
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+machine cb_site_lt(
+    a: CallbackSiteEntry,
+    b: CallbackSiteEntry
+) -> bool {
+    transition a.machine_id < b.machine_id {
+        true -> true,
+        _ -> (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+    }
+}
+
+machine cb_site_eq(
+    a: CallbackSiteEntry,
+    b: CallbackSiteEntry
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+}
+
+public machine require_exact_native_declaration_abi(
+    row: @SelectedPlanRow,
+    abi_id: u64,
+    abi_requirement_id: u64
+) -> u64 {
+    transition !row.has_calling_signature {
+        true -> SI_OK,
+        _ ->
+            match row.calling_signature != abi_id {
+                true -> SI_ERR_DECL_ABI_SIGNATURE_MISMATCH,
+                _ ->
+                    match row.declared_requirement_id != abi_requirement_id {
+                        true -> SI_ERR_DECL_ABI_METHOD_MISMATCH,
+                        _ -> SI_OK
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// Guarded sort + duplicate check for BoundaryInfo[16]
+// =========================================================================
+
+machine bounds_is_sorted(
+    arr: @[BoundaryInfo; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+                true -> false,
+                _ -> bounds_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_bound_step(
+    arr: @mutable [BoundaryInfo; 16],
+    j: u64,
+    key: BoundaryInfo
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_bound_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_bounds_loop(
+    arr: @mutable [BoundaryInfo; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: BoundaryInfo = arr[i];
+            insert_bound_step(arr, i, key);
+            sort_bounds_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine bounds_all_have_identity(
+    arr: @[BoundaryInfo; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match !arr[i].has_identity {
+                true -> false,
+                _ -> bounds_all_have_identity(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine bounds_has_dup(
+    arr: @[BoundaryInfo; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
+                true -> true,
+                _ -> bounds_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_bound(
+    arr: @[BoundaryInfo; 16],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].boundary_id == bid {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].boundary_id < bid {
+                                true -> bsearch_bound(arr, mid + 1, hi, bid),
+                                _ -> bsearch_bound(arr, lo, mid, bid)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+// =========================================================================
+// Guarded sort + dedup + bsearch for CallbackSiteEntry[16]
+// =========================================================================
+
+machine fill_cb_sites_loop(
+    cbs: @[CallbackProposal; 16],
+    sites: @mutable [CallbackSiteEntry; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            sites[i] = CallbackSiteEntry {
+                machine_id: cbs[i].registrar_machine,
+                operation_id: cbs[i].terminal_operation,
+                seen_count: 0,
+                boundary_id: 0
+            };
+            fill_cb_sites_loop(cbs, sites, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cb_sites_is_sorted(
+    arr: @[CallbackSiteEntry; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && cb_site_lt(arr[i], arr[i - 1]) {
+                true -> false,
+                _ -> cb_sites_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_cb_site_step(
+    arr: @mutable [CallbackSiteEntry; 16],
+    j: u64,
+    key: CallbackSiteEntry
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && cb_site_lt(key, arr[j - 1]) {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_cb_site_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_cb_sites_loop(
+    arr: @mutable [CallbackSiteEntry; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: CallbackSiteEntry = arr[i];
+            insert_cb_site_step(arr, i, key);
+            sort_cb_sites_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dedup_cb_sites_loop(
+    arr: @mutable [CallbackSiteEntry; 16],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= 16
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true ->
+            match write > 0 && cb_site_eq(arr[read], arr[write - 1]) {
+                true -> dedup_cb_sites_loop(arr, read + 1, write, n),
+                _ -> {
+                    arr[write] = arr[read];
+                    dedup_cb_sites_loop(arr, read + 1, write + 1, n)
+                }
+            },
+        _ -> write
+    }
+}
+
+machine bsearch_cb_site(
+    arr: @[CallbackSiteEntry; 16],
+    lo: u64,
+    hi: u64,
+    target: CallbackSiteEntry
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match cb_site_eq(arr[mid], target) {
+                        true -> mid,
+                        _ ->
+                            match cb_site_lt(arr[mid], target) {
+                                true -> bsearch_cb_site(arr, mid + 1, hi, target),
+                                _ -> bsearch_cb_site(arr, lo, mid, target)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+// =========================================================================
+// Sorted unique DemandedRow[16] insertion (with O(1) ascending fast path)
+// =========================================================================
+
+machine bsearch_demanded_pos(
+    arr: @[DemandedRow; 16],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].boundary_id < bid {
+                        true -> bsearch_demanded_pos(arr, mid + 1, hi, bid),
+                        _ -> bsearch_demanded_pos(arr, lo, mid, bid)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine shift_demanded_right(
+    arr: @mutable [DemandedRow; 16],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < 16
+    terminates by idx - pos
+{
+    transition idx > pos {
+        true -> {
+            arr[idx] = arr[idx - 1];
+            shift_demanded_right(arr, pos, idx - 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_demanded_sorted(
+    arr: @mutable [DemandedRow; 16],
+    len: @mutable u64,
+    bid: u64,
+    req_id: u64
+) {
+    let n: u64 = clamp_u64($len, 16);
+    mutable fresh: DemandedRow;
+    fresh.boundary_id = bid;
+    fresh.requirement_id = req_id;
+    transition n >= 16 {
+        true -> {
+        },
+        _ ->
+            match n > 0 && arr[n - 1].boundary_id < bid {
+                true -> {
+                    arr[n] = fresh;
+                    $len = n + 1;
+                },
+                _ -> {
+                    let pos: u64 = bsearch_demanded_pos(arr, 0, n, bid);
+                    match pos < n && arr[pos].boundary_id == bid {
+                        true -> {
+                        },
+                        _ ->
+                            match pos <= n {
+                                true -> {
+                                    shift_demanded_right(arr, pos, n);
+                                    arr[pos] = fresh;
+                                    $len = n + 1;
+                                },
+                                _ -> {
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// ExpectedReqKey[16] guarded sort + partition_point range slicing
+// =========================================================================
+
+machine exp_is_sorted(
+    arr: @[ExpectedReqKey; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].expected_req < arr[i - 1].expected_req {
+                true -> false,
+                _ -> exp_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_exp_step(
+    arr: @mutable [ExpectedReqKey; 16],
+    j: u64,
+    key: ExpectedReqKey
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.expected_req < arr[j - 1].expected_req {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_exp_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_exp_loop(
+    arr: @mutable [ExpectedReqKey; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: ExpectedReqKey = arr[i];
+            insert_exp_step(arr, i, key);
+            sort_exp_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine partition_point_exp_lt(
+    arr: @[ExpectedReqKey; 16],
+    lo: u64,
+    hi: u64,
+    req: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].expected_req < req {
+                        true -> partition_point_exp_lt(arr, mid + 1, hi, req),
+                        _ -> partition_point_exp_lt(arr, lo, mid, req)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine partition_point_exp_eq(
+    arr: @[ExpectedReqKey; 16],
+    lo: u64,
+    hi: u64,
+    req: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].expected_req == req {
+                        true -> partition_point_exp_eq(arr, mid + 1, hi, req),
+                        _ -> partition_point_exp_eq(arr, lo, mid, req)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+// =========================================================================
+// Join phases
+// =========================================================================
+
+machine scan_plan_ops_loop(
+    ops: @[PlanOp; 32],
+    i: u64,
+    ops_n: u64,
+    bounds: @[BoundaryInfo; 16],
+    bounds_n: u64,
+    demanded: @mutable [DemandedRow; 16],
+    demanded_len: @mutable u64,
+    cb_sites: @mutable [CallbackSiteEntry; 16],
+    cb_sites_n: u64
+) -> u64
+    requires i <= ops_n && ops_n <= 32 && bounds_n <= 16 && cb_sites_n <= 16
+    terminates by ops_n - i
+{
+    transition i < ops_n {
+        true -> {
+            let op: PlanOp = ops[i];
+            match op.kind != OP_BOUNDARY_CALL && op.kind != OP_EXTERNAL_COMPLETION {
+                true -> scan_plan_ops_loop(ops, i + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n),
+                _ -> {
+                    let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, op.boundary_id);
+                    match b_idx >= bounds_n {
+                        true -> SI_ERR_ABSENT_BOUNDARY,
+                        _ -> {
+                            insert_demanded_sorted(demanded, demanded_len, op.boundary_id, bounds[b_idx].requirement_id);
+                            match cb_sites_n > 0 && op.kind == OP_BOUNDARY_CALL {
+                                true -> {
+                                    let needle: CallbackSiteEntry = CallbackSiteEntry {
+                                        machine_id: op.machine_id,
+                                        operation_id: op.site_id,
+                                        seen_count: 0,
+                                        boundary_id: 0
+                                    };
+                                    let c_idx: u64 = bsearch_cb_site(cb_sites, 0, cb_sites_n, needle);
+                                    match c_idx < cb_sites_n {
+                                        true -> {
+                                            let prev_c: u64 = clamp_u64(cb_sites[c_idx].seen_count, 32);
+                                            match prev_c == 0 {
+                                                true -> {
+                                                    cb_sites[c_idx].boundary_id = op.boundary_id;
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            cb_sites[c_idx].seen_count = prev_c + 1;
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                },
+                                _ -> {
+                                }
+                            };
+                            scan_plan_ops_loop(ops, i + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+machine find_target_for_req(
+    targets: @[RequirementTarget; 16],
+    i: u64,
+    n: u64,
+    req_id: u64
+) -> u64
+    requires i <= n && n <= 16
+    ensures result <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match targets[i].source_requirement_id == req_id {
+                true -> i,
+                _ -> find_target_for_req(targets, i + 1, n, req_id)
+            },
+        _ -> 16
+    }
+}
+
+machine build_expected_reqs_loop(
+    demanded: @[DemandedRow; 16],
+    i: u64,
+    demanded_n: u64,
+    targets: @[RequirementTarget; 16],
+    targets_n: u64,
+    exp: @mutable [ExpectedReqKey; 16],
+    exp_len: @mutable u64
+)
+    requires i <= demanded_n && demanded_n <= 16 && targets_n <= 16
+    terminates by demanded_n - i
+{
+    transition i < demanded_n {
+        true -> {
+            let t_idx: u64 = find_target_for_req(targets, 0, targets_n, demanded[i].requirement_id);
+            match t_idx < targets_n {
+                true -> {
+                    let cur: u64 = clamp_u64($exp_len, 16);
+                    match cur < 16 {
+                        true -> {
+                            exp[cur] = ExpectedReqKey {
+                                expected_req: targets[t_idx].expected_requirement_id,
+                                demanded_idx: i,
+                                has_fp: targets[t_idx].has_expected_fingerprint,
+                                expected_fp: targets[t_idx].expected_fingerprint
+                            };
+                            $exp_len = cur + 1;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            build_expected_reqs_loop(demanded, i + 1, demanded_n, targets, targets_n, exp, exp_len)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine apply_plan_row_range(
+    exp: @[ExpectedReqKey; 16],
+    j: u64,
+    end: u64,
+    plan_row_idx: u64,
+    plan_row: SelectedPlanRow,
+    demanded: @mutable [DemandedRow; 16],
+    has_ext: @mutable bool
+)
+    requires j <= end && end <= 16
+    terminates by end - j
+{
+    transition j < end {
+        true -> {
+            let key: ExpectedReqKey = exp[j];
+            let d_idx: u64 = key.demanded_idx;
+            match (!key.has_fp || key.expected_fp == plan_row.plan_fingerprint) && d_idx < 16 {
+                true -> {
+                    let prev_sc: u64 = clamp_u64(demanded[d_idx].selected_count, 32);
+                    demanded[d_idx].selected_count = prev_sc + 1;
+                    match plan_row.binding_kind == BIND_IMPORT || plan_row.binding_kind == BIND_SYSCALL || plan_row.binding_kind == BIND_LEGACY_VTABLE {
+                        true -> {
+                            demanded[d_idx].has_selected_external = true;
+                            demanded[d_idx].selected_row_idx = plan_row_idx;
+                            demanded[d_idx].selected_plan_fp = plan_row.plan_fingerprint;
+                            $has_ext = true;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            apply_plan_row_range(exp, j + 1, end, plan_row_idx, plan_row, demanded, has_ext)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine join_plan_rows_loop(
+    plan_rows: @[SelectedPlanRow; 16],
+    i: u64,
+    plan_n: u64,
+    exp: @[ExpectedReqKey; 16],
+    exp_n: u64,
+    demanded: @mutable [DemandedRow; 16],
+    has_ext: @mutable bool
+)
+    requires i <= plan_n && plan_n <= 16 && exp_n <= 16
+    terminates by plan_n - i
+{
+    transition i < plan_n {
+        true -> {
+            let row: SelectedPlanRow = plan_rows[i];
+            let start: u64 = partition_point_exp_lt(exp, 0, exp_n, row.requirement_id);
+            match start < exp_n && exp[start].expected_req == row.requirement_id {
+                true -> {
+                    let end: u64 = partition_point_exp_eq(exp, start, exp_n, row.requirement_id);
+                    match start <= end && end <= exp_n {
+                        true -> apply_plan_row_range(exp, start, end, i, row, demanded, has_ext),
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            join_plan_rows_loop(plan_rows, i + 1, plan_n, exp, exp_n, demanded, has_ext)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine apply_external_range(
+    exp: @[ExpectedReqKey; 16],
+    j: u64,
+    end: u64,
+    ext_idx: u64,
+    demanded: @mutable [DemandedRow; 16]
+)
+    requires j <= end && end <= 16
+    terminates by end - j
+{
+    transition j < end {
+        true -> {
+            let key: ExpectedReqKey = exp[j];
+            let d_idx: u64 = key.demanded_idx;
+            match d_idx < 16 && demanded[d_idx].has_selected_external && (!key.has_fp || key.expected_fp == demanded[d_idx].selected_plan_fp) {
+                true -> {
+                    let prev_ec: u64 = clamp_u64(demanded[d_idx].external_count, 32);
+                    demanded[d_idx].has_external = true;
+                    demanded[d_idx].external_idx = ext_idx;
+                    demanded[d_idx].external_count = prev_ec + 1;
+                },
+                _ -> {
+                }
+            };
+            apply_external_range(exp, j + 1, end, ext_idx, demanded)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine join_externals_loop(
+    exts: @[ExternalRow; 16],
+    i: u64,
+    ext_n: u64,
+    exp: @[ExpectedReqKey; 16],
+    exp_n: u64,
+    demanded: @mutable [DemandedRow; 16]
+)
+    requires i <= ext_n && ext_n <= 16 && exp_n <= 16
+    terminates by ext_n - i
+{
+    transition i < ext_n {
+        true -> {
+            let ext: ExternalRow = exts[i];
+            let start: u64 = partition_point_exp_lt(exp, 0, exp_n, ext.requirement_id);
+            match start < exp_n && exp[start].expected_req == ext.requirement_id {
+                true -> {
+                    let end: u64 = partition_point_exp_eq(exp, start, exp_n, ext.requirement_id);
+                    match start <= end && end <= exp_n {
+                        true -> apply_external_range(exp, start, end, i, demanded),
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            join_externals_loop(exts, i + 1, ext_n, exp, exp_n, demanded)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine join_native_bindings_loop(
+    nbs: @[NativeBindingRow; 16],
+    i: u64,
+    nb_n: u64,
+    demanded: @mutable [DemandedRow; 16],
+    demanded_n: u64
+)
+    requires i <= nb_n && nb_n <= 16 && demanded_n <= 16
+    terminates by nb_n - i
+{
+    transition i < nb_n {
+        true -> {
+            let pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, nbs[i].boundary_id);
+            match pos < demanded_n && demanded[pos].boundary_id == nbs[i].boundary_id {
+                true -> {
+                    let prev_nb: u64 = clamp_u64(demanded[pos].native_binding_count, 32);
+                    demanded[pos].native_binding_count = prev_nb + 1;
+                },
+                _ -> {
+                }
+            };
+            join_native_bindings_loop(nbs, i + 1, nb_n, demanded, demanded_n)
+        },
+        _ -> {
+        }
+    }
+}
+
+// =========================================================================
+// Callback authentication (`authenticate_callback_application`)
+// =========================================================================
+
+data CallingSearch [copy] {
+    count: u64;
+    first_idx: u64;
+}
+
+machine find_installed_calling_by_abi(
+    rows: @[InstalledCallingRow; 16],
+    i: u64,
+    n: u64,
+    abi_id: u64,
+    acc: CallingSearch
+) -> CallingSearch
+    requires i <= n && n <= 16 && acc.count <= i
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match rows[i].abi_id == abi_id {
+                true -> {
+                    let first: u64 = match acc.count == 0 {
+                        true -> i,
+                        _ -> acc.first_idx
+                    };
+                    find_installed_calling_by_abi(rows, i + 1, n, abi_id, CallingSearch { count: acc.count + 1, first_idx: first })
+                },
+                _ -> find_installed_calling_by_abi(rows, i + 1, n, abi_id, acc)
+            },
+        _ -> acc
+    }
+}
+
+machine authenticate_callback(
+    input: @SourceImportsInput,
+    bound: BoundaryInfo,
+    drow: @DemandedRow,
+    cb: @CallbackProposal,
+    plan_n: u64,
+    targets_n: u64,
+    ic_n: u64
+) -> u64
+    requires plan_n <= 16 && targets_n <= 16 && ic_n <= 16
+{
+    transition drow.has_selected_external && drow.selected_count == 1 && drow.native_binding_count == 0 {
+        true ->
+            match drow.selected_row_idx >= plan_n {
+                true -> SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR,
+                _ -> {
+                    let prow: SelectedPlanRow = input.plan_rows[drow.selected_row_idx];
+                    match prow.schema_method_matches == 0 {
+                        true -> SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING,
+                        _ ->
+                            match prow.schema_method_matches > 1 {
+                                true -> SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS,
+                                _ -> {
+                                    let t_idx: u64 = find_target_for_req(@input.targets, 0, targets_n, bound.requirement_id);
+                                    let req_matches: bool = t_idx < targets_n && input.targets[t_idx].expected_requirement_id == prow.requirement_id
+                                        && (!input.targets[t_idx].has_expected_fingerprint || input.targets[t_idx].expected_fingerprint == prow.plan_fingerprint);
+                                    let calling_matches: bool = prow.schema_calling_present && prow.schema_calling_abi_id == cb.app_abi_id && prow.schema_calling_report_fp == cb.app_report_fingerprint;
+                                    match cb.app_abi_requirement_id != prow.declared_requirement_id || cb.app_requirement_id != prow.declared_requirement_id
+                                            || (prow.has_calling_signature && prow.calling_signature != cb.app_abi_id) || !req_matches || !calling_matches
+                                            || cb.registrar_application_commitment != cb.app_commitment || cb.registrar_boundary_entry_plan != cb.app_plan_id {
+                                        true -> SI_ERR_CALLBACK_REGISTRAR_CONTRACT_CHANGED,
+                                        _ ->
+                                            match cb.expected_geometry_commitment != prow.schema_calling_commitment || !cb.geometry_matches {
+                                                true -> SI_ERR_CALLBACK_GEOMETRY_MISMATCH,
+                                                _ -> SI_OK
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            },
+        _ ->
+            match drow.selected_count == 0 && drow.native_binding_count == 1 {
+                true ->
+                    match !bound.has_abi {
+                        true -> SI_ERR_ABI_MISSING,
+                        _ -> {
+                            let found: CallingSearch = find_installed_calling_by_abi(
+                                @input.installed_calling,
+                                0,
+                                ic_n,
+                                bound.abi_id,
+                                CallingSearch { count: 0, first_idx: 16 }
+                            );
+                            match found.count != 1 || found.first_idx >= ic_n {
+                                true -> SI_ERR_CALLBACK_NO_CALLING_APP,
+                                _ -> {
+                                    let inst: InstalledCallingRow = input.installed_calling[found.first_idx];
+                                    match cb.app_abi_id != inst.abi_id || cb.app_requirement_id != inst.requirement_id || cb.app_report_fingerprint != inst.report_fingerprint
+                                            || cb.app_commitment != inst.commitment || cb.registrar_application_commitment != inst.commitment
+                                            || cb.registrar_boundary_entry_plan != inst.boundary_entry_plan_id || !inst.callback_context_closed
+                                            || cb.registrar_context_hash != inst.callback_context_hash {
+                                        true -> SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED,
+                                        _ ->
+                                            match cb.expected_geometry_commitment != inst.commitment || !cb.geometry_matches {
+                                                true -> SI_ERR_CALLBACK_GEOMETRY_MISMATCH,
+                                                _ -> SI_OK
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ -> SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR
+            }
+    }
+}
+
+machine attach_callbacks_loop(
+    input: @SourceImportsInput,
+    i: u64,
+    cb_n: u64,
+    cb_sites: @[CallbackSiteEntry; 16],
+    cb_sites_n: u64,
+    bounds: @[BoundaryInfo; 16],
+    bounds_n: u64,
+    demanded: @mutable [DemandedRow; 16],
+    demanded_n: u64,
+    plan_n: u64,
+    targets_n: u64,
+    ic_n: u64
+) -> u64
+    requires i <= cb_n && cb_n <= 16 && cb_sites_n <= 16 && bounds_n <= 16 && demanded_n <= 16 && plan_n <= 16 && targets_n <= 16 && ic_n <= 16
+    terminates by cb_n - i
+{
+    transition i < cb_n {
+        true -> {
+            let cb: CallbackProposal = input.callbacks[i];
+            let needle: CallbackSiteEntry = CallbackSiteEntry {
+                machine_id: cb.registrar_machine,
+                operation_id: cb.terminal_operation,
+                seen_count: 0,
+                boundary_id: 0
+            };
+            let s_idx: u64 = bsearch_cb_site(cb_sites, 0, cb_sites_n, needle);
+            match s_idx >= cb_sites_n || cb_sites[s_idx].seen_count != 1 {
+                true -> SI_ERR_CALLBACK_SITE_COUNT,
+                _ -> {
+                    let bid: u64 = cb_sites[s_idx].boundary_id;
+                    let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, bid);
+                    match b_idx >= bounds_n {
+                        true -> SI_ERR_ABSENT_BOUNDARY,
+                        _ -> {
+                            let d_pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, bid);
+                            match d_pos >= demanded_n || demanded[d_pos].boundary_id != bid {
+                                true -> SI_ERR_CALLBACK_NO_REGISTRAR,
+                                _ -> {
+                                    let auth_st: u64 = authenticate_callback(input, bounds[b_idx], @demanded[d_pos], @cb, plan_n, targets_n, ic_n);
+                                    match auth_st != SI_OK {
+                                        true -> auth_st,
+                                        _ -> {
+                                            let cur_c: u64 = clamp_u64(demanded[d_pos].cb_count, 8);
+                                            match cur_c < 8 {
+                                                true -> {
+                                                    demanded[d_pos].cb_indices[cur_c] = i;
+                                                    demanded[d_pos].cb_count = cur_c + 1;
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            attach_callbacks_loop(
+                                                input,
+                                                i + 1,
+                                                cb_n,
+                                                cb_sites,
+                                                cb_sites_n,
+                                                bounds,
+                                                bounds_n,
+                                                demanded,
+                                                demanded_n,
+                                                plan_n,
+                                                targets_n,
+                                                ic_n
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+// =========================================================================
+// Mechanism derivation & Darwin clock dedup
+// =========================================================================
+
+machine all_import_callbacks_agree(
+    cbs: @[CallbackProposal; 16],
+    cb_indices: @[u64; 8],
+    i: u64,
+    n: u64,
+    expected_plan: u64,
+    expected_ctx: u64
+) -> bool
+    requires i <= n && n <= 8
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let idx: u64 = cb_indices[i];
+            match idx >= 16 {
+                true -> false,
+                _ ->
+                    match cbs[idx].registrar_boundary_entry_plan != expected_plan || cbs[idx].registrar_context_hash != expected_ctx {
+                        true -> false,
+                        _ -> all_import_callbacks_agree(cbs, cb_indices, i + 1, n, expected_plan, expected_ctx)
+                    }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine u64_arr16_contains(
+    arr: @[u64; 16],
+    i: u64,
+    n: u64,
+    val: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match arr[i] == val {
+                true -> true,
+                _ -> u64_arr16_contains(arr, i + 1, n, val)
+            },
+        _ -> false
+    }
+}
+
+machine derive_demanded_loop(
+    input: @SourceImportsInput,
+    demanded: @[DemandedRow; 16],
+    i: u64,
+    demanded_n: u64,
+    bounds: @[BoundaryInfo; 16],
+    bounds_n: u64,
+    plan_n: u64,
+    ext_n: u64,
+    out: @mutable SourceImportsResult
+) -> u64
+    requires i <= demanded_n && demanded_n <= 16 && bounds_n <= 16 && plan_n <= 16 && ext_n <= 16
+    terminates by demanded_n - i
+{
+    transition i < demanded_n {
+        true -> {
+            let drow: DemandedRow = demanded[i];
+            match !drow.has_selected_external || drow.selected_row_idx >= plan_n {
+                true -> derive_demanded_loop(input, demanded, i + 1, demanded_n, bounds, bounds_n, plan_n, ext_n, out),
+                _ -> {
+                    let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, drow.boundary_id);
+                    match b_idx >= bounds_n || !bounds[b_idx].has_abi {
+                        true -> SI_ERR_ABI_MISSING,
+                        _ -> {
+                            let binfo: BoundaryInfo = bounds[b_idx];
+                            let prow: SelectedPlanRow = input.plan_rows[drow.selected_row_idx];
+                            let abi_st: u64 = require_exact_native_declaration_abi(@prow, binfo.abi_id, binfo.abi_requirement_id);
+                            match abi_st != SI_OK {
+                                true -> abi_st,
+                                _ ->
+                                    match drow.selected_count > 1 {
+                                        true -> SI_ERR_MULTIPLE_SELECTED_ROWS,
+                                        _ ->
+                                            match prow.binding_kind == BIND_LEGACY_VTABLE {
+                                                true -> SI_ERR_LEGACY_TABLE_BINDING,
+                                                _ ->
+                                                    match prow.binding_kind == BIND_SYSCALL {
+                                                        true ->
+                                                            match !prow.syscall_ok {
+                                                                true -> SI_ERR_SYSCALL_CONTRACT_INVALID,
+                                                                _ -> {
+                                                                    let m_n: u64 = clamp_u64(out.mechanism_count, 16);
+                                                                    match m_n < 16 {
+                                                                        true -> {
+                                                                            out.mechanisms[m_n] = AdmittedMechanismRow {
+                                                                                boundary_id: drow.boundary_id,
+                                                                                mechanism_hash: prow.locator_hash
+                                                                            };
+                                                                            out.mechanism_count = m_n + 1;
+                                                                        },
+                                                                        _ -> {
+                                                                        }
+                                                                    };
+                                                                    match prow.darwin_clock_row_id != 0 && prow.schema_method_matches == 1 {
+                                                                        true -> {
+                                                                            let dc_n: u64 = clamp_u64(out.darwin_clock_count, 16);
+                                                                            match dc_n < 16 && !u64_arr16_contains(
+                                                                                    @out.darwin_clock_rows,
+                                                                                    0,
+                                                                                    dc_n,
+                                                                                    prow.darwin_clock_row_id
+                                                                                ) {
+                                                                                true -> {
+                                                                                    out.darwin_clock_rows[dc_n] = prow.darwin_clock_row_id;
+                                                                                    out.darwin_clock_count = dc_n + 1;
+                                                                                },
+                                                                                _ -> {
+                                                                                }
+                                                                            };
+                                                                        },
+                                                                        _ -> {
+                                                                        }
+                                                                    };
+                                                                    derive_demanded_loop(
+                                                                        input,
+                                                                        demanded,
+                                                                        i + 1,
+                                                                        demanded_n,
+                                                                        bounds,
+                                                                        bounds_n,
+                                                                        plan_n,
+                                                                        ext_n,
+                                                                        out
+                                                                    )
+                                                                }
+                                                            },
+                                                        _ ->
+                                                            match prow.binding_kind == BIND_IMPORT {
+                                                                true ->
+                                                                    match !drow.has_external || drow.external_count != 1 || drow.external_idx >= ext_n {
+                                                                        true -> SI_ERR_EXTERNAL_COUNT_NOT_ONE,
+                                                                        _ -> {
+                                                                            let ext_plan: u64 = input.externals[drow.external_idx].boundary_entry_plan_id;
+                                                                            let cb_cnt: u64 = clamp_u64(drow.cb_count, 8);
+                                                                            let cbs_ok: bool = match cb_cnt == 0 {
+                                                                                true -> true,
+                                                                                _ -> {
+                                                                                    let first_idx: u64 = drow.cb_indices[0];
+                                                                                    match first_idx >= 16 {
+                                                                                        true -> false,
+                                                                                        _ ->
+                                                                                            all_import_callbacks_agree(
+                                                                                                @input.callbacks,
+                                                                                                @drow.cb_indices,
+                                                                                                0,
+                                                                                                cb_cnt,
+                                                                                                ext_plan,
+                                                                                                input.callbacks[first_idx].registrar_context_hash
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            };
+                                                                            match !cbs_ok {
+                                                                                true -> SI_ERR_IMPORT_CALLBACK_MISMATCH,
+                                                                                _ -> {
+                                                                                    let m_n: u64 = clamp_u64(out.mechanism_count, 16);
+                                                                                    match m_n < 16 {
+                                                                                        true -> {
+                                                                                            out.mechanisms[m_n] = AdmittedMechanismRow {
+                                                                                                boundary_id: drow.boundary_id,
+                                                                                                mechanism_hash: prow.locator_hash ^ ext_plan
+                                                                                            };
+                                                                                            out.mechanism_count = m_n + 1;
+                                                                                        },
+                                                                                        _ -> {
+                                                                                        }
+                                                                                    };
+                                                                                    match prow.darwin_clock_row_id != 0 && prow.schema_method_matches == 1 {
+                                                                                        true -> {
+                                                                                            let dc_n: u64 = clamp_u64(out.darwin_clock_count, 16);
+                                                                                            match dc_n < 16 && !u64_arr16_contains(
+                                                                                                    @out.darwin_clock_rows,
+                                                                                                    0,
+                                                                                                    dc_n,
+                                                                                                    prow.darwin_clock_row_id
+                                                                                                ) {
+                                                                                                true -> {
+                                                                                                    out.darwin_clock_rows[dc_n] = prow.darwin_clock_row_id;
+                                                                                                    out.darwin_clock_count = dc_n + 1;
+                                                                                                },
+                                                                                                _ -> {
+                                                                                                }
+                                                                                            };
+                                                                                        },
+                                                                                        _ -> {
+                                                                                        }
+                                                                                    };
+                                                                                    derive_demanded_loop(
+                                                                                        input,
+                                                                                        demanded,
+                                                                                        i + 1,
+                                                                                        demanded_n,
+                                                                                        bounds,
+                                                                                        bounds_n,
+                                                                                        plan_n,
+                                                                                        ext_n,
+                                                                                        out
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                _ ->
+                                                                    derive_demanded_loop(
+                                                                        input,
+                                                                        demanded,
+                                                                        i + 1,
+                                                                        demanded_n,
+                                                                        bounds,
+                                                                        bounds_n,
+                                                                        plan_n,
+                                                                        ext_n,
+                                                                        out
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+public machine derive_source_evaluated_mechanisms(
+    input: @SourceImportsInput
+) -> SourceImportsResult {
+    mutable out: SourceImportsResult;
+    let bounds_n: u64 = clamp_u64(input.boundary_count, MAX_BOUNDARIES);
+    transition !bounds_all_have_identity(@input.boundaries, 0, bounds_n) {
+        true -> {
+            out.status = SI_ERR_BOUNDARY_NO_IDENTITY;
+            out
+        },
+        _ -> {
+            mutable bounds: [BoundaryInfo; 16] = input.boundaries;
+            mutable bounds_dup: bool = false;
+            match bounds_n > 1 {
+                true -> {
+                    match bounds_is_sorted(@bounds, 1, bounds_n) {
+                        true -> {
+                        },
+                        _ -> sort_bounds_loop(@mutable bounds, 1, bounds_n)
+                    };
+                    bounds_dup = bounds_has_dup(@bounds, 1, bounds_n);
+                },
+                _ -> {
+                }
+            };
+            match bounds_dup {
+                true -> {
+                    out.status = SI_ERR_DUPLICATE_BOUNDARY;
+                    out
+                },
+                _ -> {
+                    let cb_n: u64 = clamp_u64(input.callback_count, MAX_CALLBACKS);
+                    mutable cb_sites: [CallbackSiteEntry; 16];
+                    fill_cb_sites_loop(@input.callbacks, @mutable cb_sites, 0, cb_n);
+                    mutable cb_sites_n: u64 = cb_n;
+                    match cb_n > 1 {
+                        true -> {
+                            match cb_sites_is_sorted(@cb_sites, 1, cb_n) {
+                                true -> {
+                                },
+                                _ -> sort_cb_sites_loop(@mutable cb_sites, 1, cb_n)
+                            };
+                            cb_sites_n = dedup_cb_sites_loop(@mutable cb_sites, 0, 0, cb_n);
+                        },
+                        _ -> {
+                        }
+                    };
+                    let cb_sites_n_ok: u64 = clamp_u64(cb_sites_n, 16);
+                    let ops_n: u64 = clamp_u64(input.op_count, MAX_OPS);
+                    mutable demanded: [DemandedRow; 16];
+                    mutable demanded_len: u64 = 0;
+                    let scan_st: u64 = scan_plan_ops_loop(
+                        @input.ops,
+                        0,
+                        ops_n,
+                        @bounds,
+                        bounds_n,
+                        @mutable demanded,
+                        @mutable demanded_len,
+                        @mutable cb_sites,
+                        cb_sites_n_ok
+                    );
+                    match scan_st != SI_OK {
+                        true -> {
+                            out.status = scan_st;
+                            out
+                        },
+                        _ -> {
+                            let demanded_n: u64 = clamp_u64(demanded_len, 16);
+                            match demanded_n == 0 && cb_n == 0 {
+                                true -> {
+                                    out.status = SI_OK;
+                                    out
+                                },
+                                _ -> {
+                                    let targets_n: u64 = clamp_u64(input.target_count, 16);
+                                    let plan_n: u64 = clamp_u64(input.plan_row_count, MAX_PLANS);
+                                    let ext_n: u64 = clamp_u64(input.external_count, MAX_EXTERNALS);
+                                    let nb_n: u64 = clamp_u64(input.native_binding_count, MAX_NATIVE_BINDINGS);
+                                    let ic_n: u64 = clamp_u64(input.installed_calling_count, MAX_INSTALLED_CALLING);
+
+                                    mutable exp: [ExpectedReqKey; 16];
+                                    mutable exp_len: u64 = 0;
+                                    build_expected_reqs_loop(@demanded, 0, demanded_n, @input.targets, targets_n, @mutable exp, @mutable exp_len);
+                                    let exp_n: u64 = clamp_u64(exp_len, 16);
+                                    match exp_n > 0 {
+                                        true -> {
+                                            match exp_n > 1 && !exp_is_sorted(@exp, 1, exp_n) {
+                                                true -> sort_exp_loop(@mutable exp, 1, exp_n),
+                                                _ -> {
+                                                }
+                                            };
+                                            mutable has_ext: bool = false;
+                                            join_plan_rows_loop(@input.plan_rows, 0, plan_n, @exp, exp_n, @mutable demanded, @mutable has_ext);
+                                            match has_ext {
+                                                true -> join_externals_loop(@input.externals, 0, ext_n, @exp, exp_n, @mutable demanded),
+                                                _ -> {
+                                                }
+                                            };
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    match demanded_n > 0 {
+                                        true -> join_native_bindings_loop(@input.native_bindings, 0, nb_n, @mutable demanded, demanded_n),
+                                        _ -> {
+                                        }
+                                    };
+                                    let cb_st: u64 = attach_callbacks_loop(
+                                        input,
+                                        0,
+                                        cb_n,
+                                        @cb_sites,
+                                        cb_sites_n_ok,
+                                        @bounds,
+                                        bounds_n,
+                                        @mutable demanded,
+                                        demanded_n,
+                                        plan_n,
+                                        targets_n,
+                                        ic_n
+                                    );
+                                    match cb_st != SI_OK {
+                                        true -> {
+                                            out.status = cb_st;
+                                            out
+                                        },
+                                        _ -> {
+                                            let derive_st: u64 = derive_demanded_loop(
+                                                input,
+                                                @demanded,
+                                                0,
+                                                demanded_n,
+                                                @bounds,
+                                                bounds_n,
+                                                plan_n,
+                                                ext_n,
+                                                @mutable out
+                                            );
+                                            out.status = derive_st;
+                                            out
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

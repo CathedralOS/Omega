@@ -180,7 +180,9 @@ pub(super) fn derive_source_evaluated_mechanisms(
             mechanism,
         });
     }
-    admitted_mechanisms.sort_by_key(|row| row.boundary);
+    if admitted_mechanisms.len() > 1 && !admitted_mechanisms.is_sorted_by_key(|row| row.boundary) {
+        admitted_mechanisms.sort_by_key(|row| row.boundary);
+    }
     Ok((admitted_mechanisms, cohort_rows))
 }
 
@@ -234,15 +236,19 @@ fn join_import_coverage_rows<'input>(
         })?;
         boundary_identities.push((boundary.id, requirement));
     }
-    boundary_identities.sort_unstable_by_key(|(id, _)| *id);
-    if boundary_identities
-        .windows(2)
-        .any(|pair| pair[0].0 == pair[1].0)
-    {
-        return Err(vec![
-            Diagnostic::error("external-binding plan repeats a boundary declaration identity")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
-        ]);
+    if boundary_identities.len() > 1 {
+        if !boundary_identities.is_sorted_by_key(|(id, _)| *id) {
+            boundary_identities.sort_unstable_by_key(|(id, _)| *id);
+        }
+        if boundary_identities
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0)
+        {
+            return Err(vec![
+                Diagnostic::error("external-binding plan repeats a boundary declaration identity")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
+        }
     }
     let mut demanded: Vec<ImportCoverageRows<'input>> = Vec::new();
     let mut callback_boundaries: Vec<(
@@ -260,8 +266,12 @@ fn join_import_coverage_rows<'input>(
             )
         })
         .collect();
-    callback_boundaries.sort_unstable_by_key(|(key, _)| *key);
-    callback_boundaries.dedup_by_key(|(key, _)| *key);
+    if callback_boundaries.len() > 1 {
+        if !callback_boundaries.is_sorted_by_key(|(key, _)| *key) {
+            callback_boundaries.sort_unstable_by_key(|(key, _)| *key);
+        }
+        callback_boundaries.dedup_by_key(|(key, _)| *key);
+    }
     for (machine, operation) in plan.functions.iter().flat_map(|function| {
         function
             .operations()
@@ -296,7 +306,22 @@ fn join_import_coverage_rows<'input>(
             ]);
         };
         let requirement = boundary_identities[identity_index].1;
-        if let Err(position) = demanded.binary_search_by_key(boundary, |row| row.boundary) {
+        if demanded
+            .last()
+            .is_some_and(|last| last.boundary < *boundary)
+        {
+            demanded.push(ImportCoverageRows {
+                boundary: *boundary,
+                requirement,
+                selected_count: 0,
+                selected_external: None,
+                native_binding: None,
+                native_binding_count: 0,
+                external: None,
+                external_count: 0,
+                callbacks: Vec::new(),
+            });
+        } else if let Err(position) = demanded.binary_search_by_key(boundary, |row| row.boundary) {
             demanded.insert(
                 position,
                 ImportCoverageRows {
@@ -312,7 +337,8 @@ fn join_import_coverage_rows<'input>(
                 },
             );
         }
-        if let Some(operation) = site.operation()
+        if !callback_boundaries.is_empty()
+            && let Some(operation) = site.operation()
             && let Ok(cb_idx) =
                 callback_boundaries.binary_search_by_key(&(machine, operation), |(key, _)| *key)
         {
@@ -335,61 +361,88 @@ fn join_import_coverage_rows<'input>(
             by_expected_requirement.push((expected_requirement, index, expected_plan_fingerprint));
         }
     }
-    by_expected_requirement.sort_by_key(|(req, _, _)| *req);
+    if !by_expected_requirement.is_empty() {
+        if by_expected_requirement.len() > 1
+            && !by_expected_requirement.is_sorted_by_key(|(req, _, _)| *req)
+        {
+            by_expected_requirement.sort_by_key(|(req, _, _)| *req);
+        }
 
-    let mut selected_external_fingerprints = vec![0u64; demanded.len()];
-    let mut has_external_demand = false;
-    for (provider_plan, plan_fingerprint) in selected_plans.plans_with_report_fingerprints() {
-        for row in &provider_plan.rows {
-            let req_text = provider_plan.identities.text(row.requirement_identity);
-            let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
-            let end = by_expected_requirement.partition_point(|(req, _, _)| *req <= req_text);
-            for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
-                if expected_plan_fingerprint.is_some_and(|expected| expected != plan_fingerprint) {
+        let mut selected_external_fingerprints = vec![0u64; demanded.len()];
+        let mut has_external_demand = false;
+        for (provider_plan, plan_fingerprint) in selected_plans.plans_with_report_fingerprints() {
+            for row in &provider_plan.rows {
+                let req_text = provider_plan.identities.text(row.requirement_identity);
+                let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
+                if start == by_expected_requirement.len()
+                    || by_expected_requirement[start].0 != req_text
+                {
                     continue;
                 }
-                let rows = &mut demanded[index];
-                rows.selected_count += 1;
-                if matches!(
-                    row.binding,
-                    ProviderBinding::Import { .. }
-                        | ProviderBinding::Syscall { .. }
-                        | ProviderBinding::VtableField { .. }
-                        | ProviderBinding::TableFunction { .. }
-                        | ProviderBinding::VtableSlot { .. }
-                ) {
-                    rows.selected_external = Some((provider_plan, row));
-                    selected_external_fingerprints[index] = plan_fingerprint;
-                    has_external_demand = true;
+                let end = start
+                    + by_expected_requirement[start..]
+                        .partition_point(|(req, _, _)| *req == req_text);
+                for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
+                    if expected_plan_fingerprint
+                        .is_some_and(|expected| expected != plan_fingerprint)
+                    {
+                        continue;
+                    }
+                    let rows = &mut demanded[index];
+                    rows.selected_count += 1;
+                    if matches!(
+                        row.binding,
+                        ProviderBinding::Import { .. }
+                            | ProviderBinding::Syscall { .. }
+                            | ProviderBinding::VtableField { .. }
+                            | ProviderBinding::TableFunction { .. }
+                            | ProviderBinding::VtableSlot { .. }
+                    ) {
+                        rows.selected_external = Some((provider_plan, row));
+                        selected_external_fingerprints[index] = plan_fingerprint;
+                        has_external_demand = true;
+                    }
+                }
+            }
+        }
+        if has_external_demand {
+            for external in external_binding_rows {
+                let req_text = external.requirement_identity.as_str();
+                let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
+                if start == by_expected_requirement.len()
+                    || by_expected_requirement[start].0 != req_text
+                {
+                    continue;
+                }
+                let end = start
+                    + by_expected_requirement[start..]
+                        .partition_point(|(req, _, _)| *req == req_text);
+                for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
+                    if demanded[index].selected_external.is_none() {
+                        continue;
+                    }
+                    let plan_fingerprint = selected_external_fingerprints[index];
+                    if expected_plan_fingerprint
+                        .is_some_and(|expected| expected != plan_fingerprint)
+                    {
+                        continue;
+                    }
+                    let rows = &mut demanded[index];
+                    rows.external = Some(external);
+                    rows.external_count += 1;
                 }
             }
         }
     }
-    if has_external_demand {
-        for external in external_binding_rows {
-            let req_text = external.requirement_identity.as_str();
-            let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
-            let end = by_expected_requirement.partition_point(|(req, _, _)| *req <= req_text);
-            for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
-                if demanded[index].selected_external.is_none() {
-                    continue;
-                }
-                let plan_fingerprint = selected_external_fingerprints[index];
-                if expected_plan_fingerprint.is_some_and(|expected| expected != plan_fingerprint) {
-                    continue;
-                }
-                let rows = &mut demanded[index];
-                rows.external = Some(external);
-                rows.external_count += 1;
-            }
-        }
-    }
 
-    for row in &native_bindings.rows {
-        if let Ok(position) = demanded.binary_search_by_key(&row.boundary, |rows| rows.boundary) {
-            let rows = &mut demanded[position];
-            rows.native_binding = Some(row);
-            rows.native_binding_count += 1;
+    if !demanded.is_empty() {
+        for row in &native_bindings.rows {
+            if let Ok(position) = demanded.binary_search_by_key(&row.boundary, |rows| rows.boundary)
+            {
+                let rows = &mut demanded[position];
+                rows.native_binding = Some(row);
+                rows.native_binding_count += 1;
+            }
         }
     }
 
@@ -477,6 +530,7 @@ fn authenticate_callback_application(
         if methods.next().is_some() {
             return Err("callback selected provider method is ambiguous".to_owned());
         }
+        let calling_app = plan.schema.calling_application(&application.abi);
         if application.abi.requirement_identity
             != plan.schema.identity_text(method.requirement_identity)
             || application.requirement_identity
@@ -489,10 +543,7 @@ fn authenticate_callback_application(
                 plan.identities.text(row.requirement_identity),
                 plan.report_fingerprint(),
             )
-            || plan
-                .schema
-                .calling_application(&application.abi)
-                .map(|plan| plan.report_fingerprint)
+            || calling_app.map(|plan| plan.report_fingerprint)
                 != Some(application.report_fingerprint)
             || callback.registrar_application_commitment != application.commitment
             || callback.registrar_boundary_entry_plan != *application.plan.plan()
@@ -501,8 +552,7 @@ fn authenticate_callback_application(
                 "callback application changed its exact selected registrar contract".to_owned(),
             );
         }
-        plan.schema
-            .calling_application(&application.abi)
+        calling_app
             .map(|plan| plan.commitment)
             .ok_or("callback selected method has no admitted calling application")?
             .as_bytes()

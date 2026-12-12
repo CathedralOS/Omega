@@ -1,0 +1,324 @@
+use source_imports.omg as si;
+
+public trait SourceImportsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine make_valid_source_imports_input(
+) -> |si|::SourceImportsInput
+    reaches none
+{
+    mutable inp: |si|::SourceImportsInput;
+
+    // Unsorted boundaries: 20 (import w/ callback), 10 (syscall + darwin clock), 30 (native binding w/ callback)
+    inp.boundaries[0] = |si|::BoundaryInfo {
+        boundary_id: 20,
+        has_identity: true,
+        requirement_id: 200,
+        has_abi: true,
+        abi_id: 2000,
+        abi_requirement_id: 201
+    };
+    inp.boundaries[1] = |si|::BoundaryInfo {
+        boundary_id: 10,
+        has_identity: true,
+        requirement_id: 100,
+        has_abi: true,
+        abi_id: 1000,
+        abi_requirement_id: 101
+    };
+    inp.boundaries[2] = |si|::BoundaryInfo {
+        boundary_id: 30,
+        has_identity: true,
+        requirement_id: 300,
+        has_abi: true,
+        abi_id: 3000,
+        abi_requirement_id: 301
+    };
+    inp.boundary_count = 3;
+
+    // Plan operations (mix of out-of-order and ascending boundaries + ExternalCompletion)
+    inp.ops[0] = |si|::PlanOp {
+        machine_id: 1,
+        site_id: 11,
+        kind: |si|::OP_BOUNDARY_CALL,
+        boundary_id: 20
+    };
+    inp.ops[1] = |si|::PlanOp {
+        machine_id: 1,
+        site_id: 12,
+        kind: |si|::OP_EXTERNAL_COMPLETION,
+        boundary_id: 10
+    };
+    inp.ops[2] = |si|::PlanOp {
+        machine_id: 2,
+        site_id: 21,
+        kind: |si|::OP_BOUNDARY_CALL,
+        boundary_id: 30
+    };
+    inp.ops[3] = |si|::PlanOp {
+        machine_id: 2,
+        site_id: 22,
+        kind: |si|::OP_OTHER,
+        boundary_id: 999
+    };
+    inp.op_count = 4;
+
+    // Selected requirement targets (with fingerprint pinning for 100 & 200)
+    inp.targets[0] = |si|::RequirementTarget {
+        source_requirement_id: 200,
+        expected_requirement_id: 2000,
+        has_expected_fingerprint: true,
+        expected_fingerprint: 77
+    };
+    inp.targets[1] = |si|::RequirementTarget {
+        source_requirement_id: 100,
+        expected_requirement_id: 1000,
+        has_expected_fingerprint: true,
+        expected_fingerprint: 55
+    };
+    inp.target_count = 2;
+
+    // Plan rows: row 0 = syscall (fp 55), row 1 = import (fp 77), row 2 = ignored mismatched-fp row for 2000
+    inp.plan_rows[0] = |si|::SelectedPlanRow {
+        plan_fingerprint: 55,
+        requirement_id: 1000,
+        declared_requirement_id: 101,
+        has_calling_signature: true,
+        calling_signature: 1000,
+        binding_kind: |si|::BIND_SYSCALL,
+        syscall_ok: true,
+        locator_hash: 4000,
+        schema_method_matches: 1,
+        schema_calling_present: false,
+        schema_calling_abi_id: 0,
+        schema_calling_report_fp: 0,
+        schema_calling_commitment: 0,
+        darwin_clock_row_id: 901
+    };
+    inp.plan_rows[1] = |si|::SelectedPlanRow {
+        plan_fingerprint: 77,
+        requirement_id: 2000,
+        declared_requirement_id: 201,
+        has_calling_signature: true,
+        calling_signature: 2000,
+        binding_kind: |si|::BIND_IMPORT,
+        syscall_ok: false,
+        locator_hash: 5000,
+        schema_method_matches: 1,
+        schema_calling_present: true,
+        schema_calling_abi_id: 2000,
+        schema_calling_report_fp: 7700,
+        schema_calling_commitment: 8800,
+        darwin_clock_row_id: 901
+    };
+    inp.plan_rows[2] = |si|::SelectedPlanRow {
+        plan_fingerprint: 999,
+        requirement_id: 2000,
+        declared_requirement_id: 201,
+        has_calling_signature: false,
+        calling_signature: 0,
+        binding_kind: |si|::BIND_IMPORT,
+        syscall_ok: false,
+        locator_hash: 9999,
+        schema_method_matches: 1,
+        schema_calling_present: false,
+        schema_calling_abi_id: 0,
+        schema_calling_report_fp: 0,
+        schema_calling_commitment: 0,
+        darwin_clock_row_id: 0
+    };
+    inp.plan_row_count = 3;
+
+    // External implementation contract for import 2000
+    inp.externals[0] = |si|::ExternalRow { requirement_id: 2000, boundary_entry_plan_id: 600 };
+    inp.external_count = 1;
+
+    // Native binding on boundary 30
+    inp.native_bindings[0] = |si|::NativeBindingRow { boundary_id: 30 };
+    inp.native_binding_count = 1;
+
+    // Installed calling for boundary 30 (abi 3000)
+    inp.installed_calling[0] = |si|::InstalledCallingRow {
+        abi_id: 3000,
+        requirement_id: 301,
+        report_fingerprint: 3300,
+        commitment: 3400,
+        boundary_entry_plan_id: 3500,
+        callback_context_closed: true,
+        callback_context_hash: 3600
+    };
+    inp.installed_calling_count = 1;
+
+    // Two callbacks: cb 0 on import boundary 20 (site (1, 11)), cb 1 on native-binding boundary 30 (site (2, 21))
+    inp.callbacks[0] = |si|::CallbackProposal {
+        registrar_machine: 1,
+        terminal_operation: 11,
+        app_abi_id: 2000,
+        app_abi_requirement_id: 201,
+        app_requirement_id: 201,
+        app_report_fingerprint: 7700,
+        app_commitment: 8800,
+        app_plan_id: 600,
+        registrar_application_commitment: 8800,
+        registrar_boundary_entry_plan: 600,
+        registrar_context_hash: 42,
+        expected_geometry_commitment: 8800,
+        geometry_matches: true
+    };
+    inp.callbacks[1] = |si|::CallbackProposal {
+        registrar_machine: 2,
+        terminal_operation: 21,
+        app_abi_id: 3000,
+        app_abi_requirement_id: 301,
+        app_requirement_id: 301,
+        app_report_fingerprint: 3300,
+        app_commitment: 3400,
+        app_plan_id: 3500,
+        registrar_application_commitment: 3400,
+        registrar_boundary_entry_plan: 3500,
+        registrar_context_hash: 3600,
+        expected_geometry_commitment: 3400,
+        geometry_matches: true
+    };
+    inp.callback_count = 2;
+    inp
+}
+
+public machine test_source_imports_happy_and_bindings()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Empty fast path
+    mutable empty_inp: |si|::SourceImportsInput;
+    let r_empty: |si|::SourceImportsResult = |si|::derive_source_evaluated_mechanisms(@empty_inp);
+    require_true(r_empty.status == |si|::SI_OK && r_empty.mechanism_count == 0 && r_empty.darwin_clock_count == 0);
+
+    // 2. Full valid derivation: syscall + import + native-binding callback, sorted mechanisms, deduped Darwin clock row
+    let valid: |si|::SourceImportsInput = make_valid_source_imports_input();
+    let r_ok: |si|::SourceImportsResult = |si|::derive_source_evaluated_mechanisms(@valid);
+    require_true(r_ok.status == |si|::SI_OK && r_ok.mechanism_count == 2);
+    require_true(r_ok.mechanisms[0].boundary_id == 10 && r_ok.mechanisms[0].mechanism_hash == 4000);
+    require_true(r_ok.mechanisms[1].boundary_id == 20 && r_ok.mechanisms[1].mechanism_hash == 4560);
+    require_true(r_ok.darwin_clock_count == 1 && r_ok.darwin_clock_rows[0] == 901);
+
+    // 3. Missing boundary identity, duplicate boundary, absent boundary cited by op
+    mutable no_id: |si|::SourceImportsInput = make_valid_source_imports_input();
+    no_id.boundaries[0].has_identity = false;
+    require_true(|si|::derive_source_evaluated_mechanisms(@no_id).status == |si|::SI_ERR_BOUNDARY_NO_IDENTITY);
+
+    mutable dup_b: |si|::SourceImportsInput = make_valid_source_imports_input();
+    dup_b.boundaries[3] = dup_b.boundaries[0];
+    dup_b.boundary_count = 4;
+    require_true(|si|::derive_source_evaluated_mechanisms(@dup_b).status == |si|::SI_ERR_DUPLICATE_BOUNDARY);
+
+    mutable absent_b: |si|::SourceImportsInput = make_valid_source_imports_input();
+    absent_b.ops[1].boundary_id = 777;
+    require_true(|si|::derive_source_evaluated_mechanisms(@absent_b).status == |si|::SI_ERR_ABSENT_BOUNDARY);
+
+    // 4. Declaration ABI substitution (signature & declared method)
+    mutable bad_sig: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_sig.plan_rows[0].calling_signature = 9999;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_sig).status == |si|::SI_ERR_DECL_ABI_SIGNATURE_MISMATCH);
+
+    mutable bad_method: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_method.plan_rows[0].declared_requirement_id = 888;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_method).status == |si|::SI_ERR_DECL_ABI_METHOD_MISMATCH);
+
+    // 5. Multiple selected rows, legacy vtable binding, invalid syscall, missing external contract
+    mutable multi_sel: |si|::SourceImportsInput = make_valid_source_imports_input();
+    multi_sel.plan_rows[2].plan_fingerprint = 77;
+    require_true(|si|::derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR);
+    multi_sel.callback_count = 0;
+    require_true(|si|::derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_MULTIPLE_SELECTED_ROWS);
+
+    mutable legacy_vt: |si|::SourceImportsInput = make_valid_source_imports_input();
+    legacy_vt.plan_rows[0].binding_kind = |si|::BIND_LEGACY_VTABLE;
+    require_true(|si|::derive_source_evaluated_mechanisms(@legacy_vt).status == |si|::SI_ERR_LEGACY_TABLE_BINDING);
+
+    mutable bad_sys: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_sys.plan_rows[0].syscall_ok = false;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_sys).status == |si|::SI_ERR_SYSCALL_CONTRACT_INVALID);
+
+    mutable no_ext: |si|::SourceImportsInput = make_valid_source_imports_input();
+    no_ext.external_count = 0;
+    require_true(|si|::derive_source_evaluated_mechanisms(@no_ext).status == |si|::SI_ERR_EXTERNAL_COUNT_NOT_ONE);
+}
+
+public machine test_source_imports_callbacks()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Callback site resolves to 0 or 2 abstract boundary calls refused
+    mutable zero_site: |si|::SourceImportsInput = make_valid_source_imports_input();
+    zero_site.callbacks[0].terminal_operation = 999;
+    require_true(|si|::derive_source_evaluated_mechanisms(@zero_site).status == |si|::SI_ERR_CALLBACK_SITE_COUNT);
+
+    mutable two_sites: |si|::SourceImportsInput = make_valid_source_imports_input();
+    two_sites.ops[4] = two_sites.ops[0];
+    two_sites.op_count = 5;
+    require_true(|si|::derive_source_evaluated_mechanisms(@two_sites).status == |si|::SI_ERR_CALLBACK_SITE_COUNT);
+
+    // 2. Provider method missing / ambiguous / contract drift / geometry drift
+    mutable no_meth: |si|::SourceImportsInput = make_valid_source_imports_input();
+    no_meth.plan_rows[1].schema_method_matches = 0;
+    require_true(|si|::derive_source_evaluated_mechanisms(@no_meth).status == |si|::SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING);
+
+    mutable ambig_meth: |si|::SourceImportsInput = make_valid_source_imports_input();
+    ambig_meth.plan_rows[1].schema_method_matches = 2;
+    require_true(|si|::derive_source_evaluated_mechanisms(@ambig_meth).status == |si|::SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS);
+
+    mutable bad_prov_cb: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_prov_cb.callbacks[0].app_report_fingerprint = 1111;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_prov_cb).status == |si|::SI_ERR_CALLBACK_REGISTRAR_CONTRACT_CHANGED);
+
+    mutable bad_geom: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_geom.callbacks[0].geometry_matches = false;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_geom).status == |si|::SI_ERR_CALLBACK_GEOMETRY_MISMATCH);
+
+    // 3. Native-binding callback: missing calling app, unclosed context, context drift
+    mutable no_ic: |si|::SourceImportsInput = make_valid_source_imports_input();
+    no_ic.installed_calling_count = 0;
+    require_true(|si|::derive_source_evaluated_mechanisms(@no_ic).status == |si|::SI_ERR_CALLBACK_NO_CALLING_APP);
+
+    mutable open_ctx: |si|::SourceImportsInput = make_valid_source_imports_input();
+    open_ctx.installed_calling[0].callback_context_closed = false;
+    require_true(|si|::derive_source_evaluated_mechanisms(@open_ctx).status == |si|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
+
+    mutable bad_ctx: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_ctx.callbacks[1].registrar_context_hash = 9999;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_ctx).status == |si|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
+
+    // 4. Import callback registrar plan / context disagreement across multiple callbacks
+    mutable cb_disagree: |si|::SourceImportsInput = make_valid_source_imports_input();
+    cb_disagree.callbacks[2] = cb_disagree.callbacks[0];
+    cb_disagree.callbacks[2].registrar_context_hash = 99;
+    cb_disagree.callback_count = 3;
+    require_true(|si|::derive_source_evaluated_mechanisms(@cb_disagree).status == |si|::SI_ERR_IMPORT_CALLBACK_MISMATCH);
+}
