@@ -1,0 +1,407 @@
+/*
+source-to-psi/driver/core_store/core_store.omg:
+1:1 Omega port of core-state store wire-header validation, hex digest encoding,
+in-process bounded FIFO retention, and pending write queue coalescing from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/core_store.rs`
+- `source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type/core_store.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const CORE_VOCABULARY_VERSION: u64 = 1u64;
+public const CORE_FLAG_HAS_NO_PENDING: u8 = 1u8;
+public const CORE_FLAG_HAS_FULL: u8 = 2u8;
+public const CORE_HEADER_BYTES: u64 = 77u64;
+public const BASE_HEADER_BYTES: u64 = 40u64;
+public const MAX_IN_PROCESS_CORES: u64 = 8u64;
+public const MAX_PENDING_WRITES: u64 = 16u64;
+
+public const SUBLANE_CORE: u64 = 0u64;
+public const SUBLANE_BASE: u64 = 1u64;
+
+public const CORE_HEADER_ACCEPT_FINALIZED: u64 = 0u64;
+public const CORE_HEADER_ACCEPT_FULL: u64 = 1u64;
+public const CORE_HEADER_REJECT_SHORT_OR_MAGIC: u64 = 2u64;
+public const CORE_HEADER_REJECT_UNKNOWN_FLAGS: u64 = 3u64;
+public const CORE_HEADER_REJECT_MISSING_FULL: u64 = 4u64;
+public const CORE_HEADER_REJECT_BAD_BOUNDS: u64 = 5u64;
+public const CORE_HEADER_REJECT_TRAILING_WITHOUT_FULL: u64 = 6u64;
+
+public data CoreHeaderValidation [copy] {
+    status: u64;
+    has_no_pending: bool;
+    has_full: bool;
+    fast_payload_offset: u64;
+    fast_payload_end: u64;
+}
+
+public data InProcessCoreEntry [copy] {
+    key_id: u64;
+    generation_id: u64;
+}
+
+public data InProcessCoreTable [copy] {
+    entries: [InProcessCoreEntry; 8];
+    entry_count: u64;
+}
+
+public data PendingWriteEntry [copy] {
+    sublane: u64;
+    key_id: u64;
+    revision_id: u64;
+}
+
+public data PendingWriteQueue [copy] {
+    queued: [PendingWriteEntry; 16];
+    queued_count: u64;
+    has_active: bool;
+    active_sublane: u64;
+    active_key_id: u64;
+    worker_running: bool;
+}
+
+public machine nibble_to_hex_byte(
+    nibble: u8
+) -> u8
+    reaches none
+{
+    let masked: u8 = nibble & 15u8;
+    match masked < 10u8 {
+        true -> 48u8 + masked,
+        false -> 87u8 + masked
+    }
+}
+
+public machine format_hex_digest(
+    digest: @[u8; 32],
+    output: @mutable [u8; 64]
+)
+    reaches none
+{
+    encode_byte(digest, 0u64, output);
+
+    machine encode_byte(
+        src: @[u8; 32],
+        byte_index: u64,
+        dst: @mutable [u8; 64]
+    )
+        reaches none
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
+            false -> {
+            },
+            true -> {
+                let value: u8 = src[byte_index];
+                let high_nibble: u8 = value >> 4u8;
+                let low_nibble: u8 = value & 15u8;
+                let out_index: u64 = byte_index * 2u64;
+                dst[out_index] = nibble_to_hex_byte(high_nibble);
+                dst[out_index + 1u64] = nibble_to_hex_byte(low_nibble);
+                encode_byte(src, byte_index + 1u64, dst)
+            }
+        }
+    }
+}
+
+public machine matches_base_magic(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    match bytes.length < BASE_HEADER_BYTES {
+        true -> false,
+        false ->
+            bytes[0u64] == 79u8 && bytes[1u64] == 77u8 && bytes[2u64] == 71u8 && bytes[3u64] == 66u8 && bytes[4u64] == 65u8 && bytes[5u64] == 83u8
+                && bytes[6u64] == 48u8 && bytes[7u64] == 54u8
+    }
+}
+
+public machine validate_core_entry_header(
+    bytes: @[u8],
+    need_full: bool
+) -> CoreHeaderValidation
+    reaches none
+{
+    let empty_result: CoreHeaderValidation = CoreHeaderValidation {
+        status: CORE_HEADER_REJECT_SHORT_OR_MAGIC,
+        has_no_pending: false,
+        has_full: false,
+        fast_payload_offset: CORE_HEADER_BYTES,
+        fast_payload_end: CORE_HEADER_BYTES
+    };
+    match bytes.length < CORE_HEADER_BYTES {
+        true -> empty_result,
+        false -> {
+            let magic_ok: bool = bytes[0u64] == 79u8 && bytes[1u64] == 77u8 && bytes[2u64] == 71u8 && bytes[3u64] == 67u8 && bytes[4u64] == 79u8
+                && bytes[5u64] == 82u8 && bytes[6u64] == 48u8 && bytes[7u64] == 55u8;
+            match magic_ok {
+                false -> empty_result,
+                true -> {
+                    let flags: u8 = bytes[8u64];
+                    let allowed_mask: u8 = CORE_FLAG_HAS_NO_PENDING | CORE_FLAG_HAS_FULL;
+                    match (flags & (255u8 ^ allowed_mask)) != 0u8 {
+                        true ->
+                            CoreHeaderValidation {
+                                status: CORE_HEADER_REJECT_UNKNOWN_FLAGS,
+                                has_no_pending: false,
+                                has_full: false,
+                                fast_payload_offset: CORE_HEADER_BYTES,
+                                fast_payload_end: CORE_HEADER_BYTES
+                            },
+                        false -> {
+                            let has_no_pending: bool = (flags & CORE_FLAG_HAS_NO_PENDING) != 0u8;
+                            let has_full: bool = (flags & CORE_FLAG_HAS_FULL) != 0u8;
+                            match !has_full && (need_full || !has_no_pending) {
+                                true ->
+                                    CoreHeaderValidation {
+                                        status: CORE_HEADER_REJECT_MISSING_FULL,
+                                        has_no_pending: has_no_pending,
+                                        has_full: has_full,
+                                        fast_payload_offset: CORE_HEADER_BYTES,
+                                        fast_payload_end: CORE_HEADER_BYTES
+                                    },
+                                false -> {
+                                    let b0: u64 = bytes[9u64] as u64;
+                                    let b1: u64 = bytes[10u64] as u64;
+                                    let b2: u64 = bytes[11u64] as u64;
+                                    let b3: u64 = bytes[12u64] as u64;
+                                    let fast_len: u64 = b0 + (b1 * 256u64) + (b2 * 65536u64) + (b3 * 16777216u64);
+                                    let available: u64 = bytes.length - CORE_HEADER_BYTES;
+                                    match fast_len > available {
+                                        true ->
+                                            CoreHeaderValidation {
+                                                status: CORE_HEADER_REJECT_BAD_BOUNDS,
+                                                has_no_pending: has_no_pending,
+                                                has_full: has_full,
+                                                fast_payload_offset: CORE_HEADER_BYTES,
+                                                fast_payload_end: CORE_HEADER_BYTES
+                                            },
+                                        false -> {
+                                            let fast_end: u64 = CORE_HEADER_BYTES + fast_len;
+                                            let trailing_non_empty: bool = fast_end < bytes.length;
+                                            let full_digest_zero: bool = slice_all_zero(bytes, 45u64, 77u64);
+                                            match !has_full && (trailing_non_empty || !full_digest_zero) {
+                                                true ->
+                                                    CoreHeaderValidation {
+                                                        status: CORE_HEADER_REJECT_TRAILING_WITHOUT_FULL,
+                                                        has_no_pending: has_no_pending,
+                                                        has_full: has_full,
+                                                        fast_payload_offset: CORE_HEADER_BYTES,
+                                                        fast_payload_end: fast_end
+                                                    },
+                                                false -> {
+                                                    let status: u64 = match !need_full && has_no_pending {
+                                                        true -> CORE_HEADER_ACCEPT_FINALIZED,
+                                                        false -> CORE_HEADER_ACCEPT_FULL
+                                                    };
+                                                    CoreHeaderValidation {
+                                                        status: status,
+                                                        has_no_pending: has_no_pending,
+                                                        has_full: has_full,
+                                                        fast_payload_offset: CORE_HEADER_BYTES,
+                                                        fast_payload_end: fast_end
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine slice_all_zero(
+        buffer: @[u8],
+        cursor: u64,
+        end_index: u64
+    ) -> bool
+        reaches none
+        requires end_index <= buffer.length
+        requires cursor <= end_index
+        terminates by end_index - cursor
+    {
+        match cursor < end_index {
+            false -> true,
+            true ->
+                match buffer[cursor] != 0u8 {
+                    true -> false,
+                    false -> slice_all_zero(buffer, cursor + 1u64, end_index)
+                }
+        }
+    }
+}
+
+public machine in_process_table_insert(
+    table: @mutable InProcessCoreTable,
+    key_id: u64,
+    generation_id: u64
+) -> bool
+    reaches none
+{
+    let bounded_count: u64 = match table.entry_count <= MAX_IN_PROCESS_CORES {
+        true -> table.entry_count,
+        false -> MAX_IN_PROCESS_CORES
+    };
+    match contains_key(table, bounded_count, key_id, 0u64) {
+        true -> false,
+        false -> {
+            match bounded_count >= MAX_IN_PROCESS_CORES {
+                true -> {
+                    shift_left_from_one(table, 1u64);
+                    table.entries[MAX_IN_PROCESS_CORES - 1u64] = InProcessCoreEntry { key_id: key_id, generation_id: generation_id };
+                    table.entry_count = MAX_IN_PROCESS_CORES;
+                    true
+                },
+                false -> {
+                    table.entries[bounded_count] = InProcessCoreEntry { key_id: key_id, generation_id: generation_id };
+                    table.entry_count = bounded_count + 1u64;
+                    true
+                }
+            }
+        }
+    }
+
+    machine contains_key(
+        entries: @InProcessCoreTable,
+        count: u64,
+        target_key: u64,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires count <= MAX_IN_PROCESS_CORES
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        match entry_index < count {
+            false -> false,
+            true ->
+                match entries.entries[entry_index].key_id == target_key {
+                    true -> true,
+                    false -> contains_key(entries, count, target_key, entry_index + 1u64)
+                }
+        }
+    }
+
+    machine shift_left_from_one(
+        entries: @mutable InProcessCoreTable,
+        entry_index: u64
+    )
+        reaches none
+        requires entry_index >= 1u64
+        requires entry_index <= MAX_IN_PROCESS_CORES
+        terminates by MAX_IN_PROCESS_CORES - entry_index
+    {
+        match entry_index < MAX_IN_PROCESS_CORES {
+            false -> {
+            },
+            true -> {
+                entries.entries[entry_index - 1u64] = entries.entries[entry_index];
+                shift_left_from_one(entries, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine enqueue_pending_write(
+    queue: @mutable PendingWriteQueue,
+    job: PendingWriteEntry
+) -> bool
+    reaches none
+{
+    let bounded_count: u64 = match queue.queued_count <= MAX_PENDING_WRITES {
+        true -> queue.queued_count,
+        false -> MAX_PENDING_WRITES
+    };
+    let coalesced: bool = replace_existing(queue, bounded_count, job, 0u64);
+    match !coalesced && bounded_count < MAX_PENDING_WRITES {
+        true -> {
+            queue.queued[bounded_count] = job;
+            queue.queued_count = bounded_count + 1u64;
+        },
+        false -> {
+        }
+    };
+    match queue.worker_running {
+        true -> false,
+        false -> {
+            queue.worker_running = true;
+            true
+        }
+    }
+
+    machine replace_existing(
+        target: @mutable PendingWriteQueue,
+        count: u64,
+        candidate: PendingWriteEntry,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires count <= MAX_PENDING_WRITES
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        match entry_index < count {
+            false -> false,
+            true -> {
+                let current: PendingWriteEntry = target.queued[entry_index];
+                match current.sublane == candidate.sublane && current.key_id == candidate.key_id {
+                    true -> {
+                        target.queued[entry_index] = candidate;
+                        true
+                    },
+                    false -> replace_existing(target, count, candidate, entry_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine has_pending_write_for_key(
+    queue: @PendingWriteQueue,
+    sublane: u64,
+    key_id: u64
+) -> bool
+    reaches none
+{
+    let active_match: bool = queue.has_active && queue.active_sublane == sublane && queue.active_key_id == key_id;
+    match active_match {
+        true -> true,
+        false -> {
+            let bounded_count: u64 = match queue.queued_count <= MAX_PENDING_WRITES {
+                true -> queue.queued_count,
+                false -> MAX_PENDING_WRITES
+            };
+            scan_queued(queue, bounded_count, sublane, key_id, 0u64)
+        }
+    }
+
+    machine scan_queued(
+        target: @PendingWriteQueue,
+        count: u64,
+        target_sublane: u64,
+        target_key: u64,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires count <= MAX_PENDING_WRITES
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        match entry_index < count {
+            false -> false,
+            true -> {
+                let row: PendingWriteEntry = target.queued[entry_index];
+                match row.sublane == target_sublane && row.key_id == target_key {
+                    true -> true,
+                    false -> scan_queued(target, count, target_sublane, target_key, entry_index + 1u64)
+                }
+            }
+        }
+    }
+}
