@@ -638,7 +638,7 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        if located.len() > 1 {
+        if located.len() > 1 && located.windows(2).any(|pair| pair[0] >= pair[1]) {
             located.sort_unstable();
             located.dedup();
         }
@@ -765,7 +765,7 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        if callees.len() > 1 {
+        if callees.len() > 1 && callees.windows(2).any(|pair| pair[0] >= pair[1]) {
             callees.sort_unstable();
             callees.dedup();
         }
@@ -986,20 +986,8 @@ impl<'a> Replay<'a> {
                 frame.push(write);
             }
         }
-        if frame.len() <= 1 {
-            return Ok(Some(frame));
-        }
-        frame.sort_unstable();
-        let mut normalized: Vec<StorageWriteTarget> = Vec::with_capacity(frame.len());
-        for write in frame {
-            if !normalized
-                .last()
-                .is_some_and(|prior| prior.contains(&write))
-            {
-                normalized.push(write);
-            }
-        }
-        Ok(Some(normalized))
+        compact_sorted_write_targets(&mut frame);
+        Ok(Some(frame))
     }
 
     pub(super) fn classify_fixed_write(
@@ -1544,23 +1532,31 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        let normalized = if fixed_writes.len() <= 1 {
-            fixed_writes
-        } else {
-            fixed_writes.sort_unstable();
-            let mut deduped: Vec<StorageWriteTarget> = Vec::with_capacity(fixed_writes.len());
-            for write in fixed_writes {
-                if !deduped.last().is_some_and(|prior| prior.contains(&write)) {
-                    deduped.push(write);
-                }
-            }
-            deduped
-        };
+        compact_sorted_write_targets(&mut fixed_writes);
         Ok(RawDirectWriteFrameDependency {
-            fixed: Some((normalized, projections)),
+            fixed: Some((fixed_writes, projections)),
             forwarded,
         })
     }
+}
+
+fn compact_sorted_write_targets(writes: &mut Vec<StorageWriteTarget>) {
+    if writes.len() <= 1 {
+        return;
+    }
+    if !writes.is_sorted() {
+        writes.sort_unstable();
+    }
+    let mut write_cursor = 1usize;
+    for read_cursor in 1..writes.len() {
+        if !writes[write_cursor - 1].contains(&writes[read_cursor]) {
+            if write_cursor != read_cursor {
+                writes.swap(write_cursor, read_cursor);
+            }
+            write_cursor += 1;
+        }
+    }
+    writes.truncate(write_cursor);
 }
 
 #[cfg(test)]

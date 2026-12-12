@@ -1065,19 +1065,26 @@ impl<'a> Replay<'a> {
                     contents.extend(state.contents.keys().cloned());
                 }
             }
-            if contributing_exits > 1 && contents.len() > 1 {
+            if contributing_exits > 1
+                && contents.len() > 1
+                && contents.windows(2).any(|pair| pair[0] >= pair[1])
+            {
                 contents.sort();
                 contents.dedup();
             }
             let mut written_index: Option<Vec<usize>> =
                 (!contents.is_empty() && written.len() > 16).then(|| {
                     let mut indices: Vec<usize> = (0..written.len()).collect();
-                    indices.sort_unstable_by(|&left, &right| {
-                        written[left]
-                            .0
-                            .cmp(&written[right].0)
-                            .then_with(|| written[left].1.cmp(&written[right].1))
-                    });
+                    if !indices.is_sorted_by(|&left, &right| {
+                        (written[left].0, &written[left].1) <= (written[right].0, &written[right].1)
+                    }) {
+                        indices.sort_unstable_by(|&left, &right| {
+                            written[left]
+                                .0
+                                .cmp(&written[right].0)
+                                .then_with(|| written[left].1.cmp(&written[right].1))
+                        });
+                    }
                     indices
                 });
             for query in contents {

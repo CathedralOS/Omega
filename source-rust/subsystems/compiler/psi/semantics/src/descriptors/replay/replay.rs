@@ -1228,7 +1228,7 @@ fn compute_slot_inventory_template(
     }
     // Stable sort keeps later pushes after earlier equal paths so last-write-wins
     // deduplication reproduces the exact sequential initialization result.
-    if entries.len() > 1 {
+    if entries.len() > 1 && !entries.is_sorted_by_key(|(a, _)| *a) {
         entries.sort_by_key(|(a, _)| *a);
     }
     let mut sorted_non_empty: Vec<crate::descriptor_lifetimes::locations::SortedInitialSlot> =
@@ -1252,7 +1252,11 @@ fn compute_slot_inventory_template(
     let mut sorted_slot_indices: Vec<u32> = (0..result.slots.len())
         .map(|i| u32::try_from(i).expect("slot inventory index fits u32"))
         .collect();
-    if sorted_slot_indices.len() > 1 {
+    if sorted_slot_indices.len() > 1
+        && !sorted_slot_indices.is_sorted_by(|&a, &b| {
+            result.slots[a as usize].as_slice() <= result.slots[b as usize].as_slice()
+        })
+    {
         sorted_slot_indices.sort_by(|&a, &b| {
             result.slots[a as usize]
                 .as_slice()

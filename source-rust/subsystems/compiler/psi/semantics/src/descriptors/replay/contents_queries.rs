@@ -643,14 +643,20 @@ pub(crate) fn extend_sorted_targets(dst: &mut PayloadTargetSet, src: PayloadTarg
     }
     if src.len() == 1 {
         let item = src.into_iter().next().expect("checked non-empty");
+        if dst.last().is_none_or(|last| *last < item) {
+            dst.push(item);
+            return;
+        }
         if let Err(pos) = dst.binary_search(&item) {
             dst.insert(pos, item);
         }
         return;
     }
     dst.extend(src);
-    dst.sort();
-    dst.dedup();
+    if dst.len() > 1 && dst.windows(2).any(|pair| pair[0] >= pair[1]) {
+        dst.sort();
+        dst.dedup();
+    }
 }
 
 pub(crate) fn insert_replacement(
@@ -658,6 +664,10 @@ pub(crate) fn insert_replacement(
     target: DescriptorPayloadTarget,
     value: Value,
 ) {
+    if map.last().is_none_or(|(last, _)| *last < target) {
+        map.push((target, value));
+        return;
+    }
     match map.binary_search_by(|(existing, _)| existing.cmp(&target)) {
         Ok(pos) => map[pos].1 = value,
         Err(pos) => map.insert(pos, (target, value)),
@@ -757,7 +767,7 @@ impl Replay<'_> {
                     }
                 }
             }
-            if targets.len() > 1 {
+            if targets.len() > 1 && targets.windows(2).any(|pair| pair[0] >= pair[1]) {
                 targets.sort();
                 targets.dedup();
             }
@@ -1732,7 +1742,7 @@ impl Replay<'_> {
         // writes retain the ordinary descendant-clearing behavior.
         if !replacements.is_empty() && !derivations.is_empty() {
             let mut derivations = derivations.iter().collect::<Vec<_>>();
-            if derivations.len() > 1 {
+            if derivations.len() > 1 && !derivations.is_sorted() {
                 derivations.sort_unstable();
             }
             for transfer in transfers {
@@ -2003,19 +2013,21 @@ impl Replay<'_> {
         }
         if !storage_updates.is_empty() {
             if storage_updates.len() > 1 && !storage_updates.windows(2).all(|w| w[0].0 < w[1].0) {
-                storage_updates.sort_by(|(a, _), (b, _)| a.cmp(b));
-                let mut deduped: Vec<(DescriptorLocation, Value)> =
-                    Vec::with_capacity(storage_updates.len());
-                for entry in storage_updates {
-                    if let Some(last) = deduped.last_mut()
-                        && last.0 == entry.0
-                    {
-                        *last = entry;
+                if !storage_updates.is_sorted_by(|(a, _), (b, _)| a <= b) {
+                    storage_updates.sort_by(|(a, _), (b, _)| a.cmp(b));
+                }
+                let mut write_cursor = 1usize;
+                for read_cursor in 1..storage_updates.len() {
+                    if storage_updates[write_cursor - 1].0 == storage_updates[read_cursor].0 {
+                        storage_updates.swap(write_cursor - 1, read_cursor);
                     } else {
-                        deduped.push(entry);
+                        if write_cursor != read_cursor {
+                            storage_updates.swap(write_cursor, read_cursor);
+                        }
+                        write_cursor += 1;
                     }
                 }
-                storage_updates = deduped;
+                storage_updates.truncate(write_cursor);
             }
             state.slots_mut().replace_subtrees_sorted(storage_updates);
         }
