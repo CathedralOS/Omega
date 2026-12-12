@@ -325,8 +325,23 @@ public machine test_index_track_a_refinements_and_bit_plans(
     terminates?
 {
     // 1. Qualified trait `|h|::TryFrom<u8, Err>` multi-gparam parsing (`parse_sat_gp`).
-    let q_gp_pos: [u8; 175] = "data Err{}trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Good{}Good satisfies |h|::TryFrom<u8,Err>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
-    let ok_qgp: bool = |index|::scan_file(@q_gp_pos[..], ts, prog) && prog.ok;
+    // The qualified trait must resolve through a file binding, even when
+    // the current file declares a trait with the same name.
+    let unbound: @[u8] = "data Err{}trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Good{}Good satisfies |h|::TryFrom<u8,Err>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
+    let unknown_alias: bool = !|index|::scan_file(unbound, ts, prog) && !prog.ok;
+    let imported: @[u8] = "helper.omgmain.omgpublic trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}use helper.omg as h; data Err{}data Good{}Good satisfies |h|::TryFrom<u8,Err>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
+    |arena|::reset_program(prog);
+    let ok_qgp: bool = unknown_alias && |index|::scan_file_in_pkg(imported, |arena|::PKG_ROOT, 0, 0, 10, 18, 77, ts, prog) && |index|::scan_file_in_pkg(
+        imported,
+        |arena|::PKG_ROOT,
+        0,
+        10,
+        8,
+        95,
+        126,
+        ts,
+        prog
+    ) && prog.ok;
 
     // 2. Structural `ensures` refinement (`|proof|::Identity` positive vs negative twin).
     let ens_pos: [u8; 162] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v){v}}";
@@ -957,6 +972,46 @@ machine index_wave2a_ingest_and_termination(
     terminates?
 {
     require_true(test_wave2a_ingest_and_termination(ts, prog));
+}
+
+machine index_large_field_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // These inputs only index types. They never allocate a large value.
+    let source: @[u8] = "data Block { words: [u64; 500001]; mark: u8; } data Table { blocks: [Block; 2]; tail: u32; }";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(prog.members[2].byte_offset == 4000008 && prog.decls[1].byte_size == 4000016);
+    require_true(prog.members[4].byte_offset == 8000032 && prog.decls[2].byte_size == 8000040);
+
+    let tagged: @[u8] = "data Packet { case Empty; case Full(words: [u64; 500001], tag: u8); }";
+    require_true(|index|::scan_file(tagged, ts, prog));
+    require_true(prog.members[1].byte_offset == 8 && prog.members[2].byte_offset == 4000016);
+    require_true(prog.decls[1].byte_size == 4000024 && prog.decls[1].align == 8);
+}
+
+machine index_checked_byte_extents(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let large: @[u8] = "data Store { bytes: [u8; 1000000001]; tail: u64; }";
+    require_true(|index|::scan_file(large, ts, prog));
+    require_true(prog.members[2].byte_offset == 1000000008 && prog.decls[1].byte_size == 1000000016);
+
+    let product_overflow: @[u8] = "data Store { words: [u64; 2305843009213693952]; }";
+    let addition_overflow: @[u8] = "data Store { bytes: [u8; 18446744073709551615]; tail: u8; }";
+    let padding_overflow: @[u8] = "data Store { bytes: [u8; 18446744073709551615]; tail: u64; }";
+    require_true(!|index|::scan_file(product_overflow, ts, prog));
+    require_true(!|index|::scan_file(addition_overflow, ts, prog));
+    require_true(!|index|::scan_file(padding_overflow, ts, prog));
 }
 
 machine index_applied_record_field_geometry(
