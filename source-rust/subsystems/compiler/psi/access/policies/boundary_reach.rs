@@ -65,6 +65,9 @@ impl BoundaryReach {
     }
 
     pub fn contains(&self, service: BoundaryServiceReachId) -> bool {
+        let Some(&first) = self.services.first() else {
+            return false;
+        };
         if let Some(slot) = service
             .normalized_identity()
             .checked_sub(1)
@@ -73,11 +76,29 @@ impl BoundaryReach {
         {
             return true;
         }
-        self.services.binary_search(&service).is_ok()
+        if service <= first {
+            return service == first;
+        }
+        let last_index = self.services.len() - 1;
+        let last = self.services[last_index];
+        if service >= last {
+            return service == last;
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        self.services[1..last_index].binary_search(&service).is_ok()
     }
 
     pub fn contains_all(&self, required: &Self) -> bool {
+        let Some(&req_first) = required.services.first() else {
+            return true;
+        };
         if required.services.len() > self.services.len() {
+            return false;
+        }
+        let req_last = required.services[required.services.len() - 1];
+        if req_first < self.services[0] || req_last > self.services[self.services.len() - 1] {
             return false;
         }
         let mut supplied_index = 0;
@@ -98,6 +119,16 @@ impl BoundaryReach {
     }
 
     pub fn intersection(&self, other: &Self) -> Self {
+        let (Some(&left_first), Some(&right_first)) =
+            (self.services.first(), other.services.first())
+        else {
+            return Self::default();
+        };
+        if self.services[self.services.len() - 1] < right_first
+            || other.services[other.services.len() - 1] < left_first
+        {
+            return Self::default();
+        }
         let mut services = Vec::with_capacity(self.services.len().min(other.services.len()));
         let mut left = 0;
         let mut right = 0;
@@ -134,17 +165,30 @@ mod tests {
             left.services().collect::<Vec<_>>(),
             vec![service(2), service(5), service(9)]
         );
+        assert!(left.contains(service(2)));
         assert!(left.contains(service(5)));
+        assert!(left.contains(service(9)));
+        assert!(!left.contains(service(1)));
         assert!(!left.contains(service(3)));
+        assert!(!left.contains(service(10)));
+        assert!(!BoundaryReach::default().contains(service(1)));
+        let dense = BoundaryReach::from_services([service(1), service(2), service(3)]);
+        assert!(
+            dense.contains(service(1)) && dense.contains(service(3)) && !dense.contains(service(4))
+        );
 
         let shared = left.intersection(&right);
         assert_eq!(
             shared.services().collect::<Vec<_>>(),
             vec![service(2), service(9)]
         );
+        let disjoint = BoundaryReach::from_services([service(20), service(30)]);
+        assert_eq!(left.intersection(&disjoint), BoundaryReach::default());
+        assert!(left.contains_all(&BoundaryReach::default()));
         assert!(left.contains_all(&shared));
         assert!(right.contains_all(&shared));
         assert!(!shared.contains_all(&left));
+        assert!(!left.contains_all(&disjoint));
 
         let mut writer = RecordWriter::new(RecordLimits::default());
         left.write(&mut writer).unwrap();

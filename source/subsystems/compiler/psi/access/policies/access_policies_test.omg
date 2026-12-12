@@ -156,13 +156,29 @@ machine test_boundary_reach_and_resource_capabilities()
     req[1] = 9u64;
     mutable out: [u64; 4];
 
+    mutable dense: [u64; 3];
+    dense[0] = 1u64;
+    dense[1] = 2u64;
+    dense[2] = 3u64;
+    mutable disjoint: [u64; 2];
+    disjoint[0] = 20u64;
+    disjoint[1] = 30u64;
+
     let inter_len: u64 = |res|::reach_intersect(@a[..], @b[..], @mutable out[..]);
     let inter_ok: bool = inter_len == 2u64 && out[0] == 5u64 && out[1] == 9u64;
+    let disjoint_len: u64 = |res|::reach_intersect(@a[..], @disjoint[..], @mutable out[..]);
 
     require_true(!|res|::boundary_service_reach_id_new(0u64).valid && |res|::boundary_service_reach_id_new(7u64).valid && !|res|::resource_profile_receipt_id_new(0u64).valid
-        && |res|::reach_contains(@a[..], 5u64) && !|res|::reach_contains(@a[..], 4u64) && |res|::reach_contains_all(@a[..], @req[..]) && !|res|::reach_contains_all(
-        @b[..],
+        && |res|::reach_contains(@a[..], 2u64) && |res|::reach_contains(@a[..], 5u64) && |res|::reach_contains(@a[..], 9u64) && !|res|::reach_contains(
+        @a[..],
+        1u64
+    ) && !|res|::reach_contains(@a[..], 4u64) && !|res|::reach_contains(@a[..], 10u64) && !|res|::reach_contains(@a[0..0], 2u64) && |res|::reach_contains(
+        @dense[..],
+        1u64
+    ) && |res|::reach_contains(@dense[..], 3u64) && !|res|::reach_contains(@dense[..], 4u64) && |res|::reach_contains_all(@a[..], @a[0..0]) && |res|::reach_contains_all(
+        @a[..],
         @req[..]
-    ) && inter_ok && |res|::stable_cap_permits(|res|::STABLE_CAP_READ_WRITE, true, true) && |res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, false)
+    ) && !|res|::reach_contains_all(@b[..], @req[..]) && !|res|::reach_contains_all(@a[..], @disjoint[..]) && inter_ok && disjoint_len == 0u64
+        && |res|::stable_cap_permits(|res|::STABLE_CAP_READ_WRITE, true, true) && |res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, false)
         && !|res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, true) && !|res|::stable_cap_any(|res|::STABLE_CAP_NONE) && |res|::stable_cap_any(|res|::STABLE_CAP_WRITE));
 }
