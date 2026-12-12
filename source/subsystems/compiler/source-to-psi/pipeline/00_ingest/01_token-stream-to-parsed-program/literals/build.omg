@@ -1,0 +1,8 @@
+use numbers_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_literals" };
+    _ = builder.tests.group::<|test|::Stage01LiteralsTests::run>();
+}
