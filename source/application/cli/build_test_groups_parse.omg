@@ -1,0 +1,1030 @@
+// Parse registered test group declarations, tags, engine policies, and stream fixtures
+// from a Build source token stream into `BuildParseInfo`.
+use {omega_source}/lexer.omg as lex;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use cli/project_loader_pool.omg as pl_pool;
+use cli/target_names.omg as targets;
+
+public const TEST_PARSE_OK: u8 = 0;
+public const TEST_PARSE_DUPLICATE_GROUP: u8 = 1;
+public const TEST_PARSE_INVALID_TAG: u8 = 2;
+public const TEST_PARSE_INVALID_CONFIG: u8 = 3;
+
+public const TEST_ENGINE_KIND_PSI: u8 = 0;
+public const TEST_ENGINE_KIND_NATIVE: u8 = 1;
+
+public const TEST_ENGINE_POLICY_DISABLED: u8 = 0;
+public const TEST_ENGINE_POLICY_IF_AVAILABLE: u8 = 1;
+public const TEST_ENGINE_POLICY_REQUIRED: u8 = 2;
+
+machine token_kind(
+    tokens: @|lex|::TokenStream,
+    token_index: u64
+) -> u16 {
+    match token_index <= tokens.count && token_index < |lex|::TOK_CAP {
+        true -> tokens.tokens[token_index].kind,
+        false -> |lex|::TOK_EOF
+    }
+}
+
+machine token_equals_literal(
+    source: @[u8],
+    tokens: @|lex|::TokenStream,
+    token_index: u64,
+    literal: @[u8]
+) -> bool {
+    match token_index <= tokens.count && token_index < |lex|::TOK_CAP {
+        true -> {
+            let token: |lex|::Token = tokens.tokens[token_index];
+            token.kind == |lex|::TOK_IDENT && |pl_pool|::buf_span_eq_lit(source, token.start, token.len, literal)
+        },
+        false -> false
+    }
+}
+
+machine span_equals_span(
+    source: @[u8],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
+) -> bool {
+    match left_len == right_len && left_start <= source.length && left_len <= source.length - left_start && right_start <= source.length && right_len <= source.length - right_start {
+        true -> |pl_pool|::slice_eq_lit(@source[left_start..left_start + left_len], @source[right_start..right_start + right_len]),
+        false -> false
+    }
+}
+
+machine find_group_by_handle(
+    source: @[u8],
+    info: @|pl_pool|::BuildParseInfo,
+    handle_start: u64,
+    handle_len: u64
+) -> u64 {
+    search_handle(source, info, handle_start, handle_len, 0)
+
+    machine search_handle(
+        source: @[u8],
+        info: @|pl_pool|::BuildParseInfo,
+        handle_start: u64,
+        handle_len: u64,
+        group_index: u64
+    ) -> u64
+        requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        transition group_index < info.tg_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+            true -> check_group(source, info, handle_start, handle_len, group_index),
+            false -> |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        }
+    }
+
+    machine check_group(
+        source: @[u8],
+        info: @|pl_pool|::BuildParseInfo,
+        handle_start: u64,
+        handle_len: u64,
+        group_index: u64
+    ) -> u64
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        let matches_handle: bool = info.tg_handle_l[group_index] > 0 && span_equals_span(
+            source,
+            info.tg_handle_s[group_index],
+            info.tg_handle_l[group_index],
+            handle_start,
+            handle_len
+        );
+        transition matches_handle {
+            true -> group_index,
+            false -> search_handle(source, info, handle_start, handle_len, group_index + 1)
+        }
+    }
+}
+
+machine group_name_already_registered(
+    source: @[u8],
+    info: @|pl_pool|::BuildParseInfo,
+    name_start: u64,
+    name_len: u64
+) -> bool {
+    search_name(source, info, name_start, name_len, 0)
+
+    machine search_name(
+        source: @[u8],
+        info: @|pl_pool|::BuildParseInfo,
+        name_start: u64,
+        name_len: u64,
+        group_index: u64
+    ) -> bool
+        requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        transition group_index < info.tg_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+            true -> check_name(source, info, name_start, name_len, group_index),
+            false -> false
+        }
+    }
+
+    machine check_name(
+        source: @[u8],
+        info: @|pl_pool|::BuildParseInfo,
+        name_start: u64,
+        name_len: u64,
+        group_index: u64
+    ) -> bool
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        let duplicate: bool = span_equals_span(source, info.tg_name_s[group_index], info.tg_name_l[group_index], name_start, name_len);
+        transition duplicate {
+            true -> true,
+            false -> search_name(source, info, name_start, name_len, group_index + 1)
+        }
+    }
+}
+
+machine group_already_has_tag(
+    source: @[u8],
+    info: @|pl_pool|::BuildParseInfo,
+    group_index: u8,
+    tag_start: u64,
+    tag_len: u64
+) -> bool {
+    search_tag(source, info, group_index, tag_start, tag_len, 0)
+
+    machine search_tag(
+        source: @[u8],
+        info: @|pl_pool|::BuildParseInfo,
+        group_index: u8,
+        tag_start: u64,
+        tag_len: u64,
+        tag_index: u64
+    ) -> bool
+        requires tag_index <= |pl_pool|::MAX_REGISTERED_TEST_TAGS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_TAGS - tag_index
+    {
+        transition tag_index < info.tt_count && tag_index < |pl_pool|::MAX_REGISTERED_TEST_TAGS {
+            true -> check_tag(source, info, group_index, tag_start, tag_len, tag_index),
+            false -> false
+        }
+    }
+
+    machine check_tag(
+        source: @[u8],
+        info: @|pl_pool|::BuildParseInfo,
+        group_index: u8,
+        tag_start: u64,
+        tag_len: u64,
+        tag_index: u64
+    ) -> bool
+        requires tag_index < |pl_pool|::MAX_REGISTERED_TEST_TAGS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_TAGS - tag_index
+    {
+        let same_tag: bool = info.tt_group[tag_index] == group_index && span_equals_span(source, info.tt_s[tag_index], info.tt_l[tag_index], tag_start, tag_len);
+        transition same_tag {
+            true -> true,
+            false -> search_tag(source, info, group_index, tag_start, tag_len, tag_index + 1)
+        }
+    }
+}
+
+machine contains_nul_escape(
+    tag_bytes: @[u8]
+) -> bool {
+    scan_escape(tag_bytes, 0)
+
+    machine scan_escape(
+        tag_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= tag_bytes.length
+        terminates by tag_bytes.length - byte_index
+    {
+        transition byte_index < tag_bytes.length {
+            true -> check_byte(tag_bytes, byte_index),
+            false -> false
+        }
+    }
+
+    machine check_byte(
+        tag_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index < tag_bytes.length
+        terminates by tag_bytes.length - byte_index
+    {
+        let is_backslash: bool = tag_bytes[byte_index] == 92u8;
+        let next_index: u64 = byte_index + 1;
+        let is_nul_zero: bool = is_backslash && next_index < tag_bytes.length && tag_bytes[next_index] == 48u8;
+        let is_hex_nul: bool = is_backslash && byte_index <= 18446744073709551612u64 && byte_index + 3 < tag_bytes.length && next_index < tag_bytes.length
+            && byte_index + 2 < tag_bytes.length && tag_bytes[next_index] == 120u8 && tag_bytes[byte_index + 2] == 48u8 && tag_bytes[byte_index + 3] == 48u8;
+        transition is_nul_zero || is_hex_nul {
+            true -> true,
+            false -> scan_escape(tag_bytes, byte_index + 1)
+        }
+    }
+}
+
+machine valid_string_literal_tag(
+    source: @[u8],
+    token: |lex|::Token
+) -> bool {
+    let bounded: bool = token.kind == |lex|::TOK_STRING && token.len >= 3 && token.start < source.length && token.start <= source.length && token.len <= source.length - token.start
+        && token.len - 2 <= source.length - (token.start + 1);
+    transition bounded {
+        true -> check_inner(source, token.start + 1, token.len - 2),
+        false -> false
+    }
+
+    machine check_inner(
+        source: @[u8],
+        inner_start: u64,
+        inner_len: u64
+    ) -> bool
+        requires inner_start <= source.length, inner_len <= source.length - inner_start
+    {
+        let raw_tag: @[u8] = @source[inner_start..inner_start + inner_len];
+        |bytes|::non_empty(raw_tag) && |bytes|::valid_utf8(raw_tag) && |bytes|::no_nul(raw_tag) && !contains_nul_escape(raw_tag)
+    }
+}
+
+machine token_range_length(
+    tokens: @|lex|::TokenStream,
+    first_token: u64,
+    last_token: u64
+) -> u64
+    requires first_token <= last_token, last_token < |lex|::TOK_CAP
+{
+    let start_pos: u64 = tokens.tokens[first_token].start;
+    let end_tok: |lex|::Token = tokens.tokens[last_token];
+    let end_pos: u64 = match end_tok.start <= |pl_pool|::POOL_CAP && end_tok.len <= |pl_pool|::POOL_CAP - end_tok.start {
+        true -> end_tok.start + end_tok.len,
+        false -> start_pos
+    };
+    match end_pos >= start_pos {
+        true -> end_pos - start_pos,
+        false -> 0
+    }
+}
+
+machine upsert_engine_override(
+    info: @mutable |pl_pool|::BuildParseInfo,
+    group_index: u8,
+    target_code: u8,
+    engine_kind: u8,
+    policy_code: u8
+) {
+    scan_existing(info, group_index, target_code, engine_kind, policy_code, 0);
+
+    machine scan_existing(
+        info: @mutable |pl_pool|::BuildParseInfo,
+        group_index: u8,
+        target_code: u8,
+        engine_kind: u8,
+        policy_code: u8,
+        row_index: u64
+    )
+        requires row_index <= |pl_pool|::MAX_REGISTERED_TEST_ENGINES
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_ENGINES - row_index
+    {
+        transition row_index < info.te_count && row_index < |pl_pool|::MAX_REGISTERED_TEST_ENGINES {
+            true -> check_row(info, group_index, target_code, engine_kind, policy_code, row_index),
+            false -> append_row(info, group_index, target_code, engine_kind, policy_code)
+        }
+    }
+
+    machine check_row(
+        info: @mutable |pl_pool|::BuildParseInfo,
+        group_index: u8,
+        target_code: u8,
+        engine_kind: u8,
+        policy_code: u8,
+        row_index: u64
+    )
+        requires row_index < |pl_pool|::MAX_REGISTERED_TEST_ENGINES
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_ENGINES - row_index
+    {
+        let matched: bool = info.te_group[row_index] == group_index && info.te_target[row_index] == target_code && info.te_kind[row_index] == engine_kind;
+        transition matched {
+            true -> {
+                info.te_policy[row_index] = policy_code;
+            },
+            false -> scan_existing(info, group_index, target_code, engine_kind, policy_code, row_index + 1)
+        }
+    }
+
+    machine append_row(
+        info: @mutable |pl_pool|::BuildParseInfo,
+        group_index: u8,
+        target_code: u8,
+        engine_kind: u8,
+        policy_code: u8
+    ) {
+        let slot_index: u64 = info.te_count;
+        match slot_index < |pl_pool|::MAX_REGISTERED_TEST_ENGINES {
+            true -> {
+                info.te_group[slot_index] = group_index;
+                info.te_target[slot_index] = target_code;
+                info.te_kind[slot_index] = engine_kind;
+                info.te_policy[slot_index] = policy_code;
+                info.te_count = slot_index + 1;
+            },
+            false -> {
+                info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+            }
+        };
+    }
+}
+
+public machine reset_build_test_groups(
+    info: @mutable |pl_pool|::BuildParseInfo
+) {
+    info.tests_global_disabled = false;
+    info.tests_parse_err = TEST_PARSE_OK;
+    info.tg_count = 0;
+    info.te_count = 0;
+    info.tt_count = 0;
+    clear_groups(info, 0);
+
+    machine clear_groups(
+        info: @mutable |pl_pool|::BuildParseInfo,
+        group_index: u64
+    )
+        requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        transition group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+            true -> {
+                info.tg_handle_s[group_index] = 0;
+                info.tg_handle_l[group_index] = 0;
+                info.tg_req_alias_s[group_index] = 0;
+                info.tg_req_alias_l[group_index] = 0;
+                info.tg_name_s[group_index] = 0;
+                info.tg_name_l[group_index] = 0;
+                info.tg_adapter_alias_s[group_index] = 0;
+                info.tg_adapter_alias_l[group_index] = 0;
+                info.tg_adapter_fn_s[group_index] = 0;
+                info.tg_adapter_fn_l[group_index] = 0;
+                info.tg_disabled[group_index] = false;
+                info.tg_private_fs[group_index] = false;
+                info.tg_has_stdin[group_index] = false;
+                info.tg_stdin_s[group_index] = 0;
+                info.tg_stdin_l[group_index] = 0;
+                info.tg_has_exp_out[group_index] = false;
+                info.tg_exp_out_s[group_index] = 0;
+                info.tg_exp_out_l[group_index] = 0;
+                info.tg_has_exp_err[group_index] = false;
+                info.tg_exp_err_s[group_index] = 0;
+                info.tg_exp_err_l[group_index] = 0;
+                clear_groups(info, group_index + 1)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+public machine scan_build_test_groups(
+    source: @[u8],
+    tokens: @|lex|::TokenStream,
+    info: @mutable |pl_pool|::BuildParseInfo
+) {
+    reset_build_test_groups(info);
+    walk_tokens(source, tokens, 1, info);
+
+    machine walk_tokens(
+        source: @[u8],
+        tokens: @|lex|::TokenStream,
+        token_index: u64,
+        info: @mutable |pl_pool|::BuildParseInfo
+    )
+        requires token_index <= |lex|::TOK_CAP
+        terminates by |lex|::TOK_CAP - token_index
+    {
+        transition token_index <= tokens.count && token_index < |lex|::TOK_CAP && info.tests_parse_err == TEST_PARSE_OK {
+            true -> step_token(source, tokens, token_index, info),
+            false -> {
+            }
+        }
+    }
+
+    machine step_token(
+        source: @[u8],
+        tokens: @|lex|::TokenStream,
+        token_index: u64,
+        info: @mutable |pl_pool|::BuildParseInfo
+    )
+        requires token_index < |lex|::TOK_CAP
+        terminates by |lex|::TOK_CAP - token_index
+    {
+        let current_kind: u16 = tokens.tokens[token_index].kind;
+        let is_tests_disabled: bool = token_index + 4 < |lex|::TOK_CAP && current_kind == |lex|::TOK_DOT && token_equals_literal(
+            source,
+            tokens,
+            token_index + 1,
+            "tests"
+        ) && token_kind(tokens, token_index + 2) == |lex|::TOK_DOT && token_equals_literal(source, tokens, token_index + 3, "disabled") && token_kind(
+            tokens,
+            token_index + 4
+        ) == |lex|::TOK_EQ;
+        let is_tests_group: bool = token_index + 6 < |lex|::TOK_CAP && current_kind == |lex|::TOK_DOT && token_equals_literal(
+            source,
+            tokens,
+            token_index + 1,
+            "tests"
+        ) && token_kind(tokens, token_index + 2) == |lex|::TOK_DOT && token_equals_literal(source, tokens, token_index + 3, "group") && token_kind(
+            tokens,
+            token_index + 4
+        ) == |lex|::TOK_COLON2 && token_kind(tokens, token_index + 5) == |lex|::TOK_LT;
+        let is_test_group_call: bool = token_index + 4 < |lex|::TOK_CAP && token_equals_literal(source, tokens, token_index, "TestGroup") && token_kind(
+            tokens,
+            token_index + 1
+        ) == |lex|::TOK_COLON2 && token_kind(tokens, token_index + 2) == |lex|::TOK_IDENT && token_kind(tokens, token_index + 3) == |lex|::TOK_LPAREN;
+        transition {
+            is_tests_disabled -> {
+                let value_kind: u16 = token_kind(tokens, token_index + 5);
+                match value_kind {
+                    |lex|::TOK_TRUE -> {
+                        info.tests_global_disabled = true;
+                    },
+                    |lex|::TOK_FALSE -> {
+                        info.tests_global_disabled = false;
+                    },
+                    _ -> {
+                    }
+                };
+                walk_tokens(source, tokens, token_index + 5, info)
+            },
+            is_tests_group -> {
+                _ = parse_group_registration(source, tokens, token_index, info);
+                walk_tokens(source, tokens, token_index + 1, info)
+            },
+            is_test_group_call -> {
+                _ = parse_test_group_method(source, tokens, token_index, info);
+                walk_tokens(source, tokens, token_index + 1, info)
+            },
+            current_kind == |lex|::TOK_IDENT -> {
+                parse_handle_field_assignment(source, tokens, token_index, info);
+                walk_tokens(source, tokens, token_index + 1, info)
+            },
+            _ -> walk_tokens(source, tokens, token_index + 1, info)
+        }
+    }
+
+    machine parse_handle_field_assignment(
+        source: @[u8],
+        tokens: @|lex|::TokenStream,
+        handle_index: u64,
+        info: @mutable |pl_pool|::BuildParseInfo
+    )
+        requires handle_index < |lex|::TOK_CAP
+    {
+        let handle_tok: |lex|::Token = tokens.tokens[handle_index];
+        let group_index: u64 = find_group_by_handle(source, info, handle_tok.start, handle_tok.len);
+        match group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+            true -> apply_field(source, tokens, handle_index, group_index, info),
+            false -> {
+            }
+        };
+
+        machine apply_field(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            handle_index: u64,
+            group_index: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        )
+            requires handle_index < |lex|::TOK_CAP, group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        {
+            let is_disabled: bool = handle_index + 4 < |lex|::TOK_CAP && token_kind(tokens, handle_index + 1) == |lex|::TOK_DOT && token_equals_literal(
+                source,
+                tokens,
+                handle_index + 2,
+                "disabled"
+            ) && token_kind(tokens, handle_index + 3) == |lex|::TOK_EQ;
+            let is_private_fs: bool = handle_index + 6 < |lex|::TOK_CAP && token_kind(tokens, handle_index + 1) == |lex|::TOK_DOT && token_equals_literal(
+                source,
+                tokens,
+                handle_index + 2,
+                "inputs"
+            ) && token_kind(tokens, handle_index + 3) == |lex|::TOK_DOT && token_equals_literal(source, tokens, handle_index + 4, "private_filesystem")
+                && token_kind(tokens, handle_index + 5) == |lex|::TOK_EQ;
+            match {
+                is_disabled -> {
+                    let val_kind: u16 = token_kind(tokens, handle_index + 4);
+                    match val_kind {
+                        |lex|::TOK_TRUE -> {
+                            info.tg_disabled[group_index] = true;
+                        },
+                        |lex|::TOK_FALSE -> {
+                            info.tg_disabled[group_index] = false;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                is_private_fs -> {
+                    let val_kind: u16 = token_kind(tokens, handle_index + 6);
+                    match val_kind {
+                        |lex|::TOK_TRUE -> {
+                            info.tg_private_fs[group_index] = true;
+                        },
+                        |lex|::TOK_FALSE -> {
+                            info.tg_private_fs[group_index] = false;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+        }
+    }
+
+    // Parse `.tests.group::<[|alias|::]Trait[<Args>]::method [, [|alias|::]adapter]>()`.
+    // `dot_index` points at the `.` before `tests`.
+    machine parse_group_registration(
+        source: @[u8],
+        tokens: @|lex|::TokenStream,
+        dot_index: u64,
+        info: @mutable |pl_pool|::BuildParseInfo
+    ) -> u64
+        requires dot_index < |lex|::TOK_CAP - 6
+    {
+        // Detect optional `let <handle> [: TestGroup] = <recv>.tests.group::<...>`
+        let handle_tok_idx: u64 = detect_let_handle(tokens, dot_index);
+        let handle_s: u64 = match handle_tok_idx > 0 && handle_tok_idx < |lex|::TOK_CAP {
+            true -> tokens.tokens[handle_tok_idx].start,
+            false -> 0
+        };
+        let handle_l: u64 = match handle_tok_idx > 0 && handle_tok_idx < |lex|::TOK_CAP {
+            true -> tokens.tokens[handle_tok_idx].len,
+            false -> 0
+        };
+        scan_angle_args(source, tokens, dot_index + 6, dot_index + 6, 0, 0, handle_s, handle_l, info)
+
+        machine detect_let_handle(
+            tokens: @|lex|::TokenStream,
+            dot_index: u64
+        ) -> u64
+            requires dot_index < |lex|::TOK_CAP
+        {
+            // Forms:
+            //   `let h = builder.tests.group...` (dot_index >= 5, [dot-2]=='=', [dot-3]==h, [dot-4]==let)
+            //   `let h: TestGroup = builder.tests.group...` (dot_index >= 7, [dot-2]=='=', [dot-4]==':', [dot-5]==h, [dot-6]==let)
+            let eq_before_recv: bool = dot_index >= 3 && token_kind(tokens, dot_index - 2) == |lex|::TOK_EQ;
+            let typed_form: bool = eq_before_recv && dot_index >= 7 && token_kind(tokens, dot_index - 4) == |lex|::TOK_COLON && token_kind(
+                tokens,
+                dot_index - 5
+            ) == |lex|::TOK_IDENT && token_kind(tokens, dot_index - 6) == |lex|::TOK_LET;
+            let untyped_form: bool = eq_before_recv && dot_index >= 5 && token_kind(tokens, dot_index - 3) == |lex|::TOK_IDENT && token_kind(
+                tokens,
+                dot_index - 4
+            ) == |lex|::TOK_LET;
+            match {
+                typed_form -> dot_index - 5,
+                untyped_form -> dot_index - 3,
+                _ -> 0
+            }
+        }
+
+        machine scan_angle_args(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            first_arg: u64,
+            cursor: u64,
+            angle_depth: u64,
+            comma_index: u64,
+            handle_s: u64,
+            handle_l: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires first_arg < |lex|::TOK_CAP, cursor <= |lex|::TOK_CAP
+            terminates by |lex|::TOK_CAP - cursor
+        {
+            transition cursor <= tokens.count && cursor < |lex|::TOK_CAP {
+                true -> step_angle(source, tokens, first_arg, cursor, angle_depth, comma_index, handle_s, handle_l, info),
+                false -> first_arg
+            }
+        }
+
+        machine step_angle(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            first_arg: u64,
+            cursor: u64,
+            angle_depth: u64,
+            comma_index: u64,
+            handle_s: u64,
+            handle_l: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires first_arg < |lex|::TOK_CAP, cursor < |lex|::TOK_CAP
+            terminates by |lex|::TOK_CAP - cursor
+        {
+            let kind: u16 = tokens.tokens[cursor].kind;
+            let is_top_gt: bool = angle_depth == 0 && kind == |lex|::TOK_GT;
+            let is_top_shr: bool = angle_depth == 1 && kind == |lex|::TOK_SHR;
+            let is_top_comma: bool = angle_depth == 0 && kind == |lex|::TOK_COMMA && comma_index == 0;
+            let next_depth: u64 = match kind {
+                |lex|::TOK_LT ->
+                    match angle_depth < 32 {
+                        true -> angle_depth + 1,
+                        false -> angle_depth
+                    },
+                |lex|::TOK_GT ->
+                    match angle_depth > 0 {
+                        true -> angle_depth - 1,
+                        false -> 0
+                    },
+                |lex|::TOK_SHR ->
+                    match angle_depth >= 2 {
+                        true -> angle_depth - 2,
+                        false -> 0
+                    },
+                _ -> angle_depth
+            };
+            let next_comma: u64 = match is_top_comma {
+                true -> cursor,
+                false -> comma_index
+            };
+            transition {
+                is_top_gt || is_top_shr -> {
+                    record_group_from_range(source, tokens, first_arg, comma_index, cursor, handle_s, handle_l, info);
+                    cursor + 1
+                },
+                kind == |lex|::TOK_SEMI || kind == |lex|::TOK_EOF -> cursor,
+                _ -> scan_angle_args(source, tokens, first_arg, cursor + 1, next_depth, next_comma, handle_s, handle_l, info)
+            }
+        }
+
+        machine record_group_from_range(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            first_arg: u64,
+            comma_index: u64,
+            close_index: u64,
+            handle_s: u64,
+            handle_l: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        )
+            requires first_arg < |lex|::TOK_CAP, close_index < |lex|::TOK_CAP
+        {
+            let req_end: u64 = match comma_index > first_arg && comma_index < close_index {
+                true -> comma_index - 1,
+                false ->
+                    match close_index > first_arg {
+                        true -> close_index - 1,
+                        false -> first_arg
+                    }
+            };
+            let has_req: bool = first_arg < close_index && req_end >= first_arg;
+            match has_req {
+                true -> extract_req_and_adapter(source, tokens, first_arg, req_end, comma_index, close_index, handle_s, handle_l, info),
+                false -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                }
+            };
+        }
+
+        machine extract_req_and_adapter(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            req_first: u64,
+            req_last: u64,
+            comma_index: u64,
+            close_index: u64,
+            handle_s: u64,
+            handle_l: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        )
+            requires req_first <= req_last, req_last < |lex|::TOK_CAP, close_index < |lex|::TOK_CAP
+        {
+            let has_req_alias: bool = req_first + 4 <= req_last && tokens.tokens[req_first].kind == |lex|::TOK_PIPE && tokens.tokens[req_first + 1].kind == |lex|::TOK_IDENT
+                && tokens.tokens[req_first + 2].kind == |lex|::TOK_PIPE && tokens.tokens[req_first + 3].kind == |lex|::TOK_COLON2;
+            let req_alias_s: u64 = match has_req_alias {
+                true -> tokens.tokens[req_first + 1].start,
+                false -> 0
+            };
+            let req_alias_l: u64 = match has_req_alias {
+                true -> tokens.tokens[req_first + 1].len,
+                false -> 0
+            };
+            let canon_first: u64 = match has_req_alias {
+                true -> req_first + 4,
+                false -> req_first
+            };
+            let name_s: u64 = tokens.tokens[canon_first].start;
+            let name_l: u64 = token_range_length(tokens, canon_first, req_last);
+
+            let has_adapter: bool = comma_index > 0 && comma_index < close_index && comma_index + 1 < close_index;
+            let adapter_first: u64 = match has_adapter {
+                true -> comma_index + 1,
+                false -> 0
+            };
+            let adapter_last: u64 = match has_adapter {
+                true -> close_index - 1,
+                false -> 0
+            };
+            let has_adapter_alias: bool = has_adapter && adapter_first + 4 <= adapter_last && tokens.tokens[adapter_first].kind == |lex|::TOK_PIPE
+                && tokens.tokens[adapter_first + 1].kind == |lex|::TOK_IDENT && tokens.tokens[adapter_first + 2].kind == |lex|::TOK_PIPE && tokens.tokens[adapter_first + 3].kind == |lex|::TOK_COLON2;
+            let adapter_alias_s: u64 = match has_adapter_alias {
+                true -> tokens.tokens[adapter_first + 1].start,
+                false -> 0
+            };
+            let adapter_alias_l: u64 = match has_adapter_alias {
+                true -> tokens.tokens[adapter_first + 1].len,
+                false -> 0
+            };
+            let adapter_fn_first: u64 = match has_adapter_alias {
+                true -> adapter_first + 4,
+                false -> adapter_first
+            };
+            let adapter_fn_s: u64 = match has_adapter && adapter_fn_first <= adapter_last {
+                true -> tokens.tokens[adapter_fn_first].start,
+                false -> 0
+            };
+            let adapter_fn_l: u64 = match has_adapter && adapter_fn_first <= adapter_last {
+                true -> token_range_length(tokens, adapter_fn_first, adapter_last),
+                false -> 0
+            };
+            let slot: u64 = info.tg_count;
+            match {
+                name_l == 0 -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                },
+                group_name_already_registered(source, info, name_s, name_l) -> {
+                    info.tests_parse_err = TEST_PARSE_DUPLICATE_GROUP;
+                },
+                slot < |pl_pool|::MAX_REGISTERED_TEST_GROUPS -> {
+                    info.tg_handle_s[slot] = handle_s;
+                    info.tg_handle_l[slot] = handle_l;
+                    info.tg_req_alias_s[slot] = req_alias_s;
+                    info.tg_req_alias_l[slot] = req_alias_l;
+                    info.tg_name_s[slot] = name_s;
+                    info.tg_name_l[slot] = name_l;
+                    info.tg_adapter_alias_s[slot] = adapter_alias_s;
+                    info.tg_adapter_alias_l[slot] = adapter_alias_l;
+                    info.tg_adapter_fn_s[slot] = adapter_fn_s;
+                    info.tg_adapter_fn_l[slot] = adapter_fn_l;
+                    info.tg_count = slot + 1;
+                },
+                _ -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                }
+            };
+        }
+    }
+
+    // Parse `TestGroup::<method>(<handle>, ...)`.
+    machine parse_test_group_method(
+        source: @[u8],
+        tokens: @|lex|::TokenStream,
+        type_index: u64,
+        info: @mutable |pl_pool|::BuildParseInfo
+    ) -> u64
+        requires type_index < |lex|::TOK_CAP - 4
+    {
+        let method_tok: |lex|::Token = tokens.tokens[type_index + 2];
+        let arg0_idx: u64 = type_index + 4;
+        let is_tag: bool = |pl_pool|::buf_span_eq_lit(source, method_tok.start, method_tok.len, "tag");
+        let is_engine: bool = |pl_pool|::buf_span_eq_lit(source, method_tok.start, method_tok.len, "engine");
+        let is_stdin: bool = |pl_pool|::buf_span_eq_lit(source, method_tok.start, method_tok.len, "stdin");
+        let is_expect: bool = |pl_pool|::buf_span_eq_lit(source, method_tok.start, method_tok.len, "expect");
+        transition {
+            is_tag -> parse_tag_call(source, tokens, arg0_idx, info),
+            is_engine -> parse_engine_call(source, tokens, arg0_idx, info),
+            is_stdin -> parse_stdin_call(source, tokens, arg0_idx, info),
+            is_expect -> parse_expect_call(source, tokens, arg0_idx, info),
+            _ -> {
+                // Never silently discard a requested fixture or observation.
+                info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                type_index + 3
+            }
+        }
+
+        machine parse_tag_call(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            arg0_idx: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires arg0_idx < |lex|::TOK_CAP
+        {
+            let shape_ok: bool = arg0_idx + 3 < |lex|::TOK_CAP && token_kind(tokens, arg0_idx) == |lex|::TOK_IDENT && token_kind(tokens, arg0_idx + 1) == |lex|::TOK_COMMA
+                && token_kind(tokens, arg0_idx + 2) == |lex|::TOK_STRING && token_kind(tokens, arg0_idx + 3) == |lex|::TOK_RPAREN;
+            transition shape_ok {
+                true -> record_tag(source, tokens, arg0_idx, info),
+                false -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_TAG;
+                    arg0_idx + 1
+                }
+            }
+        }
+
+        machine record_tag(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            arg0_idx: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires arg0_idx < |lex|::TOK_CAP - 3
+        {
+            let handle_tok: |lex|::Token = tokens.tokens[arg0_idx];
+            let tag_tok: |lex|::Token = tokens.tokens[arg0_idx + 2];
+            let group_index: u64 = find_group_by_handle(source, info, handle_tok.start, handle_tok.len);
+            let tag_valid: bool = valid_string_literal_tag(source, tag_tok);
+            match {
+                group_index >= |pl_pool|::MAX_REGISTERED_TEST_GROUPS -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                },
+                tag_valid && tag_tok.start < source.length && tag_tok.len >= 3 -> {
+                    let raw_start: u64 = tag_tok.start + 1;
+                    let raw_len: u64 = tag_tok.len - 2;
+                    let group_u8: u8 = group_index as u8;
+                    let already_tagged: bool = group_already_has_tag(source, info, group_u8, raw_start, raw_len);
+                    let slot: u64 = info.tt_count;
+                    match {
+                        already_tagged -> {
+                        },
+                        slot < |pl_pool|::MAX_REGISTERED_TEST_TAGS -> {
+                            info.tt_group[slot] = group_u8;
+                            info.tt_s[slot] = raw_start;
+                            info.tt_l[slot] = raw_len;
+                            info.tt_count = slot + 1;
+                        },
+                        _ -> {
+                            info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                        }
+                    };
+                },
+                _ -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_TAG;
+                }
+            };
+            arg0_idx + 4
+        }
+
+        // TestGroup::engine(group, <target>, TestEngine::<Psi|Native>, TestEnginePolicy::<IfAvailable|Required|Disabled>)
+        machine parse_engine_call(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            arg0_idx: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires arg0_idx < |lex|::TOK_CAP
+        {
+            let shape_ok: bool = arg0_idx + 11 < |lex|::TOK_CAP && token_kind(tokens, arg0_idx) == |lex|::TOK_IDENT && token_kind(tokens, arg0_idx + 1) == |lex|::TOK_COMMA
+                && token_kind(tokens, arg0_idx + 2) == |lex|::TOK_IDENT && token_kind(tokens, arg0_idx + 3) == |lex|::TOK_COMMA && token_equals_literal(
+                source,
+                tokens,
+                arg0_idx + 4,
+                "TestEngine"
+            ) && token_kind(tokens, arg0_idx + 5) == |lex|::TOK_COLON2 && token_kind(tokens, arg0_idx + 6) == |lex|::TOK_IDENT && token_kind(
+                tokens,
+                arg0_idx + 7
+            ) == |lex|::TOK_COMMA && token_equals_literal(source, tokens, arg0_idx + 8, "TestEnginePolicy") && token_kind(tokens, arg0_idx + 9) == |lex|::TOK_COLON2
+                && token_kind(tokens, arg0_idx + 10) == |lex|::TOK_IDENT && token_kind(tokens, arg0_idx + 11) == |lex|::TOK_RPAREN;
+            transition shape_ok {
+                true -> record_engine(source, tokens, arg0_idx, info),
+                false -> (arg0_idx + 1)
+            }
+        }
+
+        machine record_engine(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            arg0_idx: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires arg0_idx < |lex|::TOK_CAP - 11
+        {
+            let handle_tok: |lex|::Token = tokens.tokens[arg0_idx];
+            let target_tok: |lex|::Token = tokens.tokens[arg0_idx + 2];
+            let engine_tok: |lex|::Token = tokens.tokens[arg0_idx + 6];
+            let policy_tok: |lex|::Token = tokens.tokens[arg0_idx + 10];
+            let group_index: u64 = find_group_by_handle(source, info, handle_tok.start, handle_tok.len);
+            let target_code: u8 = |targets|::parse_target_name(source, target_tok.start, target_tok.len);
+            let is_psi: bool = |pl_pool|::buf_span_eq_lit(source, engine_tok.start, engine_tok.len, "Psi");
+            let is_native: bool = |pl_pool|::buf_span_eq_lit(source, engine_tok.start, engine_tok.len, "Native");
+            let is_disabled: bool = |pl_pool|::buf_span_eq_lit(source, policy_tok.start, policy_tok.len, "Disabled");
+            let is_if_avail: bool = |pl_pool|::buf_span_eq_lit(source, policy_tok.start, policy_tok.len, "IfAvailable");
+            let is_required: bool = |pl_pool|::buf_span_eq_lit(source, policy_tok.start, policy_tok.len, "Required");
+            let valid: bool = group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS && target_code != |targets|::TGT_NONE && (is_psi || is_native)
+                && (is_disabled || is_if_avail || is_required);
+            match valid {
+                true -> {
+                    let engine_kind: u8 = match is_native {
+                        true -> TEST_ENGINE_KIND_NATIVE,
+                        false -> TEST_ENGINE_KIND_PSI
+                    };
+                    let policy_code: u8 = match {
+                        is_disabled -> TEST_ENGINE_POLICY_DISABLED,
+                        is_required -> TEST_ENGINE_POLICY_REQUIRED,
+                        _ -> TEST_ENGINE_POLICY_IF_AVAILABLE
+                    };
+                    upsert_engine_override(info, group_index as u8, target_code, engine_kind, policy_code);
+                },
+                false -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                }
+            };
+            arg0_idx + 12
+        }
+
+        // TestGroup::stdin(group, "<bytes>")
+        machine parse_stdin_call(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            arg0_idx: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires arg0_idx < |lex|::TOK_CAP
+        {
+            let shape_ok: bool = arg0_idx + 3 < |lex|::TOK_CAP && token_kind(tokens, arg0_idx) == |lex|::TOK_IDENT && token_kind(tokens, arg0_idx + 1) == |lex|::TOK_COMMA
+                && token_kind(tokens, arg0_idx + 2) == |lex|::TOK_STRING && token_kind(tokens, arg0_idx + 3) == |lex|::TOK_RPAREN;
+            match shape_ok {
+                true -> {
+                    let handle_tok: |lex|::Token = tokens.tokens[arg0_idx];
+                    let bytes_tok: |lex|::Token = tokens.tokens[arg0_idx + 2];
+                    let group_index: u64 = find_group_by_handle(source, info, handle_tok.start, handle_tok.len);
+                    match group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS && bytes_tok.start < source.length && bytes_tok.len >= 2 {
+                        true -> {
+                            info.tg_has_stdin[group_index] = true;
+                            info.tg_stdin_s[group_index] = bytes_tok.start + 1;
+                            info.tg_stdin_l[group_index] = bytes_tok.len - 2;
+                        },
+                        false -> {
+                            info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                        }
+                    };
+                    arg0_idx + 4
+                },
+                false -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                    arg0_idx + 1
+                }
+            }
+        }
+
+        // TestGroup::expect(group, TestOutput::Stdout|Stderr, "<bytes>")
+        machine parse_expect_call(
+            source: @[u8],
+            tokens: @|lex|::TokenStream,
+            arg0_idx: u64,
+            info: @mutable |pl_pool|::BuildParseInfo
+        ) -> u64
+            requires arg0_idx < |lex|::TOK_CAP
+        {
+            let shape_ok: bool = arg0_idx + 7 < |lex|::TOK_CAP && token_kind(tokens, arg0_idx) == |lex|::TOK_IDENT && token_kind(tokens, arg0_idx + 1) == |lex|::TOK_COMMA
+                && token_equals_literal(source, tokens, arg0_idx + 2, "TestOutput") && token_kind(tokens, arg0_idx + 3) == |lex|::TOK_COLON2 && token_kind(
+                tokens,
+                arg0_idx + 4
+            ) == |lex|::TOK_IDENT && token_kind(tokens, arg0_idx + 5) == |lex|::TOK_COMMA && token_kind(tokens, arg0_idx + 6) == |lex|::TOK_STRING
+                && token_kind(tokens, arg0_idx + 7) == |lex|::TOK_RPAREN;
+            match shape_ok {
+                true -> {
+                    let handle_tok: |lex|::Token = tokens.tokens[arg0_idx];
+                    let stream_tok: |lex|::Token = tokens.tokens[arg0_idx + 4];
+                    let bytes_tok: |lex|::Token = tokens.tokens[arg0_idx + 6];
+                    let group_index: u64 = find_group_by_handle(source, info, handle_tok.start, handle_tok.len);
+                    let is_stdout: bool = |pl_pool|::buf_span_eq_lit(source, stream_tok.start, stream_tok.len, "Stdout");
+                    let is_stderr: bool = |pl_pool|::buf_span_eq_lit(source, stream_tok.start, stream_tok.len, "Stderr");
+                    match group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS && bytes_tok.start < source.length && bytes_tok.len >= 2 {
+                        true -> {
+                            match is_stdout {
+                                true -> {
+                                    info.tg_has_exp_out[group_index] = true;
+                                    info.tg_exp_out_s[group_index] = bytes_tok.start + 1;
+                                    info.tg_exp_out_l[group_index] = bytes_tok.len - 2;
+                                },
+                                false ->
+                                    match is_stderr {
+                                        true -> {
+                                            info.tg_has_exp_err[group_index] = true;
+                                            info.tg_exp_err_s[group_index] = bytes_tok.start + 1;
+                                            info.tg_exp_err_l[group_index] = bytes_tok.len - 2;
+                                        },
+                                        false -> {
+                                            info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                                        }
+                                    }
+                            };
+                        },
+                        false -> {
+                            info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                        }
+                    };
+                    arg0_idx + 8
+                },
+                false -> {
+                    info.tests_parse_err = TEST_PARSE_INVALID_CONFIG;
+                    arg0_idx + 1
+                }
+            }
+        }
+    }
+}
