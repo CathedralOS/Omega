@@ -1,0 +1,192 @@
+use requirement_applications.omg as reqs;
+
+public data Trap {}
+
+public trait Stage04RequirementApplicationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_callable_parameter_binding_and_argument_closure_guards()
+    satisfies Stage04RequirementApplicationsTests::run
+    crashes? Trap
+{
+    let supported_params: [u8; 4] = [
+        |reqs|::PARAMETER_KIND_TYPE,
+        |reqs|::PARAMETER_KIND_CONST,
+        |reqs|::PARAMETER_KIND_VALUE,
+        |reqs|::PARAMETER_KIND_MACHINE
+    ];
+    let unsupported_params: [u8; 2] = [|reqs|::PARAMETER_KIND_TYPE, |reqs|::PARAMETER_KIND_PROOF];
+
+    assert_true(|reqs|::classify_callable_parameter_binding(@supported_params[0u64..4u64], 4u64) == |reqs|::BIND_CALLABLE_OK);
+    assert_true(|reqs|::classify_callable_parameter_binding(@supported_params[0u64..4u64], 3u64) == |reqs|::BIND_CALLABLE_ARITY_MISMATCH);
+    assert_true(|reqs|::classify_callable_parameter_binding(@supported_params[0u64..0u64], 0u64) == |reqs|::BIND_CALLABLE_SKIP_EMPTY);
+    assert_true(|reqs|::classify_callable_parameter_binding(@unsupported_params[0u64..2u64], 2u64) == |reqs|::BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER);
+
+    let plain_args: [|reqs|::StaticArgumentSummary; 2] = [
+        |reqs|::StaticArgumentSummary {
+            has_application: false,
+            has_const_literal: false,
+            has_evidence_projection: false
+        },
+        |reqs|::StaticArgumentSummary {
+            has_application: false,
+            has_const_literal: true,
+            has_evidence_projection: false
+        }
+    ];
+    let applied_args: [|reqs|::StaticArgumentSummary; 2] = [
+        |reqs|::StaticArgumentSummary {
+            has_application: true,
+            has_const_literal: false,
+            has_evidence_projection: false
+        },
+        |reqs|::StaticArgumentSummary {
+            has_application: true,
+            has_const_literal: false,
+            has_evidence_projection: true
+        }
+    ];
+    let single_plain: [|reqs|::StaticArgumentSummary; 1] = [|reqs|::StaticArgumentSummary { has_application: false, has_const_literal: false, has_evidence_projection: false }];
+
+    // No applications -> skip cloning requirement parameters.
+    assert_true(!|reqs|::needs_machine_argument_closure_pass(@plain_args[0u64..2u64], 2u64));
+    assert_true(|reqs|::needs_machine_argument_closure_pass(@applied_args[0u64..2u64], 2u64));
+    assert_true(!|reqs|::needs_machine_argument_closure_pass(@applied_args[0u64..2u64], 1u64));
+
+    assert_true(|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_MACHINE, applied_args[0u64]));
+    assert_true(|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_PROOF, applied_args[0u64]));
+    assert_true(!|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_PROOF, applied_args[1u64]));
+    assert_true(!|reqs|::should_close_machine_or_proof_argument(|reqs|::PARAMETER_KIND_TYPE, applied_args[0u64]));
+
+    assert_true(|reqs|::is_single_plain_selected_argument(@single_plain[0u64..1u64]));
+    assert_true(!|reqs|::is_single_plain_selected_argument(@plain_args[0u64..2u64]));
+}
+
+public machine test_select_implementation_requirement_row_validates_binders_and_uniqueness()
+    satisfies Stage04RequirementApplicationsTests::run
+    crashes? Trap
+{
+    let value_params: [u8; 2] = [|reqs|::PARAMETER_KIND_CONST, |reqs|::PARAMETER_KIND_VALUE];
+    let type_params: [u8; 1] = [|reqs|::PARAMETER_KIND_TYPE];
+    let rows: [|reqs|::ImplementationRowEntry; 4] = [
+        |reqs|::ImplementationRowEntry {
+            requirement_symbol: 10u64,
+            declaring_trait: 1u64,
+            realization_machine_valid: true,
+            realization_state_valid: true,
+            realization_machine: 100u64,
+            realization_state: 101u64
+        },
+        |reqs|::ImplementationRowEntry {
+            requirement_symbol: 20u64,
+            declaring_trait: 1u64,
+            realization_machine_valid: true,
+            realization_state_valid: true,
+            realization_machine: 200u64,
+            realization_state: 201u64
+        },
+        |reqs|::ImplementationRowEntry {
+            requirement_symbol: 20u64,
+            declaring_trait: 1u64,
+            realization_machine_valid: true,
+            realization_state_valid: true,
+            realization_machine: 202u64,
+            realization_state: 203u64
+        },
+        |reqs|::ImplementationRowEntry {
+            requirement_symbol: 30u64,
+            declaring_trait: 1u64,
+            realization_machine_valid: true,
+            realization_state_valid: false,
+            realization_machine: 300u64,
+            realization_state: 0u64
+        }
+    ];
+
+    let ok_selection: |reqs|::SelectionResult = |reqs|::select_implementation_requirement_row(
+        |reqs|::RequirementSelectionCheck {
+            lifetime_parameter_count: 0u64,
+            conformance_bound_count: 0u64,
+            requirement_symbol: 10u64
+        },
+        @value_params[0u64..2u64],
+        @rows[0u64..4u64]
+    );
+    assert_true(ok_selection.status == |reqs|::SELECTION_OK);
+    assert_true(ok_selection.realization_machine == 100u64);
+    assert_true(ok_selection.realization_state == 101u64);
+
+    // Non-empty lifetimes, non-empty bounds, or non-value binders fail up front.
+    assert_true(|reqs|::select_implementation_requirement_row(
+        |reqs|::RequirementSelectionCheck {
+            lifetime_parameter_count: 1u64,
+            conformance_bound_count: 0u64,
+            requirement_symbol: 10u64
+        },
+        @value_params[0u64..2u64],
+        @rows[0u64..4u64]
+    ).status == |reqs|::SELECTION_INVALID_BINDERS);
+    assert_true(|reqs|::select_implementation_requirement_row(
+        |reqs|::RequirementSelectionCheck {
+            lifetime_parameter_count: 0u64,
+            conformance_bound_count: 1u64,
+            requirement_symbol: 10u64
+        },
+        @value_params[0u64..2u64],
+        @rows[0u64..4u64]
+    ).status == |reqs|::SELECTION_INVALID_BINDERS);
+    assert_true(|reqs|::select_implementation_requirement_row(
+        |reqs|::RequirementSelectionCheck {
+            lifetime_parameter_count: 0u64,
+            conformance_bound_count: 0u64,
+            requirement_symbol: 10u64
+        },
+        @type_params[0u64..1u64],
+        @rows[0u64..4u64]
+    ).status == |reqs|::SELECTION_INVALID_BINDERS);
+
+    // Duplicate row, missing row, and invalid realization state are rejected.
+    assert_true(|reqs|::select_implementation_requirement_row(
+        |reqs|::RequirementSelectionCheck {
+            lifetime_parameter_count: 0u64,
+            conformance_bound_count: 0u64,
+            requirement_symbol: 20u64
+        },
+        @value_params[0u64..2u64],
+        @rows[0u64..4u64]
+    ).status == |reqs|::SELECTION_ROW_COUNT_MISMATCH);
+    assert_true(|reqs|::select_implementation_requirement_row(
+        |reqs|::RequirementSelectionCheck {
+            lifetime_parameter_count: 0u64,
+            conformance_bound_count: 0u64,
+            requirement_symbol: 99u64
+        },
+        @value_params[0u64..2u64],
+        @rows[0u64..4u64]
+    ).status == |reqs|::SELECTION_ROW_COUNT_MISMATCH);
+    assert_true(|reqs|::select_implementation_requirement_row(
+        |reqs|::RequirementSelectionCheck {
+            lifetime_parameter_count: 0u64,
+            conformance_bound_count: 0u64,
+            requirement_symbol: 30u64
+        },
+        @value_params[0u64..2u64],
+        @rows[0u64..4u64]
+    ).status == |reqs|::SELECTION_INVALID_REALIZATION);
+}
