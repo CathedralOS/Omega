@@ -29,6 +29,9 @@ public machine test_work_budgets_and_contained_limits()
     assert_true(limits.combined_bytes == 33554432u64);
 
     assert_true(|ep|::resolve_run_work_budget(true, 42u64, true) == 42u64);
+    assert_true(|ep|::resolve_run_work_budget(true, 42u64, false) == 42u64);
+    assert_true(|ep|::resolve_run_work_budget(false, 0u64, false) > 10000000u64);
+    assert_true(|ep|::resolve_run_work_budget(false, 0u64, true) == 10000000u64);
     assert_true(|ep|::resolve_run_work_budget(false, 0u64, true) == |ep|::DEFAULT_PSI_WORK_ALLOWANCE);
     assert_true(|ep|::resolve_run_work_budget(false, 0u64, false) == |ep|::UNBOUNDED_PSI_WORK_ALLOWANCE);
     assert_true(|ep|::resolve_cases_work_budget(false, 0u64) == |ep|::DEFAULT_PSI_WORK_ALLOWANCE);
