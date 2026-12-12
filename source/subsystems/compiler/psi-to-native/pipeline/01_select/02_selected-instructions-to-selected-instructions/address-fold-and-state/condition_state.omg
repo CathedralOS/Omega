@@ -270,6 +270,8 @@ machine push_preds_loop(
 ) -> u64
     requires pred_index <= pred_end
     requires pred_end <= preds.length
+    requires f_len <= frontier.length
+    ensures result >= f_len && result <= frontier.length
     terminates by pred_end - pred_index
 {
     transition pred_index >= pred_end {
@@ -295,29 +297,36 @@ machine cone_bfs_loop(
     cone: @mutable [bool],
     frontier: @mutable [u32],
     f_len: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> u8
-    requires f_len <= frontier.length
-    terminates by fuel
+    requires f_len <= frontier.length && frontier.length <= 1048576u64 && rem_unvisited <= 1048576u64
+    terminates by 2u64 * rem_unvisited + f_len
 {
-    transition f_len == 0u64 || fuel == 0u64 {
+    transition f_len == 0u64 {
         true -> CS_OK,
         _ -> {
             let next_len: u64 = f_len - 1u64;
             let cur: u64 = frontier[next_len] as u64;
             transition cur >= pred_starts.length || cur >= pred_lens.length {
-                true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, fuel - 1u64),
+                true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, rem_unvisited),
                 _ -> {
                     let s: u64 = pred_starts[cur] as u64;
                     let l: u64 = pred_lens[cur] as u64;
                     let p_end: u64 = s + l;
                     transition s > preds.length || p_end > preds.length {
-                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, fuel - 1u64),
+                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, rem_unvisited),
                         _ -> {
                             let pushed: u64 = push_preds_loop(preds, s, p_end, cone, frontier, next_len);
-                            transition pushed > frontier.length {
-                                true -> CS_ERR_USE,
-                                _ -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, pushed, fuel - 1u64)
+                            let added: u64 = pushed - next_len;
+                            transition added <= rem_unvisited {
+                                false -> CS_OK,
+                                true -> {
+                                    let next_rem: u64 = rem_unvisited - added;
+                                    transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + f_len {
+                                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, pushed, next_rem),
+                                        false -> CS_OK
+                                    }
+                                }
                             }
                         }
                     }
@@ -336,13 +345,13 @@ public machine compute_backward_cone(
     frontier: @mutable [u32]
 ) -> u8 {
     let t: u64 = target_block as u64;
-    let max_steps: u64 = cone.length;
-    transition t >= cone.length || frontier.length == 0u64 {
+    let cone_len: u64 = cone.length;
+    transition t >= cone_len || frontier.length == 0u64 || cone_len > 1048576u64 || frontier.length > 1048576u64 {
         true -> CS_ERR_USE,
         _ -> {
             cone[t] = true;
             frontier[0u64] = target_block;
-            cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, 1u64, max_steps)
+            cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, 1u64, cone_len - 1u64)
         }
     }
 }
