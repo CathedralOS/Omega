@@ -71,12 +71,12 @@ pub(super) fn template(
                 .machine_callable_parameters(&machine)
                 .iter()
                 .any(|parameter| {
-                    parameters
-                        .binary_search_by_key(&symbol_order(parameter.symbol), |symbol| {
-                            symbol_order(*symbol)
-                        })
-                        .is_err()
-                        && parameter.kind != TypeParameterKind::Type
+                    parameter.kind != TypeParameterKind::Type
+                        && parameters
+                            .binary_search_by_key(&symbol_order(parameter.symbol), |symbol| {
+                                symbol_order(*symbol)
+                            })
+                            .is_err()
                 })
         {
             return Err(unserved(
@@ -131,20 +131,10 @@ fn copied_parts(
         || machine.attached_data_application.is_valid()
         || machine.generic_data_template.is_valid())
         && (sealed_header || machine.spelling.is_none());
-    let plain_satisfies = program
-        .machine_trait_conformances(machine)
-        .iter()
-        .all(|edge| {
-            edge.external_binding.is_none()
-                && edge.external_binding_source_span.is_none()
-                && !edge.via_expression.is_valid()
-        });
     let plain = ((machine.body_is_present
         && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody)
         || sealed_header)
         && machine.owned_data.is_empty()
-        && plain_satisfies
-        && program.signature_invokes.span(machine.invokes).is_some()
         && (!machine.attached_data_symbol.is_valid() || attached_namespace_only)
         && (!machine.attached_data_application.is_valid() || attached_namespace_only)
         && (!machine.generic_data_template.is_valid() || attached_namespace_only)
@@ -152,6 +142,15 @@ fn copied_parts(
         && !machine.service_reach_is_installation_bound
         && (sealed_header
             || plan.checked_summary == source_declarations::TerminationGuarantee::NoGuarantee)
+        && program.signature_invokes.span(machine.invokes).is_some()
+        && program
+            .machine_trait_conformances(machine)
+            .iter()
+            .all(|edge| {
+                edge.external_binding.is_none()
+                    && edge.external_binding_source_span.is_none()
+                    && !edge.via_expression.is_valid()
+            })
         && program.authored_service_reach_rows_for(symbol).all(|row| {
             !row.installation_bound
                 && row.targets.iter().all(|target| {
@@ -260,7 +259,6 @@ fn copied_parts(
                 .map(|(_, root)| root),
         );
     }
-    let mut copied = true;
     let mut types = program
         .state_parameters(state)
         .iter()
@@ -276,12 +274,12 @@ fn copied_parts(
     }
     types.extend(fact_types);
     for root in roots.into_iter().filter(|root| root.is_valid()) {
-        types.extend(
-            crate::source_state::references::collect_expression_references(program, root)
-                .type_references,
-        );
+        let mut root_copied = true;
         program.subtree_for_each(root, SubtreeEdges::default(), |_handle, node| {
-            copied &= match node {
+            if !root_copied {
+                return;
+            }
+            root_copied = match node {
                 ExpressionNode::Call(call) => {
                     // Keep layout queries and interrupt requests; specialization
                     // substitutes their operands and clears prepared registrations.
@@ -291,11 +289,15 @@ fn copied_parts(
                 _ => true,
             };
         });
-    }
-    if !copied {
-        return Err(unserved(
-            "a copied expression has unserved retained metadata",
-        ));
+        if !root_copied {
+            return Err(unserved(
+                "a copied expression has unserved retained metadata",
+            ));
+        }
+        types.extend(
+            crate::source_state::references::collect_expression_references(program, root)
+                .type_references,
+        );
     }
     Ok((machine.clone(), state.clone(), types))
 }
@@ -307,6 +309,7 @@ fn cast_indices_can_be_copied(
     cast: &crate::source_state::expression::TableCastExpression,
 ) -> bool {
     use crate::source_state::domain;
+    use std::borrow::Cow;
 
     if cast.semantic_domain_arguments.is_empty() {
         return true;
@@ -326,7 +329,11 @@ fn cast_indices_can_be_copied(
     let written = program
         .type_reference_table
         .type_reference_handles(cast.semantic_domain_arguments);
-    let complete = [carrier, written].concat();
+    let complete = if carrier.is_empty() {
+        Cow::Borrowed(written)
+    } else {
+        Cow::Owned([carrier, written].concat())
+    };
     domain::indexed_domain_instance_name(
         program,
         definition,
