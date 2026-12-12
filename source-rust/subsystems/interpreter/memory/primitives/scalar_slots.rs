@@ -88,13 +88,37 @@ impl ScalarSlots {
     }
 
     #[inline]
+    fn overflow_position(&self, key: ValueId) -> Option<usize> {
+        let first = self.overflow.first()?;
+        if key < first.0 {
+            return None;
+        }
+        if key == first.0 {
+            return Some(0);
+        }
+        let last_index = self.overflow.len() - 1;
+        let last = &self.overflow[last_index];
+        if key > last.0 {
+            return None;
+        }
+        if key == last.0 {
+            return Some(last_index);
+        }
+        if let Ok(offset) = usize::try_from(key.get() - first.0.get())
+            && let Some((candidate, _)) = self.overflow.get(offset)
+            && *candidate == key
+        {
+            return Some(offset);
+        }
+        self.overflow.binary_search_by_key(&key, |(k, _)| *k).ok()
+    }
+
+    #[inline]
     pub(crate) fn get(&self, key: &ValueId) -> Option<&TerminalScalarValue> {
         if let Some(idx) = Self::dense_index(*key) {
             self.slots.get(idx).and_then(Option::as_ref)
         } else {
-            self.overflow
-                .binary_search_by_key(key, |(k, _)| *k)
-                .ok()
+            self.overflow_position(*key)
                 .map(|pos| &self.overflow[pos].1)
         }
     }
@@ -155,6 +179,8 @@ impl ScalarSlots {
             self.overflow.push((key, value));
             self.live_count += 1;
             Ok(&mut self.overflow.last_mut().expect("pushed entry").1)
+        } else if self.overflow.last().is_some_and(|(last, _)| *last == key) {
+            Err(crate::boundary::errors::malformed())
         } else {
             match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
                 Ok(_) => Err(crate::boundary::errors::malformed()),
@@ -185,6 +211,10 @@ impl ScalarSlots {
             self.overflow.push((key, value));
             self.live_count += 1;
             Ok(None)
+        } else if let Some((last_key, last_value)) = self.overflow.last_mut()
+            && *last_key == key
+        {
+            Ok(Some(std::mem::replace(last_value, value)))
         } else {
             match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
                 Ok(pos) => Ok(Some(std::mem::replace(&mut self.overflow[pos].1, value))),
@@ -211,9 +241,7 @@ impl ScalarSlots {
         let removed = if let Some(idx) = Self::dense_index(*key) {
             self.slots.get_mut(idx).and_then(Option::take)
         } else {
-            self.overflow
-                .binary_search_by_key(key, |(k, _)| *k)
-                .ok()
+            self.overflow_position(*key)
                 .map(|pos| self.overflow.remove(pos).1)
         };
         if removed.is_some() {
