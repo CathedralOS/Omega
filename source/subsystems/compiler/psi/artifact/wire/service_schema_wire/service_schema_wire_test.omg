@@ -1,3 +1,4 @@
+use entry_contract.omg as contract;
 use service_schema_wire.omg as ssw;
 
 public trait ServiceSchemaWireTests {
@@ -137,4 +138,46 @@ public machine test_identity_table_stream_and_contract_headers()
     assert_true(w_vm.code == |ssw|::OK && w_vm.offset == 96u64);
     let d_vm: |ssw|::DecodeExportMember = |ssw|::decode_export_member(@buf[..], 80u64);
     assert_true(d_vm.code == |ssw|::OK && d_vm.offset == 96u64 && d_vm.value.boundary_id == 5u64 && d_vm.value.machine_id == 7u64);
+}
+
+public machine program_entry_contract()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    // One row including the list count, captured from Rust --emit-psi for
+    // Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start).
+    let fixture: [u8; 68] = "\x01\0\0\0\x0C\0\0\0linux_x86_64\x01\0\0\0\0\0\0\0\x1F\x02\0\0\x8A\x01\0\0\x43\x06\x3F\x34\xCE\x8C\x87\xCA\x08\x6A\x4F\xE9\xE8\x2E\x3B\xE3\x2E\x99\x06\xF8\xC0\x22\xA7\xC4\x75\xCA\x7F\x54\x8E\xCB\xD6\xAD";
+    let read: |contract|::Decoded = |contract|::decode(@fixture[..], 4);
+    assert_true(read.code == |ssw|::OK && read.offset == 68 && read.value.entry == 1);
+    assert_true(read.value.target.start == 8 && read.value.target.len == 12 && read.value.schema_declaration == 543 && read.value.schema_application == 394);
+    assert_true(read.value.physical_source_digest[0] == 67 && read.value.physical_source_digest[31] == 173);
+    mutable buf: [u8; 64];
+    let written: |ssw|::WireCursor = |contract|::encode(@mutable buf[..], 0, @fixture[..], @read.value);
+    assert_true(written.code == |ssw|::OK && written.offset == 64);
+    assert_true(same_bytes(@buf[..], @fixture[4..68], 0));
+    let truncated: |contract|::Decoded = |contract|::decode(@buf[0..63], 0);
+    assert_true(truncated.code == |ssw|::ERR_UNEXPECTED_END && truncated.offset == 0);
+    assert_true(|contract|::decode(@fixture[0..24], 4).code == |ssw|::ERR_UNEXPECTED_END);
+    assert_true(|contract|::decode(@fixture[..], 18446744073709551615u64).code == |ssw|::ERR_UNEXPECTED_END);
+    buf[16] = 0;
+    assert_true(|contract|::decode(@buf[..], 0).code == |ssw|::ERR_ZERO_IDENTITY);
+    buf[4] = 255;
+    assert_true(|contract|::decode(@buf[..], 0).code == |ssw|::ERR_INVALID_UTF8);
+    let short: |ssw|::WireCursor = |contract|::encode(@mutable buf[0..63], 0, @fixture[..], @read.value);
+    assert_true(short.code == |ssw|::ERR_BUFFER_TOO_SMALL && buf[4] == 255);
+
+    machine same_bytes(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        terminates by a.length - i
+    {
+        transition {
+            i == a.length -> (i == b.length),
+            i < a.length && i < b.length && a[i] == b[i] -> same_bytes(a, b, i + 1),
+            _ -> false
+        }
+    }
 }
