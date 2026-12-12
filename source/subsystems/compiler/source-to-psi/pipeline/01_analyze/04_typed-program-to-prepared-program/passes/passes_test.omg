@@ -7,6 +7,7 @@ use active_cases.omg as ac;
 use reflected_fields_rewrite.omg as rfr;
 use conformance_specialization.omg as cspec;
 use domains_and_math_defs.omg as dmd;
+use default_arguments.omg as darg;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -1570,4 +1571,306 @@ public machine test_math_definition_binder_validation_and_deferred_formula_cache
     // Second hit returns the same instance without re-emitting the already-consumed formula.
     let hit2: |dmd|::GeneratedMathDefLookup = |dmd|::lookup_generated_math_def(@mutable cache[..], 1u64, 50u32, 100u32, 200u32, 2u8);
     require_true(hit2.found && hit2.instance_symbol == 500u32 && !hit2.took_formula);
+}
+
+// 1:1 port of `default_arguments/tests.rs`:
+// `nested_contract_reads_bind_to_the_selected_realization_once` and
+// `shared_read_refuses_two_selected_realizations`.
+public machine test_default_arguments_selection_closure_and_shared_refusal()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // Symbols:
+    // 0: invalid
+    // 1: Default (trait)
+    // 2: N (Const type parameter of Default)
+    // 3: apply (requirement of Default)
+    // 4: First::apply (realization machine 0 -> row 0)
+    // 5: First::apply::entry (state child of 4)
+    // 6: First::apply::entry::child (nested machine child of 5)
+    // 7: Second::apply (realization machine 1 -> row 1)
+    // 8: Second::apply::entry (state child of 7)
+    let rows: [|darg|::ConformanceRowEntry; 2] = [
+        |darg|::ConformanceRowEntry {
+            source_kind: |darg|::CONFORMANCE_SOURCE_TRAIT_DEFAULT,
+            declaring_trait: 1u32,
+            requirement: 3u32,
+            realization_machine: 4u32
+        },
+        |darg|::ConformanceRowEntry {
+            source_kind: |darg|::CONFORMANCE_SOURCE_TRAIT_DEFAULT,
+            declaring_trait: 1u32,
+            requirement: 3u32,
+            realization_machine: 7u32
+        }
+    ];
+    let symbols: [|darg|::SymbolInfo; 9] = [
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_OTHER,
+            parent: 0u32,
+            is_trait: false,
+            type_param_kind: 0u8,
+            has_owned_row: false,
+            owned_row_index: 0u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_TRAIT,
+            parent: 0u32,
+            is_trait: true,
+            type_param_kind: 0u8,
+            has_owned_row: false,
+            owned_row_index: 0u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_TYPE_PARAMETER,
+            parent: 1u32,
+            is_trait: false,
+            type_param_kind: |darg|::TYPE_PARAM_CONST,
+            has_owned_row: false,
+            owned_row_index: 0u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_OTHER,
+            parent: 1u32,
+            is_trait: false,
+            type_param_kind: 0u8,
+            has_owned_row: false,
+            owned_row_index: 0u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_OTHER,
+            parent: 0u32,
+            is_trait: false,
+            type_param_kind: 0u8,
+            has_owned_row: true,
+            owned_row_index: 0u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_OTHER,
+            parent: 4u32,
+            is_trait: false,
+            type_param_kind: 0u8,
+            has_owned_row: false,
+            owned_row_index: 0u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_OTHER,
+            parent: 5u32,
+            is_trait: false,
+            type_param_kind: 0u8,
+            has_owned_row: false,
+            owned_row_index: 0u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_OTHER,
+            parent: 0u32,
+            is_trait: false,
+            type_param_kind: 0u8,
+            has_owned_row: true,
+            owned_row_index: 1u32
+        },
+        |darg|::SymbolInfo {
+            kind: |darg|::SYM_KIND_OTHER,
+            parent: 7u32,
+            is_trait: false,
+            type_param_kind: 0u8,
+            has_owned_row: false,
+            owned_row_index: 0u32
+        }
+    ];
+
+    // Child CSR: 4 -> [5], 5 -> [6], 7 -> [8].
+    let child_starts: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 1u32, 0u32, 2u32, 0u32];
+    let child_lens: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 1u32, 1u32, 0u32, 1u32, 0u32];
+    let children: [u32; 3] = [5u32, 6u32, 8u32];
+
+    // 1. Select only `first` (4), expand closure -> [4, 5, 6].
+    let demand_first: [u32; 1] = [4u32];
+    mutable closure: [u32; 8];
+    let root_cnt: u64 = |darg|::select_default_roots(@rows[..], true, @demand_first[..], @mutable closure[..]);
+    require_true(root_cnt == 1u64 && closure[0u64] == 4u32);
+    let expanded_cnt: u64 = |darg|::expand_declaration_closure(@mutable closure[..], root_cnt, @child_starts[..], @child_lens[..], @children[..]);
+    require_true(expanded_cnt == 3u64 && closure[0u64] == 4u32 && closure[1u64] == 5u32 && closure[2u64] == 6u32);
+
+    // Occurrences: `shared` (expr 10) appears in state 5 and nested child 6 (both under 4),
+    // `nested_only` (expr 11) appears in nested child 6, and `shared` also appears in state 8 (under 7).
+    let occurrences: [|darg|::ExprOccurrence; 4] = [
+        |darg|::ExprOccurrence {
+            expr_id: 10u32,
+            expr_gen: 1u32,
+            owner_sym: 5u32,
+            is_name_path: true,
+            member_count: 1u32,
+            has_static_app: false,
+            binder_sym: 2u32
+        },
+        |darg|::ExprOccurrence {
+            expr_id: 10u32,
+            expr_gen: 1u32,
+            owner_sym: 6u32,
+            is_name_path: true,
+            member_count: 1u32,
+            has_static_app: false,
+            binder_sym: 2u32
+        },
+        |darg|::ExprOccurrence {
+            expr_id: 11u32,
+            expr_gen: 1u32,
+            owner_sym: 6u32,
+            is_name_path: true,
+            member_count: 1u32,
+            has_static_app: false,
+            binder_sym: 2u32
+        },
+        |darg|::ExprOccurrence {
+            expr_id: 10u32,
+            expr_gen: 1u32,
+            owner_sym: 8u32,
+            is_name_path: true,
+            member_count: 1u32,
+            has_static_app: false,
+            binder_sym: 2u32
+        }
+    ];
+
+    // Selecting only `first` deduplicates the two occurrences of `shared` under `first` -> [10, 11].
+    mutable reads_buf: [|darg|::DefaultRead; 8];
+    let res1: |darg|::ReadCollectResult = |darg|::collect_default_reads(
+        @occurrences[..],
+        @symbols[..],
+        @rows[..],
+        @demand_first[..],
+        false,
+        @mutable reads_buf[..]
+    );
+    require_true(res1.status == |darg|::DEFAULT_ARG_OK && res1.count == 2u64);
+    require_true(reads_buf[0u64].expr_id == 10u32 && reads_buf[0u64].member.machine_sym == 4u32);
+    require_true(reads_buf[1u64].expr_id == 11u32 && reads_buf[1u64].member.machine_sym == 4u32);
+
+    // Selecting only `second` yields [10] bound to `second` (7).
+    let demand_second: [u32; 1] = [7u32];
+    let res2: |darg|::ReadCollectResult = |darg|::collect_default_reads(
+        @occurrences[..],
+        @symbols[..],
+        @rows[..],
+        @demand_second[..],
+        false,
+        @mutable reads_buf[..]
+    );
+    require_true(res2.status == |darg|::DEFAULT_ARG_OK && res2.count == 1u64);
+    require_true(reads_buf[0u64].expr_id == 10u32 && reads_buf[0u64].member.machine_sym == 7u32);
+
+    // Selecting both `first` and `second` refuses the shared expression 10.
+    let demand_both: [u32; 2] = [4u32, 7u32];
+    let res_both: |darg|::ReadCollectResult = |darg|::collect_default_reads(
+        @occurrences[..],
+        @symbols[..],
+        @rows[..],
+        @demand_both[..],
+        true,
+        @mutable reads_buf[..]
+    );
+    require_true(res_both.status == |darg|::DEFAULT_ARG_ERR_SHARED_EXPRESSION);
+}
+
+public machine test_default_arguments_member_binding_plan()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let member: |darg|::DefaultMember = |darg|::DefaultMember {
+        machine_sym: 4u32,
+        declaring_sym: 1u32,
+        requirement_sym: 3u32
+    };
+    // Sorted by binder_sym: binder 2 (2 uses -> closed value 42), binder 3 (1 use -> unserved skip),
+    // binder 4 (2 uses -> forwarded decl 99).
+    let reads: [|darg|::DefaultRead; 5] = [
+        |darg|::DefaultRead {
+            member: member,
+            binder_sym: 2u32,
+            expr_id: 10u32,
+            expr_gen: 1u32
+        },
+        |darg|::DefaultRead {
+            member: member,
+            binder_sym: 2u32,
+            expr_id: 11u32,
+            expr_gen: 1u32
+        },
+        |darg|::DefaultRead {
+            member: member,
+            binder_sym: 3u32,
+            expr_id: 12u32,
+            expr_gen: 1u32
+        },
+        |darg|::DefaultRead {
+            member: member,
+            binder_sym: 4u32,
+            expr_id: 13u32,
+            expr_gen: 1u32
+        },
+        |darg|::DefaultRead {
+            member: member,
+            binder_sym: 4u32,
+            expr_id: 14u32,
+            expr_gen: 1u32
+        }
+    ];
+    let trait_binders: [|darg|::TraitBinderEntry; 3] = [
+        |darg|::TraitBinderEntry {
+            binder_sym: 2u32,
+            param_kind: |darg|::TYPE_PARAM_CONST,
+            arg_index: 0u32
+        },
+        |darg|::TraitBinderEntry {
+            binder_sym: 3u32,
+            param_kind: |darg|::TYPE_PARAM_VALUE,
+            arg_index: 1u32
+        },
+        |darg|::TraitBinderEntry {
+            binder_sym: 4u32,
+            param_kind: |darg|::TYPE_PARAM_VALUE,
+            arg_index: 2u32
+        }
+    ];
+    let arg_resolutions: [|darg|::OperandResolution; 3] = [
+        |darg|::OperandResolution {
+            kind: |darg|::OPERAND_CLOSED_VALUE,
+            closed_value_id: 42u32,
+            forwarded_sym: 0u32
+        },
+        |darg|::OperandResolution {
+            kind: |darg|::OPERAND_UNSERVED,
+            closed_value_id: 0u32,
+            forwarded_sym: 0u32
+        },
+        |darg|::OperandResolution {
+            kind: |darg|::OPERAND_FORWARDED_DECL,
+            closed_value_id: 0u32,
+            forwarded_sym: 99u32
+        }
+    ];
+    mutable actions: [|darg|::RewriteAction; 8];
+    let plan: |darg|::BindPlanResult = |darg|::plan_member_bindings(true, @reads[..], 5u64, @trait_binders[..], @arg_resolutions[..], @mutable actions[..]);
+    require_true(plan.status == |darg|::DEFAULT_ARG_OK && plan.action_count == 4u64);
+    require_true(actions[0u64].action_kind == |darg|::BIND_ACTION_REPLACE_CLOSED && actions[0u64].expr_id == 10u32 && actions[0u64].target_id == 42u32);
+    require_true(actions[1u64].action_kind == |darg|::BIND_ACTION_REPLACE_CLOSED && actions[1u64].expr_id == 11u32 && actions[1u64].target_id == 42u32);
+    require_true(actions[2u64].action_kind == |darg|::BIND_ACTION_REBIND_SYMBOL && actions[2u64].expr_id == 13u32 && actions[2u64].target_id == 99u32);
+    require_true(actions[3u64].action_kind == |darg|::BIND_ACTION_REBIND_SYMBOL && actions[3u64].expr_id == 14u32 && actions[3u64].target_id == 99u32);
+
+    // Lost scope refused.
+    let lost: |darg|::BindPlanResult = |darg|::plan_member_bindings(false, @reads[..], 1u64, @trait_binders[..], @arg_resolutions[..], @mutable actions[..]);
+    require_true(lost.status == |darg|::DEFAULT_ARG_ERR_LOST_SCOPE);
+
+    // Outside-telescope binder refused.
+    let bad_reads: [|darg|::DefaultRead; 1] = [|darg|::DefaultRead { member: member, binder_sym: 999u32, expr_id: 20u32, expr_gen: 1u32 }];
+    let outside: |darg|::BindPlanResult = |darg|::plan_member_bindings(
+        true,
+        @bad_reads[..],
+        1u64,
+        @trait_binders[..],
+        @arg_resolutions[..],
+        @mutable actions[..]
+    );
+    require_true(outside.status == |darg|::DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE);
 }
