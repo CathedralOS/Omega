@@ -192,3 +192,232 @@ public machine merge_polymorphic_instance_effects(
         }
     }
 }
+
+public const TEMPLATE_INSERT_APPENDED_TAIL: u32 = 0u32;
+public const TEMPLATE_INSERT_UPDATED_TAIL: u32 = 1u32;
+public const TEMPLATE_INSERT_BINARY_INSERTED: u32 = 2u32;
+public const TEMPLATE_INSERT_BINARY_UPDATED: u32 = 3u32;
+public const TEMPLATE_INSERT_CAPACITY_FULL: u32 = 4u32;
+
+public data TemplateCommitmentEntry [copy] {
+    arena_index: u32;
+    generation: u32;
+    commitment_hash: u64;
+}
+
+public data TemplateInsertOutcome [copy] {
+    kind: u32;
+    new_count: u64;
+}
+
+machine template_key_less(
+    left_arena: u32,
+    left_gen: u32,
+    right_arena: u32,
+    right_gen: u32
+) -> bool {
+    match left_arena < right_arena {
+        true -> true,
+        false -> (left_arena == right_arena) && (left_gen < right_gen)
+    }
+}
+
+machine template_key_equal(
+    left_arena: u32,
+    left_gen: u32,
+    right_arena: u32,
+    right_gen: u32
+) -> bool {
+    (left_arena == right_arena) && (left_gen == right_gen)
+}
+
+// O(log N) binary search over a sorted TemplateCommitments slice.
+public machine lookup_template_commitment(
+    entries: @[TemplateCommitmentEntry],
+    count: u64,
+    arena_index: u32,
+    generation: u32
+) -> u64
+    requires count <= entries.length
+{
+    binary_probe(entries, 0u64, count, arena_index, generation)
+
+    machine binary_probe(
+        entries: @[TemplateCommitmentEntry],
+        low: u64,
+        high: u64,
+        arena_index: u32,
+        generation: u32
+    ) -> u64
+        requires low <= high
+        requires high <= entries.length
+        terminates by high - low
+    {
+        match low >= high {
+            true -> 0u64,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                let row: TemplateCommitmentEntry = entries[mid];
+                match template_key_equal(row.arena_index, row.generation, arena_index, generation) {
+                    true -> row.commitment_hash,
+                    false ->
+                        match template_key_less(row.arena_index, row.generation, arena_index, generation) {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                match high - next_low < high - low {
+                                    true -> binary_probe(entries, next_low, high, arena_index, generation),
+                                    false -> 0u64
+                                }
+                            },
+                            false ->
+                                match mid - low < high - low {
+                                    true -> binary_probe(entries, low, mid, arena_index, generation),
+                                    false -> 0u64
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `TemplateCommitments::insert`: takes an O(1) monotonic-tail fast
+// path for empty or >= last keys, falling back to binary search + shift only on
+// out-of-order keys.
+public machine insert_template_commitment(
+    entries: @mutable [TemplateCommitmentEntry],
+    count: u64,
+    arena_index: u32,
+    generation: u32,
+    commitment_hash: u64
+) -> TemplateInsertOutcome
+    requires count <= entries.length
+    ensures result.new_count <= entries.length
+{
+    let entry: TemplateCommitmentEntry = TemplateCommitmentEntry {
+        arena_index: arena_index,
+        generation: generation,
+        commitment_hash: commitment_hash
+    };
+    match count == 0u64 {
+        true ->
+            match entries.length == 0u64 {
+                true -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: 0u64 },
+                false -> {
+                    entries[0u64] = entry;
+                    TemplateInsertOutcome { kind: TEMPLATE_INSERT_APPENDED_TAIL, new_count: 1u64 }
+                }
+            },
+        false -> {
+            let last_index: u64 = count - 1u64;
+            let last: TemplateCommitmentEntry = entries[last_index];
+            match template_key_equal(arena_index, generation, last.arena_index, last.generation) {
+                true -> {
+                    entries[last_index] = entry;
+                    TemplateInsertOutcome { kind: TEMPLATE_INSERT_UPDATED_TAIL, new_count: count }
+                },
+                false ->
+                    match template_key_less(last.arena_index, last.generation, arena_index, generation) {
+                        true ->
+                            match count >= entries.length {
+                                true -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
+                                false -> {
+                                    entries[count] = entry;
+                                    TemplateInsertOutcome { kind: TEMPLATE_INSERT_APPENDED_TAIL, new_count: count + 1u64 }
+                                }
+                            },
+                        false -> {
+                            let pos: u64 = lower_bound(@entries[..], 0u64, count, arena_index, generation);
+                            match pos < count {
+                                true -> {
+                                    let existing: TemplateCommitmentEntry = entries[pos];
+                                    match template_key_equal(existing.arena_index, existing.generation, arena_index, generation) {
+                                        true -> {
+                                            entries[pos] = entry;
+                                            TemplateInsertOutcome { kind: TEMPLATE_INSERT_BINARY_UPDATED, new_count: count }
+                                        },
+                                        false ->
+                                            match count >= entries.length {
+                                                true -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
+                                                false -> {
+                                                    shift_right(entries, count, pos);
+                                                    entries[pos] = entry;
+                                                    TemplateInsertOutcome {
+                                                        kind: TEMPLATE_INSERT_BINARY_INSERTED,
+                                                        new_count: count + 1u64
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                false -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine lower_bound(
+        entries: @[TemplateCommitmentEntry],
+        low: u64,
+        high: u64,
+        arena_index: u32,
+        generation: u32
+    ) -> u64
+        requires low <= high
+        requires high <= entries.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                let row: TemplateCommitmentEntry = entries[mid];
+                match template_key_less(row.arena_index, row.generation, arena_index, generation) {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> lower_bound(entries, next_low, high, arena_index, generation),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> lower_bound(entries, low, mid, arena_index, generation),
+                            false -> low
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        entries: @mutable [TemplateCommitmentEntry],
+        write_index: u64,
+        stop_index: u64
+    )
+        requires stop_index <= write_index
+        requires write_index < entries.length
+        terminates by write_index - stop_index
+    {
+        transition write_index <= stop_index {
+            true -> {
+            },
+            false -> {
+                let prev: u64 = write_index - 1u64;
+                entries[write_index] = entries[prev];
+                shift_right(entries, prev, stop_index)
+            }
+        }
+    }
+}
+
+// Mirrors Rust `close_specialization_wave`: skip fixed-point allocation and
+// propagation completely when zero staged applications survived template checks.
+public machine should_run_specialization_fixpoint(
+    staged_count: u64
+) -> bool {
+    staged_count > 0u64
+}

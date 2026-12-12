@@ -117,7 +117,9 @@ pub(super) fn publish(
                 .iter()
                 .map(|(id, symbol)| ((symbol.arena_index(), symbol.generation()), id))
                 .collect();
-            entries.sort_unstable_by_key(|(key, _)| *key);
+            if !entries.is_sorted_by_key(|(key, _)| *key) {
+                entries.sort_unstable_by_key(|(key, _)| *key);
+            }
             Some(entries)
         } else {
             None
@@ -174,20 +176,35 @@ pub(super) fn publish(
             applied_requirement: row.requirement,
         });
     }
-    demands.sort_unstable_by_key(|demand| {
-        (
-            demand.key,
-            demand.header,
-            demand.body,
-            demand.requirement.arena_index(),
-        )
-    });
-    demands.dedup_by(|right, left| {
-        right.key == left.key
-            && right.header == left.header
-            && right.body == left.body
-            && right.requirement == left.requirement
-    });
+    if demands.is_empty() {
+        publish_direct_machine_conformers(typed, program, sources, module, identities)?;
+        return Ok(Vec::new());
+    }
+    if demands.len() > 1 {
+        if !demands.is_sorted_by_key(|demand| {
+            (
+                demand.key,
+                demand.header,
+                demand.body,
+                demand.requirement.arena_index(),
+            )
+        }) {
+            demands.sort_unstable_by_key(|demand| {
+                (
+                    demand.key,
+                    demand.header,
+                    demand.body,
+                    demand.requirement.arena_index(),
+                )
+            });
+        }
+        demands.dedup_by(|right, left| {
+            right.key == left.key
+                && right.header == left.header
+                && right.body == left.body
+                && right.requirement == left.requirement
+        });
+    }
     let mut links = Vec::with_capacity(demands.len());
     let mut start = 0;
     while start < demands.len() {
@@ -405,34 +422,65 @@ pub(super) fn publish(
             ));
             application.schemas.push(schema);
         }
-        source_schemas
-            .sort_unstable_by_key(|(declaring, requirement, _, _)| (*declaring, *requirement));
-        if source_schemas
-            .windows(2)
-            .any(|pair| (pair[0].0, pair[0].1) == (pair[1].0, pair[1].1))
-        {
-            return Err("selected map repeats an original requirement row");
+        if source_schemas.len() > 1 {
+            if !source_schemas
+                .is_sorted_by_key(|(declaring, requirement, _, _)| (*declaring, *requirement))
+            {
+                source_schemas.sort_unstable_by_key(|(declaring, requirement, _, _)| {
+                    (*declaring, *requirement)
+                });
+            }
+            if source_schemas
+                .windows(2)
+                .any(|pair| (pair[0].0, pair[0].1) == (pair[1].0, pair[1].1))
+            {
+                return Err("selected map repeats an original requirement row");
+            }
         }
-        application.schemas.sort_unstable_by(|left, right| {
-            (
-                identities.text(left.declaring_trait_identity),
-                identities.text(left.public_requirement_identity),
-            )
-                .cmp(&(
+        if application.schemas.len() > 1
+            && !application.schemas.is_sorted_by(|left, right| {
+                (
+                    identities.text(left.declaring_trait_identity),
+                    identities.text(left.public_requirement_identity),
+                ) <= (
                     identities.text(right.declaring_trait_identity),
                     identities.text(right.public_requirement_identity),
-                ))
-        });
-        application.rows.sort_unstable_by(|left, right| {
-            (
-                identities.text(left.declaring_trait_identity),
-                identities.text(left.public_requirement_identity),
-            )
-                .cmp(&(
+                )
+            })
+        {
+            application.schemas.sort_unstable_by(|left, right| {
+                (
+                    identities.text(left.declaring_trait_identity),
+                    identities.text(left.public_requirement_identity),
+                )
+                    .cmp(&(
+                        identities.text(right.declaring_trait_identity),
+                        identities.text(right.public_requirement_identity),
+                    ))
+            });
+        }
+        if application.rows.len() > 1
+            && !application.rows.is_sorted_by(|left, right| {
+                (
+                    identities.text(left.declaring_trait_identity),
+                    identities.text(left.public_requirement_identity),
+                ) <= (
                     identities.text(right.declaring_trait_identity),
                     identities.text(right.public_requirement_identity),
-                ))
-        });
+                )
+            })
+        {
+            application.rows.sort_unstable_by(|left, right| {
+                (
+                    identities.text(left.declaring_trait_identity),
+                    identities.text(left.public_requirement_identity),
+                )
+                    .cmp(&(
+                        identities.text(right.declaring_trait_identity),
+                        identities.text(right.public_requirement_identity),
+                    ))
+            });
+        }
         let application_index = module.proofs.closed_conformance_applications.len();
         for demand in group {
             let body = demand.body;
@@ -565,15 +613,30 @@ pub(super) fn publish(
                 ));
             }
         }
-        application
-            .realization_callables
-            .sort_unstable_by(|left, right| {
-                identities
-                    .text(left.source_callable_identity)
-                    .cmp(&identities.text(right.source_callable_identity))
-            });
-        application.realization_callables.dedup();
-        let order = {
+        if application.realization_callables.len() > 1 {
+            if !application
+                .realization_callables
+                .is_sorted_by(|left, right| {
+                    identities.text(left.source_callable_identity)
+                        <= identities.text(right.source_callable_identity)
+                })
+            {
+                application
+                    .realization_callables
+                    .sort_unstable_by(|left, right| {
+                        identities
+                            .text(left.source_callable_identity)
+                            .cmp(&identities.text(right.source_callable_identity))
+                    });
+            }
+            application.realization_callables.dedup();
+        }
+        if application.static_applications.len() == 1 {
+            terminal_semantics::closed_conformances::static_application_order_key(
+                identities.as_table(),
+                &application.static_applications[0],
+            )?;
+        } else if application.static_applications.len() > 1 {
             let mut keys = application
                 .static_applications
                 .iter()
@@ -586,21 +649,22 @@ pub(super) fn publish(
                     .map(|key| (key, index))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            keys.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-            keys.into_iter().map(|(_, index)| index).collect::<Vec<_>>()
-        };
-        let mut rows = std::mem::take(&mut application.static_applications)
-            .into_iter()
-            .map(Some)
-            .collect::<Vec<_>>();
-        for index in order {
-            application.static_applications.push(
-                rows.get_mut(index)
-                    .and_then(Option::take)
-                    .ok_or("selected method order lost its emitted row")?,
-            );
+            if !keys.is_sorted_by(|left, right| left.0 <= right.0) {
+                keys.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+                let mut rows = std::mem::take(&mut application.static_applications)
+                    .into_iter()
+                    .map(Some)
+                    .collect::<Vec<_>>();
+                for (_, index) in keys {
+                    application.static_applications.push(
+                        rows.get_mut(index)
+                            .and_then(Option::take)
+                            .ok_or("selected method order lost its emitted row")?,
+                    );
+                }
+            }
+            application.static_applications.dedup();
         }
-        application.static_applications.dedup();
         application.commitment = terminal_psi::closed_conformance_application_commitment(
             identities.as_table(),
             &application,
@@ -670,28 +734,44 @@ fn publish_direct_machine_conformers(
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<(), &'static str> {
+    let covered_machines: Vec<MachineId> =
+        if module.proofs.closed_conformance_applications.is_empty() {
+            Vec::new()
+        } else {
+            let mut covered: Vec<MachineId> = module
+                .proofs
+                .closed_conformance_applications
+                .iter()
+                .flat_map(|application| {
+                    application
+                        .realization_callables
+                        .iter()
+                        .filter_map(|callable| match callable.callable {
+                            TargetMachineCallable::Machine(id) => Some(id),
+                            _ => None,
+                        })
+                })
+                .collect();
+            if covered.len() > 1 {
+                if !covered.is_sorted() {
+                    covered.sort_unstable();
+                }
+                covered.dedup();
+            }
+            covered
+        };
     let mut applications = Vec::new();
     for machine in &module.machines {
-        if module
-            .proofs
-            .closed_conformance_applications
-            .iter()
-            .any(|application| {
-                application
-                    .realization_callables
-                    .iter()
-                    .any(|callable| callable.callable == TargetMachineCallable::Machine(machine.id))
-            })
-        {
+        let Some(declared) = machine.declaration.as_ref() else {
+            continue;
+        };
+        if !covered_machines.is_empty() && covered_machines.binary_search(&machine.id).is_ok() {
             continue;
         }
         let Some(&symbol) = program.symbols.get(machine.id) else {
             continue;
         };
         let Some(src_machine) = typed.machine_by_symbol(symbol) else {
-            continue;
-        };
-        let Some(declared) = machine.declaration.as_ref() else {
             continue;
         };
         let (declaring, required, scope, owner_symbol) =
