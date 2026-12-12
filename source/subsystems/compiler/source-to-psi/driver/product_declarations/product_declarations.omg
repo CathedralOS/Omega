@@ -1,0 +1,973 @@
+/*
+source-to-psi/driver/product_declarations/product_declarations.omg:
+1:1 Omega port of Build product declaration admission (service audits, deferred
+service parent-ceiling expansion, and test group registrations) from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declarations.rs`
+
+Zero `terminates?`: every binary search, traversal, and parent-graph closure uses
+a proved `terminates by` bound.
+*/
+
+public const OP_SERVICE_AUDIT: u8 = 0u8;
+public const OP_SERVICE_DESCRIPTION: u8 = 1u8;
+public const OP_TEST_GROUP_REGISTRATION: u8 = 2u8;
+public const OP_WIRE_COMPATIBILITY: u8 = 3u8;
+public const OP_OTHER: u8 = 4u8;
+
+public const DECL_OK: u8 = 0u8;
+public const DECL_UNSUPPORTED_OPERATION: u8 = 1u8;
+public const DECL_FORMATION_MISSING: u8 = 2u8;
+public const DECL_ACTIVATION_MISSING: u8 = 3u8;
+public const DECL_AUTHOR_INVALID: u8 = 4u8;
+public const DECL_OCCURRENCE_MISSING: u8 = 5u8;
+public const DECL_OPERAND_INVALID: u8 = 6u8;
+public const DECL_DUPLICATE_TEST_GROUP: u8 = 7u8;
+public const DECL_CONFLICTING_DEFERRED_SERVICE: u8 = 8u8;
+public const DECL_CAPACITY_EXCEEDED: u8 = 9u8;
+
+public const MAX_SERVICE_AUDITS: u64 = 16u64;
+public const MAX_DEFERRED_IDENTITIES: u64 = 16u64;
+public const MAX_TEST_GROUPS: u64 = 16u64;
+public const MAX_REACH_PARENTS: u64 = 4u64;
+public const MAX_REACH_STACK: u64 = 32u64;
+
+public data DeclarationOccurrenceKey [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data AuthoredFormationRow [copy] {
+    occurrence: DeclarationOccurrenceKey;
+    operation: u8;
+    author_symbol_id: u64;
+    author_in_build_scope: bool;
+    request_signature_id: u64;
+    shape_valid: bool;
+    operand_count: u64;
+    primary_operand_has_application: bool;
+    primary_resolved: bool;
+    primary_is_boundary: bool;
+    primary_generic_parameter_count: u64;
+    primary_symbol_id: u64;
+    adapter_has_application: bool;
+    adapter_resolved: bool;
+    adapter_symbol_id: u64;
+    authored_path_id: u64;
+}
+
+public data ExecutedDeclarationEvent [copy] {
+    operation: u8;
+    occurrence: DeclarationOccurrenceKey;
+    request_signature_id: u64;
+    has_target_or_composition: bool;
+    has_valid_author: bool;
+    author_symbol_id: u64;
+    has_closed_requirement: bool;
+    closed_requirement_valid: bool;
+    closed_requirement_template_id: u64;
+    closed_requirement_symbol_id: u64;
+    has_evaluated_configuration: bool;
+}
+
+public data ServiceReachNode [copy] {
+    service_symbol_id: u64;
+    has_portable_identity: bool;
+    application_identity_id: u64;
+    parent_count: u64;
+    parent_node_indices: [u64; 4];
+}
+
+public data AdmittedServiceAudits [copy] {
+    status: u8;
+    count: u64;
+    service_symbol_ids: [u64; 16];
+}
+
+public data DeferredServiceIdentities [copy] {
+    status: u8;
+    authored_path_id: u64;
+    identity_count: u64;
+    identity_ids: [u64; 16];
+}
+
+public data AdmittedTestGroupRow [copy] {
+    requirement_symbol_id: u64;
+    has_closed_requirement: bool;
+    closed_requirement_symbol_id: u64;
+    has_adapter: bool;
+    adapter_symbol_id: u64;
+    selecting_machine_id: u64;
+    event_ordinal: u64;
+}
+
+public data AdmittedTestGroupTable [copy] {
+    status: u8;
+    count: u64;
+    rows: [AdmittedTestGroupRow; 16];
+}
+
+public data FormationMatchResult [copy] {
+    status: u8;
+    formation_index: u64;
+}
+
+public machine operation_admitted_here(
+    operation: u8
+) -> bool
+    reaches none
+{
+    operation == OP_SERVICE_AUDIT || operation == OP_SERVICE_DESCRIPTION || operation == OP_TEST_GROUP_REGISTRATION
+}
+
+public machine occurrence_key_equal(
+    left: DeclarationOccurrenceKey,
+    right: DeclarationOccurrenceKey
+) -> bool
+    reaches none
+{
+    left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
+}
+
+public machine occurrence_key_less(
+    left: DeclarationOccurrenceKey,
+    right: DeclarationOccurrenceKey
+) -> bool
+    reaches none
+{
+    match left.source_id != right.source_id {
+        true -> left.source_id < right.source_id,
+        false ->
+            match left.span_start != right.span_start {
+                true -> left.span_start < right.span_start,
+                false -> left.span_end < right.span_end
+            }
+    }
+}
+
+public machine check_declaration_request_alignment(
+    declared_operations: @[u8],
+    executed_operations: @[u8],
+    formations: @[AuthoredFormationRow]
+) -> u8
+    reaches none
+{
+    match has_wire_compatibility(declared_operations, 0u64) || has_wire_compatibility(executed_operations, 0u64) {
+        true -> DECL_UNSUPPORTED_OPERATION,
+        false -> {
+            let authored_count: u64 = count_admitted_operations(declared_operations, 0u64, 0u64);
+            match authored_count != formations.length || !all_formations_valid(formations, 0u64) {
+                true -> DECL_FORMATION_MISSING,
+                false -> check_formation_shapes_and_authors(formations, 0u64)
+            }
+        }
+    }
+
+    machine has_wire_compatibility(
+        operations: @[u8],
+        operation_index: u64
+    ) -> bool
+        reaches none
+        requires operation_index <= operations.length
+        terminates by operations.length - operation_index
+    {
+        match operation_index == operations.length {
+            true -> false,
+            false ->
+                match operations[operation_index] == OP_WIRE_COMPATIBILITY {
+                    true -> true,
+                    false -> has_wire_compatibility(operations, operation_index + 1u64)
+                }
+        }
+    }
+
+    machine count_admitted_operations(
+        operations: @[u8],
+        operation_index: u64,
+        accumulated_count: u64
+    ) -> u64
+        reaches none
+        requires operation_index <= operations.length
+        requires accumulated_count <= operations.length
+        terminates by operations.length - operation_index
+    {
+        match operation_index == operations.length {
+            true -> accumulated_count,
+            false -> {
+                let next_count: u64 = match operation_admitted_here(operations[operation_index]) && accumulated_count < operations.length {
+                    true -> accumulated_count + 1u64,
+                    false -> accumulated_count
+                };
+                count_admitted_operations(operations, operation_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine all_formations_valid(
+        formations: @[AuthoredFormationRow],
+        formation_index: u64
+    ) -> bool
+        reaches none
+        requires formation_index <= formations.length
+        terminates by formations.length - formation_index
+    {
+        match formation_index == formations.length {
+            true -> true,
+            false ->
+                match operation_admitted_here(formations[formation_index].operation) {
+                    false -> false,
+                    true -> all_formations_valid(formations, formation_index + 1u64)
+                }
+        }
+    }
+
+    machine check_formation_shapes_and_authors(
+        formations: @[AuthoredFormationRow],
+        formation_index: u64
+    ) -> u8
+        reaches none
+        requires formation_index <= formations.length
+        terminates by formations.length - formation_index
+    {
+        match formation_index == formations.length {
+            true -> DECL_OK,
+            false -> {
+                let row: AuthoredFormationRow = formations[formation_index];
+                match !row.shape_valid {
+                    true -> DECL_OPERAND_INVALID,
+                    false ->
+                        match !row.author_in_build_scope {
+                            true -> DECL_AUTHOR_INVALID,
+                            false -> check_formation_shapes_and_authors(formations, formation_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine lower_bound_formation(
+    sorted_formations: @[AuthoredFormationRow],
+    target_occurrence: DeclarationOccurrenceKey
+) -> u64
+    reaches none
+    ensures result <= sorted_formations.length
+{
+    walk(sorted_formations, 0u64, sorted_formations.length, target_occurrence)
+
+    machine walk(
+        sorted_formations: @[AuthoredFormationRow],
+        low_index: u64,
+        high_index: u64,
+        target_occurrence: DeclarationOccurrenceKey
+    ) -> u64
+        reaches none
+        requires high_index <= sorted_formations.length
+        requires low_index <= high_index
+        ensures result <= sorted_formations.length
+        terminates by high_index - low_index
+    {
+        match low_index == high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let next_low: u64 = midpoint + 1u64;
+                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
+                        && midpoint - low_index < high_index - low_index {
+                    false -> low_index,
+                    true ->
+                        match occurrence_key_less(sorted_formations[midpoint].occurrence, target_occurrence) {
+                            true -> walk(sorted_formations, next_low, high_index, target_occurrence),
+                            false -> walk(sorted_formations, low_index, midpoint, target_occurrence)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine find_executed_formation_index(
+    has_valid_build_activation: bool,
+    sorted_formations: @[AuthoredFormationRow],
+    event: ExecutedDeclarationEvent
+) -> FormationMatchResult
+    reaches none
+{
+    match !has_valid_build_activation || event.has_target_or_composition {
+        true -> FormationMatchResult { status: DECL_ACTIVATION_MISSING, formation_index: 0u64 },
+        false ->
+            match !event.has_valid_author {
+                true -> FormationMatchResult { status: DECL_AUTHOR_INVALID, formation_index: 0u64 },
+                false -> {
+                    let start_index: u64 = lower_bound_formation(sorted_formations, event.occurrence);
+                    scan_bucket(sorted_formations, event, start_index)
+                }
+            }
+    }
+
+    machine scan_bucket(
+        sorted_formations: @[AuthoredFormationRow],
+        event: ExecutedDeclarationEvent,
+        row_index: u64
+    ) -> FormationMatchResult
+        reaches none
+        requires row_index <= sorted_formations.length
+        terminates by sorted_formations.length - row_index
+    {
+        match row_index == sorted_formations.length {
+            true -> FormationMatchResult { status: DECL_OCCURRENCE_MISSING, formation_index: 0u64 },
+            false -> {
+                let row: AuthoredFormationRow = sorted_formations[row_index];
+                match !occurrence_key_equal(row.occurrence, event.occurrence) {
+                    true -> FormationMatchResult { status: DECL_OCCURRENCE_MISSING, formation_index: 0u64 },
+                    false ->
+                        match row.author_symbol_id == event.author_symbol_id && row.request_signature_id == event.request_signature_id {
+                            true -> FormationMatchResult { status: DECL_OK, formation_index: row_index },
+                            false -> scan_bucket(sorted_formations, event, row_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_audit_service_formation(
+    row: AuthoredFormationRow
+) -> u8
+    reaches none
+{
+    match row.shape_valid && row.operand_count == 1u64 && !row.primary_operand_has_application && row.primary_resolved && row.primary_is_boundary
+            && row.primary_generic_parameter_count == 0u64 {
+        true -> DECL_OK,
+        false -> DECL_OPERAND_INVALID
+    }
+}
+
+public machine validate_test_group_formation(
+    row: AuthoredFormationRow
+) -> u8
+    reaches none
+{
+    let operand_arity_valid: bool = row.operand_count == 1u64 || row.operand_count == 2u64;
+    let generic_application_valid: bool = row.primary_operand_has_application || row.primary_generic_parameter_count == 0u64;
+    let adapter_valid: bool = match row.operand_count == 2u64 {
+        true -> !row.adapter_has_application && row.adapter_resolved,
+        false -> true
+    };
+    match row.shape_valid && operand_arity_valid && row.primary_resolved && !row.primary_is_boundary && generic_application_valid && adapter_valid {
+        true -> DECL_OK,
+        false -> DECL_OPERAND_INVALID
+    }
+}
+
+machine insert_sorted_unique_u64(
+    items: @mutable [u64; 16],
+    current_count: u64,
+    value: u64
+) -> u64
+    reaches none
+    requires current_count <= 16u64
+    ensures result <= 17u64
+{
+    let insert_pos: u64 = find_pos(items, current_count, 0u64, value);
+    match insert_pos < current_count && items[insert_pos] == value {
+        true -> current_count,
+        false ->
+            match current_count >= 16u64 {
+                true -> 17u64,
+                false -> {
+                    shift_right(items, current_count, insert_pos);
+                    items[insert_pos] = value;
+                    current_count + 1u64
+                }
+            }
+    }
+
+    machine find_pos(
+        items: @[u64; 16],
+        count: u64,
+        scan_index: u64,
+        value: u64
+    ) -> u64
+        reaches none
+        requires count <= 16u64
+        requires scan_index <= count
+        ensures result <= count
+        terminates by count - scan_index
+    {
+        match scan_index == count {
+            true -> count,
+            false ->
+                match items[scan_index] >= value {
+                    true -> scan_index,
+                    false -> find_pos(items, count, scan_index + 1u64, value)
+                }
+        }
+    }
+
+    machine shift_right(
+        items: @mutable [u64; 16],
+        write_index: u64,
+        stop_index: u64
+    )
+        reaches none
+        requires write_index < 16u64
+        requires stop_index <= write_index
+        terminates by write_index - stop_index
+    {
+        match write_index == stop_index {
+            true -> {
+            },
+            false -> {
+                let prev_index: u64 = write_index - 1u64;
+                items[write_index] = items[prev_index];
+                shift_right(items, prev_index, stop_index)
+            }
+        }
+    }
+}
+
+public machine admit_service_audits(
+    has_valid_build_activation: bool,
+    sorted_formations: @[AuthoredFormationRow],
+    executed_events: @[ExecutedDeclarationEvent],
+    output: @mutable AdmittedServiceAudits
+) -> u8
+    reaches none
+{
+    output.status = DECL_OK;
+    output.count = 0u64;
+    let authored_status: u8 = validate_authored_audits(sorted_formations, 0u64);
+    match authored_status != DECL_OK {
+        true -> {
+            output.status = authored_status;
+            authored_status
+        },
+        false -> {
+            let final_status: u8 = walk_executed(has_valid_build_activation, sorted_formations, executed_events, 0u64, output);
+            output.status = final_status;
+            final_status
+        }
+    }
+
+    machine validate_authored_audits(
+        sorted_formations: @[AuthoredFormationRow],
+        formation_index: u64
+    ) -> u8
+        reaches none
+        requires formation_index <= sorted_formations.length
+        terminates by sorted_formations.length - formation_index
+    {
+        match formation_index == sorted_formations.length {
+            true -> DECL_OK,
+            false -> {
+                let row: AuthoredFormationRow = sorted_formations[formation_index];
+                match row.operation == OP_SERVICE_AUDIT {
+                    false -> validate_authored_audits(sorted_formations, formation_index + 1u64),
+                    true -> {
+                        let status: u8 = validate_audit_service_formation(row);
+                        match status != DECL_OK {
+                            true -> status,
+                            false -> validate_authored_audits(sorted_formations, formation_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_executed(
+        has_valid_build_activation: bool,
+        sorted_formations: @[AuthoredFormationRow],
+        executed_events: @[ExecutedDeclarationEvent],
+        event_index: u64,
+        output: @mutable AdmittedServiceAudits
+    ) -> u8
+        reaches none
+        requires event_index <= executed_events.length
+        terminates by executed_events.length - event_index
+    {
+        match event_index == executed_events.length {
+            true -> DECL_OK,
+            false -> {
+                let event: ExecutedDeclarationEvent = executed_events[event_index];
+                match event.operation != OP_SERVICE_AUDIT {
+                    true -> walk_executed(has_valid_build_activation, sorted_formations, executed_events, event_index + 1u64, output),
+                    false -> {
+                        let matched: FormationMatchResult = find_executed_formation_index(has_valid_build_activation, sorted_formations, event);
+                        match matched.status != DECL_OK || matched.formation_index >= sorted_formations.length {
+                            true ->
+                                match matched.status != DECL_OK {
+                                    true -> matched.status,
+                                    false -> DECL_OCCURRENCE_MISSING
+                                },
+                            false -> {
+                                let row: AuthoredFormationRow = sorted_formations[matched.formation_index];
+                                let bounded_count: u64 = match output.count <= MAX_SERVICE_AUDITS {
+                                    true -> output.count,
+                                    false -> MAX_SERVICE_AUDITS
+                                };
+                                let next_count: u64 = insert_sorted_unique_u64(@mutable output.service_symbol_ids, bounded_count, row.primary_symbol_id);
+                                match next_count > MAX_SERVICE_AUDITS {
+                                    true -> DECL_CAPACITY_EXCEEDED,
+                                    false -> {
+                                        output.count = next_count;
+                                        walk_executed(has_valid_build_activation, sorted_formations, executed_events, event_index + 1u64, output)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine expand_deferred_service_identities(
+    service_symbol_id: u64,
+    authored_path_id: u64,
+    reach_nodes: @[ServiceReachNode],
+    output: @mutable DeferredServiceIdentities
+) -> u8
+    reaches none
+{
+    output.status = DECL_OK;
+    output.authored_path_id = authored_path_id;
+    output.identity_count = 0u64;
+    let root_node_index: u64 = find_reach_node(reach_nodes, service_symbol_id, 0u64);
+    match root_node_index >= reach_nodes.length {
+        true -> {
+            output.status = DECL_OPERAND_INVALID;
+            DECL_OPERAND_INVALID
+        },
+        false -> {
+            mutable work_stack: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable seen_nodes: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            work_stack[0u64] = root_node_index;
+            let status: u8 = walk_graph(reach_nodes, @mutable work_stack, 1u64, @mutable seen_nodes, 0u64, output, 256u64);
+            output.status = status;
+            status
+        }
+    }
+
+    machine find_reach_node(
+        reach_nodes: @[ServiceReachNode],
+        service_symbol_id: u64,
+        node_index: u64
+    ) -> u64
+        reaches none
+        requires node_index <= reach_nodes.length
+        ensures result <= reach_nodes.length
+        terminates by reach_nodes.length - node_index
+    {
+        match node_index == reach_nodes.length {
+            true -> reach_nodes.length,
+            false ->
+                match reach_nodes[node_index].service_symbol_id == service_symbol_id {
+                    true -> node_index,
+                    false -> find_reach_node(reach_nodes, service_symbol_id, node_index + 1u64)
+                }
+        }
+    }
+
+    machine seen_contains(
+        seen_nodes: @[u64; 32],
+        seen_count: u64,
+        node_index: u64,
+        scan_index: u64
+    ) -> bool
+        reaches none
+        requires seen_count <= MAX_REACH_STACK
+        requires scan_index <= seen_count
+        terminates by seen_count - scan_index
+    {
+        match scan_index == seen_count {
+            true -> false,
+            false ->
+                match seen_nodes[scan_index] == node_index {
+                    true -> true,
+                    false -> seen_contains(seen_nodes, seen_count, node_index, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine push_parents(
+        node: ServiceReachNode,
+        reach_count: u64,
+        parent_index: u64,
+        bounded_parent_count: u64,
+        work_stack: @mutable [u64; 32],
+        stack_len: u64
+    ) -> u64
+        reaches none
+        requires bounded_parent_count <= MAX_REACH_PARENTS
+        requires parent_index <= bounded_parent_count
+        requires stack_len <= MAX_REACH_STACK
+        ensures result <= MAX_REACH_STACK
+        terminates by bounded_parent_count - parent_index
+    {
+        match parent_index == bounded_parent_count {
+            true -> stack_len,
+            false -> {
+                let parent_node: u64 = node.parent_node_indices[parent_index];
+                match parent_node < reach_count && stack_len < MAX_REACH_STACK {
+                    true -> {
+                        work_stack[stack_len] = parent_node;
+                        push_parents(node, reach_count, parent_index + 1u64, bounded_parent_count, work_stack, stack_len + 1u64)
+                    },
+                    false -> push_parents(node, reach_count, parent_index + 1u64, bounded_parent_count, work_stack, stack_len)
+                }
+            }
+        }
+    }
+
+    machine walk_graph(
+        reach_nodes: @[ServiceReachNode],
+        work_stack: @mutable [u64; 32],
+        stack_len: u64,
+        seen_nodes: @mutable [u64; 32],
+        seen_count: u64,
+        output: @mutable DeferredServiceIdentities,
+        steps_remaining: u64
+    ) -> u8
+        reaches none
+        requires stack_len <= MAX_REACH_STACK
+        requires seen_count <= MAX_REACH_STACK
+        terminates by steps_remaining
+    {
+        match stack_len == 0u64 {
+            true -> DECL_OK,
+            false ->
+                match steps_remaining == 0u64 {
+                    true -> DECL_CAPACITY_EXCEEDED,
+                    false -> {
+                        let next_stack_len: u64 = stack_len - 1u64;
+                        let current_node_index: u64 = work_stack[next_stack_len];
+                        match current_node_index >= reach_nodes.length {
+                            true -> DECL_OPERAND_INVALID,
+                            false ->
+                                match seen_contains(seen_nodes, seen_count, current_node_index, 0u64) {
+                                    true -> walk_graph(reach_nodes, work_stack, next_stack_len, seen_nodes, seen_count, output, steps_remaining - 1u64),
+                                    false ->
+                                        match seen_count >= MAX_REACH_STACK {
+                                            true -> DECL_CAPACITY_EXCEEDED,
+                                            false -> {
+                                                seen_nodes[seen_count] = current_node_index;
+                                                let current_node: ServiceReachNode = reach_nodes[current_node_index];
+                                                match !current_node.has_portable_identity {
+                                                    true -> DECL_OPERAND_INVALID,
+                                                    false -> {
+                                                        let bounded_count: u64 = match output.identity_count <= MAX_DEFERRED_IDENTITIES {
+                                                            true -> output.identity_count,
+                                                            false -> MAX_DEFERRED_IDENTITIES
+                                                        };
+                                                        let next_id_count: u64 = insert_sorted_unique_u64(
+                                                            @mutable output.identity_ids,
+                                                            bounded_count,
+                                                            current_node.application_identity_id
+                                                        );
+                                                        match next_id_count > MAX_DEFERRED_IDENTITIES {
+                                                            true -> DECL_CAPACITY_EXCEEDED,
+                                                            false -> {
+                                                                output.identity_count = next_id_count;
+                                                                let bounded_parents: u64 = match current_node.parent_count <= MAX_REACH_PARENTS {
+                                                                    true -> current_node.parent_count,
+                                                                    false -> MAX_REACH_PARENTS
+                                                                };
+                                                                let pushed_len: u64 = push_parents(
+                                                                    current_node,
+                                                                    reach_nodes.length,
+                                                                    0u64,
+                                                                    bounded_parents,
+                                                                    work_stack,
+                                                                    next_stack_len
+                                                                );
+                                                                walk_graph(
+                                                                    reach_nodes,
+                                                                    work_stack,
+                                                                    pushed_len,
+                                                                    seen_nodes,
+                                                                    seen_count + 1u64,
+                                                                    output,
+                                                                    steps_remaining - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine deferred_identity_sets_equal(
+    left: @DeferredServiceIdentities,
+    right: @DeferredServiceIdentities
+) -> bool
+    reaches none
+{
+    let left_count: u64 = left.identity_count;
+    let right_count: u64 = right.identity_count;
+    match left_count == right_count && left_count <= 16u64 {
+        false -> false,
+        true -> compare_items(@left.identity_ids, @right.identity_ids, left_count)
+    }
+
+    machine compare_items(
+        left_ids: @[u64; 16],
+        right_ids: @[u64; 16],
+        remaining: u64
+    ) -> bool
+        reaches none
+        requires remaining <= 16u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match left_ids[item_index] != right_ids[item_index] {
+                    true -> false,
+                    false -> compare_items(left_ids, right_ids, item_index)
+                }
+            }
+        }
+    }
+}
+
+public machine admit_test_groups(
+    has_valid_build_activation: bool,
+    sorted_formations: @[AuthoredFormationRow],
+    executed_events: @[ExecutedDeclarationEvent],
+    output: @mutable AdmittedTestGroupTable
+) -> u8
+    reaches none
+{
+    output.status = DECL_OK;
+    output.count = 0u64;
+    let authored_status: u8 = validate_authored_groups(sorted_formations, 0u64);
+    match authored_status != DECL_OK {
+        true -> {
+            output.status = authored_status;
+            authored_status
+        },
+        false -> {
+            let final_status: u8 = walk_executed_groups(has_valid_build_activation, sorted_formations, executed_events, 0u64, 0u64, output);
+            output.status = final_status;
+            final_status
+        }
+    }
+
+    machine validate_authored_groups(
+        sorted_formations: @[AuthoredFormationRow],
+        formation_index: u64
+    ) -> u8
+        reaches none
+        requires formation_index <= sorted_formations.length
+        terminates by sorted_formations.length - formation_index
+    {
+        match formation_index == sorted_formations.length {
+            true -> DECL_OK,
+            false -> {
+                let row: AuthoredFormationRow = sorted_formations[formation_index];
+                match row.operation == OP_TEST_GROUP_REGISTRATION {
+                    false -> validate_authored_groups(sorted_formations, formation_index + 1u64),
+                    true -> {
+                        let status: u8 = validate_test_group_formation(row);
+                        match status != DECL_OK {
+                            true -> status,
+                            false -> validate_authored_groups(sorted_formations, formation_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_group_requirement(
+        output: @AdmittedTestGroupTable,
+        requirement_symbol_id: u64,
+        has_closed: bool,
+        closed_symbol_id: u64,
+        scan_index: u64,
+        bounded_count: u64
+    ) -> bool
+        reaches none
+        requires bounded_count <= MAX_TEST_GROUPS
+        requires scan_index <= bounded_count
+        terminates by bounded_count - scan_index
+    {
+        match scan_index == bounded_count {
+            true -> false,
+            false -> {
+                let existing: AdmittedTestGroupRow = output.rows[scan_index];
+                let same_closed: bool = existing.has_closed_requirement == has_closed && (!has_closed || existing.closed_requirement_symbol_id == closed_symbol_id);
+                match existing.requirement_symbol_id == requirement_symbol_id && same_closed {
+                    true -> true,
+                    false -> contains_group_requirement(output, requirement_symbol_id, has_closed, closed_symbol_id, scan_index + 1u64, bounded_count)
+                }
+            }
+        }
+    }
+
+    machine walk_executed_groups(
+        has_valid_build_activation: bool,
+        sorted_formations: @[AuthoredFormationRow],
+        executed_events: @[ExecutedDeclarationEvent],
+        event_index: u64,
+        group_ordinal: u64,
+        output: @mutable AdmittedTestGroupTable
+    ) -> u8
+        reaches none
+        requires event_index <= executed_events.length
+        requires group_ordinal <= executed_events.length
+        terminates by executed_events.length - event_index
+    {
+        match event_index == executed_events.length {
+            true -> DECL_OK,
+            false -> {
+                let event: ExecutedDeclarationEvent = executed_events[event_index];
+                match event.operation != OP_TEST_GROUP_REGISTRATION {
+                    true -> walk_executed_groups(has_valid_build_activation, sorted_formations, executed_events, event_index + 1u64, group_ordinal, output),
+                    false -> {
+                        let matched: FormationMatchResult = find_executed_formation_index(has_valid_build_activation, sorted_formations, event);
+                        match matched.status != DECL_OK || matched.formation_index >= sorted_formations.length {
+                            true ->
+                                match matched.status != DECL_OK {
+                                    true -> matched.status,
+                                    false -> DECL_OCCURRENCE_MISSING
+                                },
+                            false -> {
+                                let row: AuthoredFormationRow = sorted_formations[matched.formation_index];
+                                let closed_ok: bool = match event.has_closed_requirement {
+                                    true -> event.closed_requirement_valid && event.closed_requirement_template_id == row.primary_symbol_id,
+                                    false -> true
+                                };
+                                match !closed_ok || !event.has_evaluated_configuration {
+                                    true -> DECL_OPERAND_INVALID,
+                                    false -> {
+                                        let bounded_count: u64 = match output.count <= MAX_TEST_GROUPS {
+                                            true -> output.count,
+                                            false -> MAX_TEST_GROUPS
+                                        };
+                                        match contains_group_requirement(
+                                                output,
+                                                row.primary_symbol_id,
+                                                event.has_closed_requirement,
+                                                event.closed_requirement_symbol_id,
+                                                0u64,
+                                                bounded_count
+                                            ) {
+                                            true -> DECL_DUPLICATE_TEST_GROUP,
+                                            false ->
+                                                match output.count >= MAX_TEST_GROUPS {
+                                                    true -> DECL_CAPACITY_EXCEEDED,
+                                                    false -> {
+                                                        let write_index: u64 = output.count;
+                                                        output.rows[write_index] = AdmittedTestGroupRow {
+                                                            requirement_symbol_id: row.primary_symbol_id,
+                                                            has_closed_requirement: event.has_closed_requirement,
+                                                            closed_requirement_symbol_id: event.closed_requirement_symbol_id,
+                                                            has_adapter: row.operand_count == 2u64,
+                                                            adapter_symbol_id: row.adapter_symbol_id,
+                                                            selecting_machine_id: row.author_symbol_id,
+                                                            event_ordinal: group_ordinal
+                                                        };
+                                                        output.count = write_index + 1u64;
+                                                        let next_ordinal: u64 = match group_ordinal < executed_events.length {
+                                                            true -> group_ordinal + 1u64,
+                                                            false -> group_ordinal
+                                                        };
+                                                        walk_executed_groups(
+                                                            has_valid_build_activation,
+                                                            sorted_formations,
+                                                            executed_events,
+                                                            event_index + 1u64,
+                                                            next_ordinal,
+                                                            output
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

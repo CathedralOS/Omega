@@ -1,0 +1,253 @@
+use product_declarations.omg as decls;
+
+public trait CompilerDriverProductDeclarationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_request_alignment_and_service_audit_admission()
+    satisfies CompilerDriverProductDeclarationsTests::run
+    crashes? Trap
+{
+    let formations: [|decls|::AuthoredFormationRow; 2] = [
+        |decls|::AuthoredFormationRow {
+            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 0u64, span_start: 10u64, span_end: 20u64 },
+            operation: |decls|::OP_SERVICE_AUDIT,
+            author_symbol_id: 70u64,
+            author_in_build_scope: true,
+            request_signature_id: 1001u64,
+            shape_valid: true,
+            operand_count: 1u64,
+            primary_operand_has_application: false,
+            primary_resolved: true,
+            primary_is_boundary: true,
+            primary_generic_parameter_count: 0u64,
+            primary_symbol_id: 502u64,
+            adapter_has_application: false,
+            adapter_resolved: false,
+            adapter_symbol_id: 0u64,
+            authored_path_id: 1u64
+        },
+        |decls|::AuthoredFormationRow {
+            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 0u64, span_start: 30u64, span_end: 45u64 },
+            operation: |decls|::OP_SERVICE_AUDIT,
+            author_symbol_id: 70u64,
+            author_in_build_scope: true,
+            request_signature_id: 1002u64,
+            shape_valid: true,
+            operand_count: 1u64,
+            primary_operand_has_application: false,
+            primary_resolved: true,
+            primary_is_boundary: true,
+            primary_generic_parameter_count: 0u64,
+            primary_symbol_id: 501u64,
+            adapter_has_application: false,
+            adapter_resolved: false,
+            adapter_symbol_id: 0u64,
+            authored_path_id: 2u64
+        }
+    ];
+
+    // Wire compatibility request is refused
+    let wire_ops: [u8; 1] = [|decls|::OP_WIRE_COMPATIBILITY];
+    let ok_ops: [u8; 2] = [|decls|::OP_SERVICE_AUDIT, |decls|::OP_SERVICE_AUDIT];
+    require_true(|decls|::check_declaration_request_alignment(wire_ops[0u64..1u64], ok_ops[0u64..0u64], formations[0u64..0u64]) == |decls|::DECL_UNSUPPORTED_OPERATION);
+    // Mismatched formation count is refused
+    require_true(|decls|::check_declaration_request_alignment(ok_ops[0u64..2u64], ok_ops[0u64..0u64], formations[0u64..1u64]) == |decls|::DECL_FORMATION_MISSING);
+    // Exact alignment passes
+    require_true(|decls|::check_declaration_request_alignment(ok_ops[0u64..2u64], ok_ops[0u64..0u64], formations[0u64..2u64]) == |decls|::DECL_OK);
+
+    // Executed events produce sorted deduplicated audit symbols [501, 502]
+    let executed: [|decls|::ExecutedDeclarationEvent; 3] = [
+        |decls|::ExecutedDeclarationEvent {
+            operation: |decls|::OP_SERVICE_AUDIT,
+            occurrence: formations[0u64].occurrence,
+            request_signature_id: 1001u64,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            author_symbol_id: 70u64,
+            has_closed_requirement: false,
+            closed_requirement_valid: false,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            has_evaluated_configuration: false
+        },
+        |decls|::ExecutedDeclarationEvent {
+            operation: |decls|::OP_SERVICE_AUDIT,
+            occurrence: formations[1u64].occurrence,
+            request_signature_id: 1002u64,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            author_symbol_id: 70u64,
+            has_closed_requirement: false,
+            closed_requirement_valid: false,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            has_evaluated_configuration: false
+        },
+        |decls|::ExecutedDeclarationEvent {
+            operation: |decls|::OP_SERVICE_AUDIT,
+            occurrence: formations[0u64].occurrence,
+            request_signature_id: 1001u64,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            author_symbol_id: 70u64,
+            has_closed_requirement: false,
+            closed_requirement_valid: false,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            has_evaluated_configuration: false
+        }
+    ];
+    mutable audits: |decls|::AdmittedServiceAudits;
+    let status: u8 = |decls|::admit_service_audits(true, formations[0u64..2u64], executed[0u64..3u64], @mutable audits);
+    require_true(status == |decls|::DECL_OK);
+    require_true(audits.count == 2u64);
+    require_true(audits.service_symbol_ids[0u64] == 501u64 && audits.service_symbol_ids[1u64] == 502u64);
+}
+
+public machine test_deferred_service_parent_graph_expansion()
+    satisfies CompilerDriverProductDeclarationsTests::run
+    crashes? Trap
+{
+    // Node 0 -> parents [1, 2], Node 1 -> parent [2], Node 2 -> parent [0] (cycle tests seen-set)
+    let reach_nodes: [|decls|::ServiceReachNode; 3] = [
+        |decls|::ServiceReachNode {
+            service_symbol_id: 100u64,
+            has_portable_identity: true,
+            application_identity_id: 3000u64,
+            parent_count: 2u64,
+            parent_node_indices: [1u64, 2u64, 0u64, 0u64]
+        },
+        |decls|::ServiceReachNode {
+            service_symbol_id: 101u64,
+            has_portable_identity: true,
+            application_identity_id: 1000u64,
+            parent_count: 1u64,
+            parent_node_indices: [2u64, 0u64, 0u64, 0u64]
+        },
+        |decls|::ServiceReachNode {
+            service_symbol_id: 102u64,
+            has_portable_identity: true,
+            application_identity_id: 2000u64,
+            parent_count: 1u64,
+            parent_node_indices: [0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+
+    mutable out: |decls|::DeferredServiceIdentities;
+    let status: u8 = |decls|::expand_deferred_service_identities(100u64, 55u64, reach_nodes[0u64..3u64], @mutable out);
+    require_true(status == |decls|::DECL_OK);
+    require_true(out.identity_count == 3u64);
+    require_true(out.identity_ids[0u64] == 1000u64 && out.identity_ids[1u64] == 2000u64 && out.identity_ids[2u64] == 3000u64);
+    require_true(|decls|::deferred_identity_sets_equal(@out, @out));
+    mutable different_out: |decls|::DeferredServiceIdentities = out;
+    different_out.identity_ids[1u64] = 9999u64;
+    require_true(!|decls|::deferred_identity_sets_equal(@out, @different_out));
+
+    // Negative twin: unknown service symbol fails closed
+    mutable missing_out: |decls|::DeferredServiceIdentities;
+    let missing_status: u8 = |decls|::expand_deferred_service_identities(999u64, 55u64, reach_nodes[0u64..3u64], @mutable missing_out);
+    require_true(missing_status == |decls|::DECL_OPERAND_INVALID);
+}
+
+public machine test_group_admission_closed_requirements_and_duplicate_refusal()
+    satisfies CompilerDriverProductDeclarationsTests::run
+    crashes? Trap
+{
+    let formations: [|decls|::AuthoredFormationRow; 2] = [
+        |decls|::AuthoredFormationRow {
+            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 1u64, span_start: 10u64, span_end: 25u64 },
+            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+            author_symbol_id: 80u64,
+            author_in_build_scope: true,
+            request_signature_id: 2001u64,
+            shape_valid: true,
+            operand_count: 2u64,
+            primary_operand_has_application: true,
+            primary_resolved: true,
+            primary_is_boundary: false,
+            primary_generic_parameter_count: 1u64,
+            primary_symbol_id: 900u64,
+            adapter_has_application: false,
+            adapter_resolved: true,
+            adapter_symbol_id: 950u64,
+            authored_path_id: 10u64
+        },
+        |decls|::AuthoredFormationRow {
+            occurrence: |decls|::DeclarationOccurrenceKey { source_id: 1u64, span_start: 30u64, span_end: 45u64 },
+            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+            author_symbol_id: 80u64,
+            author_in_build_scope: true,
+            request_signature_id: 2002u64,
+            shape_valid: true,
+            operand_count: 1u64,
+            primary_operand_has_application: false,
+            primary_resolved: true,
+            primary_is_boundary: false,
+            primary_generic_parameter_count: 0u64,
+            primary_symbol_id: 901u64,
+            adapter_has_application: false,
+            adapter_resolved: false,
+            adapter_symbol_id: 0u64,
+            authored_path_id: 11u64
+        }
+    ];
+    let events_ok: [|decls|::ExecutedDeclarationEvent; 2] = [
+        |decls|::ExecutedDeclarationEvent {
+            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+            occurrence: formations[0u64].occurrence,
+            request_signature_id: 2001u64,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            author_symbol_id: 80u64,
+            has_closed_requirement: true,
+            closed_requirement_valid: true,
+            closed_requirement_template_id: 900u64,
+            closed_requirement_symbol_id: 9001u64,
+            has_evaluated_configuration: true
+        },
+        |decls|::ExecutedDeclarationEvent {
+            operation: |decls|::OP_TEST_GROUP_REGISTRATION,
+            occurrence: formations[1u64].occurrence,
+            request_signature_id: 2002u64,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            author_symbol_id: 80u64,
+            has_closed_requirement: false,
+            closed_requirement_valid: false,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            has_evaluated_configuration: true
+        }
+    ];
+
+    mutable table: |decls|::AdmittedTestGroupTable;
+    let ok_status: u8 = |decls|::admit_test_groups(true, formations[0u64..2u64], events_ok[0u64..2u64], @mutable table);
+    require_true(ok_status == |decls|::DECL_OK);
+    require_true(table.count == 2u64);
+    require_true(table.rows[0u64].has_adapter && table.rows[0u64].adapter_symbol_id == 950u64);
+    require_true(table.rows[0u64].closed_requirement_symbol_id == 9001u64);
+    require_true(!table.rows[1u64].has_adapter && table.rows[1u64].event_ordinal == 1u64);
+
+    // Negative twin: repeating same (requirement, closed_requirement) refuses
+    let events_dup: [|decls|::ExecutedDeclarationEvent; 2] = [events_ok[0u64], events_ok[0u64]];
+    mutable dup_table: |decls|::AdmittedTestGroupTable;
+    let dup_status: u8 = |decls|::admit_test_groups(true, formations[0u64..2u64], events_dup[0u64..2u64], @mutable dup_table);
+    require_true(dup_status == |decls|::DECL_DUPLICATE_TEST_GROUP);
+}

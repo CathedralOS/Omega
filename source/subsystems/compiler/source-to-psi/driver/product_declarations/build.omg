@@ -1,0 +1,8 @@
+use product_declarations_test.omg as declaration_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_product_declarations" };
+    _ = builder.tests.group::<|declaration_tests|::CompilerDriverProductDeclarationsTests::run>();
+}
