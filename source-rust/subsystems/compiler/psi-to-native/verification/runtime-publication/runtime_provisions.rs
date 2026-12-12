@@ -149,6 +149,73 @@ pub struct TerminalRuntimeHostProvisions<A> {
     borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts,
 }
 
+/// Sorted index mapping each external binding's resolved `(requirement, optional_plan_id)`
+/// target to its slice position so foreign host provision matching stays `O(log E)` instead
+/// of rescanning `external_bindings` for every host provision.
+struct ExternalBindingIndex<'a> {
+    rows: Vec<(&'a str, Option<u64>, usize)>,
+}
+
+impl<'a> ExternalBindingIndex<'a> {
+    fn build(
+        selected: &'a build_providers::selections::SelectedProviderPlanFacts,
+        external_bindings: &'a [calling_conventions::ExternalBindingRow],
+    ) -> Self {
+        Self::from_targets(
+            external_bindings
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| {
+                    let (expected_requirement, expected_plan_identity) =
+                        selected.selected_requirement_target(&row.requirement_identity)?;
+                    Some((expected_requirement, expected_plan_identity, index))
+                }),
+        )
+    }
+
+    fn from_targets(targets: impl IntoIterator<Item = (&'a str, Option<u64>, usize)>) -> Self {
+        let mut rows: Vec<_> = targets.into_iter().collect();
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.0, row.1)) {
+            rows.sort_unstable_by_key(|row| (row.0, row.1));
+        }
+        Self { rows }
+    }
+
+    fn unique_match(
+        &self,
+        requirement: &str,
+        provider_plan_report_identity: u64,
+    ) -> Result<Option<usize>, &'static str> {
+        let wild_start = self
+            .rows
+            .partition_point(|row| (row.0, row.1) < (requirement, None));
+        let mut matched: Option<usize> = None;
+        for &(row_req, row_plan, index) in &self.rows[wild_start..] {
+            if row_req != requirement || row_plan.is_some() {
+                break;
+            }
+            if matched.is_some() {
+                return Err("runtime foreign calling application is ambiguous");
+            }
+            matched = Some(index);
+        }
+        let plan_key = Some(provider_plan_report_identity);
+        let plan_start = self
+            .rows
+            .partition_point(|row| (row.0, row.1) < (requirement, plan_key));
+        for &(row_req, row_plan, index) in &self.rows[plan_start..] {
+            if row_req != requirement || row_plan != plan_key {
+                break;
+            }
+            if matched.is_some() {
+                return Err("runtime foreign calling application is ambiguous");
+            }
+            matched = Some(index);
+        }
+        Ok(matched)
+    }
+}
+
 impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
     pub fn admit(
         installation: Option<&psi_provider_selections::AdmittedProviderSelections>,
@@ -200,6 +267,8 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                 }
                 rows
             });
+        let index_external_bindings = host.len() > 1 && external_bindings.len() > 8;
+        let mut external_binding_index: Option<ExternalBindingIndex<'_>> = None;
         let mut host_requirements = Vec::new();
         let mut cached_profile: Option<target::TargetProfile> = None;
         for provision in &mut host {
@@ -358,17 +427,27 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                         "runtime host provision lost its exact selected requirement row".into(),
                     );
                 }
-                let mut rows = external_bindings.iter().filter(|row| {
-                    selected.selected_row_matches_requirement(
-                        &row.requirement_identity,
-                        requirement,
-                        binding.provider_plan_report_identity(),
-                    )
-                });
-                let row = rows.next();
-                if rows.next().is_some() {
-                    return Err("runtime foreign calling application is ambiguous".into());
-                }
+                let row = if index_external_bindings {
+                    let index = external_binding_index.get_or_insert_with(|| {
+                        ExternalBindingIndex::build(selected, external_bindings)
+                    });
+                    index
+                        .unique_match(requirement, binding.provider_plan_report_identity())?
+                        .map(|row_index| &external_bindings[row_index])
+                } else {
+                    let mut rows = external_bindings.iter().filter(|row| {
+                        selected.selected_row_matches_requirement(
+                            &row.requirement_identity,
+                            requirement,
+                            binding.provider_plan_report_identity(),
+                        )
+                    });
+                    let row = rows.next();
+                    if rows.next().is_some() {
+                        return Err("runtime foreign calling application is ambiguous".into());
+                    }
+                    row
+                };
                 row.and_then(|row| row.calling_application(&abi)).cloned()
             };
             if let Some(application) = &calling_application {
@@ -875,5 +954,110 @@ impl NativeRuntimePlan<AdmittedRuntimeForeignCall> {
             target_provider_proposals: Vec::new(),
             host_provisions,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExternalBindingIndex;
+    use build_providers::selections::SelectedProviderPlanFacts;
+    use calling_conventions::{ExternalBindingKind, ExternalBindingRow};
+
+    fn external_row(requirement: &str) -> ExternalBindingRow {
+        ExternalBindingRow {
+            target_name: "macos_arm64".into(),
+            trait_name: "Host".into(),
+            method: requirement.into(),
+            requirement_identity: requirement.into(),
+            provider_type: "Provider".into(),
+            calling_applications: Vec::new(),
+            binding: ExternalBindingKind::Syscall { number: 1 },
+        }
+    }
+
+    #[test]
+    fn external_binding_index_matches_linear_target_semantics() {
+        let targets: Vec<(&str, Option<u64>, usize)> = vec![
+            ("req_pinned_dup", Some(10), 0),
+            ("req_unique_wild", None, 1),
+            ("req_unique_pinned", Some(20), 2),
+            ("req_unique_pinned", Some(30), 3),
+            ("req_wild_and_pinned", None, 4),
+            ("req_wild_and_pinned", Some(40), 5),
+            ("req_pinned_dup", Some(10), 6),
+            ("req_wild_dup", None, 7),
+            ("req_wild_dup", None, 8),
+            ("req_extra", Some(50), 9),
+        ];
+        let index = ExternalBindingIndex::from_targets(targets.iter().copied());
+        let linear = |requirement: &str, plan_id: u64| -> Result<Option<usize>, &'static str> {
+            let mut matches = targets
+                .iter()
+                .filter(|&&(req, plan, _)| {
+                    req == requirement && plan.is_none_or(|id| id == plan_id)
+                })
+                .map(|&(_, _, idx)| idx);
+            let first = matches.next();
+            if matches.next().is_some() {
+                return Err("runtime foreign calling application is ambiguous");
+            }
+            Ok(first)
+        };
+
+        let queries = [
+            ("req_absent", 10),
+            ("req_unique_wild", 99),
+            ("req_unique_pinned", 20),
+            ("req_unique_pinned", 30),
+            ("req_unique_pinned", 99),
+            ("req_wild_and_pinned", 40),
+            ("req_wild_and_pinned", 41),
+            ("req_pinned_dup", 10),
+            ("req_pinned_dup", 11),
+            ("req_wild_dup", 10),
+            ("req_extra", 50),
+        ];
+        for (req, plan_id) in queries {
+            assert_eq!(
+                index.unique_match(req, plan_id),
+                linear(req, plan_id),
+                "mismatch for ({req}, {plan_id})"
+            );
+        }
+        assert_eq!(index.unique_match("req_unique_wild", 99), Ok(Some(1)));
+        assert_eq!(index.unique_match("req_unique_pinned", 20), Ok(Some(2)));
+        assert_eq!(index.unique_match("req_unique_pinned", 30), Ok(Some(3)));
+        assert_eq!(index.unique_match("req_unique_pinned", 99), Ok(None));
+        assert!(index.unique_match("req_wild_and_pinned", 40).is_err());
+        assert_eq!(index.unique_match("req_wild_and_pinned", 41), Ok(Some(4)));
+        assert!(index.unique_match("req_pinned_dup", 10).is_err());
+        assert!(index.unique_match("req_wild_dup", 10).is_err());
+    }
+
+    #[test]
+    fn external_binding_index_build_matches_selected_facts_linear_scan() {
+        let selected = SelectedProviderPlanFacts::default();
+        let rows: Vec<ExternalBindingRow> = (0..12)
+            .map(|i| {
+                let name = if i == 11 {
+                    "req_03".to_owned()
+                } else {
+                    format!("req_{i:02}")
+                };
+                external_row(&name)
+            })
+            .collect();
+        let index = ExternalBindingIndex::build(&selected, &rows);
+        for query in ["req_00", "req_03", "req_07", "req_10", "req_missing"] {
+            let mut linear = rows.iter().enumerate().filter(|(_, row)| {
+                selected.selected_row_matches_requirement(&row.requirement_identity, query, 777)
+            });
+            let expected = match (linear.next(), linear.next()) {
+                (None, _) => Ok(None),
+                (Some((idx, _)), None) => Ok(Some(idx)),
+                (Some(_), Some(_)) => Err("runtime foreign calling application is ambiguous"),
+            };
+            assert_eq!(index.unique_match(query, 777), expected);
+        }
     }
 }
