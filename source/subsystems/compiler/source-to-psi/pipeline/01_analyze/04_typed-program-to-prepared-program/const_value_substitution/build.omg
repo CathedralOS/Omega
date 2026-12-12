@@ -1,0 +1,8 @@
+use const_value_substitution_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_const_value_substitution" };
+    _ = builder.tests.group::<|test|::Stage04ConstValueSubstitutionTests::run>();
+}

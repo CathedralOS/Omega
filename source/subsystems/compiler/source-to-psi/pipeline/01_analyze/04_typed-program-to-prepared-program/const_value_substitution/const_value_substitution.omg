@@ -1,0 +1,558 @@
+/*
+Stage 01_analyze/04_typed-program-to-prepared-program:
+Closed static value substitution, projection folding (`Setting.minimum`, `Setting[1]`)
+with no-projection fast path, in-place const aggregate folding, and bounded exact
+constant integer evaluation.
+
+1:1 Omega port of `substitute_values`, `substituted_const_aggregate`, and
+`substituted_const_int` from
+`source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/applications/substitution.rs`.
+*/
+
+public const EXPR_KIND_OTHER: u8 = 0u8;
+public const EXPR_KIND_NAME: u8 = 1u8;
+public const EXPR_KIND_INTEGER: u8 = 2u8;
+public const EXPR_KIND_BOOLEAN: u8 = 3u8;
+public const EXPR_KIND_STRUCT_LITERAL: u8 = 4u8;
+public const EXPR_KIND_ARRAY_LITERAL: u8 = 5u8;
+public const EXPR_KIND_MEMBER: u8 = 6u8;
+public const EXPR_KIND_INDEXED: u8 = 7u8;
+
+public const BINOP_ADD: u8 = 0u8;
+public const BINOP_SUB: u8 = 1u8;
+public const BINOP_MUL: u8 = 2u8;
+
+public const EVAL_UNDECIDED: u8 = 0u8;
+public const EVAL_VALUE: u8 = 1u8;
+public const EVAL_REJECTED_RANGE: u8 = 2u8;
+
+public data ClosedValueOperand [copy] {
+    parameter_symbol: u64;
+    has_closed_value: bool;
+    value_kind: u8;
+    integer_value: u64;
+    bool_value: bool;
+    aggregate_offset: u64;
+    aggregate_count: u64;
+}
+
+public data ExprNodeRow [copy] {
+    kind: u8;
+    symbol: u64;
+    has_static_application: bool;
+    member_count: u64;
+    integer_value: u64;
+    bool_value: bool;
+    has_case_symbol: bool;
+    child_offset: u64;
+    child_count: u64;
+    receiver_index: u64;
+    index_expr_index: u64;
+    field_symbol: u64;
+}
+
+public data StructFieldRow [copy] {
+    field_symbol: u64;
+    value_expr_index: u64;
+}
+
+public data ValueSubstitutionSummary [copy] {
+    replaced_name_count: u64;
+    had_projections: bool;
+    folded_projection_count: u64;
+    folding_passes: u64;
+}
+
+public data AggregateFoldResult [copy] {
+    all_resolved: bool;
+    changed: bool;
+}
+
+public data ConstIntEvalOutcome [copy] {
+    status: u8;
+    value: u64;
+    carrier_max: u64;
+}
+
+machine any_operand_has_closed_value_loop(
+    operands: @[ClosedValueOperand],
+    operand_count: u64,
+    operand_index: u64
+) -> bool
+    requires operand_index <= operand_count, operand_count <= operands.length
+    terminates by operand_count - operand_index
+{
+    transition operand_index < operand_count {
+        false -> false,
+        true ->
+            match operands[operand_index].has_closed_value {
+                true -> true,
+                false -> any_operand_has_closed_value_loop(operands, operand_count, operand_index + 1u64)
+            }
+    }
+}
+
+machine find_closed_operand_loop(
+    operands: @[ClosedValueOperand],
+    operand_count: u64,
+    operand_index: u64,
+    target_symbol: u64
+) -> u64
+    requires operand_index <= operand_count, operand_count <= operands.length
+    ensures result <= operand_count
+    terminates by operand_count - operand_index
+{
+    transition operand_index < operand_count {
+        false -> operand_count,
+        true -> {
+            let operand: ClosedValueOperand = operands[operand_index];
+            match operand.has_closed_value && operand.parameter_symbol == target_symbol {
+                true -> operand_index,
+                false -> find_closed_operand_loop(operands, operand_count, operand_index + 1u64, target_symbol)
+            }
+        }
+    }
+}
+
+machine replace_names_and_detect_projections_loop(
+    expressions: @mutable [ExprNodeRow],
+    expression_start: u64,
+    expression_count: u64,
+    expression_index: u64,
+    operands: @[ClosedValueOperand],
+    operand_count: u64,
+    replaced_count: u64,
+    has_projection: bool
+) -> ValueSubstitutionSummary
+    requires expression_start <= expression_index, expression_index <= expression_count, expression_count <= expressions.length
+    requires operand_count <= operands.length
+    terminates by expression_count - expression_index
+{
+    transition expression_index < expression_count {
+        false ->
+            ValueSubstitutionSummary {
+                replaced_name_count: replaced_count,
+                had_projections: has_projection,
+                folded_projection_count: 0u64,
+                folding_passes: 0u64
+            },
+        true -> {
+            let node: ExprNodeRow = expressions[expression_index];
+            match {
+                node.kind == EXPR_KIND_NAME && node.symbol != 0u64 && !node.has_static_application && node.member_count == 1u64 -> {
+                    let operand_slot: u64 = find_closed_operand_loop(operands, operand_count, 0u64, node.symbol);
+                    match operand_slot < operand_count {
+                        true -> {
+                            let operand: ClosedValueOperand = operands[operand_slot];
+                            expressions[expression_index] = ExprNodeRow {
+                                kind: operand.value_kind,
+                                symbol: 0u64,
+                                has_static_application: false,
+                                member_count: 0u64,
+                                integer_value: operand.integer_value,
+                                bool_value: operand.bool_value,
+                                has_case_symbol: false,
+                                child_offset: operand.aggregate_offset,
+                                child_count: operand.aggregate_count,
+                                receiver_index: 0u64,
+                                index_expr_index: 0u64,
+                                field_symbol: 0u64
+                            };
+                            let next_replaced: u64 = match replaced_count < 1000000000u64 {
+                                true -> replaced_count + 1u64,
+                                false -> replaced_count
+                            };
+                            replace_names_and_detect_projections_loop(
+                                expressions,
+                                expression_start,
+                                expression_count,
+                                expression_index + 1u64,
+                                operands,
+                                operand_count,
+                                next_replaced,
+                                has_projection
+                            )
+                        },
+                        false ->
+                            replace_names_and_detect_projections_loop(
+                                expressions,
+                                expression_start,
+                                expression_count,
+                                expression_index + 1u64,
+                                operands,
+                                operand_count,
+                                replaced_count,
+                                has_projection
+                            )
+                    }
+                },
+                node.kind == EXPR_KIND_MEMBER || node.kind == EXPR_KIND_INDEXED ->
+                    replace_names_and_detect_projections_loop(
+                        expressions,
+                        expression_start,
+                        expression_count,
+                        expression_index + 1u64,
+                        operands,
+                        operand_count,
+                        replaced_count,
+                        true
+                    ),
+                _ ->
+                    replace_names_and_detect_projections_loop(
+                        expressions,
+                        expression_start,
+                        expression_count,
+                        expression_index + 1u64,
+                        operands,
+                        operand_count,
+                        replaced_count,
+                        has_projection
+                    )
+            }
+        }
+    }
+}
+
+machine find_struct_field_loop(
+    struct_fields: @[StructFieldRow],
+    field_offset: u64,
+    field_count: u64,
+    field_index: u64,
+    target_field_symbol: u64
+) -> u64
+    requires field_offset <= struct_fields.length
+    requires field_count <= struct_fields.length - field_offset
+    requires field_index <= field_count
+    ensures result <= field_count
+    terminates by field_count - field_index
+{
+    transition field_index < field_count {
+        false -> field_count,
+        true ->
+            match struct_fields[field_offset + field_index].field_symbol == target_field_symbol {
+                true -> field_index,
+                false -> find_struct_field_loop(struct_fields, field_offset, field_count, field_index + 1u64, target_field_symbol)
+            }
+    }
+}
+
+machine fold_projections_single_pass_loop(
+    expressions: @mutable [ExprNodeRow],
+    expression_start: u64,
+    expression_count: u64,
+    expression_index: u64,
+    struct_fields: @[StructFieldRow],
+    array_elements: @[u64],
+    folded_in_pass: u64
+) -> u64
+    requires expression_start <= expression_index, expression_index <= expression_count, expression_count <= expressions.length
+    terminates by expression_count - expression_index
+{
+    transition expression_index < expression_count {
+        false -> folded_in_pass,
+        true -> {
+            let node: ExprNodeRow = expressions[expression_index];
+            let folded_this: bool = match {
+                node.kind == EXPR_KIND_MEMBER && node.receiver_index < expression_count -> {
+                    let receiver: ExprNodeRow = expressions[node.receiver_index];
+                    match receiver.kind == EXPR_KIND_STRUCT_LITERAL && !receiver.has_case_symbol && receiver.child_offset <= struct_fields.length
+                            && receiver.child_count <= struct_fields.length - receiver.child_offset {
+                        false -> false,
+                        true -> {
+                            let matched_slot: u64 = find_struct_field_loop(struct_fields, receiver.child_offset, receiver.child_count, 0u64, node.field_symbol);
+                            match matched_slot < receiver.child_count {
+                                false -> false,
+                                true -> {
+                                    let projected_expr: u64 = struct_fields[receiver.child_offset + matched_slot].value_expr_index;
+                                    match projected_expr < expression_count && projected_expr < expressions.length {
+                                        true -> {
+                                            expressions[expression_index] = expressions[projected_expr];
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                node.kind == EXPR_KIND_INDEXED && node.receiver_index < expression_count && node.index_expr_index < expression_count -> {
+                    let collection: ExprNodeRow = expressions[node.receiver_index];
+                    let index_node: ExprNodeRow = expressions[node.index_expr_index];
+                    match collection.kind == EXPR_KIND_ARRAY_LITERAL && index_node.kind == EXPR_KIND_INTEGER && collection.child_offset <= array_elements.length
+                            && collection.child_count <= array_elements.length - collection.child_offset && index_node.integer_value < collection.child_count {
+                        false -> false,
+                        true -> {
+                            let projected_expr: u64 = array_elements[collection.child_offset + index_node.integer_value];
+                            match projected_expr < expression_count && projected_expr < expressions.length {
+                                true -> {
+                                    expressions[expression_index] = expressions[projected_expr];
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            };
+            let next_folded: u64 = match folded_this && folded_in_pass < 1000000000u64 {
+                true -> folded_in_pass + 1u64,
+                false -> folded_in_pass
+            };
+            fold_projections_single_pass_loop(
+                expressions,
+                expression_start,
+                expression_count,
+                expression_index + 1u64,
+                struct_fields,
+                array_elements,
+                next_folded
+            )
+        }
+    }
+}
+
+machine fold_projections_fixpoint_loop(
+    expressions: @mutable [ExprNodeRow],
+    expression_start: u64,
+    expression_count: u64,
+    struct_fields: @[StructFieldRow],
+    array_elements: @[u64],
+    replaced_name_count: u64,
+    total_folded: u64,
+    passes_run: u64,
+    passes_remaining: u64
+) -> ValueSubstitutionSummary
+    requires expression_start <= expression_count, expression_count <= expressions.length
+    terminates by passes_remaining
+{
+    transition passes_remaining > 0u64 {
+        false ->
+            ValueSubstitutionSummary {
+                replaced_name_count: replaced_name_count,
+                had_projections: true,
+                folded_projection_count: total_folded,
+                folding_passes: passes_run
+            },
+        true -> {
+            let folded_this_pass: u64 = fold_projections_single_pass_loop(
+                expressions,
+                expression_start,
+                expression_count,
+                expression_start,
+                struct_fields,
+                array_elements,
+                0u64
+            );
+            let next_passes: u64 = match passes_run < 1000000000u64 {
+                true -> passes_run + 1u64,
+                false -> passes_run
+            };
+            match folded_this_pass == 0u64 {
+                true ->
+                    ValueSubstitutionSummary {
+                        replaced_name_count: replaced_name_count,
+                        had_projections: true,
+                        folded_projection_count: total_folded,
+                        folding_passes: next_passes
+                    },
+                false -> {
+                    let next_total: u64 = match total_folded <= 1000000000u64 && folded_this_pass <= 1000000000u64 {
+                        true -> total_folded + folded_this_pass,
+                        false -> total_folded
+                    };
+                    fold_projections_fixpoint_loop(
+                        expressions,
+                        expression_start,
+                        expression_count,
+                        struct_fields,
+                        array_elements,
+                        replaced_name_count,
+                        next_total,
+                        next_passes,
+                        passes_remaining - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Substitute closed static values into expressions `[expression_start..expression_count]`
+// and fold literal struct/array projections only when `has_projection` was observed.
+// Mirrors `substitution::substitute_values`.
+public machine substitute_values_and_fold_projections(
+    expressions: @mutable [ExprNodeRow],
+    expression_start: u64,
+    expression_count: u64,
+    operands: @[ClosedValueOperand],
+    operand_count: u64,
+    struct_fields: @[StructFieldRow],
+    array_elements: @[u64]
+) -> ValueSubstitutionSummary
+    requires expression_start <= expression_count, expression_count <= expressions.length
+    requires operand_count <= operands.length
+{
+    match any_operand_has_closed_value_loop(operands, operand_count, 0u64) {
+        false -> ValueSubstitutionSummary {
+                replaced_name_count: 0u64,
+                had_projections: false,
+                folded_projection_count: 0u64,
+                folding_passes: 0u64
+            },
+        true -> {
+            let after_names: ValueSubstitutionSummary = replace_names_and_detect_projections_loop(
+                expressions,
+                expression_start,
+                expression_count,
+                expression_start,
+                operands,
+                operand_count,
+                0u64,
+                false
+            );
+            match after_names.had_projections {
+                false -> after_names,
+                true ->
+                    fold_projections_fixpoint_loop(
+                        expressions,
+                        expression_start,
+                        expression_count,
+                        struct_fields,
+                        array_elements,
+                        after_names.replaced_name_count,
+                        0u64,
+                        0u64,
+                        expression_count - expression_start
+                    )
+            }
+        }
+    }
+}
+
+// In-place folding of struct literal fields matching our single-buffer optimization
+// in `substitution::substituted_const_aggregate`.
+public machine fold_struct_fields_in_place(
+    fields: @mutable [StructFieldRow],
+    field_count: u64,
+    expressions: @[ExprNodeRow],
+    operands: @[ClosedValueOperand],
+    operand_count: u64
+) -> AggregateFoldResult
+    requires field_count <= fields.length, operand_count <= operands.length
+{
+    fold_struct_fields_loop(fields, field_count, 0u64, expressions, operands, operand_count, false)
+}
+
+machine fold_struct_fields_loop(
+    fields: @mutable [StructFieldRow],
+    field_count: u64,
+    field_index: u64,
+    expressions: @[ExprNodeRow],
+    operands: @[ClosedValueOperand],
+    operand_count: u64,
+    changed: bool
+) -> AggregateFoldResult
+    requires field_index <= field_count, field_count <= fields.length, operand_count <= operands.length
+    terminates by field_count - field_index
+{
+    transition field_index < field_count {
+        false -> AggregateFoldResult { all_resolved: true, changed: changed },
+        true -> {
+            let field: StructFieldRow = fields[field_index];
+            match field.value_expr_index < expressions.length {
+                false -> AggregateFoldResult { all_resolved: false, changed: false },
+                true -> {
+                    let node: ExprNodeRow = expressions[field.value_expr_index];
+                    match {
+                        node.kind == EXPR_KIND_INTEGER || node.kind == EXPR_KIND_BOOLEAN ->
+                            fold_struct_fields_loop(fields, field_count, field_index + 1u64, expressions, operands, operand_count, changed),
+                        node.kind == EXPR_KIND_NAME && node.symbol != 0u64 && !node.has_static_application && node.member_count == 1u64 -> {
+                            let operand_slot: u64 = find_closed_operand_loop(operands, operand_count, 0u64, node.symbol);
+                            match operand_slot < operand_count {
+                                false -> AggregateFoldResult { all_resolved: false, changed: false },
+                                true -> {
+                                    fields[field_index] = StructFieldRow {
+                                        field_symbol: field.field_symbol,
+                                        value_expr_index: operands[operand_slot].aggregate_offset
+                                    };
+                                    fold_struct_fields_loop(fields, field_count, field_index + 1u64, expressions, operands, operand_count, true)
+                                }
+                            }
+                        },
+                        _ -> AggregateFoldResult { all_resolved: false, changed: false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Evaluate an exact unsigned binary operation (`+`, `-`, `*`) with explicit carrier
+// range admission checks matching `substituted_const_int`.
+public machine evaluate_exact_const_binary_u64(
+    operator: u8,
+    left_value: u64,
+    right_value: u64,
+    carrier_max: u64
+) -> ConstIntEvalOutcome {
+    match left_value > carrier_max || right_value > carrier_max {
+        true -> ConstIntEvalOutcome {
+                status: EVAL_REJECTED_RANGE,
+                value: 0u64,
+                carrier_max: carrier_max
+            },
+        false ->
+            match {
+                operator == BINOP_ADD ->
+                    match left_value <= carrier_max - right_value {
+                        true -> ConstIntEvalOutcome {
+                                status: EVAL_VALUE,
+                                value: left_value + right_value,
+                                carrier_max: carrier_max
+                            },
+                        false -> ConstIntEvalOutcome {
+                                status: EVAL_REJECTED_RANGE,
+                                value: 0u64,
+                                carrier_max: carrier_max
+                            }
+                    },
+                operator == BINOP_SUB ->
+                    match left_value >= right_value {
+                        true -> ConstIntEvalOutcome {
+                                status: EVAL_VALUE,
+                                value: left_value - right_value,
+                                carrier_max: carrier_max
+                            },
+                        false -> ConstIntEvalOutcome {
+                                status: EVAL_REJECTED_RANGE,
+                                value: 0u64,
+                                carrier_max: carrier_max
+                            }
+                    },
+                operator == BINOP_MUL ->
+                    match right_value == 0u64 {
+                        true -> ConstIntEvalOutcome { status: EVAL_VALUE, value: 0u64, carrier_max: carrier_max },
+                        false ->
+                            match left_value <= carrier_max / right_value {
+                                true -> ConstIntEvalOutcome {
+                                        status: EVAL_VALUE,
+                                        value: left_value *% right_value,
+                                        carrier_max: carrier_max
+                                    },
+                                false -> ConstIntEvalOutcome {
+                                        status: EVAL_REJECTED_RANGE,
+                                        value: 0u64,
+                                        carrier_max: carrier_max
+                                    }
+                            }
+                    },
+                _ -> ConstIntEvalOutcome {
+                        status: EVAL_UNDECIDED,
+                        value: 0u64,
+                        carrier_max: carrier_max
+                    }
+            }
+    }
+}
