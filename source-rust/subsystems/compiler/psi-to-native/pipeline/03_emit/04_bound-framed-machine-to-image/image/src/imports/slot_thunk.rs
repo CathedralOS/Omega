@@ -215,15 +215,21 @@ impl FinalImage {
                 "does not match the ISA's canonical slot branch",
             ));
         }
-        let region = self
+        let byte_count = isa.byte_count();
+        let matches = |region: &&FinalExecutableRegion| {
+            region.origin == FinalExecutableRegionOrigin::ImportThunk
+                && region.section_offset == text_offset
+                && region.byte_count == byte_count
+                && region.symbol == symbol
+        };
+        let probe = self
             .executable_regions
+            .partition_point(|region| region.section_offset < text_offset);
+        let region = self.executable_regions[probe..]
             .iter()
-            .find(|region| {
-                region.origin == FinalExecutableRegionOrigin::ImportThunk
-                    && region.section_offset == text_offset
-                    && region.byte_count == isa.byte_count()
-                    && region.symbol == symbol
-            })
+            .take_while(|region| region.section_offset == text_offset)
+            .find(matches)
+            .or_else(|| self.executable_regions.iter().rev().find(matches))
             .ok_or_else(|| {
                 thunk_error(format, symbol, "is missing its executable-region record")
             })?;
