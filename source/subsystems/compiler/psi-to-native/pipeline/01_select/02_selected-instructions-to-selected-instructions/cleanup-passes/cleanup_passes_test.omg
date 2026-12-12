@@ -290,3 +290,43 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         && func.blocks[0u64].instructions[9u64].operand_1 == 21u32 && func.blocks[0u64].instructions[10u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
         && func.blocks[0u64].instructions[10u64].operand_1 == 20u32);
 }
+
+public machine test_sorted_split_store32_flat_map_forwarding_and_invalidation()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+{
+    let empty_entry: |cp|::SplitStore32Entry = |cp|::SplitStore32Entry {
+        slot_id: 0u32,
+        byte_offset: 0u32,
+        value_kind: 0u8,
+        value_vreg: 0u32
+    };
+    mutable entries: [|cp|::SplitStore32Entry; 6] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    // Insert high half before low half plus another slot to verify sorted binary-search placement.
+    let count1: u64 = |cp|::record_split_store32(@mutable entries[..], 0u64, 2u32, 12u32, |cp|::SPLIT_STORE_KIND_XMM, 31u32);
+    let count2: u64 = |cp|::record_split_store32(@mutable entries[..], count1, 2u32, 8u32, |cp|::SPLIT_STORE_KIND_XMM, 30u32);
+    let count3: u64 = |cp|::record_split_store32(@mutable entries[..], count2, 1u32, 0u32, |cp|::SPLIT_STORE_KIND_GPR, 10u32);
+    let count4: u64 = |cp|::record_split_store32(@mutable entries[..], count3, 1u32, 4u32, |cp|::SPLIT_STORE_KIND_GPR, 11u32);
+    require_true(count4 == 4u64);
+
+    let pair_slot2: |cp|::SplitStore32PairMatch = |cp|::lookup_split_store32_pair(@entries[..], count4, 2u32, 8u32);
+    require_true(pair_slot2.matched && pair_slot2.low_kind == |cp|::SPLIT_STORE_KIND_XMM && pair_slot2.low_vreg == 30u32 && pair_slot2.high_kind == |cp|::SPLIT_STORE_KIND_XMM
+        && pair_slot2.high_vreg == 31u32);
+
+    let pair_slot1: |cp|::SplitStore32PairMatch = |cp|::lookup_split_store32_pair(@entries[..], count4, 1u32, 0u32);
+    require_true(pair_slot1.matched && pair_slot1.low_kind == |cp|::SPLIT_STORE_KIND_GPR && pair_slot1.low_vreg == 10u32 && pair_slot1.high_kind == |cp|::SPLIT_STORE_KIND_GPR
+        && pair_slot1.high_vreg == 11u32);
+
+    // Partial write to slot 2 bytes [10, 14) overlaps both [8, 12) and [12, 16) while preserving slot 1.
+    let count_after_inv: u64 = |cp|::invalidate_split_stores32_range(@mutable entries[..], count4, 2u32, 10u32, 4u32);
+    require_true(count_after_inv == 2u64);
+    assert_eq_bool(|cp|::lookup_split_store32_pair(@entries[..], count_after_inv, 2u32, 8u32).matched, false);
+    assert_eq_bool(|cp|::lookup_split_store32_pair(@entries[..], count_after_inv, 1u32, 0u32).matched, true);
+}
