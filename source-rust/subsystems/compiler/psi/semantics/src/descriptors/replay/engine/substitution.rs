@@ -590,7 +590,7 @@ impl<'a> Replay<'a> {
                     }
                     forwarded.extend(actual.parameters.iter().copied());
                 }
-                if forwarded.len() > 1 {
+                if forwarded.len() > 1 && forwarded.windows(2).any(|pair| pair[0] >= pair[1]) {
                     forwarded.sort_unstable();
                     forwarded.dedup();
                 }

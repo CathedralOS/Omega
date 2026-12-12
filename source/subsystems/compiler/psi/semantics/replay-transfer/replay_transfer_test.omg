@@ -176,3 +176,39 @@ public machine test_cleanup_sequence_validation()
     let res_bad_args: |tp|::CleanupValidationResult = |tp|::validate_cleanup_sequence(bad_args, 2u64, 7u64);
     assert_true(!res_bad_args.valid);
 }
+
+public machine test_in_place_compaction_and_last_write_wins()
+    satisfies PsiSemanticsReplayTransferTests::run
+    crashes? Trap
+{
+    // Sorted targets: root1.f1 subsumes root1.f1.f2 and root1.f1.f2.f3; root1.f2 and root2 remain.
+    mutable targets: [|ot|::Location4; 5] = [
+        |ot|::loc_1(1u64, 1u64),
+        |ot|::loc_2(1u64, 1u64, 2u64),
+        |ot|::loc_3(1u64, 1u64, 2u64, 3u64),
+        |ot|::loc_1(1u64, 2u64),
+        |ot|::loc_whole(2u64)
+    ];
+    let kept_len: u64 = |ot|::compact_sorted_locations_in_place(@mutable targets[..], 5u64);
+    assert_true(kept_len == 3u64);
+    let kept0: |ot|::Location4 = targets[0u64];
+    let kept1: |ot|::Location4 = targets[1u64];
+    let kept2: |ot|::Location4 = targets[2u64];
+    assert_true(kept0.len <= 4u64 && |ot|::loc_equal(kept0, |ot|::loc_1(1u64, 1u64)));
+    assert_true(kept1.len <= 4u64 && |ot|::loc_equal(kept1, |ot|::loc_1(1u64, 2u64)));
+    assert_true(kept2.len <= 4u64 && |ot|::loc_equal(kept2, |ot|::loc_whole(2u64)));
+
+    // Stably sorted updates: later duplicate value_tag overwrites earlier value_tag in place.
+    mutable updates: [|ot|::KeyedUpdateRow; 5] = [
+        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 1u64), value_tag: 10u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 1u64), value_tag: 20u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 2u64), value_tag: 30u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 40u64 },
+        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 50u64 }
+    ];
+    let dedup_len: u64 = |ot|::dedup_last_wins_in_place(@mutable updates[..], 5u64);
+    assert_true(dedup_len == 3u64);
+    assert_true(updates[0u64].value_tag == 20u64);
+    assert_true(updates[1u64].value_tag == 30u64);
+    assert_true(updates[2u64].value_tag == 50u64);
+}

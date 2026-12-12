@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// Stably sort `(DescriptorLocation, Value)` updates by location and compact
+/// duplicate keys in-place preserving last-write-wins order without allocating.
+fn sort_and_dedup_last_wins(entries: &mut Vec<(DescriptorLocation, Value)>) {
+    if entries.len() <= 1 || entries.windows(2).all(|w| w[0].0 < w[1].0) {
+        return;
+    }
+    if !entries.is_sorted_by(|(a, _), (b, _)| a <= b) {
+        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    }
+    let mut write_cursor = 1usize;
+    for read_cursor in 1..entries.len() {
+        if entries[write_cursor - 1].0 == entries[read_cursor].0 {
+            entries.swap(write_cursor - 1, read_cursor);
+        } else {
+            if write_cursor != read_cursor {
+                entries.swap(write_cursor, read_cursor);
+            }
+            write_cursor += 1;
+        }
+    }
+    entries.truncate(write_cursor);
+}
+
 impl<'a> Replay<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
         if let Some(cell) =
@@ -160,11 +183,15 @@ impl<'a> Replay<'a> {
         }
 
         if !places_strictly_sorted {
-            if indirect.len() > 1 {
+            if indirect.len() > 1 && indirect.windows(2).any(|pair| pair[0] >= pair[1]) {
                 indirect.sort_unstable();
                 indirect.dedup();
             }
-            if unknown_projected_roots.len() > 1 {
+            if unknown_projected_roots.len() > 1
+                && unknown_projected_roots
+                    .windows(2)
+                    .any(|pair| pair[0] >= pair[1])
+            {
                 unknown_projected_roots.sort_unstable();
                 unknown_projected_roots.dedup();
             }
@@ -575,7 +602,7 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        if extended.len() > 1 {
+        if extended.len() > 1 && extended.windows(2).any(|pair| pair[0] >= pair[1]) {
             extended.sort();
             extended.dedup();
         }
@@ -998,21 +1025,7 @@ impl<'a> Replay<'a> {
         let updates = if cleared.is_empty() {
             filtered_assigned
         } else {
-            if !cleared.windows(2).all(|w| w[0].0 < w[1].0) {
-                cleared.sort_by(|(a, _), (b, _)| a.cmp(b));
-                let mut deduped: Vec<(DescriptorLocation, Value)> =
-                    Vec::with_capacity(cleared.len());
-                for entry in cleared {
-                    if let Some(last) = deduped.last_mut()
-                        && last.0 == entry.0
-                    {
-                        *last = entry;
-                    } else {
-                        deduped.push(entry);
-                    }
-                }
-                cleared = deduped;
-            }
+            sort_and_dedup_last_wins(&mut cleared);
             if filtered_assigned.is_empty() {
                 cleared
             } else {
@@ -1287,7 +1300,7 @@ impl<'a> Replay<'a> {
                     }
                 }
             }
-            if changed.len() > 1 {
+            if changed.len() > 1 && changed.windows(2).any(|pair| pair[0] >= pair[1]) {
                 changed.sort_unstable();
                 changed.dedup();
             }
@@ -1595,23 +1608,8 @@ impl<'a> Replay<'a> {
                 )
                 .map_err(|()| "a returned reference does not match the result's declared type")?;
             }
-            if use_direct_vec && !slot_updates.windows(2).all(|w| w[0].0 < w[1].0) {
-                slot_updates.sort_by(|(a, _), (b, _)| a.cmp(b));
-                let mut merged: Vec<(DescriptorLocation, Value)> =
-                    Vec::with_capacity(slot_updates.len());
-                for (location, incoming) in slot_updates {
-                    if let Some((last_loc, last_val)) = merged.last_mut()
-                        && *last_loc == location
-                    {
-                        match (last_val.as_mut(), incoming) {
-                            (Some(existing), Some(incoming)) => existing.extend(incoming),
-                            _ => *last_val = None,
-                        }
-                    } else {
-                        merged.push((location, incoming));
-                    }
-                }
-                slot_updates = merged;
+            if use_direct_vec {
+                state::sort_and_merge_assigned(&mut slot_updates);
             }
             let mut direct_overwrites: Vec<(DescriptorLocation, Value)> = Vec::new();
             for packet in summary.result.contents() {
@@ -1646,8 +1644,12 @@ impl<'a> Replay<'a> {
                                         .ok_or("activation lost its private backing")?,
                                     );
                                 }
-                                sources.sort();
-                                sources.dedup();
+                                if sources.len() > 1
+                                    && sources.windows(2).any(|pair| pair[0] >= pair[1])
+                                {
+                                    sources.sort();
+                                    sources.dedup();
+                                }
                                 let mut worker_result =
                                     Vec::with_capacity(backing.worker_result.len());
                                 for (path, inputs) in &backing.worker_result {
@@ -1662,8 +1664,12 @@ impl<'a> Replay<'a> {
                                             )?,
                                         );
                                     }
-                                    bound.sort();
-                                    bound.dedup();
+                                    if bound.len() > 1
+                                        && bound.windows(2).any(|pair| pair[0] >= pair[1])
+                                    {
+                                        bound.sort();
+                                        bound.dedup();
+                                    }
                                     worker_result.push((path.clone(), bound));
                                 }
                                 Some(ActivationBacking {
@@ -1738,21 +1744,7 @@ impl<'a> Replay<'a> {
                 if !direct_overwrites.is_empty() {
                     // Preserve last-write-wins order across contents then unknown
                     // overwrites via stable sort + dedup, then overlay onto slot_updates.
-                    if !direct_overwrites.windows(2).all(|w| w[0].0 < w[1].0) {
-                        direct_overwrites.sort_by(|(a, _), (b, _)| a.cmp(b));
-                        let mut deduped: Vec<(DescriptorLocation, Value)> =
-                            Vec::with_capacity(direct_overwrites.len());
-                        for entry in direct_overwrites {
-                            if let Some(last) = deduped.last_mut()
-                                && last.0 == entry.0
-                            {
-                                *last = entry;
-                            } else {
-                                deduped.push(entry);
-                            }
-                        }
-                        direct_overwrites = deduped;
-                    }
+                    sort_and_dedup_last_wins(&mut direct_overwrites);
                     if slot_updates.is_empty() {
                         slot_updates = direct_overwrites;
                     } else {

@@ -275,3 +275,107 @@ public machine overlap_tracker_check_and_insert(
         }
     }
 }
+
+public data KeyedUpdateRow [copy] {
+    location: Location4;
+    value_tag: u64;
+}
+
+machine compact_locations_loop(
+    locations: @mutable [Location4],
+    item_count: u64,
+    read_cursor: u64,
+    write_cursor: u64
+) -> u64
+    requires item_count <= locations.length
+    requires write_cursor >= 1u64
+    requires write_cursor <= read_cursor
+    requires read_cursor <= item_count
+    ensures result <= item_count
+    terminates by item_count - read_cursor
+{
+    match read_cursor < item_count {
+        false -> write_cursor,
+        true -> {
+            let kept_prior: Location4 = locations[write_cursor - 1u64];
+            let candidate: Location4 = locations[read_cursor];
+            let subsumed: bool = match kept_prior.len <= 4u64 && candidate.len <= 4u64 {
+                true -> loc_contains(kept_prior, candidate),
+                false -> false
+            };
+            match subsumed {
+                true -> compact_locations_loop(locations, item_count, read_cursor + 1u64, write_cursor),
+                false -> {
+                    locations[write_cursor] = candidate;
+                    compact_locations_loop(locations, item_count, read_cursor + 1u64, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/// In-place subsumption compaction over a sorted slice of `Location4` targets
+/// (mirrors `compact_sorted_write_targets` in `write_frames.rs` / `storage_queries.rs`).
+public machine compact_sorted_locations_in_place(
+    locations: @mutable [Location4],
+    item_count: u64
+) -> u64
+    requires item_count <= locations.length
+    ensures result <= item_count
+{
+    match item_count <= 1u64 {
+        true -> item_count,
+        false -> compact_locations_loop(locations, item_count, 1u64, 1u64)
+    }
+}
+
+machine dedup_last_wins_loop(
+    updates: @mutable [KeyedUpdateRow],
+    item_count: u64,
+    read_cursor: u64,
+    write_cursor: u64
+) -> u64
+    requires item_count <= updates.length
+    requires write_cursor >= 1u64
+    requires write_cursor <= read_cursor
+    requires read_cursor <= item_count
+    ensures result <= item_count
+    terminates by item_count - read_cursor
+{
+    match read_cursor < item_count {
+        false -> write_cursor,
+        true -> {
+            let kept_prior: KeyedUpdateRow = updates[write_cursor - 1u64];
+            let candidate: KeyedUpdateRow = updates[read_cursor];
+            let same_key: bool = match kept_prior.location.len <= 4u64 && candidate.location.len <= 4u64 {
+                true -> loc_equal(kept_prior.location, candidate.location),
+                false -> false
+            };
+            match same_key {
+                true -> {
+                    updates[write_cursor - 1u64] = candidate;
+                    dedup_last_wins_loop(updates, item_count, read_cursor + 1u64, write_cursor)
+                },
+                false -> {
+                    updates[write_cursor] = candidate;
+                    dedup_last_wins_loop(updates, item_count, read_cursor + 1u64, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/// In-place last-write-wins deduplication over a stably sorted slice of
+/// `(Location4, value_tag)` updates (mirrors `sort_and_dedup_last_wins` in `transfer.rs`).
+public machine dedup_last_wins_in_place(
+    updates: @mutable [KeyedUpdateRow],
+    item_count: u64
+) -> u64
+    requires item_count <= updates.length
+    ensures result <= item_count
+{
+    match item_count <= 1u64 {
+        true -> item_count,
+        false -> dedup_last_wins_loop(updates, item_count, 1u64, 1u64)
+    }
+}
