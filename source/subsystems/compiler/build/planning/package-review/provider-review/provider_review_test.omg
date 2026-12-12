@@ -769,12 +769,14 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
 
     // 1. Positive twin: same private owner (pkg 7) expands alias + diamond inheritance
     // into sorted unique non-alias set [10, 20, 30] matching published_domains_match_declared.
+    // Also exercise head/interior/tail/duplicate insertions by seeding multiple roots.
+    let multi_roots: [u64; 3] = [30u64, 10u64, 50u64];
     let ok_res: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
         4u64,
         @edges[..],
-        @roots[..],
-        1u64,
+        @multi_roots[..],
+        3u64,
         true,
         7u64,
         @mutable stack[..],

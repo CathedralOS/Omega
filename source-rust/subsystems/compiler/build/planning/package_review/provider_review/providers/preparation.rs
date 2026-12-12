@@ -88,22 +88,21 @@ impl PolicySource<'_> {
             } else {
                 None
             };
-            if supplies
-                .binary_search_by(|entry| {
-                    (
-                        symbol_key(entry.slot),
-                        symbol_key(entry.provider),
-                        entry.slot_application.as_deref(),
-                        entry.provider_application.as_deref(),
-                    )
-                        .cmp(&(
-                            symbol_key(subject.symbol),
-                            symbol_key(provider.symbol),
-                            subject_application,
-                            provider_application,
-                        ))
-                })
-                .is_err()
+            if lookup_sorted_by(&supplies, |entry| {
+                (
+                    symbol_key(entry.slot),
+                    symbol_key(entry.provider),
+                    entry.slot_application.as_deref(),
+                    entry.provider_application.as_deref(),
+                )
+                    .cmp(&(
+                        symbol_key(subject.symbol),
+                        symbol_key(provider.symbol),
+                        subject_application,
+                        provider_application,
+                    ))
+            })
+            .is_err()
             {
                 return Err(unavailable(
                     "the exact active Build provider declaration and supply",
@@ -288,9 +287,9 @@ impl PolicySource<'_> {
         let mut rows = Vec::with_capacity(provider_rows.len());
         for method in &plan.schema.declaration.methods {
             let canonical = plan.schema.identity_text(method.requirement_identity);
-            let index = match provider_rows
-                .binary_search_by(|row| row.requirement.as_str().cmp(canonical))
-            {
+            let index = match lookup_sorted_by(provider_rows, |row| {
+                row.requirement.as_str().cmp(canonical)
+            }) {
                 Ok(index) => index,
                 Err(_) => {
                     // Uncalled generic boundary methods have no monomorphized
@@ -346,9 +345,10 @@ impl PolicySource<'_> {
             let mut selected_method = None;
             let mut retired: Option<(SymbolHandle, usize)> = None;
             for &(boundary_id, candidate) in &selected.candidates {
-                let index = declarations
-                    .boundaries
-                    .binary_search_by_key(&boundary_id, |boundary| boundary.id)
+                let index =
+                    lookup_sorted_by_key(&declarations.boundaries, &boundary_id, |boundary| {
+                        boundary.id
+                    })
                     .map_err(|_| unavailable("the accepted service requirement contract"))?;
                 let boundary = declarations.boundaries[index];
                 let service_id = boundary
@@ -364,11 +364,12 @@ impl PolicySource<'_> {
                     Some(_) => {
                         return Err(unavailable("a single declared service requirement"));
                     }
-                    None => signatures
-                        .binary_search_by_key(&symbol_key(template), |&(k, _, _, _)| k)
-                        .ok()
-                        .filter(|&slot| signatures[slot].3)
-                        .ok_or_else(|| unavailable("a single declared service requirement"))?,
+                    None => {
+                        lookup_sorted_by_key(&signatures, &symbol_key(template), |&(k, _, _, _)| k)
+                            .ok()
+                            .filter(|&slot| signatures[slot].3)
+                            .ok_or_else(|| unavailable("a single declared service requirement"))?
+                    }
                 };
                 let (declaring, signature) = (signatures[sig_idx].1, signatures[sig_idx].2);
                 retired = Some((template, sig_idx));
@@ -493,14 +494,10 @@ impl PolicySource<'_> {
         boundary: &BoundaryMachineDeclaration,
         requirement: PackageReviewNominalIdentity,
     ) -> Result<PreparedRow, Vec<Diagnostic>> {
-        let index = declarations
-            .bodies
-            .binary_search_by_key(&candidate, |body| body.id)
+        let index = lookup_sorted_by_key(&declarations.bodies, &candidate, |body| body.id)
             .map_err(|_| unavailable("the selected provider's checked body"))?;
         let body = declarations.bodies[index];
-        let index = declarations
-            .behaviors
-            .binary_search_by_key(&candidate, |body| body.machine)
+        let index = lookup_sorted_by_key(&declarations.behaviors, &candidate, |body| body.machine)
             .map_err(|_| {
                 unavailable("the selected provider's original checked behavior inventory")
             })?;
@@ -534,21 +531,11 @@ impl PolicySource<'_> {
         let outside_reach = reach
             .iter()
             .chain(&body.contract.published_service_ceiling)
-            .any(|service| {
-                boundary
-                    .published_service_ceiling
-                    .binary_search(service)
-                    .is_err()
-            });
+            .any(|service| !contains_sorted(&boundary.published_service_ceiling, service));
         let outside_invocations = invocations
             .iter()
             .chain(&body.contract.published_synchronous_entries)
-            .any(|service| {
-                boundary
-                    .published_synchronous_entries
-                    .binary_search(service)
-                    .is_err()
-            });
+            .any(|service| !contains_sorted(&boundary.published_synchronous_entries, service));
         let ceiling = &boundary
             .declaration
             .as_ref()
@@ -604,6 +591,50 @@ fn all_local_arguments_retained<'a>(
                     | TypeParameterKind::Implementation
             )
         })
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    lookup_sorted_by(slice, |entry| key(entry).cmp(target))
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    lookup_sorted_by(slice, |entry| entry.cmp(target)).is_ok()
 }
 
 #[cfg(test)]
