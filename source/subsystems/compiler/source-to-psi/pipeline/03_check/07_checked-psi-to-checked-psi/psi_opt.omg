@@ -3446,12 +3446,6 @@ public machine psi_opt_effective_mask(
 // publication sealing (03_check/08) are orchestrated by `driver/driver.omg`
 // so this stage stays strictly decoupled from `03_check/06`.
 
-public machine opt_stats_needs_recheck(
-    st: PsiOptStats
-) -> bool {
-    (st.cfg_cleaned | st.sccp_folded | st.copies_propagated | st.gvn_eliminated) != 0
-}
-
 public machine optimize_checked_ir(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,

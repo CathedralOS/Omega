@@ -2816,116 +2816,14 @@ machine optimize_body_with_mask_prov_excl(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
-    let ok_unopt: bool = |driver|::lower_with_return_origins(src, prog, mt, prov, did, ts, ir, cs) && |chk|::check_machine_prov(prog, prov, ir, cs);
-    transition ok_unopt {
-        true ->
-            match run_opt_stage(src, prog, prov, ef, did, ir, cs, disable_opt_mask) {
-                true -> |cln_ir|::fixup_cleanup_ir(prog, ir),
-                _ ->
-                    |driver|::lower_with_return_origins(src, prog, mt, prov, did, ts, ir, cs) && |chk|::check_machine_prov(prog, prov, ir, cs)
-                        && |cln_ir|::fixup_cleanup_ir(prog, ir)
-            },
-        _ -> false
-    }
-
-    machine run_opt_stage(
-        psrc: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        did: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        disable_opt_mask: u64
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let pre_reaches: u64 = cs.derived_reaches;
-        let pre_crashes: u8 = cs.derived_crashes;
-        record_excl_facts_from_ir(psrc, prog, ir, cs, did, ef);
-        let eff_mask: u32 = |popt|::psi_opt_effective_mask(|popt|::OPT_ALL_CORE, disable_opt_mask);
-        let did16: u16 = (ir.decl_id & 65535) as u16;
-        let _slot: u64 = |arena|::push_preopt_summary(prog, did16, pre_crashes, pre_reaches, 0, eff_mask, 1);
-        transition eff_mask == 0 {
-            true -> true,
-            _ -> run_passes(prog, prov, did, ir, cs, eff_mask, disable_opt_mask, pre_reaches)
-        }
-    }
-
-    machine run_passes(
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        did: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        eff_mask: u32,
-        disable_opt_mask: u64,
-        pre_reaches: u64
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
-        let simd_disabled: bool = (disable_opt_mask & |popt|::OPT_SIMD_FUSION) != 0;
-        match (eff_mask & |popt|::OPT_CFG_CLEANUP) != 0 {
-            true -> {
-                |popt|::opt_pass_cfg_cleanup_buf(ir, @mutable st, @cs.cfg.foldable_branch_edges[..], @mutable cs.work_scratch.reached[..]);
-            },
-            _ -> {
-            }
-        };
-        match (eff_mask & |popt|::OPT_SCCP) != 0 {
-            true -> {
-                |popt|::opt_pass_sccp_buf(ir, @mutable st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]);
-            },
-            _ -> {
-            }
-        };
-        match (eff_mask & |popt|::OPT_COPY_PROP) != 0 {
-            true -> {
-                |popt|::opt_pass_copy_prop_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..], @mutable cs.nll_uses.place_last_use[..]);
-            },
-            _ -> {
-            }
-        };
-        match (eff_mask & |popt|::OPT_GVN) != 0 {
-            true -> {
-                |popt|::opt_pass_gvn_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..]);
-            },
-            _ -> {
-            }
-        };
-        match !simd_disabled {
-            true -> |popt|::opt_pass_simd_fusion(ir, @mutable st),
-            _ -> {
-            }
-        };
-        match (eff_mask & |popt|::OPT_DEAD_PURE) != 0 {
-            true -> {
-                |popt|::opt_pass_dead_pure_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..]);
-            },
-            _ -> {
-            }
-        };
-        match (eff_mask & |popt|::OPT_PROOF_ELISION) != 0 {
-            true -> {
-                |popt|::opt_pass_proof_elision(ir, cs, @mutable st);
-            },
-            _ -> {
-            }
-        };
-        let post_ok: bool = |chk|::check_machine_prov(prog, prov, ir, cs);
-        match post_ok {
-            true -> {
-                prog.effects.dirty = 1;
-                prog.effects.derived_reaches[did] = prog.effects.derived_reaches[did] | pre_reaches;
-            },
-            _ -> {
-            }
-        };
-        post_ok
-    }
+    check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs) && |driver|::optimize_and_publish_checked_ir(
+        prog,
+        prov,
+        ir,
+        cs,
+        |popt|::OPT_ALL_CORE,
+        disable_opt_mask
+    ).ok && |cln_ir|::fixup_cleanup_ir(prog, ir)
 }
 
 machine cli_mark_needed_callees(
@@ -4531,67 +4429,18 @@ public machine cli_stream_opt_and_check_prov(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
-    let pre_ok: bool = |chk|::check_machine_prov(prog, prov, ir, cs);
-    transition pre_ok {
-        true -> after_pre(src, prog, prov, did, do_opt, disable_opt, ir, cs, ef),
+    transition |chk|::check_machine_prov(prog, prov, ir, cs) {
+        true -> {
+            record_excl_facts_from_ir(src, prog, ir, cs, did, ef);
+            // Keep the existing streaming budget. Disabled emission still
+            // records the original verdict and publishes the unchanged body.
+            let disabled: u64 = match disable_opt || ir.block_count >= 256 {
+                true -> |popt|::OPT_ALL_MASK,
+                _ -> 0
+            };
+            !do_opt || |driver|::optimize_and_publish_checked_ir(prog, prov, ir, cs, |popt|::OPT_ALL_CORE, disabled).ok
+        },
         _ -> false
-    }
-    machine after_pre(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        did: u64,
-        do_opt: bool,
-        disable_opt: bool,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        ef: @mutable |sa_cor|::ExclFacts
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let pre_reaches: u64 = cs.derived_reaches;
-        let pre_crashes: u8 = cs.derived_crashes;
-        record_excl_facts_from_ir(src, prog, ir, cs, did, ef);
-        let run_opt: bool = do_opt && !disable_opt && ir.block_count < 256;
-        transition run_opt {
-            true -> run_passes(prog, prov, did, ir, cs, pre_reaches, pre_crashes),
-            _ -> true
-        }
-    }
-    machine run_passes(
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        did: u64,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        pre_reaches: u64,
-        pre_crashes: u8
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let eff_mask: u32 = |popt|::OPT_ALL_CORE;
-        let did16: u16 = (ir.decl_id & 65535) as u16;
-        let _slot: u64 = |arena|::push_preopt_summary(prog, did16, pre_crashes, pre_reaches, 0, eff_mask, 1);
-        mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
-        |popt|::opt_pass_cfg_cleanup_buf(ir, @mutable st, @cs.cfg.foldable_branch_edges[..], @mutable cs.work_scratch.reached[..]);
-        |popt|::opt_pass_sccp_buf(ir, @mutable st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]);
-        |popt|::opt_pass_copy_prop_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..], @mutable cs.nll_uses.place_last_use[..]);
-        |popt|::opt_pass_gvn_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..]);
-        |popt|::opt_pass_simd_fusion(ir, @mutable st);
-        |popt|::opt_pass_dead_pure_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..]);
-        |popt|::opt_pass_proof_elision(ir, cs, @mutable st);
-        let post_ok: bool = |chk|::check_machine_prov(prog, prov, ir, cs);
-        match post_ok {
-            true -> {
-                prog.effects.dirty = 1;
-                prog.effects.derived_reaches[did] = prog.effects.derived_reaches[did] | pre_reaches;
-            },
-            _ -> {
-            }
-        };
-        post_ok
     }
 }
 

@@ -60,6 +60,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/private_progress.omg as progress;
 use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use pipeline/03_check/08_checked-psi-to-published-psi/publish.omg as pub_psi;
 
 public machine count_source_tokens(
@@ -589,7 +590,7 @@ public machine recheck_opt_ir(
     recheck_opt_ir_prov(prog, @empty_prov, ir, cs)
 }
 
-public machine recheck_opt_ir_prov(
+machine recheck_opt_ir_prov(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ir: @|psi|::TerminalMachine,
@@ -599,7 +600,11 @@ public machine recheck_opt_ir_prov(
 {
     transition |chk|::check_machine_prov(prog, prov, ir, cs) {
         true -> |cst|::CHK_OK,
-        _ -> |cst|::CHK_OPT_DEFECT
+        _ -> {
+            cs.ok = false;
+            cs.err_kind = |cst|::CHK_OPT_DEFECT;
+            |cst|::CHK_OPT_DEFECT
+        }
     }
 }
 
@@ -608,7 +613,7 @@ public machine recheck_opt_ir_prov(
 //   -> 03_check/07 (optional X->X psi_opt, bypassed when disable_mask disables all)
 //   -> 03_check/06 self-check (CHK_OPT_DEFECT on any post-opt defect)
 //   -> 03_check/08 (checked-body publication seal)
-public machine check_opt_and_publish_ir(
+machine check_opt_and_publish_ir(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
@@ -622,7 +627,7 @@ public machine check_opt_and_publish_ir(
     check_opt_and_publish_ir_prov(prog, @empty_prov, ir, cs, req_mask, disable_mask)
 }
 
-public machine check_opt_and_publish_ir_prov(
+machine check_opt_and_publish_ir_prov(
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
     ir: @mutable |psi|::TerminalMachine,
@@ -632,106 +637,72 @@ public machine check_opt_and_publish_ir_prov(
 ) -> |popt|::PsiOptStats
     terminates?
 {
-    let v_err: u8 = |popt|::validate_opt_mask(req_mask);
-    transition v_err != |cst|::CHK_OK {
-        true -> fail_st(v_err),
-        _ -> check_unopt(prog, prov, ir, cs, req_mask, disable_mask)
-    }
-
-    machine fail_st(
-        code: u8
-    ) -> |popt|::PsiOptStats
-        terminates?
-    {
-        mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
-        st.ok = false;
-        st.err_code = code;
-        st
-    }
-
-    machine check_unopt(
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        req_mask: u32,
-        disable_mask: u64
-    ) -> |popt|::PsiOptStats
-        terminates?
-    {
-        transition |chk|::check_machine_prov(prog, prov, ir, cs) {
-            true -> run_opt(prog, prov, ir, cs, req_mask, disable_mask),
-            _ -> fail_st(cs.err_kind)
-        }
-    }
-
-    machine run_opt(
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        req_mask: u32,
-        disable_mask: u64
-    ) -> |popt|::PsiOptStats
-        terminates?
-    {
-        let st: |popt|::PsiOptStats = |popt|::optimize_checked_ir(prog, ir, cs, req_mask, disable_mask);
-        transition !st.ok {
-            true -> st,
-            _ -> recheck_and_publish(prog, prov, ir, cs, st)
-        }
-    }
-
-    machine recheck_and_publish(
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ir: @|psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        st: |popt|::PsiOptStats
-    ) -> |popt|::PsiOptStats
-        terminates?
-    {
-        let rc: u8 = match |popt|::opt_stats_needs_recheck(st) {
-            true -> recheck_opt_ir_prov(prog, prov, ir, cs),
-            _ -> |cst|::CHK_OK
-        };
-        let pub_ok: bool = match rc == |cst|::CHK_OK {
-            true -> |pub_psi|::publish_checked_body(prog, ir, cs).ok,
-            _ -> false
-        };
-        let final_rc: u8 = match rc != |cst|::CHK_OK {
-            true -> rc,
-            _ ->
-                match pub_ok {
-                    true -> |cst|::CHK_OK,
-                    _ -> |cst|::CHK_OPT_DEFECT
-                }
-        };
-        |popt|::PsiOptStats {
-            ok: final_rc == |cst|::CHK_OK,
-            err_code: final_rc,
-            rolled_back: st.rolled_back,
-            passes_run: st.passes_run,
-            cfg_cleaned: st.cfg_cleaned,
-            sccp_folded: st.sccp_folded,
-            copies_propagated: st.copies_propagated,
-            gvn_eliminated: st.gvn_eliminated,
-            dead_eliminated: st.dead_eliminated,
-            proofs_elided: st.proofs_elided,
-            preopt_slot: st.preopt_slot
-        }
+    let selection_error: u8 = |popt|::validate_opt_mask(req_mask);
+    transition {
+        selection_error != |cst|::CHK_OK -> failed_optimization(selection_error),
+        !|chk|::check_machine_prov(prog, prov, ir, cs) -> failed_optimization(cs.err_kind),
+        _ -> optimize_and_publish_checked_ir(prog, prov, ir, cs, req_mask, disable_mask)
     }
 }
 
-public machine psi_opt_run_with_mask(
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    disable_mask: u64
+// Callers with hosted policy checks need the original verdict before any
+// rewrite. Both paths resume here with the checked body and its evidence.
+public machine optimize_and_publish_checked_ir(
+    program: @mutable |pops|::ProgramArena,
+    providers: @|ptab|::ProviderTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    requested: u32,
+    disabled: u64
 ) -> |popt|::PsiOptStats
     terminates?
 {
-    check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_mask)
+    let original_reaches: u64 = state.derived_reaches;
+    transition !|evidence|::publishable(program, body, state) {
+        true -> defect(state, |popt|::empty_opt_stats()),
+        _ -> {
+            let result: |popt|::PsiOptStats = |popt|::optimize_checked_ir(program, body, state, requested, disabled);
+            transition {
+                !result.ok -> result,
+                result.passes_run != 0 && recheck_opt_ir_prov(program, providers, body, state) != |cst|::CHK_OK -> defect(state, result),
+                !|pub_psi|::publish_checked_body(program, body, state).ok -> defect(state, result),
+                _ -> {
+                    // Rechecking can remove a call from the body. Source-level
+                    // service requirements still include the original call.
+                    let declaration: u64 = body.decl_id;
+                    match result.passes_run != 0 && declaration > 0 && declaration < |arena|::MAX_DECLS {
+                        true -> {
+                            program.effects.dirty = 1;
+                            program.effects.derived_reaches[declaration] = program.effects.derived_reaches[declaration] | original_reaches;
+                        },
+                        _ -> {
+                        }
+                    };
+                    result
+                }
+            }
+        }
+    }
+    machine defect(
+        state: @mutable |cst|::CheckState,
+        result: |popt|::PsiOptStats
+    ) -> |popt|::PsiOptStats {
+        state.ok = false;
+        state.err_kind = |cst|::CHK_OPT_DEFECT;
+        mutable failure: |popt|::PsiOptStats = result;
+        failure.ok = false;
+        failure.err_code = |cst|::CHK_OPT_DEFECT;
+        failure
+    }
+}
+
+machine failed_optimization(
+    code: u8
+) -> |popt|::PsiOptStats {
+    mutable failure: |popt|::PsiOptStats = |popt|::empty_opt_stats();
+    failure.ok = false;
+    failure.err_code = code;
+    failure
 }
 
 public machine run_psi_opt_pipeline(
