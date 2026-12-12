@@ -1,9 +1,25 @@
 use machine_lowering.omg as ml;
+use state_lowering.omg as sl;
 
 public trait Stage02MachineLoweringTests {
     machine run()
         crashes? Trap
         terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine assert_equal_u8(
@@ -351,4 +367,155 @@ public machine test_termination_body_status_and_asm_targets()
 
     assert_equal_u8(|ml|::fold_state_asm_target_requirements(@ok_targets[..]), |ml|::ASM_TARGET_X86_64);
     assert_equal_u8(|ml|::fold_state_asm_target_requirements(@bad_targets[..]), |ml|::ASM_TARGET_CONFLICT);
+}
+
+// 5. State signature exposure, boundary reference-struct classification, and outcome ensures validation.
+public machine test_state_exposure_and_outcome_contracts()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(|sl|::state_signature_exposure(true), |sl|::STATE_EXPOSURE_PUBLIC);
+    assert_equal_u8(|sl|::state_signature_exposure(false), |sl|::STATE_EXPOSURE_PRIVATE);
+
+    assert_equal_bool(|sl|::is_reference_struct_parameter(true, false, true), true);
+    assert_equal_bool(|sl|::is_reference_struct_parameter(true, true, true), false);
+    assert_equal_bool(|sl|::is_reference_struct_parameter(true, false, false), false);
+    assert_equal_bool(|sl|::is_reference_struct_parameter(false, false, true), false);
+
+    assert_equal_u8(|sl|::validate_outcome_ensures_contract(false, 2u32, true, true), |sl|::CONTRACT_ERR_NOT_TOP_LEVEL);
+    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 1u32, true, true), |sl|::CONTRACT_ERR_BAD_PATH_LEN);
+    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 2u32, false, true), |sl|::CONTRACT_ERR_WRONG_RESULT_SUM);
+    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 2u32, true, false), |sl|::CONTRACT_ERR_UNKNOWN_CASE);
+    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 2u32, true, true), |sl|::CONTRACT_OK);
+}
+
+// 6. Transition-run hoisting shifts origin offsets monotonically while preserving non-run statements.
+public machine test_transition_run_hoisting_and_origin_offsets()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable offsets: [u32; 4];
+    mutable ids: [u32; 4];
+    offsets[0u64] = 0u32;
+    offsets[1u64] = 0u32;
+    offsets[2u64] = 0u32;
+    offsets[3u64] = 0u32;
+    ids[0u64] = 0u32;
+    ids[1u64] = 0u32;
+    ids[2u64] = 0u32;
+    ids[3u64] = 0u32;
+
+    let s0: |sl|::PendingRunState = |sl|::PendingRunState {
+        pending_len: 0u32,
+        has_run_start: false,
+        run_start: 0u32,
+        origin_count: 0u32
+    };
+    // Statement 10: LocalData (1 stmt) -> pending [0], origin (0, 10)
+    let s1: |sl|::PendingRunState = |sl|::apply_statement_chunk(
+        s0,
+        |sl|::StatementChunkInfo {
+            total_statements: 1u32,
+            ends_in_transition: false,
+            ends_dispatch: false,
+            is_call_or_local: true
+        },
+        true,
+        @mutable offsets[..],
+        @mutable ids[..],
+        10u32
+    );
+    // Statement 11: Transition with 1 hoisted let (2 stmts) -> run_start = 1 + 1 = 2, pending len = 3
+    let s2: |sl|::PendingRunState = |sl|::apply_statement_chunk(
+        s1,
+        |sl|::StatementChunkInfo {
+            total_statements: 2u32,
+            ends_in_transition: true,
+            ends_dispatch: false,
+            is_call_or_local: false
+        },
+        true,
+        @mutable offsets[..],
+        @mutable ids[..],
+        11u32
+    );
+    assert_equal_bool(s2.has_run_start, true);
+    assert_equal_u32(s2.run_start, 2u32);
+    assert_equal_u32(s2.pending_len, 3u32);
+
+    // Statement 12: Call inside transition chunk (1 let + 1 transition = 2 stmts) -> hoists 1 let before run_start=2;
+    // origin (0, 10) < 2 stays 0; new origin recorded at 5 - 1 = 4 -> (4, 12).
+    let s3: |sl|::PendingRunState = |sl|::apply_statement_chunk(
+        s2,
+        |sl|::StatementChunkInfo {
+            total_statements: 2u32,
+            ends_in_transition: true,
+            ends_dispatch: false,
+            is_call_or_local: true
+        },
+        true,
+        @mutable offsets[..],
+        @mutable ids[..],
+        12u32
+    );
+    assert_equal_u32(s3.pending_len, 5u32);
+    assert_equal_u32(s3.origin_count, 2u32);
+    assert_equal_u32(offsets[0u64], 0u32);
+    assert_equal_u32(offsets[1u64], 4u32);
+
+    // Statement 13: Transition with 2 hoisted lets ending dispatch -> shifts origin >= 2 by +2 (4 -> 6), ends run.
+    let s4: |sl|::PendingRunState = |sl|::apply_statement_chunk(
+        s3,
+        |sl|::StatementChunkInfo {
+            total_statements: 3u32,
+            ends_in_transition: true,
+            ends_dispatch: true,
+            is_call_or_local: false
+        },
+        true,
+        @mutable offsets[..],
+        @mutable ids[..],
+        13u32
+    );
+    assert_equal_bool(s4.has_run_start, false);
+    assert_equal_u32(s4.pending_len, 8u32);
+    assert_equal_u32(offsets[0u64], 0u32);
+    assert_equal_u32(offsets[1u64], 6u32);
+}
+
+// 7. Linear cursor origin matcher locates exact origins in O(N) without quadratic scans.
+public machine test_origin_cursor_linear_matching()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable offsets: [u32; 3];
+    mutable ids: [u32; 3];
+    offsets[0u64] = 0u32;
+    offsets[1u64] = 3u32;
+    offsets[2u64] = 6u32;
+    ids[0u64] = 100u32;
+    ids[1u64] = 200u32;
+    ids[2u64] = 300u32;
+
+    let m0: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, 0u32, 0u32);
+    assert_equal_bool(m0.matched, true);
+    assert_equal_u32(m0.origin_id, 100u32);
+    assert_equal_u32(m0.next_cursor, 0u32);
+
+    let m1: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, m0.next_cursor, 2u32);
+    assert_equal_bool(m1.matched, false);
+    assert_equal_u32(m1.next_cursor, 1u32);
+
+    let m2: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, m1.next_cursor, 3u32);
+    assert_equal_bool(m2.matched, true);
+    assert_equal_u32(m2.origin_id, 200u32);
+    assert_equal_u32(m2.next_cursor, 1u32);
+
+    let m3: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, m2.next_cursor, 6u32);
+    assert_equal_bool(m3.matched, true);
+    assert_equal_u32(m3.origin_id, 300u32);
+    assert_equal_u32(m3.next_cursor, 2u32);
 }

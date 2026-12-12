@@ -54,35 +54,41 @@ mod lexical_inputs {
             Each entry receives its field once the subject's type is known,
             in typed preparation, so no entry is resolved by this stage.
         */
-        let roster = syntax
-            .expressions
-            .match_fields(local.pattern_fields)
-            .iter()
-            .map(|field| {
-                use crate::source_resolved::expression::{MatchFieldAction, TableMatchField};
-                TableMatchField {
-                    component: field.component,
-                    selector: field.selector,
-                    member: crate::lowering::name::lower_name(syntax, &field.member),
-                    field_symbol: SymbolHandle::invalid(),
-                    action: match &field.action {
-                        syntax::expression::MatchFieldAction::Bind(binding) => {
-                            MatchFieldAction::Bind(crate::lowering::name::lower_name(
-                                syntax, binding,
-                            ))
-                        }
-                        syntax::expression::MatchFieldAction::Waive
-                        | syntax::expression::MatchFieldAction::Equal(_) => MatchFieldAction::Waive,
-                    },
-                }
-            })
-            .collect::<Vec<_>>();
-        let pattern_fields = lowerer
-            .symbol_resolved_trees
-            .tables
-            .bodies
-            .expressions
-            .insert_match_fields(roster);
+        let pattern_fields = if local.pattern_fields.is_empty() {
+            arena::HandleSpan::empty()
+        } else {
+            let roster = syntax
+                .expressions
+                .match_fields(local.pattern_fields)
+                .iter()
+                .map(|field| {
+                    use crate::source_resolved::expression::{MatchFieldAction, TableMatchField};
+                    TableMatchField {
+                        component: field.component,
+                        selector: field.selector,
+                        member: crate::lowering::name::lower_name(syntax, &field.member),
+                        field_symbol: SymbolHandle::invalid(),
+                        action: match &field.action {
+                            syntax::expression::MatchFieldAction::Bind(binding) => {
+                                MatchFieldAction::Bind(crate::lowering::name::lower_name(
+                                    syntax, binding,
+                                ))
+                            }
+                            syntax::expression::MatchFieldAction::Waive
+                            | syntax::expression::MatchFieldAction::Equal(_) => {
+                                MatchFieldAction::Waive
+                            }
+                        },
+                    }
+                })
+                .collect::<Vec<_>>();
+            lowerer
+                .symbol_resolved_trees
+                .tables
+                .bodies
+                .expressions
+                .insert_match_fields(roster)
+        };
         Ok(LocalData {
             symbol: SymbolHandle::invalid(),
             name: crate::lowering::name::lower_name(syntax, &local.name),
@@ -179,9 +185,11 @@ fn lower_state_parts(
         parameters,
         return_type,
     );
-    state.contracts = with_state_scope(lowerer, &state, |lowerer| {
-        lower_signature_contracts(lowerer, syntax_trees, contracts)
-    })?;
+    if !contracts.is_empty() {
+        state.contracts = with_state_scope(lowerer, &state, |lowerer| {
+            lower_signature_contracts(lowerer, syntax_trees, contracts)
+        })?;
+    }
     if !lowerer.defer_machine_bodies {
         let body = lower_state_body(lowerer, syntax_trees, &state, statements)?;
         state.set_construction_statements(body);
@@ -414,8 +422,16 @@ pub(crate) fn lower_signature_invokes(
     syntax_trees: &SyntaxTrees,
     invokes: HandleSpan<syntax::types::TypeReferenceHandle>,
 ) -> Result<HandleSpan<crate::source_resolved::signature::InvocationReference>, Diagnostic> {
+    if invokes.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut span = HandleSpan::empty();
-    for reference in lower_effect_references(lowerer, syntax_trees, invokes)? {
+    for &member in syntax_trees.type_references.type_reference_handles(invokes) {
+        let reference = crate::lowering::trait_definition::lower_trait_requirement_node(
+            lowerer,
+            syntax_trees,
+            member,
+        )?;
         lowerer
             .symbol_resolved_trees
             .tables
@@ -434,18 +450,21 @@ pub(crate) fn lower_effect_references(
     syntax_trees: &SyntaxTrees,
     members: HandleSpan<syntax::types::TypeReferenceHandle>,
 ) -> Result<Vec<crate::source_resolved::trait_definition::TraitRequirement>, Diagnostic> {
-    syntax_trees
-        .type_references
-        .type_reference_handles(members)
-        .iter()
-        .map(|&member| {
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    let handles = syntax_trees.type_references.type_reference_handles(members);
+    let mut lowered = Vec::with_capacity(handles.len());
+    for &member in handles {
+        lowered.push(
             crate::lowering::trait_definition::lower_trait_requirement_node(
                 lowerer,
                 syntax_trees,
                 member,
-            )
-        })
-        .collect()
+            )?,
+        );
+    }
+    Ok(lowered)
 }
 
 pub(crate) fn lower_signature_contracts(
@@ -462,6 +481,9 @@ pub(crate) fn lower_machine_signature_contracts(
     contracts: HandleSpan<CapabilityContract>,
     states: HandleSpan<Handle<crate::source_resolved::state::State>>,
 ) -> Result<HandleSpan<SignatureContract>, Diagnostic> {
+    if contracts.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let has_outcome_rows = syntax_items(syntax_trees)
         .capability_contracts(contracts)
         .iter()
@@ -549,6 +571,9 @@ fn lower_signature_contracts_with_result_sum(
     contracts: HandleSpan<CapabilityContract>,
     result_sum: Option<&ResultSumContractContext>,
 ) -> Result<HandleSpan<SignatureContract>, Diagnostic> {
+    if contracts.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut span = HandleSpan::empty();
 
     for contract in syntax_trees.items.capability_contracts(contracts) {
@@ -652,22 +677,28 @@ fn lower_state_statements(
     syntax_trees: &SyntaxTrees,
     statements: HandleSpan<StatementHandle>,
 ) -> Result<HandleSpan<Statement>, Diagnostic> {
-    let mut pending: Vec<Statement> = Vec::new();
+    if statements.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let source_statements = syntax_trees.items.statements(statements);
+    let mut pending: Vec<Statement> = Vec::with_capacity(source_statements.len());
     let mut run_start: Option<usize> = None;
+    let track_origins = lowerer.equation_sources.is_some();
     let mut statement_origins = Vec::new();
 
-    for statement in syntax_trees.items.statements(statements) {
+    for statement in source_statements {
         lower_statement_into_pending(
             lowerer,
             syntax_trees,
             *statement,
             &mut pending,
             &mut run_start,
-            &mut statement_origins,
+            track_origins.then_some(&mut statement_origins),
         )?;
     }
 
     let mut span = HandleSpan::empty();
+    let mut origin_cursor = 0usize;
     for (index, lowered) in pending.into_iter().enumerate() {
         let handle = lowerer
             .symbol_resolved_trees
@@ -675,12 +706,17 @@ fn lower_state_statements(
             .declarations
             .state_statements
             .append_to_span(&mut span, lowered);
-        if let Some(sources) = &mut lowerer.equation_sources
-            && let Some((_, original)) = statement_origins
-                .iter()
-                .find(|(offset, _)| *offset == index)
-        {
-            sources.statements.push((*original, handle));
+        if let Some(sources) = &mut lowerer.equation_sources {
+            while origin_cursor < statement_origins.len()
+                && statement_origins[origin_cursor].0 < index
+            {
+                origin_cursor += 1;
+            }
+            if let Some(&(offset, original)) = statement_origins.get(origin_cursor)
+                && offset == index
+            {
+                sources.statements.push((original, handle));
+            }
         }
     }
     Ok(span)
@@ -692,7 +728,7 @@ fn lower_statement_into_pending(
     statement: StatementHandle,
     pending: &mut Vec<Statement>,
     run_start: &mut Option<usize>,
-    statement_origins: &mut Vec<(usize, StatementHandle)>,
+    mut statement_origins: Option<&mut Vec<(usize, StatementHandle)>>,
 ) -> Result<(), Diagnostic> {
     let has_preceding_transition = run_start.is_some();
     let mut lowered = lower_statement_handle(
@@ -707,15 +743,15 @@ fn lower_statement_into_pending(
         let lets_count = lowered.len() - 1;
         match *run_start {
             Some(start) if lets_count > 0 => {
-                for (offset, _) in statement_origins.iter_mut() {
-                    if *offset >= start {
-                        *offset += lets_count;
+                if let Some(origins) = statement_origins.as_deref_mut() {
+                    for (offset, _) in origins.iter_mut() {
+                        if *offset >= start {
+                            *offset += lets_count;
+                        }
                     }
                 }
                 let transition = lowered.pop().expect("transition chunk is non-empty");
-                for (offset, hoisted) in lowered.into_iter().enumerate() {
-                    pending.insert(start + offset, hoisted);
-                }
+                pending.splice(start..start, lowered);
                 pending.push(transition);
             }
             _ => {
@@ -730,18 +766,16 @@ fn lower_statement_into_pending(
         *run_start = None;
     }
 
-    if matches!(
-        syntax_trees.statements.statement(statement),
-        StatementNode::Transition(transition) if transition.ends_dispatch
-    ) {
-        *run_start = None;
-    }
-
-    if matches!(
-        syntax_trees.statements.statement(statement),
-        StatementNode::Call(_) | StatementNode::LocalData(_)
-    ) {
-        statement_origins.push((pending.len() - 1, statement));
+    match syntax_trees.statements.statement(statement) {
+        StatementNode::Transition(transition) if transition.ends_dispatch => {
+            *run_start = None;
+        }
+        StatementNode::Call(_) | StatementNode::LocalData(_) => {
+            if let Some(origins) = statement_origins {
+                origins.push((pending.len() - 1, statement));
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -751,13 +785,15 @@ pub(crate) fn lower_state_parameters(
     syntax_trees: &SyntaxTrees,
     parameters: HandleSpan<StateParameterHandle>,
 ) -> Result<HandleSpan<StateParameter>, Diagnostic> {
+    if parameters.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut span = HandleSpan::empty();
 
     for parameter in syntax_trees.items.state_parameters(parameters) {
-        let authored_type = syntax_items(syntax_trees)
-            .state_parameter(*parameter)
-            .type_reference;
-        let parameter = lower_state_parameter(lowerer, syntax_trees, *parameter)?;
+        let syntax_parameter = syntax_items(syntax_trees).state_parameter(*parameter);
+        let authored_type = syntax_parameter.type_reference;
+        let parameter = lower_state_parameter_node(lowerer, syntax_trees, syntax_parameter)?;
         let handle = lowerer
             .symbol_resolved_trees
             .tables
@@ -780,7 +816,18 @@ pub(crate) fn lower_state_parameter(
     syntax_trees: &SyntaxTrees,
     parameter: StateParameterHandle,
 ) -> Result<StateParameter, Diagnostic> {
-    let parameter = syntax_trees.items.state_parameter(parameter);
+    lower_state_parameter_node(
+        lowerer,
+        syntax_trees,
+        syntax_trees.items.state_parameter(parameter),
+    )
+}
+
+fn lower_state_parameter_node(
+    lowerer: &mut Lowerer,
+    syntax_trees: &SyntaxTrees,
+    parameter: &syntax::item::StateParameterNode,
+) -> Result<StateParameter, Diagnostic> {
     Ok(StateParameter {
         symbol: SymbolHandle::invalid(),
         name: crate::lowering::name::lower_name(syntax_trees, &parameter.name),
