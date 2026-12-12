@@ -380,10 +380,13 @@ public machine test_declaration_selection_custody_and_supplier_mediation(
     crashes? Trap
 {
     // Package 1 (decl 1) calls Package 3 (decl 2) via supplier Package 2:
-    // Allowed authority edges: (1 -> 2) and (2 -> 3), NOT direct (1 -> 3).
-    let allowed: [|adm|::DeclarationAuthorityReq; 2] = [
+    // Allowed authority edges (4 sorted rows exercising head, interior, tail, and gaps):
+    // (1 -> 2), (2 -> 3), (4 -> 5), (6 -> 7), NOT direct (1 -> 3).
+    let allowed: [|adm|::DeclarationAuthorityReq; 4] = [
         |adm|::DeclarationAuthorityReq { requester_pkg: 1u64, owner_pkg: 2u64 },
-        |adm|::DeclarationAuthorityReq { requester_pkg: 2u64, owner_pkg: 3u64 }
+        |adm|::DeclarationAuthorityReq { requester_pkg: 2u64, owner_pkg: 3u64 },
+        |adm|::DeclarationAuthorityReq { requester_pkg: 4u64, owner_pkg: 5u64 },
+        |adm|::DeclarationAuthorityReq { requester_pkg: 6u64, owner_pkg: 7u64 }
     ];
     let decls: [|adm|::DeclarationSummary; 2] = [
         |adm|::DeclarationSummary {
@@ -391,28 +394,74 @@ public machine test_declaration_selection_custody_and_supplier_mediation(
             custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 },
             entry_requires: false,
             req_start: 0u64,
-            req_end: 2u64
+            req_end: 4u64
         },
         |adm|::DeclarationSummary {
             declaration_id: 2u64,
             custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 3u64 },
             entry_requires: false,
-            req_start: 2u64,
-            req_end: 2u64
+            req_start: 4u64,
+            req_end: 4u64
         }
     ];
-    let edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 0u64 }];
-    let suppliers: [|adm|::SupplierDispatchRow; 1] = [|adm|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 0u64, callee_decl: 2u64, supplier_pkg: 2u64 }];
+    let edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 2u64 }];
+    let suppliers: [|adm|::SupplierDispatchRow; 4] = [
+        |adm|::SupplierDispatchRow {
+            caller_decl: 1u64,
+            call_ordinal: 0u64,
+            callee_decl: 2u64,
+            supplier_pkg: 2u64
+        },
+        |adm|::SupplierDispatchRow {
+            caller_decl: 1u64,
+            call_ordinal: 2u64,
+            callee_decl: 2u64,
+            supplier_pkg: 2u64
+        },
+        |adm|::SupplierDispatchRow {
+            caller_decl: 1u64,
+            call_ordinal: 5u64,
+            callee_decl: 2u64,
+            supplier_pkg: 2u64
+        },
+        |adm|::SupplierDispatchRow {
+            caller_decl: 9u64,
+            call_ordinal: 0u64,
+            callee_decl: 2u64,
+            supplier_pkg: 2u64
+        }
+    ];
     let req_pkg1: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 };
 
-    // Supplier-mediated dispatch succeeds without direct (1 -> 3) edge.
+    // Direct selection fast paths: head, interior, tail, below-head, interior-gap, above-tail.
+    let pkg0: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 0u64 };
+    let pkg2: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 2u64 };
+    let pkg4: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 4u64 };
+    let pkg5: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 5u64 };
+    let pkg6: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 6u64 };
+    let pkg7: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 7u64 };
+    let pkg9: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 9u64 };
+    require_true(|adm|::check_declaration_selection(req_pkg1, pkg2, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(pkg4, pkg5, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(pkg6, pkg7, @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_declaration_selection(pkg0, req_pkg1, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(pkg4, pkg6, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|adm|::check_declaration_selection(pkg9, pkg7, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+
+    // Supplier-mediated dispatch succeeds (interior supplier row) without direct (1 -> 3) edge.
     require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_OK);
+    // Head supplier row succeeds.
+    let head_edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 0u64 }];
+    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @head_edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_OK);
+    // Gap ordinal falls through to direct check and is denied.
+    let gap_edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 3u64 }];
+    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @gap_edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
 
     // Without supplier row, direct (1 -> 3) call is denied.
     require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @suppliers[0..0], @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
 
     // Supplier row naming a different callee is refused.
-    let bad_sup: [|adm|::SupplierDispatchRow; 1] = [|adm|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 0u64, callee_decl: 99u64, supplier_pkg: 2u64 }];
+    let bad_sup: [|adm|::SupplierDispatchRow; 1] = [|adm|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 2u64, callee_decl: 99u64, supplier_pkg: 2u64 }];
     require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @bad_sup[..], @allowed[..], false, false) == |adm|::ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH);
 
     // Authored `requires` on root is refused.

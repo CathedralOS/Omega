@@ -287,8 +287,10 @@ fn require_invocation_selections(
                 && !selected.is_empty()
             {
                 let key = (edge.source.machine(), ordinal);
-                if let Ok(position) = selected
-                    .binary_search_by_key(&key, |(caller, ordinal, _, _)| (*caller, *ordinal))
+                if let Ok(position) =
+                    lookup_sorted_by_key(&selected, &key, |(caller, ordinal, _, _)| {
+                        (*caller, *ordinal)
+                    })
                 {
                     let (_, _, callee, supplier) = selected[position];
                     if callee != edge.target.machine() {
@@ -310,13 +312,12 @@ fn require_invocation_selections(
                             owner: body,
                         },
                     ] {
-                        if requests.is_empty()
-                            || requests
-                                .binary_search_by_key(
-                                    &(request.requester, request.owner),
-                                    |request| (request.requester, request.owner),
-                                )
-                                .is_err()
+                        if lookup_sorted_by_key(
+                            requests,
+                            &(request.requester, request.owner),
+                            |request| (request.requester, request.owner),
+                        )
+                        .is_err()
                         {
                             return Err("selected invocation lost its supplier's admitted source-selection requests".into());
                         }
@@ -363,7 +364,7 @@ fn build_calls(
         callables.sort_unstable_by_key(|&(declaration, _)| declaration);
     }
     let callable = |id| {
-        let first = callables.partition_point(|&(declaration, _)| declaration < id);
+        let first = first_sorted_index_by(&callables, |&(declaration, _)| declaration < id);
         let &(declaration, callable) = callables.get(first)?;
         (declaration == id && callables.get(first + 1).is_none_or(|row| row.0 != id))
             .then_some(callable)
@@ -533,16 +534,14 @@ fn selected_call_request_sources(
         custodies.sort_unstable_by_key(|(declaration, _)| *declaration);
     }
     let custody = |declaration| {
-        custodies
-            .binary_search_by_key(&declaration, |(declared, _)| *declared)
+        lookup_sorted_by_key(&custodies, &declaration, |(declared, _)| *declared)
             .map(|position| custodies[position].1)
             .map_err(|_| "selected invocation has no reached declaration custody")
     };
     let applications = dispatch_applications(module);
     let mut selected = Vec::new();
     for &caller in &closure.machines {
-        let position = bodies
-            .binary_search_by_key(&caller, |(declaration, _)| *declaration)
+        let position = lookup_sorted_by_key(&bodies, &caller, |(declaration, _)| *declaration)
             .map_err(|_| "selected invocation lost its canonical caller")?;
         let machine = module
             .machine(bodies[position].1)
@@ -562,9 +561,9 @@ fn selected_call_request_sources(
             let application =
                 dispatch_application(&applications, machine.id, dispatch, call.inputs.callee)
                     .map_err(str::to_owned)?;
-            let position = declarations
-                .binary_search_by_key(&call.inputs.callee, |(machine, _)| *machine)
-                .map_err(|_| "selected invocation lost its callee declaration")?;
+            let position =
+                lookup_sorted_by_key(&declarations, &call.inputs.callee, |(machine, _)| *machine)
+                    .map_err(|_| "selected invocation lost its callee declaration")?;
             let target = declarations[position].1;
             if let (DeclarationCustody::Package(source), DeclarationCustody::Package(body)) =
                 (custody(caller)?, custody(target)?)
@@ -615,8 +614,7 @@ fn selected_call_request_sources(
         .collect::<Result<Vec<_>, _>>()?;
     let mut requests = Vec::with_capacity(selected.len());
     for (caller, ordinal, target, source, body, identity) in selected {
-        let position = packages
-            .binary_search_by_key(&identity, |(identity, _)| *identity)
+        let position = lookup_sorted_by_key(&packages, &identity, |(identity, _)| *identity)
             .map_err(|_| "selected invocation lost its declaration package")?;
         if let Some(package) = packages[position].1
             && source != package
@@ -743,4 +741,57 @@ fn require_invocation_selection(
         return Ok(());
     }
     require_selection(requester.0, owner.0, authority)
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }
