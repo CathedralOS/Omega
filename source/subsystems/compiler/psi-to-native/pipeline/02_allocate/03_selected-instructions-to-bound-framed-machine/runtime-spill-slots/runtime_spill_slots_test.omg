@@ -172,3 +172,76 @@ public machine test_csr_window_position_bucketing()
     require_ok(bucketed[2u64].block_index == 2u32 && bucketed[2u64].inst_index == 7u32 && bucketed[2u64].is_emitted);
     require_ok(bucketed[3u64].block_index == 3u32 && bucketed[3u64].inst_index == 1u32 && bucketed[3u64].is_emitted);
 }
+
+public machine test_sparse_block_range_and_valid_slot_access_csr()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    let sparse_ranges: [|sl|::SparseBlockRange; 3] = [
+        |sl|::SparseBlockRange { block_index: 1u32, start_offset: 0u32, end_offset: 2u32 },
+        |sl|::SparseBlockRange { block_index: 4u32, start_offset: 2u32, end_offset: 5u32 },
+        |sl|::SparseBlockRange { block_index: 9u32, start_offset: 5u32, end_offset: 6u32 }
+    ];
+    let hit_mid: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@sparse_ranges[..], 4u32);
+    require_ok(hit_mid.start_offset == 2u32 && hit_mid.end_offset == 5u32);
+    let hit_last: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@sparse_ranges[..], 9u32);
+    require_ok(hit_last.start_offset == 5u32 && hit_last.end_offset == 6u32);
+    let miss_gap: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@sparse_ranges[..], 6u32);
+    require_ok(miss_gap.start_offset == 0u32 && miss_gap.end_offset == 0u32);
+    // Single-block fast path hit + miss
+    let single_hit: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@sparse_ranges[0u64..1u64], 1u32);
+    require_ok(single_hit.start_offset == 0u32 && single_hit.end_offset == 2u32);
+    let single_miss: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@sparse_ranges[0u64..1u64], 2u32);
+    require_ok(single_miss.start_offset == 0u32 && single_miss.end_offset == 0u32);
+
+    // Slot 1 is invalid; its access must be skipped during CSR bucketing.
+    let invalid_slots: [bool; 3] = [false, true, false];
+    let raw_accesses: [|sl|::RawSlotAccessEntry; 4] = [
+        |sl|::RawSlotAccessEntry {
+            slot_index: 2u32,
+            block_index: 0u32,
+            inst_index: 3u32,
+            event_kind: |sl|::EVENT_EXISTING_STORE
+        },
+        |sl|::RawSlotAccessEntry {
+            slot_index: 1u32,
+            block_index: 0u32,
+            inst_index: 4u32,
+            event_kind: |sl|::EVENT_EXISTING_LOAD
+        },
+        |sl|::RawSlotAccessEntry {
+            slot_index: 0u32,
+            block_index: 2u32,
+            inst_index: 1u32,
+            event_kind: |sl|::EVENT_EXISTING_LOAD
+        },
+        |sl|::RawSlotAccessEntry {
+            slot_index: 2u32,
+            block_index: 1u32,
+            inst_index: 7u32,
+            event_kind: |sl|::EVENT_EXISTING_LOAD
+        }
+    ];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable bucketed: [|sl|::RawSlotAccessEntry; 4] = [
+        raw_accesses[0u64],
+        raw_accesses[0u64],
+        raw_accesses[0u64],
+        raw_accesses[0u64]
+    ];
+    let valid_total: u64 = |sl|::bucket_valid_slot_accesses(
+        3u64,
+        @invalid_slots[..],
+        @raw_accesses[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable bucketed[..]
+    );
+    require_ok(valid_total == 3u64);
+    // Slot 0: [0..1), Slot 1 (invalid): [1..1), Slot 2: [1..3)
+    require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 1u64 && offsets[3u64] == 3u64);
+    require_ok(bucketed[0u64].slot_index == 0u32 && bucketed[0u64].block_index == 2u32);
+    require_ok(bucketed[1u64].slot_index == 2u32 && bucketed[1u64].inst_index == 3u32);
+    require_ok(bucketed[2u64].slot_index == 2u32 && bucketed[2u64].inst_index == 7u32);
+}

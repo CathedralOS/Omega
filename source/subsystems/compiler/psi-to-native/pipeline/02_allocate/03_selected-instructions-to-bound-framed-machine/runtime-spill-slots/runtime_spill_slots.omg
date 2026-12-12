@@ -509,3 +509,230 @@ public machine bucket_window_positions(
         }
     }
 }
+
+public data SparseBlockRange [copy] {
+    block_index: u32;
+    start_offset: u32;
+    end_offset: u32;
+}
+
+// 1:1 port of `SparseBlockTable::block_slice` in `slot/slot.rs`:
+// single-block fast path + binary search over strictly ascending `block_index` runs.
+public machine lookup_sparse_block_range(
+    ranges: @[SparseBlockRange],
+    target_block_index: u32
+) -> SparseBlockRange {
+    match ranges.length == 0u64 {
+        true -> SparseBlockRange {
+                block_index: target_block_index,
+                start_offset: 0u32,
+                end_offset: 0u32
+            },
+        false ->
+            match ranges.length == 1u64 {
+                true -> {
+                    let only_range: SparseBlockRange = ranges[0u64];
+                    match only_range.block_index == target_block_index {
+                        true -> only_range,
+                        false -> SparseBlockRange {
+                                block_index: target_block_index,
+                                start_offset: 0u32,
+                                end_offset: 0u32
+                            }
+                    }
+                },
+                false -> search_sparse_block_range(ranges, target_block_index, 0u64, ranges.length)
+            }
+    }
+
+    machine search_sparse_block_range(
+        ranges: @[SparseBlockRange],
+        target_block_index: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> SparseBlockRange
+        requires low_index <= ranges.length && span_length <= ranges.length - low_index
+        terminates by span_length
+    {
+        match span_length == 0u64 {
+            true -> SparseBlockRange {
+                    block_index: target_block_index,
+                    start_offset: 0u32,
+                    end_offset: 0u32
+                },
+            false -> {
+                let max_half: u64 = span_length - 1u64;
+                let half_span: u64 = span_length / 2u64;
+                match half_span <= max_half && half_span < ranges.length - low_index {
+                    false -> SparseBlockRange {
+                            block_index: target_block_index,
+                            start_offset: 0u32,
+                            end_offset: 0u32
+                        },
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let candidate: SparseBlockRange = ranges[mid_index];
+                        match candidate.block_index == target_block_index {
+                            true -> candidate,
+                            false ->
+                                match candidate.block_index < target_block_index {
+                                    true -> search_sparse_block_range(ranges, target_block_index, mid_index + 1u64, max_half - half_span),
+                                    false -> search_sparse_block_range(ranges, target_block_index, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data RawSlotAccessEntry [copy] {
+    slot_index: u32;
+    block_index: u32;
+    inst_index: u32;
+    event_kind: u8;
+}
+
+// 1:1 port of flat CSR candidate-slot access bucketing in `RawCandidateSlots::scan`:
+// skips invalidated candidate slots while grouping valid accesses by `slot_index`.
+public machine bucket_valid_slot_accesses(
+    slot_count: u64,
+    invalid_slots: @[bool],
+    raw_accesses: @[RawSlotAccessEntry],
+    offsets_out: @mutable [u64],
+    cursors: @mutable [u64],
+    bucketed_out: @mutable [RawSlotAccessEntry]
+) -> u64
+    requires slot_count <= 256u64
+        && slot_count <= invalid_slots.length
+        && slot_count < offsets_out.length
+        && slot_count <= cursors.length
+        && raw_accesses.length <= bucketed_out.length
+        && raw_accesses.length <= 1048576u64
+{
+    zero_slot_counts(slot_count, cursors, 0u64);
+    let valid_total: u64 = count_valid_accesses(slot_count, invalid_slots, raw_accesses, cursors, 0u64, 0u64);
+    prefix_sum_slot_offsets(slot_count, cursors, offsets_out, 0u64, 0u64);
+    scatter_valid_accesses(slot_count, invalid_slots, raw_accesses, cursors, bucketed_out, 0u64);
+    valid_total
+
+    machine zero_slot_counts(
+        slot_count: u64,
+        counts: @mutable [u64],
+        slot_index: u64
+    )
+        requires slot_count <= counts.length && slot_index <= slot_count
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            false -> {
+            },
+            true -> {
+                counts[slot_index] = 0u64;
+                zero_slot_counts(slot_count, counts, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine count_valid_accesses(
+        slot_count: u64,
+        invalid_slots: @[bool],
+        raw_accesses: @[RawSlotAccessEntry],
+        counts: @mutable [u64],
+        entry_index: u64,
+        valid_count: u64
+    ) -> u64
+        requires slot_count <= invalid_slots.length
+            && slot_count <= counts.length
+            && entry_index <= raw_accesses.length
+            && raw_accesses.length <= 1048576u64
+            && valid_count <= entry_index
+        terminates by raw_accesses.length - entry_index
+    {
+        transition entry_index < raw_accesses.length {
+            false -> valid_count,
+            true -> {
+                let entry: RawSlotAccessEntry = raw_accesses[entry_index];
+                let slot_index: u64 = entry.slot_index as u64;
+                match slot_index < slot_count && !invalid_slots[slot_index] {
+                    false -> count_valid_accesses(slot_count, invalid_slots, raw_accesses, counts, entry_index + 1u64, valid_count),
+                    true -> {
+                        match counts[slot_index] < 1048576u64 {
+                            true -> {
+                                counts[slot_index] = counts[slot_index] + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        count_valid_accesses(slot_count, invalid_slots, raw_accesses, counts, entry_index + 1u64, valid_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_slot_offsets(
+        slot_count: u64,
+        cursors: @mutable [u64],
+        offsets_out: @mutable [u64],
+        slot_index: u64,
+        running_offset: u64
+    )
+        requires slot_count < offsets_out.length && slot_count <= cursors.length && slot_index <= slot_count && running_offset <= 1048576u64
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            false -> {
+                offsets_out[slot_count] = running_offset;
+            },
+            true -> {
+                let bucket_length: u64 = cursors[slot_index];
+                offsets_out[slot_index] = running_offset;
+                cursors[slot_index] = running_offset;
+                let next_offset: u64 = match bucket_length <= 1048576u64 - running_offset {
+                    true -> running_offset + bucket_length,
+                    false -> 1048576u64
+                };
+                prefix_sum_slot_offsets(slot_count, cursors, offsets_out, slot_index + 1u64, next_offset)
+            }
+        }
+    }
+
+    machine scatter_valid_accesses(
+        slot_count: u64,
+        invalid_slots: @[bool],
+        raw_accesses: @[RawSlotAccessEntry],
+        cursors: @mutable [u64],
+        bucketed_out: @mutable [RawSlotAccessEntry],
+        entry_index: u64
+    )
+        requires slot_count <= invalid_slots.length && slot_count <= cursors.length && entry_index <= raw_accesses.length
+        terminates by raw_accesses.length - entry_index
+    {
+        transition entry_index < raw_accesses.length {
+            false -> {
+            },
+            true -> {
+                let entry: RawSlotAccessEntry = raw_accesses[entry_index];
+                let slot_index: u64 = entry.slot_index as u64;
+                match slot_index < slot_count && !invalid_slots[slot_index] {
+                    false -> {
+                    },
+                    true -> {
+                        let write_slot: u64 = cursors[slot_index];
+                        match write_slot < bucketed_out.length {
+                            true -> {
+                                bucketed_out[write_slot] = entry;
+                                cursors[slot_index] = write_slot + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    }
+                };
+                scatter_valid_accesses(slot_count, invalid_slots, raw_accesses, cursors, bucketed_out, entry_index + 1u64)
+            }
+        }
+    }
+}
