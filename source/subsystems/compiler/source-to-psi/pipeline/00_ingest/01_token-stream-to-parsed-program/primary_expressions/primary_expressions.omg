@@ -1,0 +1,138 @@
+// Stage 01 primary expression lookahead, fixed-array type detection, generic type operand
+// delimiter classification, and proof-fact logical-probe acceptance.
+// Mirrors `01_tokens-to-syntax-trees/src/expressions/{primary,proof_facts}.rs`.
+
+public const TOK_OTHER: u8 = 0u8;
+public const TOK_LBRACKET: u8 = 1u8;
+public const TOK_RBRACKET: u8 = 2u8;
+public const TOK_LPAREN: u8 = 3u8;
+public const TOK_RPAREN: u8 = 4u8;
+public const TOK_LBRACE: u8 = 5u8;
+public const TOK_RBRACE: u8 = 6u8;
+public const TOK_SEMICOLON: u8 = 7u8;
+public const TOK_AT: u8 = 8u8;
+public const TOK_APOSTROPHE: u8 = 9u8;
+public const TOK_ARROW: u8 = 10u8;
+public const TOK_EQ_EQ: u8 = 11u8;
+public const TOK_BANG_EQ: u8 = 12u8;
+public const TOK_PIPE_PIPE: u8 = 13u8;
+public const TOK_AND_AND: u8 = 14u8;
+public const TOK_COMMA: u8 = 15u8;
+
+machine scan_fixed_array_type_loop(
+    tokens: @[u8],
+    token_index: u64,
+    bracket_depth: u64,
+    paren_depth: u64,
+    brace_depth: u64
+) -> bool
+    requires token_index <= tokens.length, bracket_depth <= token_index, paren_depth <= token_index, brace_depth <= token_index
+    terminates by (tokens.length - token_index)
+{
+    transition token_index < tokens.length {
+        false -> false,
+        true -> {
+            let token: u8 = tokens[token_index];
+            match {
+                token == TOK_LBRACKET -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth + 1u64, paren_depth, brace_depth),
+                token == TOK_LPAREN -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth + 1u64, brace_depth),
+                token == TOK_RPAREN ->
+                    match paren_depth > 0u64 {
+                        false -> false,
+                        true -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth - 1u64, brace_depth)
+                    },
+                token == TOK_LBRACE -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth, brace_depth + 1u64),
+                token == TOK_RBRACE ->
+                    match brace_depth > 0u64 {
+                        false -> false,
+                        true -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth, brace_depth - 1u64)
+                    },
+                token == TOK_RBRACKET ->
+                    match bracket_depth <= 1u64 {
+                        true -> false,
+                        false -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth - 1u64, paren_depth, brace_depth)
+                    },
+                token == TOK_SEMICOLON && bracket_depth == 1u64 && paren_depth == 0u64 && brace_depth == 0u64 -> true,
+                _ -> scan_fixed_array_type_loop(tokens, token_index + 1u64, bracket_depth, paren_depth, brace_depth)
+            }
+        }
+    }
+}
+
+// Mirrors `starts_fixed_array_type` with O(1) `[` head guard.
+public machine starts_fixed_array_type(
+    tokens: @[u8],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    match start_index < tokens.length {
+        false -> false,
+        true ->
+            match tokens[start_index] == TOK_LBRACKET {
+                false -> false,
+                true -> scan_fixed_array_type_loop(@tokens[start_index..tokens.length], 0u64, 0u64, 0u64, 0u64)
+            }
+    }
+}
+
+// Mirrors `starts_lifetime_reference_type`.
+public machine starts_lifetime_reference_type(
+    tokens: @[u8],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    match start_index < tokens.length {
+        false -> false,
+        true ->
+            match tokens[start_index] == TOK_AT {
+                false -> false,
+                true -> {
+                    let next_index: u64 = start_index + 1u64;
+                    match next_index < tokens.length {
+                        false -> false,
+                        true -> tokens[next_index] == TOK_APOSTROPHE
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors pre-probe gating in `try_uninvoked_application` and `try_applied_requirement_head`.
+public machine should_probe_path_application(
+    starts_with_path_head: bool,
+    after_head_is_path_member: bool,
+    after_head_is_expr_arguments: bool
+) -> bool {
+    starts_with_path_head && (after_head_is_path_member || after_head_is_expr_arguments)
+}
+
+// Mirrors `try_generic_type_operand` delimiter acceptance with early `{` refusal.
+public machine accepts_generic_type_operand_delimiter(
+    is_applied_type: bool,
+    allow_body_delimiter: bool,
+    rest_is_empty: bool,
+    next_token: u8,
+    next_is_contract_keyword: bool,
+    is_equality_operand: bool
+) -> bool {
+    match !is_applied_type || (!allow_body_delimiter && next_token == TOK_LBRACE) {
+        true -> false,
+        false -> {
+            let delimiter_ok: bool = rest_is_empty || next_token == TOK_ARROW || next_token == TOK_EQ_EQ || next_token == TOK_BANG_EQ || next_token == TOK_PIPE_PIPE
+                || next_token == TOK_AND_AND || next_token == TOK_COMMA || next_token == TOK_SEMICOLON || next_token == TOK_LBRACE || next_token == TOK_RBRACE
+                || next_token == TOK_RPAREN || next_is_contract_keyword;
+            delimiter_ok && is_equality_operand
+        }
+    }
+}
+
+// Mirrors `proof_facts::parse` logical-type probe acceptance.
+public machine accepts_proof_fact_logical_probe(
+    is_binary_and_or: bool,
+    span_start: u64,
+    span_end: u64
+) -> bool {
+    is_binary_and_or && span_start < span_end
+}

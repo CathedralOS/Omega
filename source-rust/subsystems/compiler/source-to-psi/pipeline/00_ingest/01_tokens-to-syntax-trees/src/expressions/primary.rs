@@ -12,6 +12,9 @@ pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     followed_by: Option<PunctuationKind>,
 ) -> Option<(StaticMachineArgument, Input<'tokens, 'source>)> {
+    if !input.at_path_head() {
+        return None;
+    }
     let (_, after_name) = input.take_path_head().ok()?;
     if !after_name.at_path_member() && !after_name.at_expression_arguments() {
         return None;
@@ -50,6 +53,9 @@ pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> Option<(TypeReferenceHandle, Input<'tokens, 'source>)> {
+    if !input.at_path_head() {
+        return None;
+    }
     let (_, after_name) = input.take_path_head().ok()?;
     if !after_name.at_path_member() && !after_name.at_expression_arguments() {
         return None;
@@ -98,6 +104,9 @@ fn probe_applied_requirement_head<'tokens, 'source>(
         let after_head = rest;
         let mut member_separator = rest;
         loop {
+            if !member_separator.at_punctuation(PunctuationKind::ColonColon) {
+                return None;
+            }
             let member_start = member_separator
                 .take_punctuation(PunctuationKind::ColonColon, "::")
                 .ok()?;
@@ -176,7 +185,9 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
                 }),
             _ => false,
         };
-        if !is_applied_type {
+        if !is_applied_type
+            || (!allow_body_delimiter && rest.at_punctuation(PunctuationKind::LeftBrace))
+        {
             return None;
         }
         let accepted = rest.is_empty()
@@ -212,10 +223,7 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
                         | "satisfies"
                 )
             );
-        (accepted
-            && is_equality_operand(rest)
-            && (allow_body_delimiter || !rest.at_punctuation(PunctuationKind::LeftBrace)))
-        .then_some((reference, rest))
+        (accepted && is_equality_operand(rest)).then_some((reference, rest))
     })();
     if accepted.is_none() {
         syntax.rewind_appended(checkpoint);
@@ -224,6 +232,9 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
 }
 
 pub(crate) fn starts_fixed_array_type(input: Input<'_, '_>) -> bool {
+    if !input.at_punctuation(PunctuationKind::LeftBracket) {
+        return false;
+    }
     let mut bracket_depth = 0usize;
     let mut parenthesis_depth = 0usize;
     let mut brace_depth = 0usize;

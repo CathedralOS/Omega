@@ -1,0 +1,111 @@
+use primary_expressions.omg as pe;
+
+public data Trap {}
+
+public trait Stage01PrimaryExpressionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_fixed_array_and_lifetime_reference_lookahead()
+    satisfies Stage01PrimaryExpressionsTests::run
+    crashes? Trap
+{
+    // `[u8; 4]` -> fixed array type
+    let simple_array_type: [u8; 5] = [
+        |pe|::TOK_LBRACKET,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_SEMICOLON,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_RBRACKET
+    ];
+    assert_true(|pe|::starts_fixed_array_type(@simple_array_type[..], 0u64));
+
+    // `[[u8; 2]; 4]` -> nested fixed array type with outer semicolon at bracket_depth == 1
+    let nested_array_type: [u8; 9] = [
+        |pe|::TOK_LBRACKET,
+        |pe|::TOK_LBRACKET,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_SEMICOLON,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_RBRACKET,
+        |pe|::TOK_SEMICOLON,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_RBRACKET
+    ];
+    assert_true(|pe|::starts_fixed_array_type(@nested_array_type[..], 0u64));
+
+    // `[1, 2]` -> array value literal (no top-level semicolon)
+    let array_literal: [u8; 5] = [
+        |pe|::TOK_LBRACKET,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_COMMA,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_RBRACKET
+    ];
+    assert_true(!|pe|::starts_fixed_array_type(@array_literal[..], 0u64));
+
+    // `[{ a; }]` -> semicolon inside braces does NOT trigger fixed-array detection
+    let block_inside_array: [u8; 6] = [
+        |pe|::TOK_LBRACKET,
+        |pe|::TOK_LBRACE,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_SEMICOLON,
+        |pe|::TOK_RBRACE,
+        |pe|::TOK_RBRACKET
+    ];
+    assert_true(!|pe|::starts_fixed_array_type(@block_inside_array[..], 0u64));
+
+    // Non-`[` start bails out immediately even if `[u8; 4]` appears later.
+    let later_array: [u8; 6] = [
+        |pe|::TOK_OTHER,
+        |pe|::TOK_LBRACKET,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_SEMICOLON,
+        |pe|::TOK_OTHER,
+        |pe|::TOK_RBRACKET
+    ];
+    assert_true(!|pe|::starts_fixed_array_type(@later_array[..], 0u64));
+    assert_true(|pe|::starts_fixed_array_type(@later_array[..], 1u64));
+
+    let lifetime_ref: [u8; 2] = [|pe|::TOK_AT, |pe|::TOK_APOSTROPHE];
+    let plain_ref: [u8; 2] = [|pe|::TOK_AT, |pe|::TOK_OTHER];
+    assert_true(|pe|::starts_lifetime_reference_type(@lifetime_ref[..], 0u64));
+    assert_true(!|pe|::starts_lifetime_reference_type(@plain_ref[..], 0u64));
+}
+
+public machine test_generic_type_operand_and_proof_fact_acceptance()
+    satisfies Stage01PrimaryExpressionsTests::run
+    crashes? Trap
+{
+    assert_true(|pe|::should_probe_path_application(true, true, false));
+    assert_true(|pe|::should_probe_path_application(true, false, true));
+    assert_true(!|pe|::should_probe_path_application(false, true, true));
+    assert_true(!|pe|::should_probe_path_application(true, false, false));
+
+    // Body delimiter `{` rejected when allow_body_delimiter == false, accepted when true.
+    assert_true(!|pe|::accepts_generic_type_operand_delimiter(true, false, false, |pe|::TOK_LBRACE, false, true));
+    assert_true(|pe|::accepts_generic_type_operand_delimiter(true, true, false, |pe|::TOK_LBRACE, false, true));
+    assert_true(|pe|::accepts_generic_type_operand_delimiter(true, false, false, |pe|::TOK_EQ_EQ, false, true));
+    assert_true(|pe|::accepts_generic_type_operand_delimiter(true, false, false, |pe|::TOK_OTHER, true, true));
+    assert_true(!|pe|::accepts_generic_type_operand_delimiter(false, true, true, |pe|::TOK_OTHER, false, true));
+    assert_true(!|pe|::accepts_generic_type_operand_delimiter(true, true, false, |pe|::TOK_EQ_EQ, false, false));
+
+    assert_true(|pe|::accepts_proof_fact_logical_probe(true, 4u64, 12u64));
+    assert_true(!|pe|::accepts_proof_fact_logical_probe(true, 4u64, 4u64));
+    assert_true(!|pe|::accepts_proof_fact_logical_probe(false, 4u64, 12u64));
+}
