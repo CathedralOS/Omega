@@ -2,6 +2,7 @@ use atomics_and_memory64.omg as am;
 use cabi_realloc.omg as cr;
 use cfg_stackifier.omg as cfg;
 use component_model.omg as cm;
+use component_validator.omg as cv;
 use leb128.omg as leb;
 use lower_storage_and_scalar.omg as lss;
 use memory_arena_and_validator.omg as mav;
@@ -1166,4 +1167,106 @@ public machine test_wasm_lower_storage_and_scalar_primitives(
 
     let trap_64: |am|::EmitStreamResult = |lss|::emit_trap_if_out_of_range_i64(@mutable bufs.ops[..], trap_u16.count, 64u32, true);
     require_ok(trap_64.ok && trap_64.count == 13u64 && bufs.ops[12u64].kind == |lss|::OP_DROP_TAG);
+}
+
+public machine test_wasm_component_binary_validator(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Encode a valid embedded core Wasm binary (header + Type section) into `body_scratch`.
+    let core_h: |leb|::EncodeResult = |mc|::encode_wasm_header(@mutable bufs.body_scratch[..], 0u64);
+    require_ok(core_h.status == |leb|::CODEC_OK);
+    let val_pool: [u8; 2] = [|am|::VALTYPE_I32, |am|::VALTYPE_I32];
+    let func_types: [|mc|::WasmFuncTypeSpan; 1] = [|mc|::WasmFuncTypeSpan { param_start: 0u64, param_count: 1u64, result_start: 1u64, result_count: 1u64 }];
+    let core_t: |leb|::EncodeResult = |mc|::encode_type_section(
+        @mutable bufs.body_scratch[..],
+        core_h.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @func_types[..],
+        1u64,
+        @val_pool[..]
+    );
+    require_ok(core_t.status == |leb|::CODEC_OK);
+
+    // Wrap the core module + a valid `"meta"` custom section in a Component binary.
+    let comp_h: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.module_bytes[..], 0u64);
+    require_ok(comp_h.status == |leb|::CODEC_OK);
+    let mod_sec: |leb|::EncodeResult = |cm|::encode_core_module_section(
+        @mutable bufs.module_bytes[..],
+        comp_h.next_cursor,
+        @bufs.body_scratch[..],
+        core_t.next_cursor
+    );
+    require_ok(mod_sec.status == |leb|::CODEC_OK);
+    let meta_name: [u8; 4] = [0x6Du8, 0x65u8, 0x74u8, 0x61u8];
+    let meta_pay: [u8; 2] = [0xCAu8, 0xFEu8];
+    let cust_sec: |leb|::EncodeResult = |cm|::encode_component_custom_section_direct(
+        @mutable bufs.module_bytes[..],
+        mod_sec.next_cursor,
+        @meta_name[..],
+        @meta_pay[..]
+    );
+    require_ok(cust_sec.status == |leb|::CODEC_OK);
+
+    // Validate the full component binary (including recursive zero-copy CoreModule check).
+    let val_ok: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.module_bytes[..], cust_sec.next_cursor);
+    require_ok(val_ok.status == |cv|::COMP_VAL_OK && val_ok.section_count == 2u64 && val_ok.core_module_count == 1u32 && val_ok.custom_section_count == 1u32);
+
+    // Negative twins: empty component (no CoreModule), bad header, unknown section ID 12, corrupt embedded CoreModule.
+    let no_mod: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
+    require_ok(|cv|::validate_component_binary_structure(@no_mod[..], 8u64).status == |cv|::COMP_VAL_ERR_NO_CORE_MODULE);
+
+    let bad_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    require_ok(|cv|::validate_component_binary_structure(@bad_hdr[..], 8u64).status == |cv|::COMP_VAL_ERR_BAD_HEADER);
+
+    let bad_sec: [u8; 10] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        12u8,
+        0u8
+    ];
+    require_ok(|cv|::validate_component_binary_structure(@bad_sec[..], 10u64).status == |cv|::COMP_VAL_ERR_BAD_SECTION_ID);
+
+    let bad_core_mod: [u8; 12] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        1u8,
+        2u8,
+        0xFFu8,
+        0xFFu8
+    ];
+    require_ok(|cv|::validate_component_binary_structure(@bad_core_mod[..], 12u64).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+
+    // Zero-copy extern name decoding: valid kebab name + rejected tag 0x02.
+    let valid_ext_name: [u8; 5] = [0x00u8, 0x03u8, 0x6Cu8, 0x6Fu8, 0x67u8]; // kebab "log"
+    let ext_ok: |cv|::ComponentExternNameResult = |cv|::read_component_extern_name_span(@valid_ext_name[..], 0u64, 5u64);
+    require_ok(ext_ok.status == |cv|::COMP_VAL_OK && ext_ok.name_kind == |cm|::EXTERN_NAME_KEBAB && ext_ok.start_offset == 2u64 && ext_ok.byte_length == 3u64
+        && ext_ok.next_cursor == 5u64);
+
+    let bad_ext_tag: [u8; 5] = [0x02u8, 0x03u8, 0x6Cu8, 0x6Fu8, 0x67u8];
+    require_ok(|cv|::read_component_extern_name_span(@bad_ext_tag[..], 0u64, 5u64).status == |cv|::COMP_VAL_ERR_BAD_EXTERN_NAME_TAG);
+
+    // Component extern kind + index bounds check: func 0 passes when next_func == 1, func 1 fails out-of-bounds.
+    let spaces0: |cm|::ComponentIndexSpaces = |cm|::component_index_spaces_new();
+    let spaces1: |cm|::IndexAllocResult = |cm|::alloc_func_index(spaces0);
+    let func0_bytes: [u8; 2] = [|cm|::COMP_SORT_FUNC, 0u8];
+    let func1_bytes: [u8; 2] = [|cm|::COMP_SORT_FUNC, 1u8];
+    let idx_ok: |cv|::ComponentExternIndexResult = |cv|::validate_component_extern_kind_index(@func0_bytes[..], 0u64, 2u64, spaces1.spaces, 0u32, 0u32);
+    require_ok(idx_ok.status == |cv|::COMP_VAL_OK && idx_ok.item_index == 0u32);
+    let idx_oob: |cv|::ComponentExternIndexResult = |cv|::validate_component_extern_kind_index(@func1_bytes[..], 0u64, 2u64, spaces1.spaces, 0u32, 0u32);
+    require_ok(idx_oob.status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
 }

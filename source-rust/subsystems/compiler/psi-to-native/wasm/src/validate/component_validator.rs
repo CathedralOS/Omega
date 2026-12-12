@@ -52,8 +52,19 @@ pub fn validate_wasm_component_binary(
 
     let mut r = Reader::new(bytes, 8);
     let mut spaces = ComponentIndexSpaces::default();
-    let mut seen_component_imports = Vec::<String>::new();
-    let mut core_modules_raw = Vec::<(usize, Vec<u8>)>::new();
+    let mut seen_component_imports = Vec::<&str>::new();
+    let mut core_modules_raw = Vec::<(usize, &[u8])>::new();
+    let allowed_imports_sorted: Vec<&str> = if contract.require_exact_component_imports {
+        let mut sorted: Vec<&str> = contract
+            .allowed_component_imports
+            .iter()
+            .map(String::as_str)
+            .collect();
+        sorted.sort_unstable();
+        sorted
+    } else {
+        Vec::new()
+    };
 
     while !r.is_eof() {
         let sec_offset = r.pos;
@@ -81,8 +92,7 @@ pub fn validate_wasm_component_binary(
             }
             1 => {
                 // CoreModule: raw core Wasm module spanning the entire section payload.
-                let module_bytes = bytes[r.pos..sec_end].to_vec();
-                core_modules_raw.push((r.pos, module_bytes));
+                core_modules_raw.push((r.pos, &bytes[r.pos..sec_end]));
                 spaces.core_modules += 1;
             }
             2 => {
@@ -161,9 +171,9 @@ pub fn validate_wasm_component_binary(
                 let count = sr.read_u32_leb()?;
                 for _ in 0..count {
                     let imp_name = sr.read_extern_name()?;
-                    seen_component_imports.push(imp_name.clone());
+                    seen_component_imports.push(imp_name);
                     if contract.require_exact_component_imports
-                        && !contract.allowed_component_imports.contains(&imp_name)
+                        && allowed_imports_sorted.binary_search(&imp_name).is_err()
                     {
                         return Err(ValidationError::new(
                             sr.pos,
@@ -251,7 +261,10 @@ pub fn validate_wasm_component_binary(
         seen_component_imports.sort_unstable();
         seen_component_imports.dedup();
         for allowed in &contract.allowed_component_imports {
-            if seen_component_imports.binary_search(allowed).is_err() {
+            if seen_component_imports
+                .binary_search(&allowed.as_str())
+                .is_err()
+            {
                 return Err(ValidationError::new(
                     bytes.len(),
                     format!(
@@ -322,8 +335,8 @@ fn extract_helper_module_imports(bytes: &[u8]) -> Option<Vec<ExpectedWasmImport>
                             let tidx = sr.read_u32_leb().ok()? as usize;
                             let (params, results) = types.get(tidx)?.clone();
                             out.push(ExpectedWasmImport {
-                                module: mod_name,
-                                name: field_name,
+                                module: mod_name.to_owned(),
+                                name: field_name.to_owned(),
                                 params,
                                 results,
                             });
@@ -1167,10 +1180,15 @@ impl<'a> Reader<'a> {
         Ok(b)
     }
 
+    #[inline]
     fn read_u32_leb(&mut self) -> Result<u32, ValidationError> {
-        let mut res = 0u32;
-        let mut shift = 0u32;
-        for _ in 0..5 {
+        let first = self.read_u8()?;
+        if first < 0x80 {
+            return Ok(u32::from(first));
+        }
+        let mut res = u32::from(first & 0x7f);
+        let mut shift = 7u32;
+        for _ in 1..5 {
             let b = self.read_u8()?;
             res |= u32::from(b & 0x7f) << shift;
             if b & 0x80 == 0 {
@@ -1200,7 +1218,7 @@ impl<'a> Reader<'a> {
         Err(ValidationError::new(self.pos, "malformed i64 LEB128"))
     }
 
-    fn read_name(&mut self) -> Result<String, ValidationError> {
+    fn read_name(&mut self) -> Result<&'a str, ValidationError> {
         let len = self.read_u32_leb()? as usize;
         let end = self
             .pos
@@ -1215,10 +1233,10 @@ impl<'a> Reader<'a> {
         let s = std::str::from_utf8(&self.data[self.pos..end])
             .map_err(|_| ValidationError::new(self.pos, "invalid UTF-8 in component name"))?;
         self.pos = end;
-        Ok(s.to_owned())
+        Ok(s)
     }
 
-    fn read_extern_name(&mut self) -> Result<String, ValidationError> {
+    fn read_extern_name(&mut self) -> Result<&'a str, ValidationError> {
         let tag = self.read_u8()?;
         if tag != 0x00 && tag != 0x01 {
             return Err(ValidationError::new(
@@ -1227,5 +1245,72 @@ impl<'a> Reader<'a> {
             ));
         }
         self.read_name()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wasm::codec::WasmModule;
+    use crate::wasm::component::model::{
+        ComponentBuilder, ComponentFuncType, ComponentImportDef, ComponentPrimType,
+        ComponentTypeDef, ComponentValType, ExternDesc, ExternName,
+    };
+
+    #[test]
+    fn component_validator_enforces_zero_ambient_imports_and_core_module_presence() {
+        let mut comp = ComponentBuilder::new();
+        let fn_ty = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
+            params: vec![(
+                "code".to_string(),
+                ComponentValType::Primitive(ComponentPrimType::U32),
+            )],
+            result: None,
+        }));
+        comp.push_import(ComponentImportDef {
+            name: ExternName::kebab("log"),
+            desc: ExternDesc::Func(fn_ty),
+        });
+        comp.push_core_module(WasmModule::default().encode());
+        let bytes = comp.encode();
+
+        let exact_ok = ComponentValidationContract {
+            expect_memory64: false,
+            expected_core_imports: Vec::new(),
+            allowed_component_imports: vec!["log".to_string()],
+            require_exact_component_imports: true,
+        };
+        validate_wasm_component_binary(&bytes, &exact_ok)
+            .expect("exact admitted component import must pass");
+
+        let ambient_rejected = ComponentValidationContract {
+            expect_memory64: false,
+            expected_core_imports: Vec::new(),
+            allowed_component_imports: Vec::new(),
+            require_exact_component_imports: true,
+        };
+        let err = validate_wasm_component_binary(&bytes, &ambient_rejected)
+            .expect_err("un-admitted component import must fail");
+        assert!(err.message.contains("zero-ambient-import contract"));
+
+        let missing_rejected = ComponentValidationContract {
+            expect_memory64: false,
+            expected_core_imports: Vec::new(),
+            allowed_component_imports: vec!["log".to_string(), "clock".to_string()],
+            require_exact_component_imports: true,
+        };
+        let err2 = validate_wasm_component_binary(&bytes, &missing_rejected)
+            .expect_err("missing required component import must fail");
+        assert!(
+            err2.message
+                .contains("missing from ComponentImport section")
+        );
+
+        // Component without any CoreModule section must fail.
+        let empty_comp = ComponentBuilder::new().encode();
+        let err3 =
+            validate_wasm_component_binary(&empty_comp, &ComponentValidationContract::default())
+                .expect_err("component without CoreModule must fail");
+        assert!(err3.message.contains("no CoreModule section"));
     }
 }
