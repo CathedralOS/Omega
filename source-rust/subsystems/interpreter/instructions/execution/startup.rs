@@ -183,6 +183,12 @@ impl<'artifact> TerminalExecution<'artifact> {
             structural_element_view_fields: RuntimeRows::new(account.as_ref()),
             structural_byte_descriptors: RuntimeRows::new(account.as_ref()),
             structural_primitive_storage: ScalarStorageRows::new(account.as_ref()),
+            scratch_array_place: StructuralRuntimePlace {
+                opaque_identity: 0,
+                path: Vec::with_capacity(2),
+            },
+            fast_field_table: Default::default(),
+            fast_array_table: Default::default(),
             structural_primitive_entry_places: RuntimeRows::new(account.as_ref()),
             local_structural_identities,
             next_scalar_collection_identity: 1024,

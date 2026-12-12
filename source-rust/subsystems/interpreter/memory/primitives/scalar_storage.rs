@@ -220,23 +220,43 @@ impl ScalarCell {
 }
 
 #[derive(Debug)]
-pub(crate) struct ScalarStorageRows<Key>(RuntimeRows<Key, ScalarCell>);
+pub(crate) struct ScalarStorageRows<Key> {
+    rows: RuntimeRows<Key, ScalarCell>,
+    version: u64,
+}
 
 impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
-        Self(RuntimeRows::new(account))
+        Self {
+            rows: RuntimeRows::new(account),
+            version: 0,
+        }
+    }
+    #[inline]
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
+    #[inline]
+    pub(crate) fn write_local_in_place(&mut self, key: &Key, value: TerminalScalarValue) -> bool {
+        if let Some(ScalarCell::Local(stored)) = self.rows.get_mut(key) {
+            *stored = value;
+            true
+        } else {
+            false
+        }
     }
     pub(crate) fn insert(
         &mut self,
         key: Key,
         value: TerminalScalarValue,
     ) -> Result<Option<ScalarCell>, TerminalInterpretError> {
-        if let Some(cell) = self.0.get_mut(&key) {
+        self.version = self.version.wrapping_add(1);
+        if let Some(cell) = self.rows.get_mut(&key) {
             let previous = cell.clone();
             cell.write(value)?;
             Ok(Some(previous))
         } else {
-            self.0.insert(key, ScalarCell::Local(value))
+            self.rows.insert(key, ScalarCell::Local(value))
         }
     }
     pub(crate) fn insert_cell(
@@ -244,13 +264,14 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         key: Key,
         cell: ScalarCell,
     ) -> Result<Option<ScalarCell>, TerminalInterpretError> {
-        if let Some(existing @ ScalarCell::Resident { .. }) = self.0.get_mut(&key) {
+        self.version = self.version.wrapping_add(1);
+        if let Some(existing @ ScalarCell::Resident { .. }) = self.rows.get_mut(&key) {
             let value = cell.read()?;
             let previous = existing.clone();
             existing.write(value)?;
             return Ok(Some(previous));
         }
-        self.0.insert(key, cell)
+        self.rows.insert(key, cell)
     }
     pub(crate) fn prepare_resident_install(
         &self,
@@ -276,43 +297,60 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     where
         Key: crate::storage::structural_storage::StorageKey,
     {
-        crate::storage::structural_storage::prune_rows(&mut self.0, root);
+        self.version = self.version.wrapping_add(1);
+        crate::storage::structural_storage::prune_rows(&mut self.rows, root);
     }
-    super::delegate_methods! {
-        to (0);
-        pub(crate) fn get(&self, key: &Key) -> Option<&ScalarCell>;
-        pub(crate) fn get_mut(&mut self, key: &Key) -> Option<&mut ScalarCell>;
-        pub(crate) fn remove(&mut self, key: &Key) -> Option<ScalarCell>;
-        pub(crate) fn contains_key(&self, key: &Key) -> bool;
-        pub(crate) fn len(&self) -> usize;
+    pub(crate) fn get(&self, key: &Key) -> Option<&ScalarCell> {
+        self.rows.get(key)
+    }
+    pub(crate) fn get_mut(&mut self, key: &Key) -> Option<&mut ScalarCell> {
+        self.version = self.version.wrapping_add(1);
+        self.rows.get_mut(key)
+    }
+    pub(crate) fn remove(&mut self, key: &Key) -> Option<ScalarCell> {
+        self.version = self.version.wrapping_add(1);
+        self.rows.remove(key)
+    }
+    pub(crate) fn contains_key(&self, key: &Key) -> bool {
+        self.rows.contains_key(key)
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
     }
     #[cfg(test)]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {
-        self.0.keys()
+        self.rows.keys()
     }
     pub(crate) fn retain(&mut self, keep: impl FnMut(&Key, &mut ScalarCell) -> bool) {
-        self.0.retain(keep);
+        self.version = self.version.wrapping_add(1);
+        self.rows.retain(keep);
     }
     pub(crate) fn take(&mut self) -> Self {
-        Self(self.0.take())
+        self.version = self.version.wrapping_add(1);
+        Self {
+            rows: self.rows.take(),
+            version: 0,
+        }
     }
     pub(crate) fn validate_append(&self, other: &Self) -> Result<(), TerminalInterpretError> {
-        self.0.validate_append(&other.0)
+        self.rows.validate_append(&other.rows)
     }
     pub(crate) fn append(&mut self, other: &mut Self) -> Result<(), TerminalInterpretError>
     where
         Key: crate::storage::structural_storage::StorageKey,
     {
-        self.0.validate_append(&other.0)?;
-        if other.0.is_empty() {
+        self.rows.validate_append(&other.rows)?;
+        if other.rows.is_empty() {
             return Ok(());
         }
-        if !self.0.is_empty() {
+        if !self.rows.is_empty() {
             other
                 .prepare_resident_replacement(self, None)?
                 .commit(other)?;
         }
-        self.0.append(&mut other.0)
+        self.version = self.version.wrapping_add(1);
+        other.version = other.version.wrapping_add(1);
+        self.rows.append(&mut other.rows)
     }
 
     pub(crate) fn prepare_resident_replacement(
@@ -323,12 +361,12 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     where
         Key: crate::storage::structural_storage::StorageKey,
     {
-        if root.is_none() && (self.0.is_empty() || original.0.is_empty()) {
+        if root.is_none() && (self.rows.is_empty() || original.rows.is_empty()) {
             return Ok(ResidentReplacementWrites(Vec::new()));
         }
         if let Some(root) = root {
             for (key, cell) in crate::storage::structural_storage::cells(original, root) {
-                if matches!(cell, ScalarCell::Resident { .. }) && !self.0.contains_key(key) {
+                if matches!(cell, ScalarCell::Resident { .. }) && !self.rows.contains_key(key) {
                     return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                         "resident replacement needs a codec for its changed active layout",
                     ));
@@ -336,13 +374,13 @@ impl<Key: Ord> ScalarStorageRows<Key> {
             }
         }
         let mut writes = Vec::new();
-        for (key, incoming) in self.0.iter() {
+        for (key, incoming) in self.rows.iter() {
             if let Some(
                 resident @ ScalarCell::Resident {
                     scalar_type,
                     backing,
                 },
-            ) = original.0.get(key)
+            ) = original.rows.get(key)
             {
                 if matches!(incoming, ScalarCell::Resident { backing: other, .. } if Rc::ptr_eq(backing, other))
                 {
@@ -363,7 +401,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
 
 impl<Key> std::borrow::Borrow<BTreeMap<Key, ScalarCell>> for ScalarStorageRows<Key> {
     fn borrow(&self) -> &BTreeMap<Key, ScalarCell> {
-        self.0.borrow()
+        self.rows.borrow()
     }
 }
 
@@ -374,12 +412,17 @@ impl<Key: Ord> ResidentReplacementWrites<Key> {
         self,
         staged: &mut ScalarStorageRows<Key>,
     ) -> Result<(), TerminalInterpretError> {
-        if self.0.iter().any(|(key, _, _)| !staged.0.contains_key(key)) {
+        if self
+            .0
+            .iter()
+            .any(|(key, _, _)| !staged.rows.contains_key(key))
+        {
             return Err(malformed());
         }
+        staged.version = staged.version.wrapping_add(1);
         for (key, mut resident, value) in self.0 {
             resident.write(value)?;
-            staged.0.insert(key, resident)?;
+            staged.rows.insert(key, resident)?;
         }
         Ok(())
     }

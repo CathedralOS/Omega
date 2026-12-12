@@ -18,7 +18,7 @@ use crate::physical::derivation::evidence::text_relocation_overlaps;
 use crate::physical::derivation::settlement_identity::installed_provider_internal_call_identity;
 use crate::physical::fragment_publication::FragmentPublicationBinding;
 use crate::physical::native_byte_span;
-use crate::physical::operator_applications::fragment_call::validate_destination;
+use crate::physical::operator_applications::fragment_call::validate_object_destination;
 use machine_code::SemanticCodeSite;
 use semantic_vocabulary::{InvocationSite, MachineId};
 use target::{Architecture, NativeTarget};
@@ -303,7 +303,7 @@ pub(super) fn derive_boundary_internal_call_child(
         .text_bytes()
         .get(opcode..end)
         .ok_or("selected boundary internal call is outside object text")?;
-    validate_destination(target.architecture, opcode, bytes, callee.text_offset)?;
+    validate_object_destination(target.architecture, opcode, bytes, callee, object)?;
     let mut attribution = object.semantic_code_attribution().iter().filter(|row| {
         row.machine == function.machine
             && row.attribution.site == semantic_site

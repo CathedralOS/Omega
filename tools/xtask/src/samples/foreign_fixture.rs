@@ -18,6 +18,7 @@ pub(super) enum HostFixture {
     NestedRecordBacking,
     Memset,
     RetainedMutableBorrow,
+    RetainedNativeImage,
     RetainedSharedBorrow,
     ZeroLeafArrayStorage,
 }
@@ -33,7 +34,7 @@ impl HostFixture {
             Self::RetainedSharedBorrow => "build/foreign_retained_shared_borrow",
             Self::DarwinStat => "layouts/darwin_stat_abi",
             Self::ZeroLeafArrayStorage => "resources/nested_zero_leaf_array_storage",
-            Self::Memset => return None,
+            Self::Memset | Self::RetainedNativeImage => return None,
         })
     }
 }
@@ -43,6 +44,7 @@ pub(super) struct Fixture {
     pub host_digest: String,
     pub scratch_filesystem: bool,
     pub allows_memset: bool,
+    pub retained_native_image: bool,
     pub libraries: Vec<Library>,
 }
 
@@ -64,7 +66,12 @@ pub(super) fn prepare(
         || target != host_target()
         || !matches!(
             target,
-            "macos_arm64" | "linux_x86_64" | "linux_arm64" | "windows_x86_64"
+            "macos_arm64"
+                | "macos_x86_64"
+                | "linux_x86_64"
+                | "linux_arm64"
+                | "windows_x86_64"
+                | "windows_arm64"
         )
     {
         return Ok(fixtures);
@@ -113,6 +120,7 @@ pub(super) fn prepare(
             host_digest: host_digest.clone(),
             scratch_filesystem: kinds.contains(&HostFixture::LinuxAlsaPlayback),
             allows_memset: kinds.contains(&HostFixture::Memset),
+            retained_native_image: kinds.contains(&HostFixture::RetainedNativeImage),
             libraries: group,
         };
         fixture.verify()?;

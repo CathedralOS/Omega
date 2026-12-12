@@ -193,6 +193,10 @@ impl<'artifact> TerminalExecution<'artifact> {
                              block_id: BlockId|
          -> Result<
             (
+                Option<(
+                    &terminal_psi::TerminalMachine,
+                    &crate::instructions::vm::CompiledMachine,
+                )>,
                 &terminal_psi::Block,
                 Option<&crate::instructions::vm::CompiledBlock>,
             ),
@@ -206,82 +210,130 @@ impl<'artifact> TerminalExecution<'artifact> {
                 let compiled_machine = cp.machine(&program, m_idx);
                 if let Some(b_idx) = compiled_machine.block_index(machine, block_id) {
                     return Ok((
+                        Some((machine, compiled_machine)),
                         &machine.blocks[b_idx],
                         Some(&compiled_machine.blocks[b_idx]),
                     ));
                 }
             }
-            Ok((program.verified_block(machine_id, block_id)?, None))
+            Ok((None, program.verified_block(machine_id, block_id)?, None))
         };
+        let (mut active_machine, mut block, mut compiled_block) =
+            resolve_block(self.current_machine, self.current)?;
+        let mut needs_resolve = false;
         loop {
-            self.reclaim_orphan_scalar_records();
-            let (mut block, mut compiled_block) =
-                resolve_block(self.current_machine, self.current)?;
+            if needs_resolve {
+                self.reclaim_orphan_scalar_records();
+                let resolved = resolve_block(self.current_machine, self.current)?;
+                active_machine = resolved.0;
+                block = resolved.1;
+                compiled_block = resolved.2;
+                needs_resolve = false;
+            }
             while let Some(operation) = block.operations.get(self.next_operation) {
+                let mut already_charged = false;
+                if let (Some(cp), Some(cb)) = (compiled, compiled_block)
+                    && !self.retired_storage_dirty
+                    && self.account.is_none()
+                    && self.awaiting_effect.is_none()
+                    && self.owned_step.is_none()
+                    && self.call_observations.is_none()
+                    && self.entry_results.is_none()
+                    && let Some(compiled_op) = cb.ops.get(self.next_operation)
+                    && !matches!(compiled_op, crate::instructions::vm::CompiledOp::Generic)
+                {
+                    if let Err(error) = meter.charge_operation(operation) {
+                        return meter_status(error);
+                    }
+                    already_charged = true;
+                    if let Some(flow) = self.try_execute_compiled_op(compiled_op, cp)? {
+                        match flow {
+                            OperationFlow::Advance => {}
+                            OperationFlow::Redispatch => {
+                                let resolved = resolve_block(self.current_machine, self.current)?;
+                                active_machine = resolved.0;
+                                block = resolved.1;
+                                compiled_block = resolved.2;
+                                continue;
+                            }
+                            OperationFlow::Yield(status) => {
+                                if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                                    self.retire_access_view_occurrences();
+                                }
+                                return Ok(status);
+                            }
+                        }
+                        self.next_operation += 1;
+                        continue;
+                    }
+                }
                 if self.retired_storage_dirty || self.account.is_some() {
                     self.collect_retired_descriptor_storage(None);
                 }
-                let pending_component = matches!(
-                    &operation.kind,
-                    terminal_psi::OperationKind::BoundaryCall { boundary, .. }
-                        if components
-                            .get(boundary)
-                            .is_some_and(|binding| binding.pending_at(operation.id))
-                );
-                let pending_effect = self.awaiting_effect.as_ref().is_some_and(|pending| {
-                    pending.site.operation == operation.id
-                        && pending.site.machine == self.current_machine
-                        && pending.site.block == self.current
-                });
-                let pending_reply = self
-                    .owned_step
-                    .as_ref()
-                    .and_then(|control| control.stopped_at());
-                if let Some(site) = pending_reply
-                    && (site.operation != operation.id
-                        || site.block != self.current
-                        || site.machine != self.current_machine
-                        || site.program != program.identity)
-                {
-                    return Err(malformed());
-                }
-                if pending_reply.is_none()
-                    && !pending_component
-                    && !pending_effect
-                    && let Err(error) = meter.charge_operation(operation)
-                {
-                    return meter_status(error);
-                }
-                if let (Some(cp), Some(cb)) = (compiled, compiled_block)
-                    && let Some(compiled_op) = cb.ops.get(self.next_operation)
-                    && self.call_observations.is_none()
-                    && self.awaiting_effect.is_none()
-                    && self.owned_step.is_none()
-                    && let Some(flow) = self.try_execute_compiled_op(compiled_op, cp)?
-                {
-                    match flow {
-                        OperationFlow::Advance => {
-                            if self.entry_results.is_some()
-                                && let Some(result) = operation.result.scalar()
-                            {
-                                self.observe_completed_entry_result(result.id)?;
-                            }
-                        }
-                        OperationFlow::Redispatch => {
-                            let resolved = resolve_block(self.current_machine, self.current)?;
-                            block = resolved.0;
-                            compiled_block = resolved.1;
-                            continue;
-                        }
-                        OperationFlow::Yield(status) => {
-                            if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                self.retire_access_view_occurrences();
-                            }
-                            return Ok(status);
-                        }
+                if !already_charged {
+                    let pending_component = matches!(
+                        &operation.kind,
+                        terminal_psi::OperationKind::BoundaryCall { boundary, .. }
+                            if components
+                                .get(boundary)
+                                .is_some_and(|binding| binding.pending_at(operation.id))
+                    );
+                    let pending_effect = self.awaiting_effect.as_ref().is_some_and(|pending| {
+                        pending.site.operation == operation.id
+                            && pending.site.machine == self.current_machine
+                            && pending.site.block == self.current
+                    });
+                    let pending_reply = self
+                        .owned_step
+                        .as_ref()
+                        .and_then(|control| control.stopped_at());
+                    if let Some(site) = pending_reply
+                        && (site.operation != operation.id
+                            || site.block != self.current
+                            || site.machine != self.current_machine
+                            || site.program != program.identity)
+                    {
+                        return Err(malformed());
                     }
-                    self.next_operation += 1;
-                    continue;
+                    if pending_reply.is_none()
+                        && !pending_component
+                        && !pending_effect
+                        && let Err(error) = meter.charge_operation(operation)
+                    {
+                        return meter_status(error);
+                    }
+                    if let (Some(cp), Some(cb)) = (compiled, compiled_block)
+                        && let Some(compiled_op) = cb.ops.get(self.next_operation)
+                        && self.call_observations.is_none()
+                        && self.awaiting_effect.is_none()
+                        && self.owned_step.is_none()
+                        && let Some(flow) = self.try_execute_compiled_op(compiled_op, cp)?
+                    {
+                        match flow {
+                            OperationFlow::Advance => {
+                                if self.entry_results.is_some()
+                                    && let Some(result) = operation.result.scalar()
+                                {
+                                    self.observe_completed_entry_result(result.id)?;
+                                }
+                            }
+                            OperationFlow::Redispatch => {
+                                let resolved = resolve_block(self.current_machine, self.current)?;
+                                active_machine = resolved.0;
+                                block = resolved.1;
+                                compiled_block = resolved.2;
+                                continue;
+                            }
+                            OperationFlow::Yield(status) => {
+                                if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                                    self.retire_access_view_occurrences();
+                                }
+                                return Ok(status);
+                            }
+                        }
+                        self.next_operation += 1;
+                        continue;
+                    }
                 }
                 let selected = self.select_operation_projections(operation)?;
                 let operation = selected.as_ref();
@@ -593,8 +645,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                     }
                     OperationFlow::Redispatch => {
                         let resolved = resolve_block(self.current_machine, self.current)?;
-                        block = resolved.0;
-                        compiled_block = resolved.1;
+                        active_machine = resolved.0;
+                        block = resolved.1;
+                        compiled_block = resolved.2;
                         continue;
                     }
                     OperationFlow::Yield(status) => {
@@ -611,8 +664,10 @@ impl<'artifact> TerminalExecution<'artifact> {
             }
             let terminator = &block.terminator;
             if let Some(cb) = compiled_block {
+                let mut fast_target_block_idx = None;
                 let fast_flow = match &cb.terminator {
                     crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
+                        fast_target_block_idx = Some(edge.target_block_idx);
                         self.try_execute_fast_edge(edge, terminator, meter)?
                     }
                     crate::instructions::vm::CompiledTerminator::FastConditional {
@@ -624,6 +679,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                             self.values.get_dense(*cond_slot)
                         {
                             let selected = if *cond { when_true } else { when_false };
+                            fast_target_block_idx = Some(selected.target_block_idx);
                             self.try_execute_fast_edge(selected, terminator, meter)?
                         } else {
                             None
@@ -631,15 +687,36 @@ impl<'artifact> TerminalExecution<'artifact> {
                     }
                     crate::instructions::vm::CompiledTerminator::FastReturnScalar {
                         value_slot,
-                    } => self.try_execute_fast_return(Some(*value_slot), terminator, meter)?,
-                    crate::instructions::vm::CompiledTerminator::FastReturnUnit => {
-                        self.try_execute_fast_return(None, terminator, meter)?
-                    }
+                        has_structural_locals,
+                    } => self.try_execute_fast_return(
+                        Some(*value_slot),
+                        *has_structural_locals,
+                        terminator,
+                        meter,
+                    )?,
+                    crate::instructions::vm::CompiledTerminator::FastReturnUnit {
+                        has_structural_locals,
+                    } => self.try_execute_fast_return(
+                        None,
+                        *has_structural_locals,
+                        terminator,
+                        meter,
+                    )?,
                     crate::instructions::vm::CompiledTerminator::Generic => None,
                 };
                 if let Some(flow) = fast_flow {
                     match flow {
-                        TerminatorFlow::Continue => continue,
+                        TerminatorFlow::Continue => {
+                            if let (Some((machine, compiled_machine)), Some(target_idx)) =
+                                (active_machine, fast_target_block_idx)
+                            {
+                                block = &machine.blocks[target_idx];
+                                compiled_block = Some(&compiled_machine.blocks[target_idx]);
+                            } else {
+                                needs_resolve = true;
+                            }
+                            continue;
+                        }
                         TerminatorFlow::Yield(status) => {
                             if matches!(status, TerminalExecutionStatus::Complete(_)) {
                                 self.retire_access_view_occurrences();
@@ -682,7 +759,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 }
             };
             match flow {
-                TerminatorFlow::Continue => {}
+                TerminatorFlow::Continue => {
+                    needs_resolve = true;
+                }
                 TerminatorFlow::Yield(status) => {
                     if matches!(status, TerminalExecutionStatus::Complete(_)) {
                         self.retire_access_view_occurrences();
