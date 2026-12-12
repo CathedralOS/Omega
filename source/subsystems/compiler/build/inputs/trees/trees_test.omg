@@ -568,3 +568,51 @@ public machine test_required_outputs_roster()
     let lim_res: |ror|::RosterCanonicalizeResult = |ror|::canonicalize_required_outputs(@pool[..], @mutable ok_roster[..], 5u64, 4u64, @mutable stack[..]);
     require_true(lim_res.status == |ror|::ROSTER_ERR_LIMIT);
 }
+
+public machine test_memfs_create_dir_and_tail_fastpaths()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+{
+    // Pool: "a/one.txt"(0..9) + "b/two.txt"(9..18) + "a/alpha.txt"(18..29) + "c/sub"(29..34) + "a/one.txt/sub"(34..47)
+    let pool: [u8; 47] = "a/one.txtb/two.txta/alpha.txtc/suba/one.txt/sub";
+    let p_a_one: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 9u64 };
+    let p_b_two: |nmt|::PathSpan = |nmt|::PathSpan { start: 9u64, len: 9u64 };
+    let p_a_alpha: |nmt|::PathSpan = |nmt|::PathSpan { start: 18u64, len: 11u64 };
+    let p_c_sub: |nmt|::PathSpan = |nmt|::PathSpan { start: 29u64, len: 5u64 };
+    let p_under_file: |nmt|::PathSpan = |nmt|::PathSpan { start: 34u64, len: 13u64 };
+
+    let empty_span: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 0u64 };
+    let empty_file: |nmt|::MemFileEntry = |nmt|::MemFileEntry { path: empty_span, content_id: 0u32 };
+    mutable files: [|nmt|::MemFileEntry; 4] = [empty_file, empty_file, empty_file, empty_file];
+    mutable dirs: [|nmt|::PathSpan; 4] = [empty_span, empty_span, empty_span, empty_span];
+
+    // 1. Ascending-tail writes and tail overwrite.
+    let w1: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable files[..], 0u64, @mutable dirs[..], 0u64, p_a_one, 10u32);
+    require_true(w1.status == |nmt|::MEMFS_OK && w1.new_files == 1u64 && w1.new_dirs == 1u64);
+    let w2: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable files[..], 1u64, @mutable dirs[..], 1u64, p_b_two, 20u32);
+    require_true(w2.status == |nmt|::MEMFS_OK && w2.new_files == 2u64 && w2.new_dirs == 2u64);
+    let w3: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable files[..], 2u64, @mutable dirs[..], 2u64, p_b_two, 25u32);
+    require_true(w3.status == |nmt|::MEMFS_OK && w3.new_files == 2u64 && w3.new_dirs == 2u64);
+    // Out-of-order middle/front insert.
+    let w4: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable files[..], 2u64, @mutable dirs[..], 2u64, p_a_alpha, 5u32);
+    require_true(w4.status == |nmt|::MEMFS_OK && w4.new_files == 3u64 && w4.new_dirs == 2u64);
+
+    let r_alpha: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 2u64, p_a_alpha);
+    require_true(r_alpha.status == |nmt|::MEMFS_OK && r_alpha.content_id == 5u32);
+    let r_two: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 2u64, p_b_two);
+    require_true(r_two.status == |nmt|::MEMFS_OK && r_two.content_id == 25u32);
+
+    // 2. Positive twin: create_dir inserts in ascending tail and is idempotent on repeat.
+    let d1: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 2u64, p_c_sub);
+    require_true(d1.status == |nmt|::MEMFS_OK && d1.new_dirs == 3u64);
+    let d2: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_c_sub);
+    require_true(d2.status == |nmt|::MEMFS_OK && d2.new_dirs == 3u64);
+    let r_dir: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_c_sub);
+    require_true(r_dir.status == |nmt|::MEMFS_ERR_IS_A_DIR);
+
+    // 3. Negative twins: create_dir rejects existing file and file ancestor.
+    let d_exists: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_a_one);
+    require_true(d_exists.status == |nmt|::MEMFS_ERR_ALREADY_EXISTS);
+    let d_ancestor: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_under_file);
+    require_true(d_ancestor.status == |nmt|::MEMFS_ERR_FILE_ANCESTOR);
+}
