@@ -38,7 +38,7 @@ public data ProgramRoots [copy] {
     contracts_identity: [u8; 32];
     psi_fingerprint: [u8; 32];
     psi_vocabulary_marker: u16;
-    work_schedule_marker: u64;
+    work_schedule_marker: u32;
     entry_machine_id: u64;
     target: |tp|::NativeTarget;
     env_target: |tp|::NativeTarget;
@@ -75,7 +75,7 @@ public data PhysicalProgramReplay [copy] {
     selected_plan_identity: [u8; 32];
     selected_psi_fingerprint: [u8; 32];
     selected_psi_vocabulary_marker: u16;
-    selected_work_schedule_marker: u64;
+    selected_work_schedule_marker: u32;
     selected_entry_machine_id: u64;
     selected_target: |tp|::NativeTarget;
     original_machine_identity: [u8; 32];
@@ -219,7 +219,7 @@ public machine recompute_program_identity(
     |dde|::dde_byte(enc, 0u8);
     |dde|::dde_raw(enc, @roots.psi_fingerprint[..]);
     |dde|::dde_u16(enc, roots.psi_vocabulary_marker);
-    |dde|::dde_u64(enc, roots.work_schedule_marker);
+    |dde|::dde_u32(enc, roots.work_schedule_marker);
     |dde|::dde_u64(enc, roots.entry_machine_id);
     |dde|::dde_raw(enc, @roots.contracts_identity[..]);
     |dde|::dde_raw(enc, @roots.env_identity[..]);

@@ -131,7 +131,7 @@ machine init_valid_program(
         contracts_identity: contracts_id,
         psi_fingerprint: psi_fp,
         psi_vocabulary_marker: 1u16,
-        work_schedule_marker: 1u64,
+        work_schedule_marker: 1u32,
         entry_machine_id: 1u64,
         target: linux_x64,
         env_target: linux_x64,
