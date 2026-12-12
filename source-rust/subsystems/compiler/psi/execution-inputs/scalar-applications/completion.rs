@@ -75,7 +75,7 @@ impl ScalarScopeInputs {
                     return true;
                 }
                 if members.len() > 16 && members.is_sorted() {
-                    members.binary_search(&owner).is_ok()
+                    super::conditions::sorted_slice_contains(members, &owner)
                 } else {
                     members.contains(&owner)
                 }
@@ -439,12 +439,10 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         let ranges_sorted = conditions.ranges().is_sorted();
         let predicates_sorted = conditions.predicates().is_sorted();
         let contains_position = |slice: &[usize], sorted: bool, position: usize| {
-            if slice.get(position) == Some(&position) {
-                true
-            } else if sorted {
-                slice.binary_search(&position).is_ok()
+            if sorted {
+                super::conditions::sorted_position_contains(slice, position)
             } else {
-                slice.contains(&position)
+                slice.get(position) == Some(&position) || slice.contains(&position)
             }
         };
         for (position, condition) in catalog.completions().iter().enumerate() {
