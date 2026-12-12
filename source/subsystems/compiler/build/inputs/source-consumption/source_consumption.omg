@@ -1,0 +1,602 @@
+// Canonical source-consumption commitment (`OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5\0`),
+// coordinate comparison, generated-source join validation, and sorted source-ID lookup.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_consumption/source_consumption.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use source_provenance.omg as sp;
+
+// `canonical_root_role` (`source_consumption.rs:115`).
+public const CONSUMPTION_ROLE_PACKAGE: u8 = 0u8;
+public const CONSUMPTION_ROLE_APPLICATION: u8 = 1u8;
+public const CONSUMPTION_ROLE_SHARED_LIBRARY: u8 = 2u8;
+
+// Commitment status codes.
+public const CONSUMPTION_OK: u8 = 0u8;
+public const CONSUMPTION_ERR_EMPTY: u8 = 1u8;
+public const CONSUMPTION_ERR_UNORDERED_OR_DUP: u8 = 2u8;
+public const CONSUMPTION_ERR_DUPLICATE_COORDINATE: u8 = 3u8;
+public const CONSUMPTION_ERR_INVALID_UNIT: u8 = 4u8;
+public const CONSUMPTION_ERR_INVALID_ROLE: u8 = 5u8;
+public const CONSUMPTION_ERR_INVALID_SPAN: u8 = 6u8;
+
+// Generated-source join validation status codes (`validate_generated_source_join`).
+public const GEN_JOIN_OK: u8 = 0u8;
+public const GEN_JOIN_ERR_NOT_USER_ORIGIN: u8 = 1u8;
+public const GEN_JOIN_ERR_BYTES_MISMATCH: u8 = 2u8;
+public const GEN_JOIN_ERR_PATH_MISMATCH: u8 = 3u8;
+
+public data PackageEntryDigestRow [copy] {
+    package_digest: [u8; 32];
+    build_entries_hash_present: bool;
+    build_entries_digest: [u8; 32];
+}
+
+public data DependencyEdgeRow [copy] {
+    requester_digest: [u8; 32];
+    alias_start: u64;
+    alias_len: u64;
+    target_digest: [u8; 32];
+}
+
+public data ConsumptionCommitmentResult [copy] {
+    status: u8;
+    digest: [u8; 32];
+}
+
+public data SourceIdLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+// `b"OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5\0"` (36 bytes).
+machine source_consumption_domain(
+) -> [u8; 36] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        80u8,
+        65u8,
+        67u8,
+        75u8,
+        65u8,
+        71u8,
+        69u8,
+        45u8,
+        83u8,
+        79u8,
+        85u8,
+        82u8,
+        67u8,
+        69u8,
+        45u8,
+        67u8,
+        79u8,
+        78u8,
+        83u8,
+        85u8,
+        77u8,
+        80u8,
+        84u8,
+        73u8,
+        79u8,
+        78u8,
+        45u8,
+        86u8,
+        53u8,
+        0u8
+    ]
+}
+
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> i8 {
+    let min_len: u64 = match a.length < b.length {
+        true -> a.length,
+        _ -> b.length
+    };
+    walk(a, b, min_len, 0u64)
+
+    machine walk(
+        x: @[u8],
+        y: @[u8],
+        lim: u64,
+        idx: u64
+    ) -> i8
+        requires idx <= lim && lim <= x.length && lim <= y.length
+        terminates by lim - idx
+    {
+        transition idx < lim {
+            true -> {
+                let xb: u8 = x[idx];
+                let yb: u8 = y[idx];
+                match xb < yb {
+                    true -> -1i8,
+                    _ ->
+                        match xb > yb {
+                            true -> 1i8,
+                            _ -> walk(x, y, lim, idx + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match x.length < y.length {
+                    true -> -1i8,
+                    _ ->
+                        match x.length > y.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> i8 {
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+machine cmp_opt_bytes(
+    a_some: bool,
+    a: @[u8],
+    b_some: bool,
+    b: @[u8]
+) -> i8 {
+    match a_some {
+        false ->
+            match b_some {
+                false -> 0i8,
+                _ -> -1i8
+            },
+        _ ->
+            match b_some {
+                false -> 1i8,
+                _ -> cmp_bytes(a, b)
+            }
+    }
+}
+
+machine cmp_segment_lists(
+    pool: @[u8],
+    segs: @[|sp|::SegmentSpan],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> i8
+    requires a_start <= segs.length && a_len <= segs.length - a_start
+    requires b_start <= segs.length && b_len <= segs.length - b_start
+{
+    let min_len: u64 = match a_len < b_len {
+        true -> a_len,
+        _ -> b_len
+    };
+    walk(pool, segs, a_start, a_len, b_start, b_len, min_len, 0u64)
+
+    machine walk(
+        pool: @[u8],
+        segs: @[|sp|::SegmentSpan],
+        a_start: u64,
+        a_len: u64,
+        b_start: u64,
+        b_len: u64,
+        lim: u64,
+        idx: u64
+    ) -> i8
+        requires a_start <= segs.length && a_len <= segs.length - a_start
+        requires b_start <= segs.length && b_len <= segs.length - b_start
+        requires idx <= lim && lim <= a_len && lim <= b_len
+        terminates by lim - idx
+    {
+        transition idx < lim {
+            true -> {
+                let sa: |sp|::SegmentSpan = segs[a_start + idx];
+                let sb: |sp|::SegmentSpan = segs[b_start + idx];
+                let sa_s: u64 = sa.start;
+                let sa_l: u64 = sa.len;
+                let sb_s: u64 = sb.start;
+                let sb_l: u64 = sb.len;
+                transition sa_s <= pool.length && sa_l <= pool.length - sa_s {
+                    true -> {
+                        transition sb_s <= pool.length && sb_l <= pool.length - sb_s {
+                            true -> {
+                                let c: i8 = cmp_bytes(@pool[sa_s..(sa_s + sa_l)], @pool[sb_s..(sb_s + sb_l)]);
+                                match c != 0i8 {
+                                    true -> c,
+                                    _ -> walk(pool, segs, a_start, a_len, b_start, b_len, lim, idx + 1u64)
+                                }
+                            },
+                            _ -> 0i8
+                        }
+                    },
+                    _ -> 0i8
+                }
+            },
+            _ -> cmp_u64(a_len, b_len)
+        }
+    }
+}
+
+// Compares the canonical source coordinate (`kind`, `package`, `toolchain_namespace`, `relative_path`)
+// ignoring `byte_count` and `content_digest` (`source_consumption.rs::same_source_coordinate`).
+public machine compare_source_coordinates(
+    a: |sp|::ConsumedSourceUnitRow,
+    b: |sp|::ConsumedSourceUnitRow,
+    pool: @[u8],
+    segments: @[|sp|::SegmentSpan]
+) -> i8 {
+    let ra: u8 = |sp|::unit_kind_ord_rank(a.kind);
+    let rb: u8 = |sp|::unit_kind_ord_rank(b.kind);
+    transition ra != rb {
+        true ->
+            match ra < rb {
+                true -> -1i8,
+                _ -> 1i8
+            },
+        _ -> {
+            let cp: i8 = cmp_opt_bytes(a.has_package, @a.package_digest[..], b.has_package, @b.package_digest[..]);
+            transition cp != 0i8 {
+                true -> cp,
+                _ -> {
+                    let a_ns_ok: bool = a.has_namespace && a.ns_start <= pool.length && a.ns_len <= pool.length - a.ns_start;
+                    let b_ns_ok: bool = b.has_namespace && b.ns_start <= pool.length && b.ns_len <= pool.length - b.ns_start;
+                    let cns: i8 = match a_ns_ok {
+                        true ->
+                            match b_ns_ok {
+                                true -> cmp_bytes(@pool[a.ns_start..(a.ns_start + a.ns_len)], @pool[b.ns_start..(b.ns_start + b.ns_len)]),
+                                _ -> 1i8
+                            },
+                        _ ->
+                            match b_ns_ok {
+                                true -> -1i8,
+                                _ -> 0i8
+                            }
+                    };
+                    transition cns != 0i8 {
+                        true -> cns,
+                        _ -> {
+                            transition a.seg_start <= segments.length && a.seg_len <= segments.length - a.seg_start && b.seg_start <= segments.length
+                                    && b.seg_len <= segments.length - b.seg_start {
+                                true -> cmp_segment_lists(pool, segments, a.seg_start, a.seg_len, b.seg_start, b.seg_len),
+                                _ -> 0i8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine same_source_coordinate(
+    a: |sp|::ConsumedSourceUnitRow,
+    b: |sp|::ConsumedSourceUnitRow,
+    pool: @[u8],
+    segments: @[|sp|::SegmentSpan]
+) -> bool {
+    compare_source_coordinates(a, b, pool, segments) == 0i8
+}
+
+// Total order matching Rust's derived `Ord` on `ConsumedSourceUnit`.
+public machine compare_consumed_units(
+    a: |sp|::ConsumedSourceUnitRow,
+    b: |sp|::ConsumedSourceUnitRow,
+    pool: @[u8],
+    segments: @[|sp|::SegmentSpan]
+) -> i8 {
+    let c_coord: i8 = compare_source_coordinates(a, b, pool, segments);
+    transition c_coord != 0i8 {
+        true -> c_coord,
+        _ -> {
+            let c_len: i8 = cmp_u64(a.byte_count, b.byte_count);
+            match c_len != 0i8 {
+                true -> c_len,
+                _ -> cmp_bytes(@a.content_digest[..], @b.content_digest[..])
+            }
+        }
+    }
+}
+
+// Computes `PackageSourceConsumptionCommitment` (`source_consumption.rs::derive_source_consumption_commitment`),
+// streaming each strictly-ordered `ConsumedSourceUnitRow` directly into `enc` with zero row buffer.
+public machine derive_source_consumption_commitment(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    root_package: [u8; 32],
+    root_role: u8,
+    packages: @[PackageEntryDigestRow],
+    dependencies: @[DependencyEdgeRow],
+    consumed_units: @[|sp|::ConsumedSourceUnitRow],
+    pool: @[u8],
+    segments: @[|sp|::SegmentSpan]
+) -> ConsumptionCommitmentResult {
+    mutable res: ConsumptionCommitmentResult;
+    transition root_role > CONSUMPTION_ROLE_SHARED_LIBRARY {
+        true -> {
+            res.status = CONSUMPTION_ERR_INVALID_ROLE;
+            res
+        },
+        _ -> {
+            transition consumed_units.length == 0u64 {
+                true -> {
+                    res.status = CONSUMPTION_ERR_EMPTY;
+                    res
+                },
+                _ -> {
+                    let order_status: u8 = verify_units_order(consumed_units, pool, segments, 0u64);
+                    transition order_status != CONSUMPTION_OK {
+                        true -> {
+                            res.status = order_status;
+                            res
+                        },
+                        _ -> {
+                            let dom: [u8; 36] = source_consumption_domain();
+                            |dde|::dde_init(enc, @dom[..]);
+                            |dde|::dde_raw(enc, @root_package[..]);
+                            |dde|::dde_byte(enc, root_role);
+                            |dde|::dde_u64(enc, packages.length);
+                            hash_packages(enc, packages, 0u64);
+                            |dde|::dde_u64(enc, dependencies.length);
+                            let deps_ok: bool = hash_deps(enc, dependencies, pool, 0u64);
+                            transition !deps_ok {
+                                true -> {
+                                    res.status = CONSUMPTION_ERR_INVALID_SPAN;
+                                    res
+                                },
+                                _ -> {
+                                    |dde|::dde_u64(enc, consumed_units.length);
+                                    let units_ok: bool = hash_units(enc, consumed_units, pool, segments, 0u64);
+                                    match units_ok {
+                                        true -> {
+                                            res.status = CONSUMPTION_OK;
+                                            res.digest = |dde|::dde_finish(enc);
+                                            res
+                                        },
+                                        _ -> {
+                                            res.status = CONSUMPTION_ERR_INVALID_UNIT;
+                                            res
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_units_order(
+        units: @[|sp|::ConsumedSourceUnitRow],
+        pool: @[u8],
+        segs: @[|sp|::SegmentSpan],
+        idx: u64
+    ) -> u8
+        requires idx <= units.length
+        terminates by units.length - idx
+    {
+        transition idx < units.length {
+            true -> {
+                transition !|sp|::validate_consumed_source_unit(units[idx], pool, segs) {
+                    true -> CONSUMPTION_ERR_INVALID_UNIT,
+                    _ -> {
+                        transition idx > 0u64 {
+                            true -> {
+                                let prev: |sp|::ConsumedSourceUnitRow = units[idx - 1u64];
+                                let cur: |sp|::ConsumedSourceUnitRow = units[idx];
+                                transition compare_consumed_units(prev, cur, pool, segs) >= 0i8 {
+                                    true -> CONSUMPTION_ERR_UNORDERED_OR_DUP,
+                                    _ ->
+                                        match same_source_coordinate(prev, cur, pool, segs) {
+                                            true -> CONSUMPTION_ERR_DUPLICATE_COORDINATE,
+                                            _ -> verify_units_order(units, pool, segs, idx + 1u64)
+                                        }
+                                }
+                            },
+                            _ -> verify_units_order(units, pool, segs, idx + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> CONSUMPTION_OK
+        }
+    }
+
+    machine hash_packages(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        rows: @[PackageEntryDigestRow],
+        idx: u64
+    )
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: PackageEntryDigestRow = rows[idx];
+                |dde|::dde_raw(enc, @row.package_digest[..]);
+                match row.build_entries_hash_present {
+                    true -> |dde|::dde_raw(enc, @row.build_entries_digest[..]),
+                    _ -> {
+                    }
+                };
+                hash_packages(enc, rows, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine hash_deps(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        rows: @[DependencyEdgeRow],
+        pool: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: DependencyEdgeRow = rows[idx];
+                transition row.alias_start <= pool.length && row.alias_len <= pool.length - row.alias_start {
+                    true -> {
+                        |dde|::dde_raw(enc, @row.requester_digest[..]);
+                        |dde|::dde_bytes(enc, @pool[row.alias_start..(row.alias_start + row.alias_len)]);
+                        |dde|::dde_raw(enc, @row.target_digest[..]);
+                        hash_deps(enc, rows, pool, idx + 1u64)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine hash_units(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        units: @[|sp|::ConsumedSourceUnitRow],
+        pool: @[u8],
+        segs: @[|sp|::SegmentSpan],
+        idx: u64
+    ) -> bool
+        requires idx <= units.length
+        terminates by units.length - idx
+    {
+        transition idx < units.length {
+            true -> {
+                let u: |sp|::ConsumedSourceUnitRow = units[idx];
+                let ulen: |sp|::UnitLenResult = |sp|::canonical_consumed_unit_len(u, pool, segs);
+                transition !ulen.ok {
+                    true -> false,
+                    _ -> {
+                        |dde|::dde_u64(enc, ulen.byte_len);
+                        match |sp|::stream_canonical_consumed_unit(enc, u, pool, segs) {
+                            true -> hash_units(enc, units, pool, segs, idx + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Validates that a final checked source matches its generated-source custody entry
+// (`source_consumption.rs::validate_generated_source_join`).
+public machine validate_generated_source_join(
+    is_user_origin: bool,
+    source_bytes: @[u8],
+    generated_bytes: @[u8],
+    logical_rel_path: @[u8],
+    generated_rel_path: @[u8]
+) -> u8 {
+    transition !is_user_origin {
+        true -> GEN_JOIN_ERR_NOT_USER_ORIGIN,
+        _ -> {
+            transition cmp_bytes(source_bytes, generated_bytes) != 0i8 {
+                true -> GEN_JOIN_ERR_BYTES_MISMATCH,
+                _ -> {
+                    let prefix: @[u8] = ".omega/generated/";
+                    transition logical_rel_path.length < prefix.length {
+                        true -> GEN_JOIN_ERR_PATH_MISMATCH,
+                        _ -> {
+                            transition cmp_bytes(@logical_rel_path[0u64..prefix.length], prefix) != 0i8 {
+                                true -> GEN_JOIN_ERR_PATH_MISMATCH,
+                                _ -> {
+                                    match cmp_bytes(@logical_rel_path[prefix.length..logical_rel_path.length], generated_rel_path) == 0i8 {
+                                        true -> GEN_JOIN_OK,
+                                        _ -> GEN_JOIN_ERR_PATH_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sorted `SourceId` lookup mirroring `GeneratedSourceOrder::find` & `first_sorted_index_by`
+// (`source_consumption.rs:251-287`) with O(1) first/last fast-paths + binary search.
+public machine lookup_sorted_generated_source_id(
+    sorted_ids: @[u64],
+    target: u64
+) -> SourceIdLookupResult {
+    transition sorted_ids.length == 0u64 {
+        true -> SourceIdLookupResult { found: false, index: 0u64 },
+        _ -> {
+            transition sorted_ids[0u64] >= target {
+                true -> SourceIdLookupResult { found: sorted_ids[0u64] == target, index: 0u64 },
+                _ -> {
+                    let last: u64 = sorted_ids.length - 1u64;
+                    transition sorted_ids[last] < target {
+                        true -> SourceIdLookupResult { found: false, index: sorted_ids.length },
+                        _ -> {
+                            transition sorted_ids[last] == target {
+                                true -> SourceIdLookupResult { found: true, index: last },
+                                _ -> {
+                                    transition last > 1u64 {
+                                        true -> bsearch(sorted_ids, target, 1u64, last - 1u64),
+                                        _ -> SourceIdLookupResult { found: false, index: last }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch(
+        ids: @[u64],
+        target: u64,
+        lo: u64,
+        len: u64
+    ) -> SourceIdLookupResult
+        requires lo <= ids.length && len <= ids.length - lo
+        terminates by len
+    {
+        transition len > 0u64 {
+            true -> {
+                let half: u64 = len / 2u64;
+                transition half < len && half <= ids.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let v: u64 = ids[mid];
+                        let rem: u64 = len - half;
+                        transition rem >= 1u64 {
+                            true ->
+                                match v < target {
+                                    true -> bsearch(ids, target, mid + 1u64, rem - 1u64),
+                                    _ ->
+                                        match v > target {
+                                            true -> bsearch(ids, target, lo, half),
+                                            _ -> SourceIdLookupResult { found: true, index: mid }
+                                        }
+                                },
+                            _ -> SourceIdLookupResult { found: false, index: lo }
+                        }
+                    },
+                    _ -> SourceIdLookupResult { found: false, index: lo }
+                }
+            },
+            _ -> SourceIdLookupResult { found: false, index: lo }
+        }
+    }
+}

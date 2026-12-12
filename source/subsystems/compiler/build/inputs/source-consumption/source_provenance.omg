@@ -1,0 +1,644 @@
+// Source provenance records and canonical identity encoding (`ConsumedSourceUnit`,
+// `source_content_digest`, `toolchain_source_revision_digest`, `toolchain_owned_identity_digest`).
+// Mirrors `source-rust/subsystems/compiler/foundation/source-provenance/source_provenance.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+
+// Wire tag values (`append_canonical_consumed_unit`, `source_provenance.rs:174-181`).
+public const UNIT_KIND_PACKAGE_AUTHORED: u8 = 0u8;
+public const UNIT_KIND_PACKAGE_GENERATED_PRODUCT: u8 = 1u8;
+public const UNIT_KIND_TOOLCHAIN_VIRTUAL: u8 = 2u8;
+public const UNIT_KIND_TOOLCHAIN_OWNED: u8 = 3u8;
+public const UNIT_KIND_PACKAGE_GENERATED_BUILD: u8 = 4u8;
+public const UNIT_KIND_TOOLCHAIN_CONTRACT: u8 = 5u8;
+
+public data SegmentSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ConsumedSourceUnitRow [copy] {
+    kind: u8;
+    has_package: bool;
+    package_digest: [u8; 32];
+    has_namespace: bool;
+    ns_start: u64;
+    ns_len: u64;
+    seg_start: u64;
+    seg_len: u64;
+    byte_count: u64;
+    content_digest: [u8; 32];
+}
+
+public data DigestResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+public data UnitLenResult [copy] {
+    ok: bool;
+    byte_len: u64;
+}
+
+// `b"OMEGA-CONSUMED-SOURCE-CONTENT-V1\0"` (33 bytes).
+machine source_content_domain(
+) -> [u8; 33] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        67u8,
+        79u8,
+        78u8,
+        83u8,
+        85u8,
+        77u8,
+        69u8,
+        68u8,
+        45u8,
+        83u8,
+        79u8,
+        85u8,
+        82u8,
+        67u8,
+        69u8,
+        45u8,
+        67u8,
+        79u8,
+        78u8,
+        84u8,
+        69u8,
+        78u8,
+        84u8,
+        45u8,
+        86u8,
+        49u8,
+        0u8
+    ]
+}
+
+// `b"OMEGA-PACKAGE-REVIEW-TOOLCHAIN-SOURCE\0"` (38 bytes).
+machine toolchain_source_domain(
+) -> [u8; 38] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        80u8,
+        65u8,
+        67u8,
+        75u8,
+        65u8,
+        71u8,
+        69u8,
+        45u8,
+        82u8,
+        69u8,
+        86u8,
+        73u8,
+        69u8,
+        87u8,
+        45u8,
+        84u8,
+        79u8,
+        79u8,
+        76u8,
+        67u8,
+        72u8,
+        65u8,
+        73u8,
+        78u8,
+        45u8,
+        83u8,
+        79u8,
+        85u8,
+        82u8,
+        67u8,
+        69u8,
+        0u8
+    ]
+}
+
+// Rust `ConsumedSourceUnitKind` derived `Ord` rank (`source_provenance.rs:66-72`).
+public machine unit_kind_ord_rank(
+    kind: u8
+) -> u8 {
+    match kind {
+        0u8 -> 0u8, // PackageAuthored
+        1u8 -> 1u8, // PackageGenerated(Product)
+        4u8 -> 2u8, // PackageGenerated(Build)
+        2u8 -> 3u8, // ToolchainVirtual
+        3u8 -> 4u8, // ToolchainOwned
+        _ -> 5u8 // ToolchainContract
+    }
+}
+
+public machine is_valid_unit_kind(
+    kind: u8
+) -> bool {
+    kind <= 5u8
+}
+
+// Checks `!component.is_empty() && component != "." && component != ".." && !contains(['/', '\\'])`.
+public machine is_canonical_component(
+    bytes: @[u8]
+) -> bool {
+    transition bytes.length == 0u64 {
+        true -> false,
+        _ -> {
+            transition bytes.length == 1u64 && bytes[0u64] == 46u8 {
+                true -> false,
+                _ -> {
+                    transition bytes.length == 2u64 && bytes[0u64] == 46u8 && bytes[1u64] == 46u8 {
+                        true -> false,
+                        _ -> scan_seps(bytes, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_seps(
+        src: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                let b: u8 = src[idx];
+                match b == 47u8 || b == 92u8 {
+                    true -> false,
+                    _ -> scan_seps(src, idx + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Validates a `ConsumedSourceUnitRow` against `ConsumedSourceUnit::from_retained` invariants.
+public machine validate_consumed_source_unit(
+    unit: ConsumedSourceUnitRow,
+    pool: @[u8],
+    segments: @[SegmentSpan]
+) -> bool {
+    transition !is_valid_unit_kind(unit.kind) {
+        true -> false,
+        _ -> {
+            let coords_ok: bool = match unit.kind {
+                0u8 -> unit.has_package && !unit.has_namespace,
+                1u8 -> unit.has_package && !unit.has_namespace,
+                4u8 -> unit.has_package && !unit.has_namespace,
+                3u8 -> !unit.has_package && unit.has_namespace && unit.ns_len > 0u64,
+                5u8 -> !unit.has_package && unit.has_namespace && unit.ns_len > 0u64,
+                _ -> !unit.has_package && !unit.has_namespace
+            };
+            transition !coords_ok {
+                true -> false,
+                _ -> {
+                    transition unit.has_namespace && !(unit.ns_start <= pool.length && unit.ns_len <= pool.length - unit.ns_start) {
+                        true -> false,
+                        _ -> {
+                            transition unit.seg_len > 0u64 && unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
+                                true -> check_segments(pool, segments, unit.seg_start, unit.seg_start + unit.seg_len),
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_segments(
+        pool: @[u8],
+        segs: @[SegmentSpan],
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx <= end && end <= segs.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let seg: SegmentSpan = segs[idx];
+                transition seg.len > 0u64 && seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                    true -> check_segments(pool, segs, idx + 1u64, end),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// `source_provenance.rs::source_content_digest`.
+public machine source_content_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    source: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 33] = source_content_domain();
+    |dde|::dde_content(enc, @domain[..], source)
+}
+
+// `source_provenance.rs::toolchain_source_revision_digest`.
+public machine toolchain_source_revision_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    custody_entry: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 38] = toolchain_source_domain();
+    |dde|::dde_content(enc, @domain[..], custody_entry)
+}
+
+// Computes exact serialized byte length matching `canonical_consumed_unit_len` (`source_provenance.rs:150`).
+public machine canonical_consumed_unit_len(
+    unit: ConsumedSourceUnitRow,
+    pool: @[u8],
+    segments: @[SegmentSpan]
+) -> UnitLenResult {
+    transition !validate_consumed_source_unit(unit, pool, segments) {
+        true -> UnitLenResult { ok: false, byte_len: 0u64 },
+        _ -> {
+            let pkg_bytes: u64 = match unit.has_package {
+                true -> 40u64,
+                _ -> 0u64
+            };
+            transition unit.has_namespace && unit.ns_len > 1000000000u64 {
+                true -> UnitLenResult { ok: false, byte_len: 0u64 },
+                _ -> {
+                    let ns_bytes: u64 = match unit.has_namespace {
+                        true -> 8u64 + unit.ns_len,
+                        _ -> 0u64
+                    };
+                    // 1 (kind) + 1 (pkg tag) + pkg + 1 (ns tag) + ns + 8 (seg count) + 8 (byte_count) + 8 + 32 (digest)
+                    let base: u64 = 59u64 + pkg_bytes + ns_bytes;
+                    transition unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
+                        true -> sum_segs(segments, unit.seg_start, unit.seg_start + unit.seg_len, base),
+                        _ -> UnitLenResult { ok: false, byte_len: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sum_segs(
+        segs: @[SegmentSpan],
+        idx: u64,
+        end: u64,
+        acc: u64
+    ) -> UnitLenResult
+        requires idx <= end && end <= segs.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let slen: u64 = segs[idx].len;
+                transition slen <= 1000000000u64 && acc <= 1000000000000u64 {
+                    true -> sum_segs(segs, idx + 1u64, end, acc + 8u64 + slen),
+                    _ -> UnitLenResult { ok: false, byte_len: 0u64 }
+                }
+            },
+            _ -> UnitLenResult { ok: true, byte_len: acc }
+        }
+    }
+}
+
+// Streams canonical unit bytes directly into `enc` (`append_canonical_consumed_unit`, zero scratch buffer).
+public machine stream_canonical_consumed_unit(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    unit: ConsumedSourceUnitRow,
+    pool: @[u8],
+    segments: @[SegmentSpan]
+) -> bool {
+    transition !validate_consumed_source_unit(unit, pool, segments) {
+        true -> false,
+        _ -> {
+            |dde|::dde_byte(enc, unit.kind);
+            match unit.has_package {
+                true -> {
+                    |dde|::dde_byte(enc, 1u8);
+                    |dde|::dde_bytes(enc, @unit.package_digest[..]);
+                },
+                _ -> |dde|::dde_byte(enc, 0u8)
+            };
+            transition unit.has_namespace {
+                true -> {
+                    transition unit.ns_start <= pool.length && unit.ns_len <= pool.length - unit.ns_start {
+                        true -> {
+                            let ns_end: u64 = unit.ns_start + unit.ns_len;
+                            |dde|::dde_byte(enc, 1u8);
+                            |dde|::dde_bytes(enc, @pool[unit.ns_start..ns_end]);
+                            stream_rest(enc, unit, pool, segments)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> {
+                    |dde|::dde_byte(enc, 0u8);
+                    stream_rest(enc, unit, pool, segments)
+                }
+            }
+        }
+    }
+
+    machine stream_rest(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        unit: ConsumedSourceUnitRow,
+        pool: @[u8],
+        segments: @[SegmentSpan]
+    ) -> bool {
+        transition unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
+            true -> {
+                |dde|::dde_u64(enc, unit.seg_len);
+                let ok_segs: bool = stream_segs(enc, pool, segments, unit.seg_start, unit.seg_start + unit.seg_len);
+                match ok_segs {
+                    true -> {
+                        |dde|::dde_u64(enc, unit.byte_count);
+                        |dde|::dde_bytes(enc, @unit.content_digest[..]);
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine stream_segs(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        segs: @[SegmentSpan],
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx <= end && end <= segs.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let seg: SegmentSpan = segs[idx];
+                transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                    true -> {
+                        let seg_end: u64 = seg.start + seg.len;
+                        |dde|::dde_bytes(enc, @pool[seg.start..seg_end]);
+                        stream_segs(enc, pool, segs, idx + 1u64, end)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Materializes `append_canonical_consumed_unit` into `out` (`canonical_consumed_unit_bytes`).
+public machine encode_canonical_consumed_unit(
+    unit: ConsumedSourceUnitRow,
+    pool: @[u8],
+    segments: @[SegmentSpan],
+    out: @mutable [u8]
+) -> |cb|::WriteResult {
+    transition !validate_consumed_source_unit(unit, pool, segments) {
+        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+        _ -> {
+            let w0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, unit.kind);
+            transition !w0.ok {
+                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                _ -> {
+                    let w1: |cb|::WriteResult = match unit.has_package {
+                        true -> write_opt_field(out, w0.next_pos, @unit.package_digest[..]),
+                        _ -> |cb|::write_byte(out, w0.next_pos, 0u8)
+                    };
+                    transition !w1.ok {
+                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                        _ -> {
+                            let w2: |cb|::WriteResult = match unit.has_namespace {
+                                true ->
+                                    match unit.ns_start <= pool.length && unit.ns_len <= pool.length - unit.ns_start {
+                                        true -> write_opt_field(out, w1.next_pos, @pool[unit.ns_start..(unit.ns_start + unit.ns_len)]),
+                                        _ -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+                                    },
+                                _ -> |cb|::write_byte(out, w1.next_pos, 0u8)
+                            };
+                            transition !w2.ok {
+                                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                                _ -> {
+                                    let cnt_le: [u8; 8] = |cb|::u64_to_le_bytes(unit.seg_len);
+                                    let w3: |cb|::WriteResult = |cb|::write_bytes(out, w2.next_pos, @cnt_le[..]);
+                                    transition w3.ok && unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
+                                        true -> {
+                                            let w4: |cb|::WriteResult = write_segs(
+                                                out,
+                                                w3.next_pos,
+                                                pool,
+                                                segments,
+                                                unit.seg_start,
+                                                unit.seg_start + unit.seg_len
+                                            );
+                                            transition !w4.ok {
+                                                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                                                _ -> {
+                                                    let bc_le: [u8; 8] = |cb|::u64_to_le_bytes(unit.byte_count);
+                                                    let w5: |cb|::WriteResult = |cb|::write_bytes(out, w4.next_pos, @bc_le[..]);
+                                                    transition !w5.ok {
+                                                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                                                        _ -> write_len_prefixed(out, w5.next_pos, @unit.content_digest[..])
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_len_prefixed(
+        dst: @mutable [u8],
+        pos: u64,
+        src: @[u8]
+    ) -> |cb|::WriteResult {
+        let len_le: [u8; 8] = |cb|::u64_to_le_bytes(src.length);
+        let p1: |cb|::WriteResult = |cb|::write_bytes(dst, pos, @len_le[..]);
+        match p1.ok {
+            true -> |cb|::write_bytes(dst, p1.next_pos, src),
+            _ -> p1
+        }
+    }
+
+    machine write_opt_field(
+        dst: @mutable [u8],
+        pos: u64,
+        src: @[u8]
+    ) -> |cb|::WriteResult {
+        let p0: |cb|::WriteResult = |cb|::write_byte(dst, pos, 1u8);
+        match p0.ok {
+            true -> write_len_prefixed(dst, p0.next_pos, src),
+            _ -> p0
+        }
+    }
+
+    machine write_segs(
+        dst: @mutable [u8],
+        pos: u64,
+        pool: @[u8],
+        segs: @[SegmentSpan],
+        idx: u64,
+        end: u64
+    ) -> |cb|::WriteResult
+        requires idx <= end && end <= segs.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let seg: SegmentSpan = segs[idx];
+                transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                    true -> {
+                        let w: |cb|::WriteResult = write_len_prefixed(dst, pos, @pool[seg.start..(seg.start + seg.len)]);
+                        match w.ok {
+                            true -> write_segs(dst, w.next_pos, pool, segs, idx + 1u64, end),
+                            _ -> w
+                        }
+                    },
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+// Streaming `toolchain_owned_identity_digest` (`source_provenance.rs:244-294`, zero row allocation).
+public machine toolchain_owned_identity_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    namespace: @[u8],
+    pool: @[u8],
+    segments: @[SegmentSpan],
+    source: @[u8]
+) -> DigestResult {
+    mutable fail: DigestResult;
+    transition !is_canonical_component(namespace) || segments.length == 0u64 {
+        true -> fail,
+        _ -> {
+            let check_ok: bool = check_canonical_segs(pool, segments, 0u64);
+            transition !check_ok {
+                true -> fail,
+                _ -> {
+                    let content_dig: [u8; 32] = source_content_digest(enc, source);
+                    transition namespace.length > 1000000000u64 {
+                        true -> fail,
+                        _ -> {
+                            // 1 (kind=3) + 1 (pkg=0) + 1 (ns=1) + 8 + ns.len + 8 (seg_count) + 8 (byte_count) + 8 + 32 (digest)
+                            let base_len: u64 = 67u64 + namespace.length;
+                            let total_len: UnitLenResult = sum_seg_lens(segments, 0u64, base_len);
+                            transition !total_len.ok {
+                                true -> fail,
+                                _ -> {
+                                    let dom: [u8; 38] = toolchain_source_domain();
+                                    |dde|::dde_init(enc, @dom[..]);
+                                    |dde|::dde_u64(enc, total_len.byte_len);
+                                    |dde|::dde_byte(enc, UNIT_KIND_TOOLCHAIN_OWNED);
+                                    |dde|::dde_byte(enc, 0u8);
+                                    |dde|::dde_byte(enc, 1u8);
+                                    |dde|::dde_bytes(enc, namespace);
+                                    |dde|::dde_u64(enc, segments.length);
+                                    let streamed: bool = emit_segs(enc, pool, segments, 0u64);
+                                    match streamed {
+                                        true -> {
+                                            |dde|::dde_u64(enc, source.length);
+                                            |dde|::dde_bytes(enc, @content_dig[..]);
+                                            DigestResult { ok: true, digest: |dde|::dde_finish(enc) }
+                                        },
+                                        _ -> fail
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_canonical_segs(
+        pool: @[u8],
+        segs: @[SegmentSpan],
+        idx: u64
+    ) -> bool
+        requires idx <= segs.length
+        terminates by segs.length - idx
+    {
+        transition idx < segs.length {
+            true -> {
+                let seg: SegmentSpan = segs[idx];
+                transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                    true ->
+                        match is_canonical_component(@pool[seg.start..(seg.start + seg.len)]) {
+                            true -> check_canonical_segs(pool, segs, idx + 1u64),
+                            _ -> false
+                        },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine sum_seg_lens(
+        segs: @[SegmentSpan],
+        idx: u64,
+        acc: u64
+    ) -> UnitLenResult
+        requires idx <= segs.length
+        terminates by segs.length - idx
+    {
+        transition idx < segs.length {
+            true -> {
+                let slen: u64 = segs[idx].len;
+                transition slen <= 1000000000u64 && acc <= 1000000000000u64 {
+                    true -> sum_seg_lens(segs, idx + 1u64, acc + 8u64 + slen),
+                    _ -> UnitLenResult { ok: false, byte_len: 0u64 }
+                }
+            },
+            _ -> UnitLenResult { ok: true, byte_len: acc }
+        }
+    }
+
+    machine emit_segs(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        segs: @[SegmentSpan],
+        idx: u64
+    ) -> bool
+        requires idx <= segs.length
+        terminates by segs.length - idx
+    {
+        transition idx < segs.length {
+            true -> {
+                let seg: SegmentSpan = segs[idx];
+                transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                    true -> {
+                        |dde|::dde_bytes(enc, @pool[seg.start..(seg.start + seg.len)]);
+                        emit_segs(enc, pool, segs, idx + 1u64)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
