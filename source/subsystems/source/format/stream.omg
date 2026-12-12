@@ -3,42 +3,43 @@
 // storing all comments in one flat contiguous pool (zero per-token heap vectors,
 // ZII `u32` handles where `0 = NONE` for `trailing_idx`).
 // --- Token kinds (1:1 with Rust `TokenKind` / `KeywordKind` / `PunctuationKind`) ---
+use keywords.omg as kw;
 
 public const FK_NONE: u8 = 0;
-public const FK_IDENT: u8 = 1;
+public const FK_IDENT: u8 = |kw|::IDENT;
 public const FK_INT: u8 = 2;
 public const FK_FLOAT: u8 = 3;
 public const FK_STRING: u8 = 4;
 
 // Keywords (10..=37): exact Rust `KeywordKind` set.
-public const FK_KW_AS: u8 = 10;
-public const FK_KW_CALLING_CONVENTION: u8 = 11;
-public const FK_KW_CAPABILITY: u8 = 12;
-public const FK_KW_CONTAINS: u8 = 13;
-public const FK_KW_DATA: u8 = 14;
-public const FK_KW_ELSE: u8 = 15;
-public const FK_KW_FALSE: u8 = 16;
-public const FK_KW_FOREIGN: u8 = 17;
-public const FK_KW_HOST: u8 = 18;
-public const FK_KW_IF: u8 = 19;
-public const FK_KW_LET: u8 = 20;
-public const FK_KW_LIBRARY: u8 = 21;
-public const FK_KW_LOOP: u8 = 22;
-public const FK_KW_MACHINE: u8 = 23;
-public const FK_KW_MATCH: u8 = 24;
-public const FK_KW_OWNS: u8 = 25;
-public const FK_KW_PLATFORM: u8 = 26;
-public const FK_KW_PUBLIC: u8 = 27;
-public const FK_KW_RETURN: u8 = 28;
-public const FK_KW_SELF: u8 = 29;
-public const FK_KW_STATE: u8 = 30;
-public const FK_KW_STRUCT: u8 = 31;
-public const FK_KW_TARGET: u8 = 32;
-public const FK_KW_TRANSITION: u8 = 33;
-public const FK_KW_TRUE: u8 = 34;
-public const FK_KW_USE: u8 = 35;
-public const FK_KW_WHEN: u8 = 36;
-public const FK_KW_WHILE: u8 = 37;
+public const FK_KW_AS: u8 = |kw|::KW_AS;
+public const FK_KW_CALLING_CONVENTION: u8 = |kw|::KW_CALLING_CONVENTION;
+public const FK_KW_CAPABILITY: u8 = |kw|::KW_CAPABILITY;
+public const FK_KW_CONTAINS: u8 = |kw|::KW_CONTAINS;
+public const FK_KW_DATA: u8 = |kw|::KW_DATA;
+public const FK_KW_ELSE: u8 = |kw|::KW_ELSE;
+public const FK_KW_FALSE: u8 = |kw|::KW_FALSE;
+public const FK_KW_FOREIGN: u8 = |kw|::KW_FOREIGN;
+public const FK_KW_HOST: u8 = |kw|::KW_HOST;
+public const FK_KW_IF: u8 = |kw|::KW_IF;
+public const FK_KW_LET: u8 = |kw|::KW_LET;
+public const FK_KW_LIBRARY: u8 = |kw|::KW_LIBRARY;
+public const FK_KW_LOOP: u8 = |kw|::KW_LOOP;
+public const FK_KW_MACHINE: u8 = |kw|::KW_MACHINE;
+public const FK_KW_MATCH: u8 = |kw|::KW_MATCH;
+public const FK_KW_OWNS: u8 = |kw|::KW_OWNS;
+public const FK_KW_PLATFORM: u8 = |kw|::KW_PLATFORM;
+public const FK_KW_PUBLIC: u8 = |kw|::KW_PUBLIC;
+public const FK_KW_RETURN: u8 = |kw|::KW_RETURN;
+public const FK_KW_SELF: u8 = |kw|::KW_SELF;
+public const FK_KW_STATE: u8 = |kw|::KW_STATE;
+public const FK_KW_STRUCT: u8 = |kw|::KW_STRUCT;
+public const FK_KW_TARGET: u8 = |kw|::KW_TARGET;
+public const FK_KW_TRANSITION: u8 = |kw|::KW_TRANSITION;
+public const FK_KW_TRUE: u8 = |kw|::KW_TRUE;
+public const FK_KW_USE: u8 = |kw|::KW_USE;
+public const FK_KW_WHEN: u8 = |kw|::KW_WHEN;
+public const FK_KW_WHILE: u8 = |kw|::KW_WHILE;
 
 // Punctuation (50..=112): exact Rust `PunctuationKind` set.
 public const FK_PLUS: u8 = 50;
@@ -185,29 +186,7 @@ public machine span_eq_bytes(
     len: u64,
     lit: @[u8]
 ) -> bool {
-    transition len == lit.length && start <= src.length && len <= src.length - start {
-        true -> cmp(src, start, lit, 0),
-        _ -> false
-    }
-    machine cmp(
-        src: @[u8],
-        base: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires base <= src.length, lit.length <= src.length - base, i <= lit.length
-        terminates by lit.length - i
-    {
-        transition i < lit.length {
-            true -> {
-                transition src[base + i] == lit[i] {
-                    true -> cmp(src, base, lit, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    |kw|::span_eq_bytes(src, start, len, lit)
 }
 
 public machine spans_eq(
@@ -352,117 +331,6 @@ machine is_ws(
     b: u8
 ) -> bool {
     b == 32 || b == 9 || b == 13 || b == 10
-}
-
-machine classify_keyword(
-    src: @[u8],
-    start: u64,
-    len: u64
-) -> u8 {
-    transition len {
-        2 -> {
-            let s_as: [u8; 2] = "as";
-            let s_if: [u8; 2] = "if";
-            match {
-                span_eq_bytes(src, start, len, @s_as[..]) -> FK_KW_AS,
-                span_eq_bytes(src, start, len, @s_if[..]) -> FK_KW_IF,
-                _ -> FK_IDENT
-            }
-        },
-        3 -> {
-            let s_let: [u8; 3] = "let";
-            let s_use: [u8; 3] = "use";
-            match {
-                span_eq_bytes(src, start, len, @s_let[..]) -> FK_KW_LET,
-                span_eq_bytes(src, start, len, @s_use[..]) -> FK_KW_USE,
-                _ -> FK_IDENT
-            }
-        },
-        4 -> {
-            let s_data: [u8; 4] = "data";
-            let s_else: [u8; 4] = "else";
-            let s_host: [u8; 4] = "host";
-            let s_loop: [u8; 4] = "loop";
-            let s_owns: [u8; 4] = "owns";
-            let s_self: [u8; 4] = "self";
-            let s_true: [u8; 4] = "true";
-            let s_when: [u8; 4] = "when";
-            match {
-                span_eq_bytes(src, start, len, @s_data[..]) -> FK_KW_DATA,
-                span_eq_bytes(src, start, len, @s_else[..]) -> FK_KW_ELSE,
-                span_eq_bytes(src, start, len, @s_host[..]) -> FK_KW_HOST,
-                span_eq_bytes(src, start, len, @s_loop[..]) -> FK_KW_LOOP,
-                span_eq_bytes(src, start, len, @s_owns[..]) -> FK_KW_OWNS,
-                span_eq_bytes(src, start, len, @s_self[..]) -> FK_KW_SELF,
-                span_eq_bytes(src, start, len, @s_true[..]) -> FK_KW_TRUE,
-                span_eq_bytes(src, start, len, @s_when[..]) -> FK_KW_WHEN,
-                _ -> FK_IDENT
-            }
-        },
-        5 -> {
-            let s_false: [u8; 5] = "false";
-            let s_match: [u8; 5] = "match";
-            let s_state: [u8; 5] = "state";
-            let s_while: [u8; 5] = "while";
-            match {
-                span_eq_bytes(src, start, len, @s_false[..]) -> FK_KW_FALSE,
-                span_eq_bytes(src, start, len, @s_match[..]) -> FK_KW_MATCH,
-                span_eq_bytes(src, start, len, @s_state[..]) -> FK_KW_STATE,
-                span_eq_bytes(src, start, len, @s_while[..]) -> FK_KW_WHILE,
-                _ -> FK_IDENT
-            }
-        },
-        6 -> {
-            let s_public: [u8; 6] = "public";
-            let s_return: [u8; 6] = "return";
-            let s_struct: [u8; 6] = "struct";
-            let s_target: [u8; 6] = "target";
-            match {
-                span_eq_bytes(src, start, len, @s_public[..]) -> FK_KW_PUBLIC,
-                span_eq_bytes(src, start, len, @s_return[..]) -> FK_KW_RETURN,
-                span_eq_bytes(src, start, len, @s_struct[..]) -> FK_KW_STRUCT,
-                span_eq_bytes(src, start, len, @s_target[..]) -> FK_KW_TARGET,
-                _ -> FK_IDENT
-            }
-        },
-        7 -> {
-            let s_foreign: [u8; 7] = "foreign";
-            let s_library: [u8; 7] = "library";
-            let s_machine: [u8; 7] = "machine";
-            match {
-                span_eq_bytes(src, start, len, @s_foreign[..]) -> FK_KW_FOREIGN,
-                span_eq_bytes(src, start, len, @s_library[..]) -> FK_KW_LIBRARY,
-                span_eq_bytes(src, start, len, @s_machine[..]) -> FK_KW_MACHINE,
-                _ -> FK_IDENT
-            }
-        },
-        8 -> {
-            let s_contains: [u8; 8] = "contains";
-            let s_platform: [u8; 8] = "platform";
-            match {
-                span_eq_bytes(src, start, len, @s_contains[..]) -> FK_KW_CONTAINS,
-                span_eq_bytes(src, start, len, @s_platform[..]) -> FK_KW_PLATFORM,
-                _ -> FK_IDENT
-            }
-        },
-        10 -> {
-            let s_cap: [u8; 10] = "capability";
-            let s_tr: [u8; 10] = "transition";
-            match {
-                span_eq_bytes(src, start, len, @s_cap[..]) -> FK_KW_CAPABILITY,
-                span_eq_bytes(src, start, len, @s_tr[..]) -> FK_KW_TRANSITION,
-                _ -> FK_IDENT
-            }
-        },
-        18 -> {
-            let s_cc: [u8; 18] = "calling_convention";
-            match span_eq_bytes(src, start, len, @s_cc[..]) {
-                true -> FK_KW_CALLING_CONVENTION,
-                _ -> FK_IDENT
-            }
-        },
-        _ -> FK_IDENT
-    }
 }
 
 data ScanStep [copy] {
@@ -1186,7 +1054,7 @@ public machine build_token_model(
                             true -> i_end - pos,
                             _ -> 0
                         };
-                        let kw: u8 = classify_keyword(src, pos, i_len);
+                        let kw: u8 = |kw|::classify_keyword(src, pos, i_len);
                         on_code_token(tokens, pos, i_end, kw, st)
                     }
                 }
