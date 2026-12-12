@@ -205,7 +205,9 @@ impl OwnedValueEqualities {
                 }
             }
         }
-        value_defs.sort_unstable();
+        if value_defs.len() > 1 && !value_defs.is_sorted() {
+            value_defs.sort_unstable();
+        }
         Self {
             equations,
             def_eq_indices: def_eq_indices.into_boxed_slice(),
@@ -216,10 +218,33 @@ impl OwnedValueEqualities {
     }
 }
 
+#[inline]
+fn find_value_def_start(value_defs: &[(ValueId, usize)], id: ValueId) -> Option<usize> {
+    let first = value_defs.first()?.0;
+    if id < first {
+        return None;
+    }
+    if id == first {
+        return Some(0);
+    }
+    let last = value_defs[value_defs.len() - 1].0;
+    if id > last {
+        return None;
+    }
+    if let Ok(delta) = usize::try_from(id.get() - first.get())
+        && delta < value_defs.len()
+        && value_defs[delta].0 == id
+        && (delta == 0 || value_defs[delta - 1].0 < id)
+    {
+        return Some(delta);
+    }
+    Some(value_defs.partition_point(|&(seen, _)| seen < id))
+}
+
 impl EqualityLookup for OwnedValueEqualities {
     fn lookup(&self, original: &ScalarTerm) -> Option<(usize, &ScalarTerm)> {
         if let ScalarTerm::Value { id, .. } = *original {
-            let start = self.value_defs.partition_point(|&(seen, _)| seen < id);
+            let start = find_value_def_start(&self.value_defs, id)?;
             for &(seen, pos) in &self.value_defs[start..] {
                 if seen != id {
                     break;
@@ -347,7 +372,9 @@ impl<'input> ValueEqualities<'input> {
                 }
             }
         }
-        value_defs.sort_unstable();
+        if value_defs.len() > 1 && !value_defs.is_sorted() {
+            value_defs.sort_unstable();
+        }
         Self {
             definitions,
             value_defs,
@@ -360,7 +387,7 @@ impl<'input> ValueEqualities<'input> {
 impl EqualityLookup for ValueEqualities<'_> {
     fn lookup(&self, original: &ScalarTerm) -> Option<(usize, &ScalarTerm)> {
         if let ScalarTerm::Value { id, .. } = *original {
-            let start = self.value_defs.partition_point(|&(seen, _)| seen < id);
+            let start = find_value_def_start(&self.value_defs, id)?;
             for &(seen, pos) in &self.value_defs[start..] {
                 if seen != id {
                     break;

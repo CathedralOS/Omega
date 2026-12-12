@@ -73,7 +73,26 @@ machine has_dup_outer(
     }
 }
 
-// 1:1 with `theorems.rs::subject_context` duplicate-subject check (0/1/2 fast paths).
+machine is_strictly_ascending(
+    ids: [u64; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition idx >= count || idx >= 8u64 {
+        true -> true,
+        false -> {
+            transition ids[idx - 1u64] < ids[idx] {
+                true -> is_strictly_ascending(ids, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// 1:1 with `theorems.rs::subject_context` duplicate-subject check (0/1/2 + strictly-ascending fast paths).
 public machine subjects_are_unique(
     ids: [u64; 8],
     count: u64
@@ -86,7 +105,10 @@ public machine subjects_are_unique(
                     ids[0u64] != ids[1u64]
                 },
                 false -> {
-                    !has_dup_outer(ids, count, 0u64, 8u64)
+                    transition is_strictly_ascending(ids, count, 1u64) {
+                        true -> true,
+                        false -> !has_dup_outer(ids, count, 0u64, 8u64)
+                    }
                 }
             }
         }

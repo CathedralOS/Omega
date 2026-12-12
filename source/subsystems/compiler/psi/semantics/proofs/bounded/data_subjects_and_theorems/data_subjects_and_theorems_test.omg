@@ -33,6 +33,9 @@ public machine test_subject_uniqueness_and_carrier_binders()
     let pair_dup: [u64; 8] = [7u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(!|dst|::subjects_are_unique(pair_dup, 2u64));
 
+    let four_asc: [u64; 8] = [1u64, 2u64, 5u64, 9u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::subjects_are_unique(four_asc, 4u64));
+
     let four_ok: [u64; 8] = [10u64, 2u64, 9u64, 5u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|dst|::subjects_are_unique(four_ok, 4u64));
 

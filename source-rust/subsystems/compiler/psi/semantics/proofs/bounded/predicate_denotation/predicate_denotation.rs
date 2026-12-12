@@ -647,7 +647,9 @@ fn connective(children: Vec<Proposition>, conjunction: bool) -> Proposition {
             _ => flattened.push(child),
         }
     }
-    flattened.sort_unstable();
+    if flattened.len() > 1 && !flattened.is_sorted() {
+        flattened.sort_unstable();
+    }
     flattened.dedup();
     match flattened.len() {
         0 => {

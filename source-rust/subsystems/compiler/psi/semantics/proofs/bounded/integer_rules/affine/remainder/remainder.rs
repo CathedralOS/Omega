@@ -431,7 +431,7 @@ fn multiply_polynomials(left: &Polynomial, right: &Polynomial) -> Option<Polynom
             let mut vars = Vec::with_capacity(left_vars.len() + right_vars.len());
             vars.extend_from_slice(left_vars);
             vars.extend_from_slice(right_vars);
-            if !left_vars.is_empty() && !right_vars.is_empty() {
+            if !left_vars.is_empty() && !right_vars.is_empty() && !vars.is_sorted() {
                 vars.sort_unstable();
             }
             terms.push((vars, left_coeff.mul(right_coeff)));

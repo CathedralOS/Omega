@@ -59,10 +59,12 @@ fn subject_context(
             }
         }
         _ => {
-            let mut ordered = subjects.to_vec();
-            ordered.sort_unstable_by_key(|(value, _)| *value);
-            if let Some(pair) = ordered.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-                return Err(BoundedTheoremError::DuplicateSubject(pair[0].0));
+            if !subjects.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                let mut ordered: Vec<ValueId> = subjects.iter().map(|&(value, _)| value).collect();
+                ordered.sort_unstable();
+                if let Some(pair) = ordered.windows(2).find(|pair| pair[0] == pair[1]) {
+                    return Err(BoundedTheoremError::DuplicateSubject(pair[0]));
+                }
             }
         }
     }
