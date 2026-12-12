@@ -3,7 +3,8 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
     Written, footprint_at_origin,
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, SelectedInstructionKind, SelectedInstructionProvenance, transport_register,
+    Builder, SelectedInstructionKind, SelectedInstructionProvenance, admits_memory_displacement,
+    displaced_memory_pointer, transport_register,
 };
 use crate::instruction_selection::selection::extent_copy;
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
@@ -70,16 +71,20 @@ pub(crate) fn copy(
             .byte_offset
             .checked_add(cursor)
             .ok_or_else(SelectedInstructionError::custody)?;
-        let (input, displacement) =
-            crate::instruction_selection::selection::construction::scalar_graph::structural::displaced_memory_pointer(
+        let width_bytes = u32::from(width);
+        let (input, displacement) = if admits_memory_displacement(builder, offset, width_bytes) {
+            (from.pointer, offset)
+        } else {
+            displaced_memory_pointer(
                 builder,
                 from.place,
                 from.pointer,
                 offset,
-                u32::from(width),
+                width_bytes,
                 provenance.clone(),
-            )?;
-        if u32::from(width) == vector_bytes
+            )?
+        };
+        if width_bytes == vector_bytes
             && let Some((load_key, store_key)) = vector_keys
         {
             let value = vector_transport_register(
@@ -109,14 +114,18 @@ pub(crate) fn copy(
                 .checked_add(cursor)
                 .ok_or_else(SelectedInstructionError::custody)?;
             let (output, displacement) =
-                crate::instruction_selection::selection::construction::scalar_graph::structural::displaced_memory_pointer(
-                    builder,
-                    to.place,
-                    to.pointer,
-                    offset,
-                    vector_bytes,
-                    provenance.clone(),
-                )?;
+                if admits_memory_displacement(builder, offset, vector_bytes) {
+                    (to.pointer, offset)
+                } else {
+                    displaced_memory_pointer(
+                        builder,
+                        to.place,
+                        to.pointer,
+                        offset,
+                        vector_bytes,
+                        provenance.clone(),
+                    )?
+                };
             access(
                 builder,
                 origin,
@@ -158,15 +167,18 @@ pub(crate) fn copy(
                 .byte_offset
                 .checked_add(cursor)
                 .ok_or_else(SelectedInstructionError::custody)?;
-            let (output, displacement) =
-                crate::instruction_selection::selection::construction::scalar_graph::structural::displaced_memory_pointer(
+            let (output, displacement) = if admits_memory_displacement(builder, offset, 16) {
+                (to.pointer, offset)
+            } else {
+                displaced_memory_pointer(
                     builder,
                     to.place,
                     to.pointer,
                     offset,
                     16,
                     provenance.clone(),
-                )?;
+                )?
+            };
             access(builder, origin, &to, cursor, 16, Written::Structural)?;
             builder.emit(
                 SelectedInstructionKind::PackedStore128 {
@@ -179,15 +191,8 @@ pub(crate) fn copy(
             continue;
         }
         let value = transport_register(builder, from.place, offset)?;
-        access(
-            builder,
-            origin,
-            &from,
-            cursor,
-            u32::from(width),
-            Written::None,
-        )?;
-        let (kind, key) = load_transfer(&builder.constraints.keys, u32::from(width), displacement)
+        access(builder, origin, &from, cursor, width_bytes, Written::None)?;
+        let (kind, key) = load_transfer(&builder.constraints.keys, width_bytes, displacement)
             .ok_or_else(SelectedInstructionError::custody)?;
         builder.emit(
             kind,
@@ -199,21 +204,24 @@ pub(crate) fn copy(
             .byte_offset
             .checked_add(cursor)
             .ok_or_else(SelectedInstructionError::custody)?;
-        let (output, displacement) =
-            crate::instruction_selection::selection::construction::scalar_graph::structural::displaced_memory_pointer(
+        let (output, displacement) = if admits_memory_displacement(builder, offset, width_bytes) {
+            (to.pointer, offset)
+        } else {
+            displaced_memory_pointer(
                 builder,
                 to.place,
                 to.pointer,
                 offset,
-                u32::from(width),
+                width_bytes,
                 provenance.clone(),
-            )?;
+            )?
+        };
         access(
             builder,
             origin,
             &to,
             cursor,
-            u32::from(width),
+            width_bytes,
             Written::Structural,
         )?;
         builder.emit_store(displacement, width, output, value, provenance.clone())?;
@@ -230,8 +238,16 @@ pub(crate) fn bulk(
     byte_size: u32,
     streaming: bool,
 ) -> Result<(), SelectedInstructionError> {
-    let source = address(builder, &from, provenance.clone())?;
-    let destination = address(builder, &to, provenance.clone())?;
+    let source = if from.byte_offset == 0 {
+        from.pointer
+    } else {
+        address(builder, &from, provenance.clone())?
+    };
+    let destination = if to.byte_offset == 0 {
+        to.pointer
+    } else {
+        address(builder, &to, provenance.clone())?
+    };
     let count = transport_register(builder, to.place, 0)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(byte_size)),

@@ -332,3 +332,140 @@ public machine plan_indirect_result_return(
         returns_scalar_pointer: returns_pointer_in_abi
     }
 }
+
+public const ZEROED_ESTABLISH_DEFERRED: u64 = 0u64;
+public const ZEROED_ESTABLISH_SKIP_ZERO_WRITE: u64 = 1u64;
+public const ZEROED_ESTABLISH_LEAF_CHUNKS: u64 = 2u64;
+public const ZEROED_ESTABLISH_WHOLE_HOME: u64 = 3u64;
+
+public const COPY_MODE_BULK: u64 = 0u64;
+public const COPY_MODE_INLINE_64: u64 = 64u64;
+public const COPY_MODE_INLINE_32: u64 = 32u64;
+public const COPY_MODE_INLINE_16: u64 = 16u64;
+public const COPY_MODE_INLINE_8: u64 = 8u64;
+
+public data ByteRange [copy] {
+    start_offset: u64;
+    end_offset: u64;
+}
+
+// Mirrors `zeroed::establish` deferred / overwritten-before-read / leaf-chunk
+// vs whole-home routing.
+public machine plan_zeroed_structural_establish(
+    is_deferred: bool,
+    byte_size: u64,
+    is_overwritten_before_read: bool,
+    max_width: u64,
+    has_coalesced_leaf_stores: bool,
+    coalesced_leaf_store_count: u64
+) -> u64 {
+    match is_deferred {
+        true -> ZEROED_ESTABLISH_DEFERRED,
+        false ->
+            match byte_size == 0u64 || is_overwritten_before_read {
+                true -> ZEROED_ESTABLISH_SKIP_ZERO_WRITE,
+                false -> {
+                    let inline_max_bytes: u64 = match max_width >= 16u64 {
+                        true -> INLINE_HOME_MAX_BYTES,
+                        false -> INLINE_SCALAR_MAX_BYTES
+                    };
+                    let inline_max_stores: u64 = match max_width >= 16u64 {
+                        true -> 16u64,
+                        false -> 8u64
+                    };
+                    match byte_size <= inline_max_bytes && has_coalesced_leaf_stores && coalesced_leaf_store_count <= inline_max_stores {
+                        true -> ZEROED_ESTABLISH_LEAF_CHUNKS,
+                        false -> ZEROED_ESTABLISH_WHOLE_HOME
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `byte_copy::copy` bulk vs inline vector/scalar copy width selection.
+public machine select_byte_copy_width(
+    byte_size: u64,
+    allow_vector128_copy: bool,
+    is_x86_64: bool,
+    is_aarch64: bool,
+    has_avx512f: bool,
+    has_vec512_keys: bool,
+    has_vec256_keys: bool,
+    has_vec128_keys: bool
+) -> u64 {
+    match byte_size > INLINE_SCALAR_MAX_BYTES {
+        true -> COPY_MODE_BULK,
+        false -> {
+            let use_zmm: bool = byte_size == 64u64 && has_avx512f;
+            let has_wide_vec: bool = allow_vector128_copy && byte_size >= 16u64 && is_x86_64 && match use_zmm {
+                true -> has_vec512_keys,
+                false -> has_vec256_keys
+            };
+            match has_wide_vec {
+                true ->
+                    match use_zmm {
+                        true -> COPY_MODE_INLINE_64,
+                        false -> COPY_MODE_INLINE_32
+                    },
+                false ->
+                    match allow_vector128_copy && byte_size >= 16u64 && (is_aarch64 || is_x86_64) && has_vec128_keys {
+                        true -> COPY_MODE_INLINE_16,
+                        false -> COPY_MODE_INLINE_8
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `structural_array::establish` streaming contiguous range merge into a
+// compact slice. Returns the number of merged ranges written to `merged_out`.
+public machine coalesce_adjacent_covered_ranges(
+    ranges: @[ByteRange],
+    merged_out: @mutable [ByteRange]
+) -> u64
+    requires merged_out.length >= ranges.length
+{
+    merge_loop(ranges, merged_out, 0u64, 0u64)
+
+    machine merge_loop(
+        ranges: @[ByteRange],
+        merged_out: @mutable [ByteRange],
+        range_index: u64,
+        merged_count: u64
+    ) -> u64
+        requires merged_out.length >= ranges.length
+        requires range_index <= ranges.length
+        requires merged_count <= range_index
+        terminates by ranges.length - range_index
+    {
+        transition range_index < ranges.length {
+            false -> merged_count,
+            true -> {
+                let current: ByteRange = ranges[range_index];
+                transition merged_count > 0u64 {
+                    true -> {
+                        let last_index: u64 = merged_count - 1u64;
+                        let previous: ByteRange = merged_out[last_index];
+                        match previous.end_offset == current.start_offset {
+                            true -> {
+                                merged_out[last_index] = ByteRange {
+                                    start_offset: previous.start_offset,
+                                    end_offset: current.end_offset
+                                };
+                                merge_loop(ranges, merged_out, range_index + 1u64, merged_count)
+                            },
+                            false -> {
+                                merged_out[merged_count] = current;
+                                merge_loop(ranges, merged_out, range_index + 1u64, merged_count + 1u64)
+                            }
+                        }
+                    },
+                    false -> {
+                        merged_out[merged_count] = current;
+                        merge_loop(ranges, merged_out, range_index + 1u64, merged_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

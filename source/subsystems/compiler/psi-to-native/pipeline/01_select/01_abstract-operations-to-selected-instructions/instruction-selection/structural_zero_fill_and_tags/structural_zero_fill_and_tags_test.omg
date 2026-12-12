@@ -89,3 +89,45 @@ public machine test_tag_chunks_membership_and_indirect_results()
     let ret_arm_inplace: |zt|::IndirectReturnPlan = |zt|::plan_indirect_result_return(true, false);
     assert_true(!ret_arm_inplace.needs_copy && !ret_arm_inplace.returns_scalar_pointer);
 }
+
+public machine test_zeroed_establish_byte_copy_width_and_array_range_merge()
+    satisfies StructuralZeroFillAndTagsTests::run
+    crashes? Trap
+{
+    assert_true(|zt|::plan_zeroed_structural_establish(true, 32u64, false, 16u64, true, 2u64) == |zt|::ZEROED_ESTABLISH_DEFERRED);
+    assert_true(|zt|::plan_zeroed_structural_establish(false, 32u64, true, 16u64, true, 2u64) == |zt|::ZEROED_ESTABLISH_SKIP_ZERO_WRITE);
+    assert_true(|zt|::plan_zeroed_structural_establish(false, 0u64, false, 16u64, true, 0u64) == |zt|::ZEROED_ESTABLISH_SKIP_ZERO_WRITE);
+    assert_true(|zt|::plan_zeroed_structural_establish(false, 128u64, false, 16u64, true, 8u64) == |zt|::ZEROED_ESTABLISH_LEAF_CHUNKS);
+    assert_true(|zt|::plan_zeroed_structural_establish(false, 128u64, false, 16u64, true, 17u64) == |zt|::ZEROED_ESTABLISH_WHOLE_HOME);
+
+    // Byte copy width selection across x86 AVX-512, AVX2, AArch64 NEON, scalar, and bulk.
+    assert_true(|zt|::select_byte_copy_width(64u64, true, true, false, true, true, true, true) == |zt|::COPY_MODE_INLINE_64);
+    assert_true(|zt|::select_byte_copy_width(48u64, true, true, false, true, true, true, true) == |zt|::COPY_MODE_INLINE_32);
+    assert_true(|zt|::select_byte_copy_width(32u64, true, false, true, false, false, false, true) == |zt|::COPY_MODE_INLINE_16);
+    assert_true(|zt|::select_byte_copy_width(12u64, true, false, true, false, false, false, true) == |zt|::COPY_MODE_INLINE_8);
+    assert_true(|zt|::select_byte_copy_width(80u64, true, true, false, true, true, true, true) == |zt|::COPY_MODE_BULK);
+
+    // Streaming range merge collapses 4 contiguous struct elements into 1 full-coverage range.
+    let contiguous: [|zt|::ByteRange; 4] = [
+        |zt|::ByteRange { start_offset: 0u64, end_offset: 8u64 },
+        |zt|::ByteRange { start_offset: 8u64, end_offset: 16u64 },
+        |zt|::ByteRange { start_offset: 16u64, end_offset: 24u64 },
+        |zt|::ByteRange { start_offset: 24u64, end_offset: 32u64 }
+    ];
+    let empty_range: |zt|::ByteRange = |zt|::ByteRange { start_offset: 0u64, end_offset: 0u64 };
+    mutable merged: [|zt|::ByteRange; 4] = [empty_range, empty_range, empty_range, empty_range];
+    let merged_count: u64 = |zt|::coalesce_adjacent_covered_ranges(@contiguous[..], @mutable merged[..]);
+    assert_true(merged_count == 1u64);
+    assert_true(merged[0u64].start_offset == 0u64 && merged[0u64].end_offset == 32u64);
+
+    // Gap preserves two disjoint ranges.
+    let gapped: [|zt|::ByteRange; 3] = [
+        |zt|::ByteRange { start_offset: 0u64, end_offset: 8u64 },
+        |zt|::ByteRange { start_offset: 8u64, end_offset: 16u64 },
+        |zt|::ByteRange { start_offset: 24u64, end_offset: 32u64 }
+    ];
+    let gapped_count: u64 = |zt|::coalesce_adjacent_covered_ranges(@gapped[..], @mutable merged[..]);
+    assert_true(gapped_count == 2u64);
+    assert_true(merged[0u64].start_offset == 0u64 && merged[0u64].end_offset == 16u64);
+    assert_true(merged[1u64].start_offset == 24u64 && merged[1u64].end_offset == 32u64);
+}
