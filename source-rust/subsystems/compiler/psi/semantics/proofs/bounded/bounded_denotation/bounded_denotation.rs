@@ -9,8 +9,6 @@
 */
 
 use std::cmp::Ordering;
-#[cfg(test)]
-use std::collections::BTreeSet;
 use std::collections::HashMap;
 
 use bignum::BigInt;

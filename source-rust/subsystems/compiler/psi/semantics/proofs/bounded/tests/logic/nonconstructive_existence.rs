@@ -32,8 +32,6 @@
 //! `mathematical_proof_evidence`/`theorem_proof_evidence` tests), so no wire test
 //! is added here.
 
-use std::collections::BTreeSet;
-
 use crate::common::*;
 use proof_admission::{
     Context, CoreError, Declaration, Level, Sort, Term, TermArena, TermHandle, check_signature,
@@ -599,7 +597,7 @@ fn extraction_without_the_axiom_is_refused() {
     );
     assert_eq!(
         closure,
-        BTreeSet::from([U32]),
+        vec![U32],
         "squashed existence of a member needs only the carrier, never the axiom"
     );
 }

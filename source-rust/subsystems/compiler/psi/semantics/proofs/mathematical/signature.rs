@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::conversion::Budget;
@@ -532,11 +531,12 @@ pub(crate) fn declaration_assumption_closure(
     arena: &TermArena,
     declarations: &[Declaration],
     roots: impl IntoIterator<Item = TermHandle>,
-) -> BTreeSet<u32> {
-    let mut assumptions = BTreeSet::new();
+) -> Vec<u32> {
+    let mut assumptions = Vec::new();
     walk_assumption_closure(arena, declarations, roots, &[], |index| {
-        assumptions.insert(index);
+        assumptions.push(index);
     });
+    assumptions.sort_unstable();
     assumptions
 }
 
@@ -627,15 +627,12 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
     count
 }
 
-pub fn assumption_closure(
-    arena: &TermArena,
-    signature: &Signature,
-    roots: &[u32],
-) -> BTreeSet<u32> {
-    let mut assumptions = BTreeSet::new();
+pub fn assumption_closure(arena: &TermArena, signature: &Signature, roots: &[u32]) -> Vec<u32> {
+    let mut assumptions = Vec::new();
     walk_assumption_closure(arena, signature.declarations(), [], roots, |index| {
-        assumptions.insert(index);
+        assumptions.push(index);
     });
+    assumptions.sort_unstable();
     assumptions
 }
 
@@ -643,6 +640,6 @@ pub fn judgment_assumption_closure(
     arena: &TermArena,
     signature: &Signature,
     terms: &[TermHandle],
-) -> BTreeSet<u32> {
+) -> Vec<u32> {
     declaration_assumption_closure(arena, signature.declarations(), terms.iter().copied())
 }

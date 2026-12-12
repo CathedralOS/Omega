@@ -465,8 +465,12 @@ fn a_proof_evidence_carries_native_inductive_elimination() {
     let term = arena.insert(term!(Apply => app3 => one));
     let expected = arena.insert(term!(Apply => p => one));
     let context = vec![p_binding, mz_binding, ms_binding, nat_head];
-    let proof_evidence =
-        MathematicalProofEvidence::with_signature(signature.clone(), context.clone(), term, expected);
+    let proof_evidence = MathematicalProofEvidence::with_signature(
+        signature.clone(),
+        context.clone(),
+        term,
+        expected,
+    );
     verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let wrong_expected = arena.insert(term!(Apply => p => t));
@@ -484,7 +488,8 @@ fn strict_sorts_flow_through_the_proof_evidence() {
     let strict_zero = strict_sort(&mut arena, 0);
     let bound = variable(&mut arena, 0);
     let shifted = variable(&mut arena, 1);
-    let proof_evidence = MathematicalProofEvidence::closed(vec![strict_zero, bound], bound, shifted);
+    let proof_evidence =
+        MathematicalProofEvidence::closed(vec![strict_zero, bound], bound, shifted);
     verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 
     let mut arena = TermArena::new();
@@ -554,8 +559,12 @@ fn a_signed_proof_evidence_verifies_its_declaration_closure() {
     let declaration = polymorphic_identity_declaration(&mut arena);
     let evidence = arena.insert(term!(Constant => 0 => vec![Level::Constant(0)]));
     let expected = instantiated_identity_type(&mut arena, Level::Constant(0));
-    let proof_evidence =
-        MathematicalProofEvidence::with_signature(vec![declaration], Vec::new(), evidence, expected);
+    let proof_evidence = MathematicalProofEvidence::with_signature(
+        vec![declaration],
+        Vec::new(),
+        evidence,
+        expected,
+    );
     verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
 }
 
@@ -605,11 +614,15 @@ fn the_proof_evidence_records_its_exact_assumption_closure() {
     let uses = Declaration::definition(0, type_zero, axiom_constant);
     let evidence = arena.insert(term!(Constant => 1 => Vec::new()));
     let type_zero = type_sort(&mut arena, 0);
-    let proof_evidence =
-        MathematicalProofEvidence::with_signature(vec![axiom, uses], Vec::new(), evidence, type_zero);
+    let proof_evidence = MathematicalProofEvidence::with_signature(
+        vec![axiom, uses],
+        Vec::new(),
+        evidence,
+        type_zero,
+    );
     verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut default_budget()).unwrap();
     assert_eq!(
         proof_evidence_assumption_closure(&arena, &proof_evidence),
-        [0].into_iter().collect()
+        vec![0]
     );
 }

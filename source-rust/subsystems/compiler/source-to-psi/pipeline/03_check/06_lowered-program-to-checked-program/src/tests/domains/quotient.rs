@@ -1537,7 +1537,8 @@ fn a_lifted_operation_may_respect_the_relation_at_every_index() {
 fn a_quotient_of_dependently_typed_states_keeps_its_universe() {
     use proof_admission::{
         Budget, Context, Declaration, Level, MathematicalProofEvidence, QuotientFamily, Sort, Term,
-        TermArena, check_signature, check_type, quotient_scheme, verify_mathematical_proof_evidence,
+        TermArena, check_signature, check_type, quotient_scheme,
+        verify_mathematical_proof_evidence,
     };
 
     let mut arena = TermArena::new();
@@ -1659,12 +1660,11 @@ fn a_quotient_of_dependently_typed_states_keeps_its_universe() {
     verify_mathematical_proof_evidence(&mut arena, &proof, &mut budget).unwrap();
     assert_eq!(
         proof_admission::proof_evidence_assumption_closure(&arena, &proof),
-        [
+        vec![
             proof_admission::QUOTIENT,
             proof_admission::QUOTIENT_PROJECT,
             proof_admission::QUOTIENT_SOUND,
         ]
-        .into()
     );
 
     let other = selected.project(&mut arena, different);

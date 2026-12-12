@@ -8,8 +8,8 @@ use crate::unit_tests::{
 use crate::{
     Context, CoreError, Level, MathematicalProofEvidence, QUOTIENT, QUOTIENT_BETA,
     QUOTIENT_EFFECTIVE, QUOTIENT_ELIM, QUOTIENT_ID_SYM, QUOTIENT_PROJECT, QUOTIENT_SET,
-    QUOTIENT_SOUND, QuotientFamily, Signature, TermArena, assumption_closure,
-    proof_evidence_assumption_closure, check_type, infer_type, quotient_scheme,
+    QUOTIENT_SOUND, QuotientFamily, Signature, TermArena, assumption_closure, check_type,
+    infer_type, proof_evidence_assumption_closure, quotient_scheme,
     verify_mathematical_proof_evidence,
 };
 
@@ -219,9 +219,8 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
     };
     verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut budget).unwrap();
     let closure = proof_evidence_assumption_closure(&arena, &proof_evidence);
-    let expected_closure: BTreeSet<u32> = [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE]
-        .into_iter()
-        .collect();
+    let mut expected_closure = vec![QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE];
+    expected_closure.sort_unstable();
     assert_eq!(
         closure, expected_closure,
         "the squashed effectivity judgment commits to exactly the interface it cites"
@@ -360,7 +359,8 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
         symmetrized,
         symmetrized_type,
     );
-    verify_mathematical_proof_evidence(&mut arena, &representative_proof_evidence, &mut budget).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &representative_proof_evidence, &mut budget)
+        .unwrap();
 
     let forged = MathematicalProofEvidence::with_signature(declarations, vec![element], covered, {
         let carrier = two(&mut arena);
@@ -374,10 +374,9 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
     );
 
     let quotient_closure = proof_evidence_assumption_closure(&arena, &quotient_proof_evidence);
-    let expected_quotient_closure: BTreeSet<u32> =
-        [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_SOUND, QUOTIENT_ELIM]
-            .into_iter()
-            .collect();
+    let mut expected_quotient_closure =
+        vec![QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_SOUND, QUOTIENT_ELIM];
+    expected_quotient_closure.sort_unstable();
     assert_eq!(quotient_closure, expected_quotient_closure);
     let representative_closure =
         proof_evidence_assumption_closure(&arena, &representative_proof_evidence);
@@ -398,20 +397,38 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
     ]
     .into_iter()
     .collect();
-    assert!(representative_closure.is_subset(&quotient_refusing));
-    assert!(!quotient_closure.is_subset(&quotient_refusing));
-    assert!(representative_closure.is_subset(&quotient_admitting));
-    assert!(quotient_closure.is_subset(&quotient_admitting));
+    assert!(
+        representative_closure
+            .iter()
+            .all(|id| quotient_refusing.contains(id))
+    );
+    assert!(
+        !quotient_closure
+            .iter()
+            .all(|id| quotient_refusing.contains(id))
+    );
+    assert!(
+        representative_closure
+            .iter()
+            .all(|id| quotient_admitting.contains(id))
+    );
+    assert!(
+        quotient_closure
+            .iter()
+            .all(|id| quotient_admitting.contains(id))
+    );
 
     let effectivity_closure = assumption_closure(&arena, &signature, &[QUOTIENT_EFFECTIVE]);
-    let expected_effectivity_closure: BTreeSet<u32> =
-        [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE]
-            .into_iter()
-            .collect();
+    let mut expected_effectivity_closure = vec![QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE];
+    expected_effectivity_closure.sort_unstable();
     assert_eq!(effectivity_closure, expected_effectivity_closure);
     let elim_refusing: BTreeSet<u32> = [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE]
         .into_iter()
         .collect();
-    assert!(effectivity_closure.is_subset(&elim_refusing));
-    assert!(!quotient_closure.is_subset(&elim_refusing));
+    assert!(
+        effectivity_closure
+            .iter()
+            .all(|id| elim_refusing.contains(id))
+    );
+    assert!(!quotient_closure.iter().all(|id| elim_refusing.contains(id)));
 }

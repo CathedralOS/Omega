@@ -115,18 +115,13 @@ pub fn verify_indexed_theorem_roots(
     verify_mathematical_proof_evidence_batch(&judgments, budget).map_err(Error::KernelBatch)?;
     for (decoded, actual, granted) in &pending {
         let closure = proof_evidence_assumption_closure(&decoded.arena, &decoded.proof_evidence);
-        if closure.len() != actual.assumption_closure.len()
-            || !closure
-                .iter()
-                .copied()
-                .eq(actual.assumption_closure.iter().copied())
-        {
+        if closure != actual.assumption_closure {
             return Err(Error::KernelCarrierMismatch);
         }
         if !closure.iter().all(|id| granted.contains(id)) {
             let ungranted = closure
-                .difference(granted)
-                .copied()
+                .into_iter()
+                .filter(|id| !granted.contains(id))
                 .collect::<BTreeSet<_>>();
             return Err(Error::UngrantedAssumptions(ungranted));
         }

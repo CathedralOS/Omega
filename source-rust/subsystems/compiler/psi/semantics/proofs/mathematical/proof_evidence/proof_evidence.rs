@@ -2,8 +2,6 @@
 mod batch;
 pub use batch::{MathematicalProofEvidenceBatchError, verify_mathematical_proof_evidence_batch};
 
-use std::collections::BTreeSet;
-
 use super::conversion::Budget;
 use super::signature::{
     Declaration, Signature, declaration_assumption_closure, declaration_assumption_closure_count,
@@ -159,7 +157,7 @@ pub fn verify_mathematical_proof_evidence(
 pub fn proof_evidence_assumption_closure(
     arena: &TermArena,
     proof_evidence: &MathematicalProofEvidence,
-) -> BTreeSet<u32> {
+) -> Vec<u32> {
     let roots = proof_evidence
         .context
         .iter()

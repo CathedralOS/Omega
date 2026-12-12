@@ -872,7 +872,7 @@ fn boolean_case_exhaustion_uses_only_the_scrutinee() {
         let checked = verify_and_forge(&ctx, &goal, &[], &[], &proof);
         assert_eq!(
             proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence),
-            BTreeSet::from([0])
+            vec![0]
         );
         let wrong = cases(bval(1));
         expect_err(
@@ -973,7 +973,7 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
     );
     assert_eq!(
         proof_evidence_assumption_closure(&d_sym.arena, &d_sym.proof_evidence),
-        BTreeSet::from([0, 1])
+        vec![0, 1]
     );
 
     // Nested boolean equality keeps linear arena size <= 6*d + 32
