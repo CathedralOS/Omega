@@ -48,6 +48,23 @@ The host was shared. Summing all times instead gives +4.55% for whole builds and
 
 Every paired output matched by SHA-256. The four images together occupied 60,416 bytes on Windows x86-64 and 58,128 bytes on Linux Arm64 in a separate cross-build. On Windows, compare `omega run --target windows_x86_64 <manifest>` with the two images, using one digit 0 followed by LF for the disk lab and closed input otherwise. All 168 native launches agreed on stdout, stderr and exits (0, 0, 70, 32). The median paired process time changed by +1.52% over 20 alternating rounds after warm-up. Identical images make this a measure of launch and host variation. Arm64 execution remains unmeasured.
 
+## When extraction ties cannot recover the cheapest placement
+
+The [Prism fixtures](../../../tests/fixtures/byte_oracle/positive/prism/placement.trace) expose two different ways to overpay. In two regions the first repair creates a scaled index, freeing a raw input before the first clobber. The other consumer can then reuse that index and discard its private constant. Both final covers cost 39 bytes before placement. The better order plus four output copies costs 51 bytes. Stopping after the first repair had cost 53. Three more regions fell from 377 to 371 bytes and two from 335 to 323 when their complete schedules fit.
+
+The [placer](../placement.rs) revisits consumers once after a successful replacement. It reprices the current cover including newly reachable and discarded producers. A replacement must admit a complete order and strictly reduce bytes including copies. Both passes share the same 256 search visits. A 128-bit predecessor mask bounds live slots including temporarily added producers. Schedules beyond that limit keep the existing fallback. This heuristic cannot guarantee a global optimum when reaching it requires two individually unprofitable moves.
+
+To test whether ties alone suffice, [replay](../byte_replay.rs) first minimizes raw tile bytes. The [placement oracle](../byte_placement.rs) independently minimizes encoded tiles, mandatory destinations, saves and deferred copies. If the witness uses more raw bytes, repeat the placement search restricted to **every** cover at the raw minimum. Both searches may retain the original. Only a strict gap after this second search rules out every tie. An exhausted budget proves nothing. A checked witness concerns the captured alternatives and virtual homes before register allocation.
+
+On the original [Omega capture](#capture-and-replay), 1,196 of 1,227,627 x86-64 visits and 391 of 615,755 Arm64 visits required higher raw prices, saving 1,510 and 1,604 modeled bytes respectively. Another 3,192 Arm64 visits had a higher-priced witness with an equally good raw-minimum placement. For example, one x86-64 graph can use a four-byte immediate add of 69 to a known zero. With two threatened inputs the best legal result costs ten bytes. Materializing 69 for five bytes leaves just one three-byte copy. The existing placer already recovered that saving.
+
+The [regression rows](../../../tests/fixtures/byte_oracle/positive/placement_tradeoffs/cases.txt) record architecture, original price, extraction minimum, restricted placement minimum, unrestricted placement minimum, input cutoffs and graph. Repeated visits sharing these fields need one regression. For new captures, set `OMEGA_DAG_JOINT=1` on the replay command below and compare `restricted=Ok(...)` against `placed`. Exclude ties and report errors separately.
+
+```bash
+timeout 480 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib -- aegraph::placement aegraph::byte_placement aegraph::byte_replay aegraph::noltis::cover --test-threads=1 < /dev/null
+OMEGA_DAG_JOINT=1 OMEGA_DAG_COVERAGE=1 OMEGA_DAG_TRACES="$trace" timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib compare_production_traces -- --nocapture < /dev/null
+```
+
 ## When a cover is exact
 
 Start with the demanded classes of an acyclic, fully priced extraction graph. A child required by every legal alternative of a required class is also required. Repeat to closure. A zero-cost input with no dependencies is always available. Each other optional producer must depend only on required classes or free inputs. This makes its cheapest standalone price independent of all other decisions.

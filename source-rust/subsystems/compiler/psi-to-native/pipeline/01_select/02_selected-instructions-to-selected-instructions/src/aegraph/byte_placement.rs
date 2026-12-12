@@ -37,14 +37,14 @@ pub(super) struct Placement {
 }
 
 struct Lifetimes {
-    vectors: u64,
+    vectors: u128,
     first: Vec<Option<usize>>,
     limits: Vec<Vec<Option<usize>>>,
 }
 
 impl Lifetimes {
     fn read(graph: &Graph, cutoffs: &str) -> Option<Self> {
-        if graph.classes.len() > u64::BITS as usize {
+        if graph.classes.len() > u128::BITS as usize {
             return None;
         }
         let mut first = vec![None; graph.classes.len()];
@@ -58,7 +58,7 @@ impl Lifetimes {
         // The trace carries a cutoff for each alternative, including
         // different external homes for the same proven value.
         let mut limits = Vec::new();
-        let mut vectors = 0u64;
+        let mut vectors = 0u128;
         for (class, choices) in graph.classes.iter().enumerate() {
             let vector = choices.first().is_some_and(vector_result);
             if choices.iter().any(|choice| vector_result(choice) != vector) {
@@ -101,17 +101,17 @@ impl Lifetimes {
 // earliest destination dominates all later ones since it threatens a subset
 // of the same inputs. Remaining output copies can wait until all reads end.
 struct Actions {
-    pending: u64,
-    inputs: u64,
-    candidates: u64,
-    dependencies: Vec<u64>,
-    readers: Vec<u64>,
-    threatened: Vec<u64>,
+    pending: u128,
+    inputs: u128,
+    candidates: u128,
+    dependencies: Vec<u128>,
+    readers: Vec<u128>,
+    threatened: Vec<u128>,
     literals: Vec<Option<(usize, usize)>>,
     optional_reads: Vec<(usize, usize)>,
 }
 
-fn members(mut mask: u64) -> impl Iterator<Item = usize> {
+fn members(mut mask: u128) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         if mask == 0 {
             return None;
@@ -153,7 +153,7 @@ impl Actions {
         }
         for (class, &chosen) in plan.iter().enumerate() {
             let Some(index) = chosen else { continue };
-            let bit = 1u64 << class;
+            let bit = 1u128 << class;
             if times.input(plan, class).is_some() {
                 actions.inputs |= bit;
                 if times.first[class].is_none() {
@@ -212,12 +212,12 @@ impl Actions {
     // Fixing the saves and reads gives a topological sort. Issuing
     // a ready action can only remove outstanding dependencies and raw reads.
     // A writer may read an input itself before it overwrites that home.
-    fn order(&self, saved: u64, order: &mut Vec<usize>) -> bool {
+    fn order(&self, saved: u128, order: &mut Vec<usize>) -> bool {
         order.clear();
         let mut pending = self.pending & !(saved & self.inputs);
         while pending != 0 {
             let Some(class) = members(pending).find(|&class| {
-                let bit = 1u64 << class;
+                let bit = 1u128 << class;
                 self.dependencies[class] & pending == 0
                     && (saved & bit != 0
                         || members(self.threatened[class] & !(saved & self.inputs))
@@ -237,7 +237,7 @@ impl Actions {
 // These transformations do not increase cost or extend any raw input read.
 fn cheapest(
     mut actions: Actions,
-    vectors: u64,
+    vectors: u128,
     copy: CopyBytes,
     mut ceiling: u64,
     remaining: &mut usize,
@@ -260,7 +260,7 @@ fn cheapest(
         loop {
             let saved = positions
                 .iter()
-                .fold(0u64, |mask, &index| mask | (1 << candidates[index]));
+                .fold(0u128, |mask, &index| mask | (1 << candidates[index]));
             let premium = members(saved)
                 .try_fold(0u64, |total, class| {
                     let price = copy.for_class(vectors & (1 << class) != 0)?;
@@ -457,6 +457,38 @@ pub(super) fn minimum(
         assert!(check(graph, &times, copy, solution, placement));
     }
     Ok(answer)
+}
+
+/// Price all and only covers attaining the original extraction minimum.
+/// The charged graph has the same choices, with mandatory copies added.
+/// Keeping the original remains legal even if every such cover loses.
+pub(super) fn best_at_minimum(
+    uncharged: &Graph,
+    minimum_bytes: u64,
+    charged: &Graph,
+    cutoffs: &str,
+    copy: CopyBytes,
+    original: u64,
+) -> Result<u64, &'static str> {
+    let times = Lifetimes::read(charged, cutoffs).ok_or("placement_unproved")?;
+    let mut remaining = 1_000_000;
+    let answer = search(charged, 100_000, original, |plan, ceiling| {
+        if verify(uncharged, plan)? != minimum_bytes {
+            return Ok(None);
+        }
+        cheapest(
+            Actions::new(charged, plan, &times),
+            times.vectors,
+            copy,
+            ceiling,
+            &mut remaining,
+        )
+    })?;
+    if let Some((solution, placement)) = answer {
+        assert!(check(charged, &times, copy, &solution, &placement));
+        return Ok(solution.bytes);
+    }
+    Ok(original)
 }
 
 #[test]
