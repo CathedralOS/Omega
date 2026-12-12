@@ -300,14 +300,13 @@ fn nt_create_relative(
             "path component exceeds UNICODE_STRING",
         )
     })?;
-    let mut name_buf = wide_name.to_vec();
     let mut unicode = UnicodeString {
         length: byte_len,
         maximum_length: byte_len,
-        buffer: if name_buf.is_empty() {
+        buffer: if wide_name.is_empty() {
             std::ptr::null_mut()
         } else {
-            name_buf.as_mut_ptr()
+            wide_name.as_ptr().cast_mut()
         },
     };
     let mut attrs = ObjectAttributes {
@@ -721,6 +720,21 @@ impl Iterator for ReadDirInner {
     }
 }
 
+enum DirectoryHandle<'a> {
+    Borrowed(BorrowedHandle<'a>),
+    Owned(OwnedHandle),
+}
+
+impl DirectoryHandle<'_> {
+    #[inline]
+    fn as_raw_handle(&self) -> RawHandle {
+        match self {
+            Self::Borrowed(handle) => handle.as_raw_handle(),
+            Self::Owned(handle) => handle.as_raw_handle(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct DirInner {
     handle: OwnedHandle,
@@ -796,12 +810,16 @@ impl DirInner {
         Ok(handle)
     }
 
-    fn walk_parents(&self, parents: &[&OsStr]) -> io::Result<OwnedHandle> {
-        let mut cur = dup_handle(self.handle.as_raw_handle())?;
+    fn walk_parents(&self, parents: &[&OsStr]) -> io::Result<DirectoryHandle<'_>> {
+        let mut current = DirectoryHandle::Borrowed(self.handle.as_handle());
         for part in parents {
-            cur = Self::open_child_dir(cur.as_raw_handle(), part, FollowSymlinks::No)?;
+            current = DirectoryHandle::Owned(Self::open_child_dir(
+                current.as_raw_handle(),
+                part,
+                FollowSymlinks::No,
+            )?);
         }
-        Ok(cur)
+        Ok(current)
     }
 
     pub(super) fn open_dir(&self, path: &Path, follow: FollowSymlinks) -> io::Result<Self> {
@@ -918,11 +936,11 @@ impl DirInner {
                     )?;
                     return Ok(());
                 }
-                let mut cur = dup_handle(self.handle.as_raw_handle())?;
+                let mut current = DirectoryHandle::Borrowed(self.handle.as_handle());
                 for part in parents.into_iter().chain(std::iter::once(leaf)) {
                     let wide = encode_wide_component(part)?;
                     match nt_create_relative(
-                        cur.as_raw_handle(),
+                        current.as_raw_handle(),
                         &wide,
                         FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
                         FILE_ATTRIBUTE_DIRECTORY,
@@ -931,13 +949,13 @@ impl DirInner {
                             | FILE_OPEN_REPARSE_POINT
                             | FILE_SYNCHRONOUS_IO_NONALERT,
                     ) {
-                        Ok(created) => cur = created,
+                        Ok(created) => current = DirectoryHandle::Owned(created),
                         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                            cur = Self::open_child_dir(
-                                cur.as_raw_handle(),
+                            current = DirectoryHandle::Owned(Self::open_child_dir(
+                                current.as_raw_handle(),
                                 part,
                                 FollowSymlinks::No,
-                            )?;
+                            )?);
                         }
                         Err(err) => return Err(err),
                     }
