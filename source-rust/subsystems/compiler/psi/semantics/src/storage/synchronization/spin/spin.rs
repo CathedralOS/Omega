@@ -1631,8 +1631,10 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                         }
                     }
                     if let Some(call) = op.declared_invocation() {
-                        for arg in call.structural_arguments {
-                            if taint_place(arg.place, &origin, &mut tainted_places) {
+                        for (index, arg) in call.structural_arguments.iter().enumerate() {
+                            if !returned::is_read_only_input(module, call.callee, index, arg)
+                                && taint_place(arg.place, &origin, &mut tainted_places)
+                            {
                                 changed = true;
                             }
                         }

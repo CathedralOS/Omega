@@ -7,9 +7,9 @@ use super::{
 };
 
 /// Returns `true` for compiler-implemented boundaries that only project a
-/// structural view or installed interrupt context without invoking runtime
-/// profile hooks, observing atomics, acquiring locks, or changing interrupt
-/// masks.
+/// structural view or installed interrupt context, or transfer vacant and
+/// plain run storage. These do not invoke runtime profile hooks, observe
+/// atomics, acquire locks, or change interrupt masks.
 pub(in crate::storage::synchronization) fn is_inert_compiler_boundary(
     module: &TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
@@ -30,10 +30,35 @@ pub(in crate::storage::synchronization) fn is_inert_compiler_boundary(
         .is_some_and(|decl| {
             matches!(
                 decl.execution,
-                terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+                terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                    | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
+                    | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
                     | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
             )
         })
+}
+
+/// An observation may affect a call's result and writable arguments. A shared
+/// input can carry it back to the loop only via interior mutation. Keep opaque
+/// storage, unknown calls and shared atomic cells conservative.
+pub(super) fn is_read_only_input(
+    module: &TerminalModule,
+    callee: TargetMachineCallable,
+    index: usize,
+    argument: &terminal_psi::StructuralArgument,
+) -> bool {
+    use terminal_psi::StructuralAccess::SharedBorrow;
+    let TargetMachineCallable::Machine(id) = callee else {
+        return false;
+    };
+    argument.access == SharedBorrow
+        && module
+            .machine(id)
+            .and_then(|machine| machine.structural_parameters.get(index))
+            .is_some_and(|param| {
+                param.access == SharedBorrow
+                    && !structural_type_may_contain_atomic(module, param.structural_type)
+            })
 }
 
 fn structural_type_may_contain_atomic(
@@ -785,6 +810,28 @@ mod tests {
                     direct_callbacks: Vec::new(),
                 },
             }),
+        }
+    }
+
+    #[test]
+    fn run_descriptors_do_not_observe_atomic_values() {
+        use language_core::sealed_intrinsics::{ByteRunOperation, RunSliceOperation};
+
+        for execution in [
+            CheckedBoundaryExecution::RunSlice(RunSliceOperation::Shared),
+            CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable),
+            CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes),
+            CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun),
+            CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetirePlainRun),
+        ] {
+            let mut module = TerminalModule::declarations();
+            let id = BoundaryMachineId::new(1).unwrap();
+            module.interfaces.boundary_machines.push(boundary_decl(
+                1,
+                execution,
+                vec![structural_param(1)],
+            ));
+            assert!(!may_observe(&module, TargetMachineCallable::Boundary(id)));
         }
     }
 
