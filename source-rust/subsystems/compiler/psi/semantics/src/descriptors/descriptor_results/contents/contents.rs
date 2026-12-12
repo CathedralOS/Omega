@@ -1428,7 +1428,7 @@ pub fn descriptor_scalar_arguments(
 
 pub struct DescriptorStoreFlow<'a> {
     pub position: crate::descriptor_lifetimes::DescriptorPosition,
-    pub transfers: &'a mut std::collections::BTreeMap<
+    pub transfers: &'a mut super::FlatIdMap<
         crate::descriptor_lifetimes::DescriptorPosition,
         Vec<DescriptorContentsTransfer>,
     >,
@@ -1481,8 +1481,7 @@ pub fn descriptor_leaf_store(
                     .is_some_and(|steps| steps.iter().all(|inline| *inline))
         }) {
             transfers
-                .entry(position)
-                .or_default()
+                .entry_or_default(position)
                 .push(DescriptorContentsTransfer {
                     source: DescriptorContentsQuery::from_location(&from),
                     destination: query,
@@ -1549,8 +1548,7 @@ pub(crate) fn descriptor_leaf_store_indexed(
                     .is_some_and(|steps| steps.iter().all(|inline| *inline))
         }) {
             transfers
-                .entry(position)
-                .or_default()
+                .entry_or_default(position)
                 .push(DescriptorContentsTransfer {
                     source: DescriptorContentsQuery::from_location(&from),
                     destination: query,

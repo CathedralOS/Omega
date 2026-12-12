@@ -55,10 +55,10 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
             (position(3), step(&[4])),
             (position(4), step(&[])),
         ]),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
         payload_producers: FlatIdMap::new(),
         payload_entry_predicates: Some((
             semantic_vocabulary::PropositionContext::from_value_types([
@@ -77,13 +77,13 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         payload_scalar_bindings: FlatIdMap::new(),
         scalar_payload_writes: FlatIdMap::new(),
         payload_invalidations: FlatIdMap::new(),
-        case_constructors: BTreeMap::new(),
+        case_constructors: FlatIdMap::new(),
         zeroed_case_roots: FlatIdMap::new(),
-        case_successors: BTreeMap::new(),
+        case_successors: FlatIdMap::new(),
         private_storage: Default::default(),
         unresolved_contents_writes: FlatIdSet::new(),
         storage_derivations: FlatIdSet::new(),
-        calls: BTreeMap::new(),
+        calls: FlatIdMap::new(),
         normal_exits: vec![position(4)],
     };
     let contract = PayloadMembershipContract {

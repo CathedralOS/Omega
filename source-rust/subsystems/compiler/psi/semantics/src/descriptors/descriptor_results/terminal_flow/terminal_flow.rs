@@ -242,13 +242,13 @@ fn adapt_flow(
         place_types: FlatIdMap::new(),
         entry: (machine.entry, 0),
         flow: BTreeMap::new(),
-        case_constructors: BTreeMap::new(),
+        case_constructors: FlatIdMap::new(),
         zeroed_case_roots: FlatIdMap::new(),
-        case_successors: BTreeMap::new(),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
+        case_successors: FlatIdMap::new(),
+        originations: FlatIdMap::new(),
+        projections: FlatIdMap::new(),
+        contents_queries: FlatIdMap::new(),
+        contents_transfers: FlatIdMap::new(),
         payload_invalidations: FlatIdMap::new(),
         payload_producers: FlatIdMap::new(),
         payload_entry_predicates: {
@@ -289,7 +289,7 @@ fn adapt_flow(
         private_storage: super::private_parameters::across_closed_observations(module, machine),
         unresolved_contents_writes: FlatIdSet::new(),
         storage_derivations: FlatIdSet::new(),
-        calls: BTreeMap::new(),
+        calls: FlatIdMap::new(),
         normal_exits: Vec::new(),
     };
     graph.private_storage.typed_memory = machine.operations().all(|operation| {

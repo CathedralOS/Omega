@@ -345,13 +345,13 @@ fn adapt<'a>(
         places: Vec::new(),
         place_types: Default::default(),
         flow: BTreeMap::new(),
-        case_constructors: BTreeMap::new(),
+        case_constructors: Default::default(),
         zeroed_case_roots: Default::default(),
-        case_successors: BTreeMap::new(),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
+        case_successors: Default::default(),
+        originations: Default::default(),
+        projections: Default::default(),
+        contents_queries: Default::default(),
+        contents_transfers: Default::default(),
         payload_invalidations: Default::default(),
         payload_producers: Default::default(),
         payload_entry_predicates: function.verified_contract.as_ref().and_then(|contract| {
@@ -387,7 +387,7 @@ fn adapt<'a>(
         private_storage: Default::default(),
         unresolved_contents_writes: Default::default(),
         storage_derivations: Default::default(),
-        calls: BTreeMap::new(),
+        calls: Default::default(),
         normal_exits: Vec::new(),
     };
     let places_sorted = function

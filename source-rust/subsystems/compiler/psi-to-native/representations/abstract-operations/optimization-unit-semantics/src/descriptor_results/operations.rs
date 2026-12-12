@@ -81,7 +81,7 @@ where
                 self.graph.payload_producers.insert(position, place.id);
                 let destination = DescriptorLocation::whole(place.id);
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry(position).or_default().push((
+                self.graph.originations.entry_or_default(position).push((
                     destination,
                     kernel::DescriptorCallOrigin::Literal {
                         machine: self.function.machine,
@@ -92,7 +92,7 @@ where
             O::EstablishNativeCodeLayout { result, .. } if self.slot_kind.tracks_views() => {
                 let destination = kernel::native_code_layout_regions(self.types, result)?;
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry(position).or_default().push((
+                self.graph.originations.entry_or_default(position).push((
                     destination,
                     kernel::DescriptorCallOrigin::Literal {
                         machine: self.function.machine,
@@ -108,8 +108,7 @@ where
                 {
                     self.graph
                         .originations
-                        .entry(position)
-                        .or_default()
+                        .entry_or_default(position)
                         .push((slot, kernel::DescriptorCallOrigin::Empty));
                 }
             }
@@ -119,7 +118,7 @@ where
                 correspondence,
                 ..
             } if self.slot_kind.tracks_references() => {
-                self.graph.originations.entry(position).or_default().push((
+                self.graph.originations.entry_or_default(position).push((
                     DescriptorLocation::whole(result.place),
                     kernel::DescriptorCallOrigin::AccessFormation {
                         machine: self.function.machine,
@@ -338,7 +337,7 @@ where
             {
                 let destination = DescriptorLocation::whole(result.place);
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry(position).or_default().push((
+                self.graph.originations.entry_or_default(position).push((
                     destination,
                     kernel::DescriptorCallOrigin::Literal {
                         machine: self.function.machine,
@@ -646,7 +645,7 @@ where
         if !kernel::is_descriptor(self.types.iter(), result.structural_type)
             && !self.slot_kind.is_slot(self.types, result.structural_type)
         {
-            self.graph.originations.entry(position).or_default().push((
+            self.graph.originations.entry_or_default(position).push((
                 destination,
                 kernel::DescriptorCallOrigin::Argument {
                     source: result.place,
@@ -1051,7 +1050,7 @@ where
                     .slot_kind
                     .is_slot(self.types, *self.graph.place_types.get(&destination.root)?)
             {
-                self.graph.originations.entry(position).or_default().push((
+                self.graph.originations.entry_or_default(position).push((
                     destination.clone(),
                     kernel::DescriptorCallOrigin::Argument {
                         source: destination.root,
@@ -1089,7 +1088,7 @@ where
                     declaration.has_erased_lifetimes && !declaration.shape.is_borrowed_descriptor()
                 })
         {
-            self.graph.originations.entry(position).or_default().push((
+            self.graph.originations.entry_or_default(position).push((
                 DescriptorLocation::whole(result.place),
                 kernel::DescriptorCallOrigin::Empty,
             ));
@@ -1117,8 +1116,7 @@ where
                 ) {
                     self.graph
                         .originations
-                        .entry(position)
-                        .or_default()
+                        .entry_or_default(position)
                         .push((slot, kernel::DescriptorCallOrigin::Empty));
                 }
             }

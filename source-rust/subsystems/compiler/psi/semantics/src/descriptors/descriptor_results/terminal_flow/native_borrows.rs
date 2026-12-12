@@ -412,7 +412,7 @@ impl DescriptorMachine {
         if known {
             step.native_borrow = Some(Box::new((destination.clone(), reads)));
         }
-        let origins = self.originations.entry(position).or_default();
+        let origins = self.originations.entry_or_default(position);
         origins.retain(|(location, _)| location != &destination);
         if !known || opaque || needs_native_formation || !parameters.is_empty() {
             origins.push((
