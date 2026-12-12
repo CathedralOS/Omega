@@ -1639,173 +1639,178 @@ public machine excludes_result(
     }
 }
 
-machine find_insert_pos(
-    out_cases: @[u32],
-    u_len: u64,
-    val: u32,
-    p: u64
-) -> u64
-    requires u_len <= out_cases.length
-    requires p <= u_len
-    ensures result <= u_len
-    terminates by u_len - p
-{
-    transition p == u_len {
-        true -> u_len,
-        false ->
-            match out_cases[p] >= val {
-                true -> p,
-                false -> find_insert_pos(out_cases, u_len, val, p + 1u64)
-            }
-    }
+// Case indices start at zero. The first 64 live in the tracker. Each
+// occupied higher word needs one slot regardless of repeated alternatives.
+public data CaseProgress [copy] {
+    valid: bool;
+    selected: u64;
+    closed: u64;
+    word_count: u64;
 }
 
-machine shift_cases_right(
-    pos: u64,
-    k: u64,
-    out_cases: @mutable [u32]
-) -> u64
-    requires k < out_cases.length
-    requires pos <= k
-    terminates by k - pos
-{
-    transition k == pos {
-        true -> pos,
-        false -> {
-            out_cases[k] = out_cases[k - 1u64];
-            shift_cases_right(pos, k - 1u64, out_cases)
-        }
-    }
+public data CaseWord [copy] {
+    index: u32;
+    selected: u64;
+    closed: u64;
 }
 
-machine insert_cases_step(
-    raw_cases: @[u32],
-    raw_count: u64,
-    i: u64,
-    u_len: u64,
-    out_cases: @mutable [u32],
-    out_closed: @mutable [bool]
-) -> u64
-    requires raw_count <= raw_cases.length
-    requires raw_count <= out_cases.length
-    requires raw_count <= out_closed.length
-    requires i <= raw_count
-    requires u_len <= i
-    ensures result <= raw_count
-    terminates by raw_count - i
-{
-    transition i == raw_count {
-        true -> u_len,
-        false -> {
-            let c: u32 = raw_cases[i];
-            let pos: u64 = find_insert_pos(out_cases, u_len, c, 0u64);
-            let dup: bool = pos < u_len && out_cases[pos] == c;
-            match dup {
-                true -> insert_cases_step(raw_cases, raw_count, i + 1u64, u_len, out_cases, out_closed),
-                false ->
-                    match u_len < out_cases.length && u_len < out_closed.length && pos <= u_len && u_len < raw_count {
-                        true -> {
-                            let _: u64 = shift_cases_right(pos, u_len, out_cases);
-                            out_cases[pos] = c;
-                            out_closed[u_len] = false;
-                            insert_cases_step(raw_cases, raw_count, i + 1u64, u_len + 1u64, out_cases, out_closed)
-                        },
-                        false -> u_len
-                    }
-            }
-        }
-    }
+machine case_bit(
+    case_index: u32
+) -> u64 {
+    1u64 << ((case_index as u64) & 63u64)
 }
 
-// Sorted deduplicated case-progress tracker mirroring `outcome::CaseProgress`.
-public machine init_case_progress(
-    raw_cases: @[u32],
-    raw_count: u64,
-    out_cases: @mutable [u32],
-    out_closed: @mutable [bool]
-) -> u64
-    requires raw_count <= raw_cases.length
-    requires raw_count <= out_cases.length
-    requires raw_count <= out_closed.length
-    ensures result <= raw_count
-{
-    insert_cases_step(raw_cases, raw_count, 0u64, 0u64, out_cases, out_closed)
-}
-
-machine bsearch_cases(
-    cases: @[u32],
-    count: u64,
+machine case_word_position(
+    words: @[CaseWord],
     target: u32,
-    lo: u64,
-    hi: u64,
-    budget: u64
+    start: u64,
+    end: u64
 ) -> u64
-    requires count <= cases.length
-    requires lo <= hi
-    requires hi <= count
-    ensures result <= count
-    terminates by budget
+    requires start <= end && end <= words.length
+    terminates by end - start
 {
-    transition lo == hi || budget == 0u64 {
-        true -> count,
+    transition start == end {
+        true -> end,
         false -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            let v: u32 = cases[mid];
-            match v == target {
-                true -> mid,
-                false ->
-                    match v < target {
-                        true -> bsearch_cases(cases, count, target, mid + 1u64, hi, budget - 1u64),
-                        false -> bsearch_cases(cases, count, target, lo, mid, budget - 1u64)
+            let middle: u64 = start + (end - start) / 2u64;
+            transition middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
+                false -> words.length,
+                true -> {
+                    transition words[middle].index < target {
+                        true -> case_word_position(words, target, middle + 1u64, end),
+                        false -> case_word_position(words, target, start, middle)
                     }
+                }
             }
         }
     }
 }
 
-public machine case_progress_find(
-    cases: @[u32],
-    count: u64,
-    target: u32
-) -> u64
-    requires count <= cases.length
-    ensures result <= count
+machine insert_case_word(
+    words: @mutable [CaseWord],
+    position: u64,
+    remaining: u64,
+    word: CaseWord
+)
+    requires position <= remaining && remaining < words.length
+    terminates by remaining - position
 {
-    bsearch_cases(cases, count, target, 0u64, count, 64u64)
+    transition remaining == position {
+        true -> {
+            words[position] = word;
+        },
+        false -> {
+            words[remaining] = words[remaining - 1u64];
+            insert_case_word(words, position, remaining - 1u64, word)
+        }
+    }
+}
+
+machine collect_case_words(
+    cases: @[u32],
+    index: u64,
+    selected: u64,
+    words: @mutable [CaseWord],
+    count: u64
+) -> CaseProgress
+    requires index <= cases.length && count <= words.length
+    ensures result.word_count <= words.length
+    terminates by cases.length - index
+{
+    transition index == cases.length {
+        true -> CaseProgress {
+                valid: true,
+                selected: selected,
+                closed: 0u64,
+                word_count: count
+            },
+        false -> {
+            let case_index: u32 = cases[index];
+            let bit: u64 = case_bit(case_index);
+            transition case_index < 64u32 {
+                true -> collect_case_words(cases, index + 1u64, selected | bit, words, count),
+                false -> {
+                    let target: u32 = case_index >> 6u32;
+                    let position: u64 = case_word_position(words, target, 0u64, count);
+                    transition {
+                        position < count && words[position].index == target -> {
+                            words[position].selected = words[position].selected | bit;
+                            collect_case_words(cases, index + 1u64, selected, words, count)
+                        },
+                        position > count || count == words.length -> CaseProgress { valid: false, selected: 0u64, closed: 0u64, word_count: 0u64 },
+                        _ -> {
+                            let word: CaseWord = CaseWord { index: target, selected: bit, closed: 0u64 };
+                            insert_case_word(words, position, count, word);
+                            collect_case_words(cases, index + 1u64, selected, words, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only the returned prefix of words belongs to this dispatch. A short
+// buffer invalidates the entire tracker, including its inline cases.
+public machine init_case_progress(
+    cases: @[u32],
+    words: @mutable [CaseWord]
+) -> CaseProgress
+    ensures result.word_count <= words.length
+{
+    collect_case_words(cases, 0u64, 0u64, words, 0u64)
 }
 
 public machine case_progress_is_closed(
-    cases: @[u32],
-    closed: @[bool],
-    count: u64,
+    progress: CaseProgress,
+    words: @[CaseWord],
     target: u32
-) -> bool
-    requires count <= cases.length
-    requires count <= closed.length
-{
-    let pos: u64 = case_progress_find(cases, count, target);
-    match pos < count {
-        true -> closed[pos],
-        false -> false
+) -> bool {
+    transition {
+        !progress.valid || progress.word_count > words.length -> false,
+        target < 64u32 -> {
+            (progress.closed & case_bit(target)) != 0u64
+        },
+        _ -> {
+            let index: u32 = target >> 6u32;
+            let position: u64 = case_word_position(words, index, 0u64, progress.word_count);
+            transition position < progress.word_count {
+                true -> {
+                    words[position].index == index && (words[position].closed & case_bit(target)) != 0u64
+                },
+                false -> false
+            }
+        }
     }
 }
 
 public machine case_progress_close(
-    cases: @[u32],
-    closed: @mutable [bool],
-    count: u64,
+    progress: @mutable CaseProgress,
+    words: @mutable [CaseWord],
     target: u32
-) -> bool
-    requires count <= cases.length
-    requires count <= closed.length
-{
-    let pos: u64 = case_progress_find(cases, count, target);
-    match pos < count {
-        true -> {
-            closed[pos] = true;
-            true
-        },
-        false -> false
+) -> bool {
+    let bit: u64 = case_bit(target);
+    transition {
+        !progress.valid || progress.word_count > words.length -> false,
+        target < 64u32 ->
+            match (progress.selected & bit) != 0u64 {
+                true -> {
+                    progress.closed = progress.closed | bit;
+                    true
+                },
+                false -> false
+            },
+        _ -> {
+            let index: u32 = target >> 6u32;
+            let position: u64 = case_word_position(words, index, 0u64, progress.word_count);
+            transition {
+                position >= progress.word_count -> false,
+                words[position].index != index || (words[position].selected & bit) == 0u64 -> false,
+                _ -> {
+                    words[position].closed = words[position].closed | bit;
+                    true
+                }
+            }
+        }
     }
 }

@@ -263,31 +263,69 @@ impl Contributed {
     }
 }
 
-/// One flag per case selected by this body, independent of roster indices.
-/// Sorted keys keep repeated alternatives bounded by this dispatch's size.
-struct CaseProgress(Vec<(usize, bool)>);
+// Case indices are zero-based. The first 64 fit in the dispatch itself.
+// Store only occupied words above that range, even for sparse rosters.
+struct CaseProgress {
+    closed: u64,
+    higher_words: Box<[CaseWord]>,
+}
+
+struct CaseWord {
+    index: usize,
+    closed: u64,
+}
+
+struct CaseFlag<'a> {
+    word: &'a mut u64,
+    bit: u64,
+}
+
+impl CaseFlag<'_> {
+    fn closed(&self) -> bool {
+        *self.word & self.bit != 0
+    }
+
+    fn close(self) {
+        *self.word |= self.bit;
+    }
+}
 
 impl CaseProgress {
+    const WIDTH: usize = u64::BITS as usize;
+
     fn new(cases: impl Iterator<Item = usize>) -> Self {
-        let mut cases = cases.map(|case| (case, false)).collect::<Vec<_>>();
-        cases.sort_unstable_by_key(|(case, _)| *case);
-        cases.dedup_by_key(|(case, _)| *case);
-        Self(cases)
+        let mut higher_words: Vec<CaseWord> = Vec::new();
+        for case in cases {
+            let index = case / Self::WIDTH;
+            // Consecutive alternatives commonly share a word.
+            if index != 0 && higher_words.last().is_none_or(|word| word.index != index) {
+                higher_words.push(CaseWord { index, closed: 0 });
+            }
+        }
+        higher_words.sort_unstable_by_key(|word| word.index);
+        higher_words.dedup_by_key(|word| word.index);
+        Self {
+            closed: 0,
+            higher_words: higher_words.into_boxed_slice(),
+        }
     }
 
-    fn position(&self, case: usize) -> usize {
-        self.0
-            .binary_search_by_key(&case, |(case, _)| *case)
-            .expect("an alternative names a case indexed for this dispatch")
-    }
-
-    fn closed(&self, case: usize) -> bool {
-        self.0[self.position(case)].1
-    }
-
-    fn close(&mut self, case: usize) {
-        let position = self.position(case);
-        self.0[position].1 = true;
+    // Keep the same word through the guard and body so closing an arm
+    // never needs a second search.
+    fn flag(&mut self, case: usize) -> CaseFlag<'_> {
+        let word = if case < Self::WIDTH {
+            &mut self.closed
+        } else {
+            let position = self
+                .higher_words
+                .binary_search_by_key(&(case / Self::WIDTH), |word| word.index)
+                .expect("an alternative names a case indexed for this dispatch");
+            &mut self.higher_words[position].closed
+        };
+        CaseFlag {
+            word,
+            bit: 1u64 << (case % Self::WIDTH),
+        }
     }
 }
 
@@ -637,18 +675,19 @@ impl<'b> Walk<'b> {
                     let mut ended_cases =
                         CaseProgress::new(arms.iter().map(|(selector, _, _)| selector.case));
                     for (selector, target, _) in arms {
-                        if ended_cases.closed(selector.case) {
+                        let flag = ended_cases.flag(selector.case);
+                        if flag.closed() {
                             continue;
                         }
                         if let Some(condition) = selector.condition.as_deref()
                             && !self.expression(machine, condition)?
                         {
-                            ended_cases.close(selector.case);
+                            flag.close();
                             continue;
                         }
                         normal |= self.target(machine, target)?;
                         if selector.condition.is_none() {
-                            ended_cases.close(selector.case);
+                            flag.close();
                         }
                     }
                     if let Some((target, _)) = default {
@@ -819,24 +858,26 @@ impl<'b> Walk<'b> {
                     CaseProgress::new(arms.iter().filter_map(|(selector, _)| selector.case()));
                 let mut reaches_default = true;
                 for (selector, arm) in arms {
-                    if selector.case().is_some_and(|case| ended_cases.closed(case)) {
+                    let flag = selector.case().map(|case| ended_cases.flag(case));
+                    if flag.as_ref().is_some_and(CaseFlag::closed) {
                         continue;
                     }
-                    if let Some(condition) = selector.test()
+                    let test = selector.test();
+                    if let Some(condition) = test
                         && !self.expression(machine, condition)?
                     {
-                        if let Some(case) = selector.case() {
-                            ended_cases.close(case);
+                        if let Some(flag) = flag {
+                            flag.close();
                             continue;
                         }
                         reaches_default = false;
                         break;
                     }
                     completes |= self.expression(machine, arm)?;
-                    if let crate::body::Selector::Case(case) = selector
-                        && case.condition.is_none()
+                    if let Some(flag) = flag
+                        && test.is_none()
                     {
-                        ended_cases.close(case.case);
+                        flag.close();
                     }
                 }
                 if let Some(arm) = default
@@ -1115,6 +1156,128 @@ mod tests {
     use super::*;
     use crate::Signature;
     use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+    #[test]
+    fn dispatch_tracks_only_occupied_case_words() {
+        let mut inline = CaseProgress::new([63, 0, 7, 63].into_iter());
+        assert!(inline.higher_words.is_empty());
+        inline.flag(63).close();
+        assert!(inline.flag(63).closed());
+        assert!(!inline.flag(0).closed());
+        assert!(!inline.flag(7).closed());
+
+        let cases = [usize::MAX, 64, 127, 0, 63, 64, usize::MAX];
+        let mut progress = CaseProgress::new(cases.into_iter());
+        assert_eq!(progress.higher_words.len(), 2);
+        for case in [64, usize::MAX, 64] {
+            progress.flag(case).close();
+        }
+        for case in cases {
+            assert_eq!(
+                progress.flag(case).closed(),
+                case == 64 || case == usize::MAX
+            );
+        }
+    }
+
+    #[test]
+    fn guarded_cases_fall_through_until_the_first_unguarded_arm() {
+        use crate::body::{ArmGuard, CaseSelector, MatchOperand, Selector};
+        use crate::{SourceOrigin, Unpositioned};
+
+        let source = || SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+        let expression = |kind| Expression {
+            call_context: None,
+            kind,
+            result: None,
+            source: source(),
+        };
+        let crash = |cause| {
+            expression(ExpressionKind::Block {
+                statements: vec![Statement::Arm {
+                    guard: ArmGuard::Always,
+                    target: Target::Crash(cause),
+                    source: source(),
+                }],
+                value: None,
+            })
+        };
+        let signatures = Signatures {
+            theorems: &[],
+            machines: &IdTable::default(),
+            declarations: &IdTable::default(),
+            declaration_aliases: None,
+            binder_crash_relaxations: None,
+            boundaries: &crate::declare::boundaries::BoundaryNamespace::default(),
+        };
+        let callables = crate::callables::CallableNamespace::default();
+        let inhabitation = terminal_semantics::inhabitation::Inhabitation::default();
+        let machine = MachineId::new(1).unwrap();
+        for case in [0, 63, 64, 127, 4096] {
+            let mut walk = Walk::new(
+                &IdTable::default(),
+                signatures,
+                &[],
+                &[],
+                &callables,
+                None,
+                &inhabitation,
+            )
+            .unwrap();
+            let guarded = CaseSelector {
+                case,
+                condition: Some(Box::new(expression(ExpressionKind::Boolean(false)))),
+            };
+            let subject = expression(ExpressionKind::Slot(0));
+            let dispatch = Statement::Dispatch {
+                subject: subject.clone(),
+                arms: vec![
+                    (guarded.clone(), Target::Unit, source()),
+                    (
+                        CaseSelector::tag(case),
+                        Target::Crash(CrashCause::Trap),
+                        source(),
+                    ),
+                    (
+                        CaseSelector::tag(case),
+                        Target::Crash(CrashCause::Abort),
+                        source(),
+                    ),
+                ],
+                default: None,
+                source: source(),
+            };
+            assert!(walk.statements(machine, &[dispatch], false).unwrap());
+            assert!(walk.causes.contains(&CrashCause::Trap));
+            assert!(!walk.causes.contains(&CrashCause::Abort));
+
+            walk.causes.clear();
+            let matched = expression(ExpressionKind::Match {
+                subjects: vec![MatchOperand {
+                    capture: arena::Handle::from_arena_index(1),
+                    value: subject,
+                }],
+                arms: vec![
+                    (
+                        Selector::Case(guarded),
+                        expression(ExpressionKind::Boolean(true)),
+                    ),
+                    (
+                        Selector::Case(CaseSelector::tag(case)),
+                        crash(CrashCause::Trap),
+                    ),
+                    (
+                        Selector::Case(CaseSelector::tag(case)),
+                        crash(CrashCause::Abort),
+                    ),
+                ],
+                default: None,
+            });
+            assert!(walk.expression(machine, &matched).unwrap());
+            assert!(walk.causes.contains(&CrashCause::Trap));
+            assert!(!walk.causes.contains(&CrashCause::Abort));
+        }
+    }
 
     #[test]
     fn authored_services_close_a_deferred_axis_without_inheriting_its_contents() {
