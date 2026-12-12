@@ -312,12 +312,14 @@ pub(crate) fn prepare_selected(
     // Selected callback headers also create substituted types before copying
     // a body. Form their data views along with every other new type from this
     // pass, so later readers see the same exact application and field types.
-    data_applications::prepare_from(program, first_type).map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
-        ]
-    })?;
+    if program.type_reference_table.type_reference_count() > first_type {
+        data_applications::prepare_from(program, first_type).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
+            ]
+        })?;
+    }
     Ok(roots)
 }
 
@@ -730,15 +732,15 @@ fn close_entry(
             "the selected entry application has no ordinary machine body",
         ))?;
     let parameters = program.machine_callable_parameters(machine);
-    let mut arguments = program
+    let arg_slice = program
         .expression_table
-        .static_machine_application_arguments(application)
-        .to_vec();
-    if parameters.is_empty() || parameters.len() != arguments.len() {
+        .static_machine_application_arguments(application);
+    if parameters.is_empty() || parameters.len() != arg_slice.len() {
         return Err(unserved(
             "the selected entry application must supply every declared static parameter",
         ));
     }
+    let mut arguments = arg_slice.to_vec();
     specialize_application(
         program,
         callee,
