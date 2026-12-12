@@ -67,9 +67,7 @@ public machine classify_trait_parameter_slot_flags(
 public machine lookup_trait_slot_range(
     ranges: @[TraitSlotRangeRow],
     trait_symbol: u32
-) -> TraitSlotRangeResult
-    terminates?
-{
+) -> TraitSlotRangeResult {
     transition trait_symbol == TYPE_REF_ABSENT || ranges.length == 0u64 {
         true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
         false -> search_range(ranges, trait_symbol, 0u64, ranges.length)
@@ -78,32 +76,40 @@ public machine lookup_trait_slot_range(
     machine search_range(
         ranges: @[TraitSlotRangeRow],
         trait_symbol: u32,
-        low: u64,
-        high: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> TraitSlotRangeResult
-        terminates?
+        requires low_index <= ranges.length && remaining_span <= ranges.length - low_index
+        terminates by remaining_span
     {
-        transition low >= high || high > ranges.length {
+        transition remaining_span == 0u64 {
             true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
             false -> {
-                let middle: u64 = low +% ((high - low) >> 1u64);
-                transition middle >= ranges.length {
-                    true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
-                    false -> {
-                        let row: TraitSlotRangeRow = ranges[middle];
-                        match row.trait_symbol == trait_symbol {
-                            true -> TraitSlotRangeResult {
-                                    found: true,
-                                    slot_start: row.slot_start,
-                                    slot_count: row.slot_count
-                                },
-                            false ->
-                                match row.trait_symbol < trait_symbol {
-                                    true -> search_range(ranges, trait_symbol, middle +% 1u64, high),
-                                    false -> search_range(ranges, trait_symbol, low, middle)
+                let remaining_after_mid: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= remaining_after_mid && half_span <= ranges.length - low_index {
+                    true -> {
+                        let middle: u64 = low_index + half_span;
+                        transition middle < ranges.length {
+                            true -> {
+                                let row: TraitSlotRangeRow = ranges[middle];
+                                match row.trait_symbol == trait_symbol {
+                                    true -> TraitSlotRangeResult {
+                                            found: true,
+                                            slot_start: row.slot_start,
+                                            slot_count: row.slot_count
+                                        },
+                                    false ->
+                                        match row.trait_symbol < trait_symbol {
+                                            true -> search_range(ranges, trait_symbol, middle + 1u64, remaining_after_mid - half_span),
+                                            false -> search_range(ranges, trait_symbol, low_index, half_span)
+                                        }
                                 }
+                            },
+                            false -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 }
                         }
-                    }
+                    },
+                    false -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 }
                 }
             }
         }
@@ -134,9 +140,7 @@ public machine resolve_type_role_symbol(
     local_parameters: @[TypeParameterRoleRow],
     target_name_hash: u64,
     top_level_fallback: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_reverse(local_parameters, target_name_hash, local_parameters.length, top_level_fallback)
 
     machine scan_reverse(
@@ -145,9 +149,10 @@ public machine resolve_type_role_symbol(
         remaining_count: u64,
         top_level_fallback: u32
     ) -> u32
-        terminates?
+        requires remaining_count <= local_parameters.length
+        terminates by remaining_count
     {
-        transition remaining_count == 0u64 || remaining_count > local_parameters.length {
+        transition remaining_count == 0u64 {
             true -> top_level_fallback,
             false -> {
                 let parameter_index: u64 = remaining_count - 1u64;
@@ -168,9 +173,7 @@ public machine resolve_value_in_type_role_symbol(
     local_parameters: @[TypeParameterRoleRow],
     target_name_hash: u64,
     top_level_fallback: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_forward(local_parameters, target_name_hash, 0u64, top_level_fallback)
 
     machine scan_forward(
@@ -179,15 +182,16 @@ public machine resolve_value_in_type_role_symbol(
         parameter_index: u64,
         top_level_fallback: u32
     ) -> u32
-        terminates?
+        requires parameter_index <= local_parameters.length
+        terminates by local_parameters.length - parameter_index
     {
-        transition parameter_index >= local_parameters.length {
-            true -> top_level_fallback,
-            false -> {
+        transition parameter_index < local_parameters.length {
+            false -> top_level_fallback,
+            true -> {
                 let row: TypeParameterRoleRow = local_parameters[parameter_index];
                 match row.name_hash == target_name_hash && parameter_introduces_value(row) {
                     true -> row.symbol,
-                    false -> scan_forward(local_parameters, target_name_hash, parameter_index +% 1u64, top_level_fallback)
+                    false -> scan_forward(local_parameters, target_name_hash, parameter_index + 1u64, top_level_fallback)
                 }
             }
         }

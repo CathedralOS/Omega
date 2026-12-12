@@ -185,13 +185,23 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
     if uses.is_empty() {
         return Vec::new();
     }
-    uses.sort_by_key(|use_site| {
-        (
-            use_site.use_span.source_id.0,
-            use_site.use_span.span.start,
-            use_site.use_span.span.end,
-        )
-    });
+    if uses.len() > 1
+        && !uses.is_sorted_by_key(|use_site| {
+            (
+                use_site.use_span.source_id.0,
+                use_site.use_span.span.start,
+                use_site.use_span.span.end,
+            )
+        })
+    {
+        uses.sort_by_key(|use_site| {
+            (
+                use_site.use_span.source_id.0,
+                use_site.use_span.span.start,
+                use_site.use_span.span.end,
+            )
+        });
+    }
 
     let mut families: Vec<(
         symbols::SymbolHandle,
@@ -215,9 +225,20 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
             trait_definition.name.source_span(),
         ));
     }
-    families.sort_by_key(|(_, requirement, _, span)| {
-        (span.source_id.0, span.span.start, requirement.clone())
-    });
+    if families.len() > 1
+        && !families.is_sorted_by(|left, right| {
+            (left.3.source_id.0, left.3.span.start, left.1.as_str())
+                <= (right.3.source_id.0, right.3.span.start, right.1.as_str())
+        })
+    {
+        families.sort_by(|left, right| {
+            (left.3.source_id.0, left.3.span.start, left.1.as_str()).cmp(&(
+                right.3.source_id.0,
+                right.3.span.start,
+                right.1.as_str(),
+            ))
+        });
+    }
 
     let mut diagnostics = families
     .into_iter()

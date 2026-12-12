@@ -62,21 +62,24 @@ public machine match_next_child_of_kind(
     cursor: u64,
     expected_kind: u32,
     skip_nested_machines: bool
-) -> ChildCursorMatchResult
-    terminates?
-{
-    let aligned_cursor: u64 = advance_past_skipped(children, cursor, skip_nested_machines);
-    transition aligned_cursor >= children.length {
-        true -> ChildCursorMatchResult {
-                matched_symbol: DECLARATION_ABSENT,
-                next_cursor: aligned_cursor
-            },
+) -> ChildCursorMatchResult {
+    transition cursor >= children.length {
+        true -> ChildCursorMatchResult { matched_symbol: DECLARATION_ABSENT, next_cursor: cursor },
         false -> {
-            let row: ChildSymbolRow = children[aligned_cursor];
-            let next_cursor: u64 = aligned_cursor +% 1u64;
-            match row.symbol_kind == expected_kind {
-                true -> ChildCursorMatchResult { matched_symbol: row.symbol, next_cursor: next_cursor },
-                false -> ChildCursorMatchResult { matched_symbol: DECLARATION_ABSENT, next_cursor: next_cursor }
+            let aligned_cursor: u64 = advance_past_skipped(children, cursor, skip_nested_machines);
+            transition aligned_cursor >= children.length {
+                true -> ChildCursorMatchResult {
+                        matched_symbol: DECLARATION_ABSENT,
+                        next_cursor: aligned_cursor
+                    },
+                false -> {
+                    let row: ChildSymbolRow = children[aligned_cursor];
+                    let next_cursor: u64 = aligned_cursor +% 1u64;
+                    match row.symbol_kind == expected_kind {
+                        true -> ChildCursorMatchResult { matched_symbol: row.symbol, next_cursor: next_cursor },
+                        false -> ChildCursorMatchResult { matched_symbol: DECLARATION_ABSENT, next_cursor: next_cursor }
+                    }
+                }
             }
         }
     }
@@ -86,13 +89,14 @@ public machine match_next_child_of_kind(
         current_cursor: u64,
         skip_nested_machines: bool
     ) -> u64
-        terminates?
+        requires current_cursor <= children.length
+        terminates by children.length - current_cursor
     {
-        transition current_cursor >= children.length || skip_nested_machines == false {
-            true -> current_cursor,
-            false ->
+        transition current_cursor < children.length && skip_nested_machines {
+            false -> current_cursor,
+            true ->
                 match children[current_cursor].symbol_kind == SYMBOL_KIND_MACHINE {
-                    true -> advance_past_skipped(children, current_cursor +% 1u64, skip_nested_machines),
+                    true -> advance_past_skipped(children, current_cursor + 1u64, skip_nested_machines),
                     false -> current_cursor
                 }
         }
