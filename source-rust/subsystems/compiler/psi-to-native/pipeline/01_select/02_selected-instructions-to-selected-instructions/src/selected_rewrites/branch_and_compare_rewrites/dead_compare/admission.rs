@@ -13,7 +13,8 @@ use crate::selected_rewrites::rewrites::block_edges::{
     block_instructions, edge_surface, member_position, terminator_successors,
 };
 use crate::selected_rewrites::rewrites::condition_state::{
-    EventSite, adjacency, backward_cone, entry_index, instruction_at, reaching_events,
+    BlockAdjacency, EventSite, adjacency, backward_cone, entry_index, instruction_at,
+    reaching_events, same_block_reaching_event,
 };
 use crate::selected_rewrites::rewrites::plan_function;
 
@@ -71,13 +72,37 @@ pub(crate) fn canonical_compare_operands(
 
 pub(crate) fn audit_stable_paths<E: Copy>(
     function: &SelectedFunction,
-    predecessors: &[Vec<usize>],
+    graph: Option<&BlockAdjacency>,
     block_index: usize,
     compare_index: usize,
     unit_sites: &[EventSite],
     registers: &[VirtualRegisterId],
     violation: E,
 ) -> Result<(), E> {
+    if let &[(site_block, site_pos)] = unit_sites
+        && site_block == block_index
+        && site_pos < compare_index
+    {
+        for instruction in
+            &function.blocks[block_index].instructions[(site_pos + 1)..=compare_index]
+        {
+            if instruction.operands.iter().any(|operand| {
+                registers.contains(&operand.virtual_register)
+                    && (operand.access != RegisterOperandAccess::Use || operand.early_clobber)
+            }) {
+                return Err(violation);
+            }
+        }
+        return Ok(());
+    }
+    let owned_graph;
+    let graph = match graph {
+        Some(existing) => existing,
+        None => {
+            owned_graph = adjacency(function);
+            &owned_graph
+        }
+    };
     let compare_site = (block_index, compare_index);
     let mut block_offsets = Vec::with_capacity(function.blocks.len());
     let mut total_sites = 0usize;
@@ -107,7 +132,7 @@ pub(crate) fn audit_stable_paths<E: Copy>(
             frontier.push((block, position - 1));
             continue;
         }
-        for &predecessor in &predecessors[block] {
+        for &predecessor in graph.preds(block) {
             for successor in terminator_successors(&function.blocks[predecessor].terminator) {
                 if successor.block != function.blocks[block].id {
                     continue;
@@ -202,22 +227,32 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
         || refusals.constraint,
         || refusals.unsupported_instruction,
     )?;
-    let (successors, predecessors) = adjacency(function);
     let entry = entry_index(function).ok_or(refusals.source)?;
-    let cone = backward_cone(&predecessors, block_index);
+    let mut cfg_and_cone: Option<(BlockAdjacency, Vec<bool>)> = None;
     let units = compare_units(compare_instruction);
     for &unit in &units {
         let defined = compare_instruction.implicit_defs.contains(&unit);
-        let sites = reaching_events(
-            function,
-            entry,
-            &successors,
-            &cone,
-            block_index,
-            compare_index,
-            unit,
-        )
-        .map_err(|_| refusals.unsupported_use)?;
+        let sites = if let Some(site) =
+            same_block_reaching_event(function, block_index, compare_index, unit)
+        {
+            vec![site]
+        } else {
+            let (graph, cone) = cfg_and_cone.get_or_insert_with(|| {
+                let graph = adjacency(function);
+                let cone = backward_cone(&graph, block_index);
+                (graph, cone)
+            });
+            reaching_events(
+                function,
+                entry,
+                graph,
+                cone,
+                block_index,
+                compare_index,
+                unit,
+            )
+            .map_err(|_| refusals.unsupported_use)?
+        };
         let mut unit_sites = Vec::new();
         let mut audited = Vec::new();
         for site in sites {
@@ -245,7 +280,7 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
             }
             audit_stable_paths(
                 function,
-                &predecessors,
+                cfg_and_cone.as_ref().map(|(graph, _)| graph),
                 block_index,
                 compare_index,
                 &unit_sites,
@@ -254,9 +289,7 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
             )?;
         }
     }
-    let steps = compare_removal_steps(plan, function, &successors, units.len(), per_unit, || {
-        refusals.overflow
-    })?;
+    let steps = compare_removal_steps(plan, function, units.len(), per_unit, || refusals.overflow)?;
     crate::selected_rewrites::rewrites::charge_steps(
         steps,
         budget,
@@ -274,13 +307,11 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
 pub(crate) fn compare_removal_steps<E>(
     plan: &SelectedInstructionPlan,
     function: &SelectedFunction,
-    successors: &[Vec<usize>],
     units: usize,
     per_unit: impl FnOnce(&crate::selected_rewrites::rewrites::ConePropagation) -> Result<usize, E>,
     overflow: impl Fn() -> E + Copy,
 ) -> Result<usize, E> {
-    let cone =
-        crate::selected_rewrites::rewrites::cone_propagation(function, successors, overflow)?;
+    let cone = crate::selected_rewrites::rewrites::cone_propagation(function, overflow)?;
     let function_scan = cone.function_scan;
     let edge_count = cone.edge_count;
     let per_unit = per_unit(&cone)?;
