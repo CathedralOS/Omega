@@ -136,18 +136,30 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
     let dup_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(99999u64), |sch|::WorkAttribution { executions: 2u64, units: 2u64 });
     require_true(dup_st == |attr|::ATTR_ERR_DUPLICATE);
 
-    // Exercise sparse empty-append, ascending-append, tail-repeat, and mid-insert paths.
+    // Exercise sparse empty-append, ascending-append, tail-repeat, head-prepend,
+    // head-repeat, interior-insert/repeat, and out-of-range miss paths.
     mutable sparse_m: |mtr|::WorkMeter;
     |mtr|::meter_init_unbounded(@mutable sparse_m);
+    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(100000u64)).found);
     require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 100000u64, 0u8).error == |mtr|::WORK_OK);
     require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |mtr|::WORK_OK);
     require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |mtr|::WORK_OK);
     require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 150000u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 50000u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 50000u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 150000u64, 0u8).error == |mtr|::WORK_OK);
+    let sp50: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(50000u64));
+    require_true(sp50.found && sp50.row.executions == 2u64 && sp50.row.units == 2u64);
+    let sp100: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(100000u64));
+    require_true(sp100.found && sp100.row.executions == 1u64 && sp100.row.units == 1u64);
+    let sp150: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(150000u64));
+    require_true(sp150.found && sp150.row.executions == 2u64 && sp150.row.units == 2u64);
     let sp200: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(200000u64));
     require_true(sp200.found && sp200.row.executions == 2u64 && sp200.row.units == 2u64);
-    let sp150: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(150000u64));
-    require_true(sp150.found && sp150.row.executions == 1u64 && sp150.row.units == 1u64);
-    require_true(sparse_m.usage.total_units == 4u64);
+    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(40000u64)).found);
+    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(125000u64)).found);
+    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(250000u64)).found);
+    require_true(sparse_m.usage.total_units == 7u64);
 
     machine check_roundtrip(
         expected: @|mtr|::WorkUsage,

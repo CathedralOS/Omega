@@ -85,40 +85,67 @@ machine max_u64(
     }
 }
 
-machine sparse_lower_bound(
+public machine sparse_lower_bound(
     entries: @[SparseAttributionEntry],
     len: u64,
     id: u64
 ) -> u64
     requires len <= entries.length
+    ensures result <= len
 {
-    search(entries, 0u64, len, id)
+    match len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = entries[0u64].id;
+            match id <= first {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = len - 1u64;
+                    let last: u64 = entries[last_index].id;
+                    match id > last {
+                        true -> len,
+                        false ->
+                            match id == last {
+                                true -> last_index,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> 1u64,
+                                        false -> search(entries, len, 1u64, last_index - 1u64, id)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
 
     machine search(
         entries: @[SparseAttributionEntry],
+        limit: u64,
         low_index: u64,
         remaining_span: u64,
         id: u64
     ) -> u64
-        requires low_index <= entries.length && remaining_span <= entries.length - low_index
+        requires limit <= entries.length && low_index <= limit && remaining_span <= limit - low_index
+        ensures result <= limit
         terminates by remaining_span
     {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= entries.length - low_index {
+                transition half_span < remaining_span && half_span <= limit - low_index {
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        transition mid_index < entries.length {
+                        transition mid_index < limit {
                             true -> {
                                 transition entries[mid_index].id < id {
                                     true -> {
                                         let next_low: u64 = mid_index + 1u64;
                                         let consumed_span: u64 = half_span + 1u64;
                                         let right_span: u64 = remaining_span - consumed_span;
-                                        search(entries, next_low, right_span, id)
+                                        search(entries, limit, next_low, right_span, id)
                                     },
-                                    _ -> search(entries, low_index, half_span, id)
+                                    _ -> search(entries, limit, low_index, half_span, id)
                                 }
                             },
                             _ -> low_index
@@ -315,22 +342,17 @@ public machine attr_map_insert_unique(
                     },
                     _ -> {
                         let slot: u64 = sparse_lower_bound(@m.sparse_ops[..], len, id);
-                        transition slot > len {
-                            true -> ATTR_ERR_CAPACITY,
+                        transition slot < len && m.sparse_ops[slot].id == id {
+                            true -> ATTR_ERR_DUPLICATE,
                             _ -> {
-                                transition slot < len && m.sparse_ops[slot].id == id {
-                                    true -> ATTR_ERR_DUPLICATE,
+                                transition len >= SPARSE_SITE_CAP {
+                                    true -> ATTR_ERR_CAPACITY,
                                     _ -> {
-                                        transition len >= SPARSE_SITE_CAP {
-                                            true -> ATTR_ERR_CAPACITY,
-                                            _ -> {
-                                                sparse_shift_right(@mutable m.sparse_ops[..], slot, len);
-                                                m.sparse_ops[slot] = SparseAttributionEntry { id: id, row: row };
-                                                m.sparse_op_len = len + 1u64;
-                                                m.populated = m.populated + 1u64;
-                                                ATTR_OK
-                                            }
-                                        }
+                                        sparse_shift_right(@mutable m.sparse_ops[..], slot, len);
+                                        m.sparse_ops[slot] = SparseAttributionEntry { id: id, row: row };
+                                        m.sparse_op_len = len + 1u64;
+                                        m.populated = m.populated + 1u64;
+                                        ATTR_OK
                                     }
                                 }
                             }
@@ -411,22 +433,17 @@ public machine attr_map_insert_unique(
                     },
                     _ -> {
                         let slot: u64 = sparse_lower_bound(@m.sparse_edges[..], len, id);
-                        transition slot > len {
-                            true -> ATTR_ERR_CAPACITY,
+                        transition slot < len && m.sparse_edges[slot].id == id {
+                            true -> ATTR_ERR_DUPLICATE,
                             _ -> {
-                                transition slot < len && m.sparse_edges[slot].id == id {
-                                    true -> ATTR_ERR_DUPLICATE,
+                                transition len >= SPARSE_SITE_CAP {
+                                    true -> ATTR_ERR_CAPACITY,
                                     _ -> {
-                                        transition len >= SPARSE_SITE_CAP {
-                                            true -> ATTR_ERR_CAPACITY,
-                                            _ -> {
-                                                sparse_shift_right(@mutable m.sparse_edges[..], slot, len);
-                                                m.sparse_edges[slot] = SparseAttributionEntry { id: id, row: row };
-                                                m.sparse_edge_len = len + 1u64;
-                                                m.populated = m.populated + 1u64;
-                                                ATTR_OK
-                                            }
-                                        }
+                                        sparse_shift_right(@mutable m.sparse_edges[..], slot, len);
+                                        m.sparse_edges[slot] = SparseAttributionEntry { id: id, row: row };
+                                        m.sparse_edge_len = len + 1u64;
+                                        m.populated = m.populated + 1u64;
+                                        ATTR_OK
                                     }
                                 }
                             }
