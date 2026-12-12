@@ -269,8 +269,31 @@ public machine order_selected_provider_roots(
     match !collected.ok || collected.count <= 1u64 || collected.count > out.length {
         true -> collected,
         _ -> {
-            sort_roots(out, collected.count, 1u64);
-            collected
+            match is_roots_sorted(@out[..], collected.count, 1u64) {
+                true -> collected,
+                _ -> {
+                    sort_roots(out, collected.count, 1u64);
+                    collected
+                }
+            }
+        }
+    }
+
+    machine is_roots_sorted(
+        xs: @[CallableBoundaryImpl],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= xs.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match root_lt(xs[i], xs[i - 1u64]) {
+                    true -> false,
+                    _ -> is_roots_sorted(xs, n, i + 1u64)
+                },
+            _ -> true
         }
     }
 

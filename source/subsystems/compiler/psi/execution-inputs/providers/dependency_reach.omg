@@ -422,3 +422,292 @@ public machine check_dependency_gate(
         }
     }
 }
+
+public data ImplementationBinding [copy] {
+    boundary_id: u32;
+    machine_id: u32;
+}
+
+public data AtomServiceEntry [copy] {
+    atom_tag: u8;
+    service_id: u32;
+}
+
+public data DeclarationHeaderEntry [copy] {
+    declaration_id: u32;
+    header_index: u32;
+}
+
+// Mirrors `dependency_reach.rs::collect_generated_accessor_boundaries`:
+// sorts (only when unsorted) and deduplicates accessor boundary IDs in-place.
+public machine normalize_accessor_boundaries(
+    boundaries: @mutable [u32],
+    count: u64
+) -> u64 {
+    let limit: u64 = match count <= boundaries.length {
+        true -> count,
+        _ -> boundaries.length
+    };
+    transition limit <= 1u64 {
+        true -> limit,
+        _ -> {
+            transition is_sorted_u32(@boundaries[..], limit, 1u64) {
+                true -> dedup_sorted_u32(boundaries, limit, 1u64, 1u64),
+                _ -> {
+                    sort_u32(boundaries, limit, 1u64);
+                    dedup_sorted_u32(boundaries, limit, 1u64, 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_sorted_u32(
+        xs: @[u32],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= n && n <= xs.length
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match xs[i - 1u64] > xs[i] {
+                    true -> false,
+                    _ -> is_sorted_u32(xs, n, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine shift_u32(
+        xs: @mutable [u32],
+        key: u32,
+        j: u64
+    )
+        requires j < xs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                transition xs[prev] > key {
+                    true -> {
+                        xs[j] = xs[prev];
+                        shift_u32(xs, key, prev)
+                    },
+                    _ -> {
+                        xs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                xs[0u64] = key;
+            }
+        }
+    }
+
+    machine sort_u32(
+        xs: @mutable [u32],
+        n: u64,
+        i: u64
+    )
+        requires i >= 1u64 && i <= n && n <= xs.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let key: u32 = xs[i];
+                shift_u32(xs, key, i);
+                sort_u32(xs, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine dedup_sorted_u32(
+        xs: @mutable [u32],
+        n: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires write >= 1u64 && write <= read && read <= n && n <= xs.length
+        terminates by n - read
+    {
+        transition read < n {
+            false -> write,
+            true -> {
+                let v: u32 = xs[read];
+                transition xs[write - 1u64] == v {
+                    true -> dedup_sorted_u32(xs, n, read + 1u64, write),
+                    _ -> {
+                        xs[write] = v;
+                        dedup_sorted_u32(xs, n, read + 1u64, write + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors adaptive sorted binary-search / linear implementation lookup in
+// `dependency_reach.rs` and `logical_reach.rs`.
+public machine lookup_implementation_boundary(
+    implementations: @[ImplementationBinding],
+    implementations_sorted: bool,
+    boundary_id: u32
+) -> u64 {
+    match implementations_sorted {
+        true -> bsearch_impl(implementations, boundary_id, 0u64, implementations.length),
+        _ -> scan_impl(implementations, boundary_id, 0u64)
+    }
+
+    machine scan_impl(
+        rows: @[ImplementationBinding],
+        target: u32,
+        i: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].boundary_id == target {
+                    true -> i,
+                    _ -> scan_impl(rows, target, i + 1u64)
+                },
+            _ -> rows.length
+        }
+    }
+
+    machine bsearch_impl(
+        rows: @[ImplementationBinding],
+        target: u32,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> rows.length,
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> rows.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < rows.length {
+                            false -> rows.length,
+                            true -> {
+                                let v: u32 = rows[mid].boundary_id;
+                                match v == target {
+                                    true -> mid,
+                                    _ ->
+                                        match v < target {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> rows.length,
+                                                    true -> bsearch_impl(rows, target, mid + 1u64, rem - 1u64)
+                                                },
+                                            _ -> bsearch_impl(rows, target, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors compact `UnsafeAtom -> ServiceId` table lookup in `dependency_reach.rs`.
+public machine lookup_atom_service(
+    entries: @[AtomServiceEntry],
+    atom_tag: u8
+) -> u64 {
+    scan_atom(entries, atom_tag, 0u64)
+
+    machine scan_atom(
+        rows: @[AtomServiceEntry],
+        target: u8,
+        i: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].atom_tag == target {
+                    true -> i,
+                    _ -> scan_atom(rows, target, i + 1u64)
+                },
+            _ -> rows.length
+        }
+    }
+}
+
+// Mirrors O(1) dense probe + binary-search fallback on sorted
+// `(declaration_id, header_index)` rows in `dependency_reach.rs`.
+public machine lookup_declaration_header(
+    declarations: @[DeclarationHeaderEntry],
+    declaration_id: u32
+) -> u64 {
+    let raw: u64 = declaration_id as u64;
+    match raw < declarations.length && declarations[raw].declaration_id == declaration_id {
+        true -> raw,
+        _ ->
+            match raw > 0u64 {
+                true -> {
+                    let one_based: u64 = raw - 1u64;
+                    match one_based < declarations.length && declarations[one_based].declaration_id == declaration_id {
+                        true -> one_based,
+                        _ -> bsearch_decl(declarations, declaration_id, 0u64, declarations.length)
+                    }
+                },
+                _ -> bsearch_decl(declarations, declaration_id, 0u64, declarations.length)
+            }
+    }
+
+    machine bsearch_decl(
+        rows: @[DeclarationHeaderEntry],
+        target: u32,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> rows.length,
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> rows.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < rows.length {
+                            false -> rows.length,
+                            true -> {
+                                let v: u32 = rows[mid].declaration_id;
+                                match v == target {
+                                    true -> mid,
+                                    _ ->
+                                        match v < target {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> rows.length,
+                                                    true -> bsearch_decl(rows, target, mid + 1u64, rem - 1u64)
+                                                },
+                                            _ -> bsearch_decl(rows, target, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

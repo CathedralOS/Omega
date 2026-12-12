@@ -419,16 +419,14 @@ fn close_roots_with_analyses(
         // concrete caller actuals instead of being analyzed as an uncalled
         // root with unresolved callback arrivals.
         if !selected_requirements.is_empty() && !bindings.is_empty() {
-            let mut selected_bindings: Vec<_> = bindings
+            let mut selected_bindings: Vec<(bool, &CallableBoundaryImplementation)> = bindings
                 .iter()
                 .filter(|binding| {
                     selected_requirements
                         .binary_search(&binding.boundary)
                         .is_ok()
                 })
-                .collect();
-            if selected_bindings.len() > 1 {
-                selected_bindings.sort_unstable_by_key(|binding| {
+                .map(|binding| {
                     let has_callable_formal =
                         module.machine(binding.machine).is_some_and(|machine| {
                             machine.parameters.iter().any(|parameter| {
@@ -438,10 +436,19 @@ fn close_roots_with_analyses(
                                 )
                             })
                         });
+                    (has_callable_formal, binding)
+                })
+                .collect();
+            if selected_bindings.len() > 1
+                && !selected_bindings.is_sorted_by_key(|&(has_callable_formal, binding)| {
+                    (has_callable_formal, binding.boundary, binding.machine)
+                })
+            {
+                selected_bindings.sort_unstable_by_key(|&(has_callable_formal, binding)| {
                     (has_callable_formal, binding.boundary, binding.machine)
                 });
             }
-            for binding in selected_bindings {
+            for (_, binding) in selected_bindings {
                 if !is_invoked(binding.machine, &invoked_dense, &invoked_overflow) {
                     let sub = reach_from(binding.machine)?;
                     reached.extend(sub.boundaries);
