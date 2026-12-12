@@ -1,0 +1,8 @@
+use image_and_callables_test.omg as image_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_driver_image_and_callables" };
+    _ = builder.tests.group::<|image_tests|::NativeDriverImageAndCallablesTests::run>();
+}

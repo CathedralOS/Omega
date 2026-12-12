@@ -97,14 +97,23 @@ pub(super) fn prepare_cohort_program_image(
         entry_settlement,
         runtime_provisions,
     } = realization;
-    if entry_settlement.as_ref().is_some_and(|entry| {
-        entry.source().target_slot().owner == target::TargetProfile::UefiX64
-            || entry.physical_entry_machine().is_some()
-            || !entry.private_entry_ram().is_empty()
-            || !entry.access_view_establishments().is_empty()
-    }) || matches!(
-        image_request,
-        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(_)
+    if cohort_image_rejects_entry(
+        entry_settlement.as_ref().is_some_and(|entry| {
+            entry.source().target_slot().owner == target::TargetProfile::UefiX64
+        }),
+        entry_settlement
+            .as_ref()
+            .is_some_and(|entry| entry.physical_entry_machine().is_some()),
+        entry_settlement
+            .as_ref()
+            .is_some_and(|entry| !entry.private_entry_ram().is_empty()),
+        entry_settlement
+            .as_ref()
+            .is_some_and(|entry| !entry.access_view_establishments().is_empty()),
+        matches!(
+            image_request,
+            target::ExecutableImageEmissionRequest::ForeignSharedLibrary(_)
+        ),
     ) {
         return Err(realization_error(
             "cohort image preparation",
@@ -143,6 +152,20 @@ pub(super) fn prepare_cohort_program_image(
     ))
 }
 
+fn cohort_image_rejects_entry(
+    is_uefi: bool,
+    has_physical_entry: bool,
+    has_private_entry_ram: bool,
+    has_access_view_establishments: bool,
+    is_shared_library: bool,
+) -> bool {
+    is_uefi
+        || has_physical_entry
+        || has_private_entry_ram
+        || has_access_view_establishments
+        || is_shared_library
+}
+
 pub(crate) fn selected_physical_pipeline_failed(
     selections: &optimization_core::OptimizationSelections,
     architecture: target::Architecture,
@@ -171,4 +194,21 @@ pub(crate) fn selected_physical_pipeline_failed(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::SelectedOptimizationFailed),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cohort_image_rejects_entry;
+
+    #[test]
+    fn cohort_image_rejects_only_non_free_unit_hosted_entries() {
+        assert!(!cohort_image_rejects_entry(
+            false, false, false, false, false
+        ));
+        assert!(cohort_image_rejects_entry(true, false, false, false, false));
+        assert!(cohort_image_rejects_entry(false, true, false, false, false));
+        assert!(cohort_image_rejects_entry(false, false, true, false, false));
+        assert!(cohort_image_rejects_entry(false, false, false, true, false));
+        assert!(cohort_image_rejects_entry(false, false, false, false, true));
+    }
 }

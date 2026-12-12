@@ -279,8 +279,12 @@ impl<'a> PrivateBodyDemand<'a> {
                 "admitted private entries belong to another program",
             ));
         }
+        let references = body.private_references();
+        if references.is_empty() {
+            return Ok(());
+        }
         let first_new = self.pending.len();
-        for &identity in body.private_references() {
+        for &identity in references {
             let index = identity
                 .callback_thunk_placement_index()
                 .and_then(|placement| self.by_placement.get(placement).copied().flatten())
@@ -318,7 +322,10 @@ impl<'a> PrivateBodyDemand<'a> {
         }
         // Keep the producer's occurrence order for siblings, including when a
         // proposal lists its placements out of numeric order.
-        self.pending[first_new..].sort_unstable();
+        let added = &mut self.pending[first_new..];
+        if added.len() > 1 && !added.is_sorted() {
+            added.sort_unstable();
+        }
         Ok(())
     }
 }
