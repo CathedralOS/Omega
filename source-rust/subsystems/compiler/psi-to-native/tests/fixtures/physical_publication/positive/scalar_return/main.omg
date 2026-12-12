@@ -1,7 +1,18 @@
-machine value() -> u64 {
+machine value(
+) -> u64 {
     43981u64
+}
+
+machine difference(
+    minuend: u64,
+    subtrahend: u64
+) -> u64
+    requires minuend >= subtrahend
+{
+    minuend - subtrahend
 }
 
 machine main() {
     _ = value();
+    _ = difference(43981u64, 7u64);
 }
