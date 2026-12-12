@@ -131,7 +131,7 @@ machine unique_field_step(
     requires records.length == positions.length
     requires index <= positions.length
     requires !has_best || best_index < positions.length
-    terminates?
+    terminates by positions.length - index
 {
     match index == positions.length {
         true ->
@@ -156,13 +156,11 @@ machine unique_field_step(
                                 true ->
                                     match field_records_compatible(records[index], records[best_index]) {
                                         false -> UniqueFieldResolution { found: false, canonical_index: NO_OFFSET },
-                                        true -> {
-                                            let next_best: u64 = match field_position_less(current_pos, best_pos) {
-                                                true -> index,
-                                                false -> best_index
-                                            };
-                                            unique_field_step(positions, records, is_state_requirement, index + 1u64, true, next_best)
-                                        }
+                                        true ->
+                                            match field_position_less(current_pos, best_pos) {
+                                                true -> unique_field_step(positions, records, is_state_requirement, index + 1u64, true, index),
+                                                false -> unique_field_step(positions, records, is_state_requirement, index + 1u64, true, best_index)
+                                            }
                                     }
                             }
                     }
@@ -178,7 +176,6 @@ public machine unique_declared_field_from_positions(
 ) -> UniqueFieldResolution
     requires positions.length <= 1000000u64
     requires records.length == positions.length
-    terminates?
 {
     unique_field_step(positions, records, is_state_requirement, 0u64, false, 0u64)
 }
@@ -190,7 +187,7 @@ machine min_offset_step(
 ) -> u64
     requires offsets.length <= 1000000u64
     requires index <= offsets.length
-    terminates?
+    terminates by offsets.length - index
 {
     match index == offsets.length {
         true -> best,
@@ -210,7 +207,6 @@ public machine machine_by_own_or_state_offset(
     state_machine_offsets: @[u64]
 ) -> u64
     requires state_machine_offsets.length <= 1000000u64
-    terminates?
 {
     match direct_offset == 0u64 {
         true -> 0u64,
@@ -228,7 +224,7 @@ machine unique_entry_machine_step(
     requires machine_offsets.length <= 1000000u64
     requires state_offsets.length == machine_offsets.length
     requires index <= machine_offsets.length
-    terminates?
+    terminates by machine_offsets.length - index
 {
     match index == machine_offsets.length {
         true ->
@@ -263,7 +259,6 @@ public machine unique_machine_by_entry_state_offset(
 ) -> EntryMachineResolution
     requires machine_offsets.length <= 1000000u64
     requires state_offsets.length == machine_offsets.length
-    terminates?
 {
     unique_entry_machine_step(machine_offsets, state_offsets, 0u64, false, 0u64)
 }
@@ -277,7 +272,7 @@ machine slice_contains_step(
     requires count <= values.length
     requires values.length <= 1000000u64
     requires index <= count
-    terminates?
+    terminates by count - index
 {
     match index == count {
         true -> false,
@@ -301,7 +296,7 @@ machine enclosing_machines_step(
     requires is_machine.length == parent_of.length
     requires out_machines.length <= 1000000u64
     requires written <= out_machines.length
-    terminates?
+    terminates by out_machines.length - written
 {
     match current == NO_SYMBOL || current >= parent_of.length {
         true -> EnclosingWalkResult { count: written, truncated: false },
@@ -339,7 +334,6 @@ public machine collect_enclosing_machines(
     requires parent_of.length <= 1000000u64
     requires is_machine.length == parent_of.length
     requires out_machines.length <= 1000000u64
-    terminates?
 {
     enclosing_machines_step(caller, caller, parent_of, is_machine, out_machines, 0u64)
 }
@@ -356,7 +350,7 @@ machine best_const_offset_step(
     requires live_len <= 1000000u64
     requires candidates.length <= 1000000u64
     requires index <= candidates.length
-    terminates?
+    terminates by candidates.length - index
 {
     match index == candidates.length {
         true -> best,
@@ -380,7 +374,6 @@ public machine best_const_evaluation_offset(
     requires roster.count <= 1000000u64
     requires live_len <= 1000000u64
     requires candidates.length <= 1000000u64
-    terminates?
 {
     best_const_offset_step(roster, live_len, candidates, 0u64, NO_OFFSET)
 }
@@ -396,7 +389,7 @@ machine best_pair_step(
     requires firsts.length <= 1000000u64
     requires seconds.length == firsts.length
     requires index <= firsts.length
-    terminates?
+    terminates by firsts.length - index
 {
     match index == firsts.length {
         true -> PairPosition { found: has_best, first: best_first, second: best_second },
@@ -421,7 +414,6 @@ public machine best_trait_signature_position(
 ) -> PairPosition
     requires trait_offsets.length <= 1000000u64
     requires sig_offsets.length == trait_offsets.length
-    terminates?
 {
     best_pair_step(trait_offsets, sig_offsets, 0u64, false, 0u64, 0u64)
 }

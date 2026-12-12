@@ -2,8 +2,7 @@ use canonical_argument_values.omg as canonical;
 
 public trait CanonicalArgumentValuesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_scalar_validation_and_field_lookup()
     satisfies CanonicalArgumentValuesTests::run
     crashes? Trap
-    terminates?
 {
     let ok_shape: |canonical|::ScalarShape = |canonical|::ScalarShape {
         has_application: false,
@@ -77,7 +75,6 @@ machine test_scalar_validation_and_field_lookup()
 machine test_const_eval_and_application_checks()
     satisfies CanonicalArgumentValuesTests::run
     crashes? Trap
-    terminates?
 {
     let not8: |canonical|::ConstU64Result = |canonical|::eval_const_bitwise_not_unsigned(15u64, 8u64);
     require_true(not8.ok && not8.value == 240u64);

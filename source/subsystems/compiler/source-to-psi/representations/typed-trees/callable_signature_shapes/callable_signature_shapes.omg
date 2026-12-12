@@ -75,7 +75,7 @@ machine compare_params_step(
     requires out_mismatches.length <= 1000000u64
     requires written <= out_mismatches.length
     ensures result <= out_mismatches.length
-    terminates?
+    terminates by required.length - index
 {
     match index == required.length {
         true -> written,
@@ -131,7 +131,6 @@ public machine compare_callable_signature_shapes(
     requires actual_params.length <= 1000000u64
     requires out_mismatches.length <= 1000000u64
     ensures result <= out_mismatches.length
-    terminates?
 {
     match required_generic_arity != actual_generic_arity {
         true ->
@@ -193,7 +192,7 @@ machine static_binders_step(
     requires machine_params.length <= 1000000u64
     requires required_params.length == machine_params.length
     requires index <= machine_params.length
-    terminates?
+    terminates by machine_params.length - index
 {
     match index == machine_params.length {
         true -> true,
@@ -222,7 +221,6 @@ public machine realization_static_binders_compatible(
 ) -> bool
     requires machine_params.length <= 1000000u64
     requires required_params.length <= 1000000u64
-    terminates?
 {
     match machine_params.length != required_params.length {
         true -> false,
@@ -238,7 +236,7 @@ machine realizes_params_step(
     requires actual_params.length <= 1000000u64
     requires required_params.length == actual_params.length
     requires index <= actual_params.length
-    terminates?
+    terminates by actual_params.length - index
 {
     match index == actual_params.length {
         true -> true,
@@ -267,7 +265,6 @@ public machine realizes_signature(
     requires required_statics.length <= 1000000u64
     requires actual_params.length <= 1000000u64
     requires required_params.length <= 1000000u64
-    terminates?
 {
     match actual_ret_valid != req_ret_valid || actual_params.length != required_params.length {
         true -> false,
@@ -306,7 +303,7 @@ machine fill_bindings_step(
     requires bindings_present.length <= 1000000u64
     requires bindings_region.length == bindings_present.length
     requires max_bound <= bindings_present.length
-    terminates?
+    terminates by required_regions.length - index
 {
     match index == required_regions.length {
         true -> RegionBindingResult { ok: true, bound_count: max_bound },
@@ -349,7 +346,6 @@ public machine build_callback_region_bindings(
     requires supplied_regions.length <= 1000000u64
     requires bindings_present.length <= 1000000u64
     requires bindings_region.length == bindings_present.length
-    terminates?
 {
     match required_regions.length != supplied_regions.length {
         true -> RegionBindingResult { ok: false, bound_count: 0u64 },
@@ -390,7 +386,7 @@ machine find_u64_step(
     requires values.length <= 1000000u64
     requires index <= count
     ensures result <= count
-    terminates?
+    terminates by count - index
 {
     match index == count {
         true -> count,
@@ -415,7 +411,7 @@ machine collect_lifetime_pairs_step(
     requires unique_count <= index
     requires out_selected_indices.length == actual_regions.length
     ensures result <= actual_regions.length
-    terminates?
+    terminates by actual_regions.length - index
 {
     match index == actual_regions.length {
         true -> unique_count,
@@ -446,7 +442,6 @@ public machine collect_lifetime_binder_pairs(
     requires out_actual_unique.length == actual_regions.length
     requires out_selected_indices.length == actual_regions.length
     ensures result <= actual_regions.length
-    terminates?
 {
     collect_lifetime_pairs_step(actual_regions, 0u64, out_actual_unique, 0u64, out_selected_indices)
 }

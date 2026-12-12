@@ -2,8 +2,7 @@ use callable_signature_shapes.omg as shapes;
 
 public trait CallableSignatureShapesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_shape_comparison_and_realization()
     satisfies CallableSignatureShapesTests::run
     crashes? Trap
-    terminates?
 {
     let req_params: [|shapes|::ParamDesc; 2] = [
         |shapes|::ParamDesc {
@@ -146,7 +144,6 @@ machine test_shape_comparison_and_realization()
 machine test_callback_regions_and_lifetime_pairs()
     satisfies CallableSignatureShapesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(!|shapes|::callback_needs_second_pass(0u64, 0u64));
     require_true(|shapes|::callback_needs_second_pass(1u64, 1u64));

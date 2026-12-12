@@ -231,24 +231,38 @@ public machine handle_key_less(
 machine lower_bound_copy_step(
     entries: @[SortedCopyEntry],
     lo: u64,
-    hi: u64,
+    span: u64,
     limit: u64,
     target: HandleKey
 ) -> u64
     requires entries.length <= 1000000u64
     requires limit <= entries.length
-    requires hi <= limit
-    requires lo <= hi
+    requires lo <= limit
+    requires span <= limit - lo
     ensures result <= limit
-    terminates?
+    terminates by span
 {
-    match lo == hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match handle_key_less(entries[mid].original, target) {
-                true -> lower_bound_copy_step(entries, mid + 1u64, hi, limit, target),
-                false -> lower_bound_copy_step(entries, lo, mid, limit, target)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < limit - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match handle_key_less(entries[mid].original, target) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= limit && rem <= limit - next_lo {
+                                true -> lower_bound_copy_step(entries, next_lo, rem, limit, target),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_copy_step(entries, lo, half, limit, target)
+                    }
+                },
+                false -> lo
             }
         }
     }
@@ -262,7 +276,6 @@ public machine lookup_sorted_copy(
     requires entries.length <= 1000000u64
     requires len <= entries.length
     ensures result.insert_position <= len
-    terminates?
 {
     let pos: u64 = lower_bound_copy_step(entries, 0u64, len, len, original);
     match pos < len && handle_key_equal(entries[pos].original, original) {
@@ -287,7 +300,7 @@ machine shift_copy_right_step(
     requires entries.length <= 1000000u64
     requires cursor < entries.length
     requires pos <= cursor
-    terminates?
+    terminates by cursor - pos
 {
     match cursor == pos {
         true -> pos,
@@ -309,7 +322,6 @@ public machine insert_sorted_copy(
     requires len < entries.length
     requires insert_position <= len
     ensures result == len + 1u64
-    terminates?
 {
     let _: u64 = shift_copy_right_step(entries, insert_position, len);
     entries[insert_position] = SortedCopyEntry { original: original, copied: copied };

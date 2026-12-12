@@ -83,7 +83,7 @@ machine find_written_field_scan(
     requires written_symbols.length <= 1000000u64
     requires written_names.length == written_symbols.length
     requires index <= written_symbols.length
-    terminates?
+    terminates by written_symbols.length - index
 {
     match index == written_symbols.length {
         true -> NO_FIELD,
@@ -106,7 +106,6 @@ public machine find_written_struct_field(
 ) -> u64
     requires written_symbols.length <= 1000000u64
     requires written_names.length == written_symbols.length
-    terminates?
 {
     match hint_index < written_symbols.length {
         true ->
@@ -155,7 +154,7 @@ machine shift_left_step(
     max_val: u64
 ) -> ConstU64Result
     requires acc <= max_val
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> ConstU64Result { ok: true, value: acc },
@@ -172,9 +171,7 @@ public machine eval_const_shift_unsigned(
     shift: u64,
     bit_width: u64,
     is_right: bool
-) -> ConstU64Result
-    terminates?
-{
+) -> ConstU64Result {
     match bit_width == 0u64 || bit_width > 64u64 || shift >= bit_width {
         true -> ConstU64Result { ok: false, value: 0u64 },
         false -> {

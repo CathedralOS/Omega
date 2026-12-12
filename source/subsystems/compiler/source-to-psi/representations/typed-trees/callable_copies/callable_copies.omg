@@ -60,24 +60,38 @@ public machine handle_key_less(
 machine lower_bound_keys_step(
     keys: @[HandleKey],
     lo: u64,
-    hi: u64,
+    span: u64,
     limit: u64,
     target: HandleKey
 ) -> u64
     requires keys.length <= 1000000u64
     requires limit <= keys.length
-    requires hi <= limit
-    requires lo <= hi
+    requires lo <= limit
+    requires span <= limit - lo
     ensures result <= limit
-    terminates?
+    terminates by span
 {
-    match lo == hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match handle_key_less(keys[mid], target) {
-                true -> lower_bound_keys_step(keys, mid + 1u64, hi, limit, target),
-                false -> lower_bound_keys_step(keys, lo, mid, limit, target)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < limit - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match handle_key_less(keys[mid], target) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= limit && rem <= limit - next_lo {
+                                true -> lower_bound_keys_step(keys, next_lo, rem, limit, target),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_keys_step(keys, lo, half, limit, target)
+                    }
+                },
+                false -> lo
             }
         }
     }
@@ -91,7 +105,7 @@ machine shift_keys_right_step(
     requires keys.length <= 1000000u64
     requires cursor < keys.length
     requires pos <= cursor
-    terminates?
+    terminates by cursor - pos
 {
     match cursor == pos {
         true -> pos,
@@ -110,7 +124,6 @@ public machine insert_sorted_handle_key(
     requires keys.length <= 1000000u64
     requires len <= keys.length
     ensures result.new_len <= keys.length
-    terminates?
 {
     let pos: u64 = lower_bound_keys_step(@keys[..], 0u64, len, len, key);
     match pos < len && handle_key_equal(keys[pos], key) {
@@ -130,24 +143,38 @@ public machine insert_sorted_handle_key(
 machine lower_bound_entries_step(
     entries: @[CopyEntry],
     lo: u64,
-    hi: u64,
+    span: u64,
     limit: u64,
     target: HandleKey
 ) -> u64
     requires entries.length <= 1000000u64
     requires limit <= entries.length
-    requires hi <= limit
-    requires lo <= hi
+    requires lo <= limit
+    requires span <= limit - lo
     ensures result <= limit
-    terminates?
+    terminates by span
 {
-    match lo == hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match handle_key_less(entries[mid].source, target) {
-                true -> lower_bound_entries_step(entries, mid + 1u64, hi, limit, target),
-                false -> lower_bound_entries_step(entries, lo, mid, limit, target)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < limit - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match handle_key_less(entries[mid].source, target) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= limit && rem <= limit - next_lo {
+                                true -> lower_bound_entries_step(entries, next_lo, rem, limit, target),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_entries_step(entries, lo, half, limit, target)
+                    }
+                },
+                false -> lo
             }
         }
     }
@@ -161,7 +188,6 @@ public machine lookup_contract_copy(
     requires entries.length <= 1000000u64
     requires len <= entries.length
     ensures result.insert_position <= len
-    terminates?
 {
     let pos: u64 = lower_bound_entries_step(entries, 0u64, len, len, source);
     match pos < len && handle_key_equal(entries[pos].source, source) {
@@ -186,7 +212,7 @@ machine shift_entries_right_step(
     requires entries.length <= 1000000u64
     requires cursor < entries.length
     requires pos <= cursor
-    terminates?
+    terminates by cursor - pos
 {
     match cursor == pos {
         true -> pos,
@@ -208,7 +234,6 @@ public machine insert_contract_copy(
     requires len < entries.length
     requires insert_position <= len
     ensures result == len + 1u64
-    terminates?
 {
     let _: u64 = shift_entries_right_step(entries, insert_position, len);
     entries[insert_position] = CopyEntry { source: source, destination: destination };
