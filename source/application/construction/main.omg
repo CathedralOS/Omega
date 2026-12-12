@@ -18,10 +18,10 @@ machine copy_buffer(
     st: @mutable |acor|::CompilerState,
     index: u64
 )
-    requires index <= 196608
-    terminates by 2 * (196608 - index) + 1
+    requires index <= |input_packet|::MAX_BUFFER_BYTES
+    terminates by 2 * (|input_packet|::MAX_BUFFER_BYTES - index) + 1
 {
-    transition index < packet.buffer_length as u64 && index < 196608 {
+    transition index < packet.buffer_length as u64 && index < |input_packet|::MAX_BUFFER_BYTES {
         true -> copy_one(packet, st, index),
         _ -> {
         }
@@ -32,8 +32,8 @@ machine copy_buffer(
         st: @mutable |acor|::CompilerState,
         index: u64
     )
-        requires index < 196608
-        terminates by 2 * (196608 - index)
+        requires index < |input_packet|::MAX_BUFFER_BYTES
+        terminates by 2 * (|input_packet|::MAX_BUFFER_BYTES - index)
     {
         |acor|::pkt_put(st, index, packet.bytes[index]);
         transition {

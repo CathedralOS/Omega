@@ -508,12 +508,12 @@ machine copy_stream_range(
     index: u64,
     end: u64
 )
-    requires index <= 196608
-    terminates by 2 * (196608 - index) + 1
+    requires index <= |input_packet|::MAX_BUFFER_BYTES
+    terminates by 2 * (|input_packet|::MAX_BUFFER_BYTES - index) + 1
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
 {
-    transition index < end && index < 196608 {
+    transition index < end && index < |input_packet|::MAX_BUFFER_BYTES {
         true -> blocks? copy_one(input, index, end),
         _ -> {
         }
@@ -524,8 +524,8 @@ machine copy_stream_range(
         index: u64,
         end: u64
     )
-        requires index < 196608
-        terminates by 2 * (196608 - index)
+        requires index < |input_packet|::MAX_BUFFER_BYTES
+        terminates by 2 * (|input_packet|::MAX_BUFFER_BYTES - index)
         blocks?
     {
         input.bytes[index] = blocks? read_byte();
@@ -583,7 +583,7 @@ machine stream_compact(
                         true -> {
                             let ss: u32 = read_row(input, row_off + 1);
                             let se: u32 = read_row(input, row_off + 2);
-                            transition ss <= 196608 && written <= ss && ss < se && se <= remaining {
+                            transition ss <= |input_packet|::MAX_BUFFER_LENGTH && written <= ss && ss < se && se <= remaining {
                                 true -> {
                                     let skip_len: u32 = se - ss;
                                     blocks? copy_stream_range(input, written as u64, ss as u64);
@@ -611,7 +611,7 @@ machine stream_compact(
     )
         blocks?
     {
-        transition remaining > 196608 || written > 196608 {
+        transition remaining > |input_packet|::MAX_BUFFER_LENGTH || written > |input_packet|::MAX_BUFFER_LENGTH {
             true -> |input_packet|::capacity_exceeded(),
             _ -> blocks? finish_copy(input, written, remaining)
         }
@@ -622,7 +622,7 @@ machine stream_compact(
         written: u32,
         remaining: u32
     )
-        requires written <= 196608, remaining <= 196608
+        requires written <= |input_packet|::MAX_BUFFER_LENGTH, remaining <= |input_packet|::MAX_BUFFER_LENGTH
         blocks?
     {
         blocks? copy_stream_range(input, written as u64, remaining as u64);
@@ -762,7 +762,7 @@ public machine read_input(
     )
         blocks?
     {
-        transition input.buffer_length <= 196608 {
+        transition input.buffer_length <= |input_packet|::MAX_BUFFER_LENGTH {
             true -> blocks? bytes(input, 0),
             _ -> blocks? compact_arena(input)
         }
@@ -802,11 +802,11 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput,
         index: u64
     )
-        requires index <= 196608
-        terminates by 2 * (196608 - index) + 1
+        requires index <= |input_packet|::MAX_BUFFER_BYTES
+        terminates by 2 * (|input_packet|::MAX_BUFFER_BYTES - index) + 1
         blocks?
     {
-        transition index < input.buffer_length as u64 && index < 196608 {
+        transition index < input.buffer_length as u64 && index < |input_packet|::MAX_BUFFER_BYTES {
             true -> blocks? byte(input, index),
             _ -> blocks? end()
         }
@@ -816,8 +816,8 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput,
         index: u64
     )
-        requires index < 196608
-        terminates by 2 * (196608 - index)
+        requires index < |input_packet|::MAX_BUFFER_BYTES
+        terminates by 2 * (|input_packet|::MAX_BUFFER_BYTES - index)
         blocks?
     {
         input.bytes[index] = blocks? read_byte();
