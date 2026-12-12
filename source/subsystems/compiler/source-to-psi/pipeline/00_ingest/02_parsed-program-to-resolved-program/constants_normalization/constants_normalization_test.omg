@@ -2,6 +2,7 @@ use custody_reconciliation_and_payload.omg;
 use dependency_traversal_and_classification.omg;
 use initializer_destination_and_literals.omg;
 use initializer_leaves_and_normalized_arguments.omg;
+use scalar_fold_shared_custody.omg;
 
 public trait Stage02ConstantsNormalizationTests {
     machine run()
@@ -733,4 +734,68 @@ public machine test_constant_dependency_closure_traversal()
     );
     assert_equal_u32(authored.followed_math_or_prop, 0u32);
     assert_equal_u32(authored.followed_data_or_alias, 1u32);
+}
+
+public machine test_scalar_fold_shared_vs_split_custody_plan()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+{
+    mutable all_shared: [u8; 3];
+    all_shared[0u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
+    all_shared[1u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
+    all_shared[2u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
+    let shared_plan: |scalar_fold_shared_custody|::CustodyLayoutPlan = |scalar_fold_shared_custody|::plan_folded_custody_layout(@all_shared[..]);
+    assert_equal_u32(shared_plan.layout_tag as u32, |scalar_fold_shared_custody|::CUSTODY_SHARED as u32);
+    assert_equal_u32(shared_plan.inventories_to_build, 1u32);
+
+    mutable mixed: [u8; 3];
+    mixed[0u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
+    mixed[1u64] = |scalar_fold_shared_custody|::CUSTODY_SPLIT;
+    mixed[2u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
+    let split_plan: |scalar_fold_shared_custody|::CustodyLayoutPlan = |scalar_fold_shared_custody|::plan_folded_custody_layout(@mixed[..]);
+    assert_equal_u32(split_plan.layout_tag as u32, |scalar_fold_shared_custody|::CUSTODY_SPLIT as u32);
+    assert_equal_u32(split_plan.inventories_to_build, 3u32);
+}
+
+public machine test_scalar_fold_leaf_fast_path_and_forest_slot_borrowing()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_closed_scalar_root(true, |scalar_fold_shared_custody|::ROOT_NODE_INTEGER) as u32,
+        |scalar_fold_shared_custody|::LEAF_MODE_DIRECT_INTEGER as u32
+    );
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_closed_scalar_root(false, |scalar_fold_shared_custody|::ROOT_NODE_INTEGER) as u32,
+        |scalar_fold_shared_custody|::LEAF_MODE_REJECTED as u32
+    );
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_closed_scalar_root(false, |scalar_fold_shared_custody|::ROOT_NODE_NAME) as u32,
+        |scalar_fold_shared_custody|::LEAF_MODE_DIRECT_NAME as u32
+    );
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_closed_scalar_root(true, |scalar_fold_shared_custody|::ROOT_NODE_EXACT_BUILTIN_BINARY) as u32,
+        |scalar_fold_shared_custody|::LEAF_MODE_WALK_BINARY_TREE as u32
+    );
+
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_forest_dependency_source(true, |scalar_fold_shared_custody|::FOLD_STATE_CLOSED, false) as u32,
+        |scalar_fold_shared_custody|::DEP_DECISION_BORROW_FOREST_SLOT as u32
+    );
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_forest_dependency_source(true, |scalar_fold_shared_custody|::FOLD_STATE_CLOSED, true) as u32,
+        |scalar_fold_shared_custody|::DEP_DECISION_CARRY_OPAQUE as u32
+    );
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_forest_dependency_source(true, |scalar_fold_shared_custody|::FOLD_STATE_UNVISITED, false) as u32,
+        |scalar_fold_shared_custody|::DEP_DECISION_DEMAND_UNVISITED as u32
+    );
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_forest_dependency_source(true, |scalar_fold_shared_custody|::FOLD_STATE_ACTIVE, false) as u32,
+        |scalar_fold_shared_custody|::DEP_DECISION_REJECT_CYCLE as u32
+    );
+    assert_equal_u32(
+        |scalar_fold_shared_custody|::classify_forest_dependency_source(false, |scalar_fold_shared_custody|::FOLD_STATE_UNVISITED, false) as u32,
+        |scalar_fold_shared_custody|::DEP_DECISION_LOAD_RETAINED as u32
+    );
 }
