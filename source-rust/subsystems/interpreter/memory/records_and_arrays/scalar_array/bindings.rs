@@ -62,14 +62,17 @@ impl ScalarArrayBindings {
         place: PlaceId,
         value: TerminalScalarArrayValue,
     ) -> Result<(), TerminalInterpretError> {
+        self.publish_packed(place, value.into_runtime()?)
+    }
+
+    pub(crate) fn publish_packed(
+        &mut self,
+        place: PlaceId,
+        value: PackedScalarArrayValue,
+    ) -> Result<(), TerminalInterpretError> {
         let live_count = self.live_count.checked_add(1).ok_or(malformed())?;
-        self.rows.insert_vacant(
-            place,
-            PackedBinding {
-                live: true,
-                value: value.into_runtime()?,
-            },
-        )?;
+        self.rows
+            .insert_vacant(place, PackedBinding { live: true, value })?;
         self.live_count = live_count;
         Ok(())
     }
@@ -205,5 +208,34 @@ mod tests {
         drop(saved);
         drop(arrays);
         assert_eq!(sponsor.peak_live_cells(), 2);
+    }
+
+    #[test]
+    fn publish_packed_preserves_backing_pointer_and_funding() {
+        let place = PlaceId::new(3).unwrap();
+        let packed = PackedScalarArrayValue::collect(
+            StructuralTypeId::new(1).unwrap(),
+            Vec::new(),
+            2,
+            [
+                Ok(TerminalScalarValue::Boolean(true)),
+                Ok(TerminalScalarValue::Boolean(false)),
+            ],
+            None,
+        )
+        .unwrap();
+        let original_ptr = packed.cells().as_ptr();
+        let mut arrays = ScalarArrayBindings::new(None);
+        arrays.publish_packed(place, packed).unwrap();
+        assert_eq!(arrays.len(), 1);
+        assert_eq!(arrays.get(&place).unwrap().cells().as_ptr(), original_ptr);
+        assert_eq!(
+            arrays.get(&place).unwrap().element(0).unwrap(),
+            Some(TerminalScalarValue::Boolean(true))
+        );
+        assert_eq!(
+            arrays.get(&place).unwrap().element(1).unwrap(),
+            Some(TerminalScalarValue::Boolean(false))
+        );
     }
 }

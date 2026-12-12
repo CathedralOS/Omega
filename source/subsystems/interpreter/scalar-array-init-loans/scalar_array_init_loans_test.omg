@@ -282,6 +282,64 @@ machine test_scalar_array_snapshots_and_leaf_coordinates()
     let decomposed: bool = |snapshots|::decompose_scalar_array_leaf_coordinates(@dimensions[..], 24u64, 17u64, @mutable coordinates[..]);
     assert_true(decomposed && coordinates[0u64] == 1u64 && coordinates[1u64] == 1u64 && coordinates[2u64] == 1u64);
     assert_true(!|snapshots|::decompose_scalar_array_leaf_coordinates(@dimensions[..], 24u64, 24u64, @mutable coordinates[..]));
+
+    // Direct-cell packed input streaming and direct packed output publishing rules.
+    let direct_packed_in: |snapshots|::PackedInputReadCheck = |snapshots|::PackedInputReadCheck {
+        argument_access: |snapshots|::ACCESS_SHARED,
+        require_exact_lane_count: true,
+        required_lane_count: 4u64,
+        snapshot_check: direct_ok
+    };
+    let wrong_access_in: |snapshots|::PackedInputReadCheck = |snapshots|::PackedInputReadCheck {
+        argument_access: |snapshots|::ACCESS_OWNED,
+        require_exact_lane_count: true,
+        required_lane_count: 4u64,
+        snapshot_check: direct_ok
+    };
+    let wrong_lane_in: |snapshots|::PackedInputReadCheck = |snapshots|::PackedInputReadCheck {
+        argument_access: |snapshots|::ACCESS_SHARED,
+        require_exact_lane_count: true,
+        required_lane_count: 8u64,
+        snapshot_check: direct_ok
+    };
+    let bounded_lane_in: |snapshots|::PackedInputReadCheck = |snapshots|::PackedInputReadCheck {
+        argument_access: |snapshots|::ACCESS_SHARED,
+        require_exact_lane_count: false,
+        required_lane_count: 8u64,
+        snapshot_check: direct_ok
+    };
+    let stored_packed_in: |snapshots|::PackedInputReadCheck = |snapshots|::PackedInputReadCheck {
+        argument_access: |snapshots|::ACCESS_SHARED,
+        require_exact_lane_count: false,
+        required_lane_count: 4u64,
+        snapshot_check: empty_stored
+    };
+    assert_true(|snapshots|::classify_packed_input_read_route(direct_packed_in, @element_types[..], true, false) == |snapshots|::PACKED_INPUT_DIRECT_CELLS);
+    assert_true(|snapshots|::classify_packed_input_read_route(wrong_access_in, @element_types[..], true, false) == |snapshots|::PACKED_INPUT_MALFORMED);
+    assert_true(|snapshots|::classify_packed_input_read_route(wrong_lane_in, @element_types[..], true, false) == |snapshots|::PACKED_INPUT_MALFORMED);
+    assert_true(|snapshots|::classify_packed_input_read_route(bounded_lane_in, @element_types[..], true, false) == |snapshots|::PACKED_INPUT_DIRECT_CELLS);
+    assert_true(|snapshots|::classify_packed_input_read_route(stored_packed_in, @element_types[..], true, true) == |snapshots|::PACKED_INPUT_STORED_STREAM);
+
+    let publish_ok: |snapshots|::PackedOutputPublishCheck = |snapshots|::PackedOutputPublishCheck {
+        result_is_unrestricted_plain: true,
+        has_extra_qualifications: false,
+        has_existing_structural_value: false,
+        has_existing_array_binding: false,
+        has_retired_binding: false,
+        element_count: 4u64,
+        expected_leaf_count: 4u64
+    };
+    let publish_retired_conflict: |snapshots|::PackedOutputPublishCheck = |snapshots|::PackedOutputPublishCheck {
+        result_is_unrestricted_plain: true,
+        has_extra_qualifications: false,
+        has_existing_structural_value: false,
+        has_existing_array_binding: false,
+        has_retired_binding: true,
+        element_count: 4u64,
+        expected_leaf_count: 4u64
+    };
+    assert_true(|snapshots|::publish_packed_output_admitted(publish_ok));
+    assert_true(!|snapshots|::publish_packed_output_admitted(publish_retired_conflict));
 }
 
 machine test_ieee_binary16_conversions_and_signed_zero_min_max()
