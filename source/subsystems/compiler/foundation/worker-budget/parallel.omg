@@ -141,3 +141,431 @@ public machine try_collect_record_error(
         }
     }
 }
+
+public data ParRangePlan [copy] {
+    range_start: u64;
+    range_end: u64;
+    length: u64;
+}
+
+public data RangeItemResult [copy] {
+    valid: bool;
+    value: u64;
+}
+
+public data ZipPlan [copy] {
+    length: u64;
+    chunk_step: u64;
+    equal_lengths: bool;
+}
+
+public data TryForEachTracker [copy] {
+    cancelled: bool;
+    has_error: bool;
+    earliest_error_index: u64;
+    earliest_error_code: u32;
+}
+
+public data OptionalSlotU64 [copy] {
+    is_some: bool;
+    value: u64;
+}
+
+public data ResultSlotU64 [copy] {
+    is_ok: bool;
+    ok_value: u64;
+    error_code: u32;
+}
+
+public data SegmentSpan [copy] {
+    start_offset: u64;
+    item_count: u64;
+}
+
+public data FlattenOutcome [copy] {
+    written_count: u64;
+    total_count: u64;
+    complete: bool;
+}
+
+public data ResultCollectOutcome [copy] {
+    is_ok: bool;
+    written_count: u64;
+    first_error_index: u64;
+    first_error_code: u32;
+}
+
+public data OptionCollectOutcome [copy] {
+    is_some: bool;
+    written_count: u64;
+    first_none_index: u64;
+}
+
+public data KeyedItemU64 [copy] {
+    value: u64;
+    key: u64;
+}
+
+public data MinByKeyResult [copy] {
+    found: bool;
+    winning_index: u64;
+    winning_value: u64;
+    winning_key: u64;
+}
+
+public machine par_range_plan(
+    range_start: u64,
+    range_end: u64
+) -> ParRangePlan {
+    match range_end > range_start {
+        true -> ParRangePlan {
+                range_start: range_start,
+                range_end: range_end,
+                length: range_end - range_start
+            },
+        _ -> ParRangePlan { range_start: range_start, range_end: range_end, length: 0u64 }
+    }
+}
+
+public machine par_range_item_at(
+    plan: @ParRangePlan,
+    item_index: u64
+) -> RangeItemResult {
+    match plan.range_start <= plan.range_end && item_index < plan.range_end - plan.range_start {
+        true -> RangeItemResult { valid: true, value: plan.range_start + item_index },
+        _ -> RangeItemResult { valid: false, value: 0u64 }
+    }
+}
+
+public machine plan_zip(
+    left_length: u64,
+    left_step: u64,
+    right_length: u64,
+    right_step: u64
+) -> ZipPlan {
+    let min_length: u64 = match left_length < right_length {
+        true -> left_length,
+        _ -> right_length
+    };
+    let effective_left_step: u64 = match left_step == 0u64 {
+        true -> 1u64,
+        _ -> left_step
+    };
+    let effective_right_step: u64 = match right_step == 0u64 {
+        true -> 1u64,
+        _ -> right_step
+    };
+    let max_step: u64 = match effective_left_step > effective_right_step {
+        true -> effective_left_step,
+        _ -> effective_right_step
+    };
+    ZipPlan {
+        length: min_length,
+        chunk_step: max_step,
+        equal_lengths: left_length == right_length
+    }
+}
+
+public machine earliest_match_any_found(
+    tracker: @EarliestMatchTracker
+) -> bool {
+    tracker.found
+}
+
+public machine earliest_match_all_passed(
+    tracker: @EarliestMatchTracker
+) -> bool {
+    !tracker.found
+}
+
+public machine try_for_each_init(
+    tracker: @mutable TryForEachTracker
+) {
+    tracker.cancelled = false;
+    tracker.has_error = false;
+    tracker.earliest_error_index = NO_MATCH_INDEX;
+    tracker.earliest_error_code = 0u32;
+}
+
+public machine try_for_each_should_stop(
+    tracker: @TryForEachTracker
+) -> bool {
+    tracker.cancelled
+}
+
+public machine try_for_each_record_error(
+    tracker: @mutable TryForEachTracker,
+    item_index: u64,
+    error_code: u32
+) {
+    tracker.cancelled = true;
+    match !tracker.has_error || item_index < tracker.earliest_error_index {
+        true -> {
+            tracker.has_error = true;
+            tracker.earliest_error_index = item_index;
+            tracker.earliest_error_code = error_code;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine flatten_optional_slots_loop(
+    slots: @[OptionalSlotU64],
+    slot_index: u64,
+    output_values: @mutable [u64],
+    write_index: u64,
+    total_populated: u64
+) -> FlattenOutcome
+    requires slot_index <= slots.length
+    requires write_index <= output_values.length
+    requires total_populated <= slot_index
+    terminates by slots.length - slot_index
+{
+    transition {
+        slot_index >= slots.length -> FlattenOutcome {
+                written_count: write_index,
+                total_count: total_populated,
+                complete: write_index == total_populated
+            },
+        _ -> {
+            let slot: OptionalSlotU64 = slots[slot_index];
+            let next_slot_index: u64 = slot_index + 1u64;
+            match slot.is_some {
+                true -> {
+                    let next_total: u64 = total_populated + 1u64;
+                    match write_index < output_values.length {
+                        true -> {
+                            output_values[write_index] = slot.value;
+                            flatten_optional_slots_loop(slots, next_slot_index, output_values, write_index + 1u64, next_total)
+                        },
+                        _ -> flatten_optional_slots_loop(slots, next_slot_index, output_values, write_index, next_total)
+                    }
+                },
+                _ -> flatten_optional_slots_loop(slots, next_slot_index, output_values, write_index, total_populated)
+            }
+        }
+    }
+}
+
+public machine flatten_optional_slots_u64(
+    slots: @[OptionalSlotU64],
+    output_values: @mutable [u64]
+) -> FlattenOutcome {
+    flatten_optional_slots_loop(slots, 0u64, output_values, 0u64, 0u64)
+}
+
+machine copy_u64_slice_loop(
+    source_values: @[u64],
+    output_values: @mutable [u64],
+    item_index: u64
+)
+    requires item_index <= source_values.length
+    requires source_values.length <= output_values.length
+    terminates by source_values.length - item_index
+{
+    transition {
+        item_index >= source_values.length -> {
+        },
+        _ -> {
+            output_values[item_index] = source_values[item_index];
+            copy_u64_slice_loop(source_values, output_values, item_index + 1u64)
+        }
+    }
+}
+
+machine flatten_segmented_slots_loop(
+    segments: @[SegmentSpan],
+    segment_index: u64,
+    source_values: @[u64],
+    output_values: @mutable [u64],
+    write_index: u64,
+    total_count: u64,
+    all_valid: bool
+) -> FlattenOutcome
+    requires segment_index <= segments.length
+    requires write_index <= output_values.length
+    terminates by segments.length - segment_index
+{
+    transition {
+        segment_index >= segments.length ->
+            FlattenOutcome {
+                written_count: write_index,
+                total_count: total_count,
+                complete: all_valid && write_index == total_count
+            },
+        _ -> {
+            let segment: SegmentSpan = segments[segment_index];
+            let next_segment_index: u64 = segment_index + 1u64;
+            match segment.start_offset <= source_values.length && segment.item_count <= source_values.length - segment.start_offset && total_count <= 18446744073709551615u64 - segment.item_count {
+                true -> {
+                    let segment_slice: @[u64] = @source_values[segment.start_offset..segment.start_offset + segment.item_count];
+                    let output_capacity: u64 = output_values.length;
+                    let remaining_output: u64 = output_capacity - write_index;
+                    let next_total: u64 = total_count + segment.item_count;
+                    match segment_slice.length <= remaining_output {
+                        true -> {
+                            copy_u64_slice_loop(segment_slice, @mutable output_values[write_index..write_index + segment_slice.length], 0u64);
+                            flatten_segmented_slots_loop(
+                                segments,
+                                next_segment_index,
+                                source_values,
+                                output_values,
+                                write_index + segment_slice.length,
+                                next_total,
+                                all_valid
+                            )
+                        },
+                        _ -> {
+                            copy_u64_slice_loop(@segment_slice[0u64..remaining_output], @mutable output_values[write_index..output_capacity], 0u64);
+                            flatten_segmented_slots_loop(segments, next_segment_index, source_values, output_values, output_capacity, next_total, false)
+                        }
+                    }
+                },
+                _ -> FlattenOutcome {
+                        written_count: write_index,
+                        total_count: total_count,
+                        complete: false
+                    }
+            }
+        }
+    }
+}
+
+public machine flatten_segmented_slots_u64(
+    segments: @[SegmentSpan],
+    source_values: @[u64],
+    output_values: @mutable [u64]
+) -> FlattenOutcome {
+    flatten_segmented_slots_loop(segments, 0u64, source_values, output_values, 0u64, 0u64, true)
+}
+
+machine collect_result_slots_loop(
+    slots: @[ResultSlotU64],
+    slot_index: u64,
+    output_values: @mutable [u64]
+) -> ResultCollectOutcome
+    requires slot_index <= slots.length
+    requires slots.length <= output_values.length
+    terminates by slots.length - slot_index
+{
+    transition {
+        slot_index >= slots.length -> ResultCollectOutcome {
+                is_ok: true,
+                written_count: slot_index,
+                first_error_index: NO_MATCH_INDEX,
+                first_error_code: 0u32
+            },
+        _ -> {
+            let slot: ResultSlotU64 = slots[slot_index];
+            match slot.is_ok {
+                true -> {
+                    output_values[slot_index] = slot.ok_value;
+                    collect_result_slots_loop(slots, slot_index + 1u64, output_values)
+                },
+                _ -> ResultCollectOutcome {
+                        is_ok: false,
+                        written_count: slot_index,
+                        first_error_index: slot_index,
+                        first_error_code: slot.error_code
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_result_slots_u64(
+    slots: @[ResultSlotU64],
+    output_values: @mutable [u64]
+) -> ResultCollectOutcome {
+    match slots.length <= output_values.length {
+        true -> collect_result_slots_loop(slots, 0u64, output_values),
+        _ -> ResultCollectOutcome {
+                is_ok: false,
+                written_count: 0u64,
+                first_error_index: NO_MATCH_INDEX,
+                first_error_code: 0u32
+            }
+    }
+}
+
+machine collect_option_slots_loop(
+    slots: @[OptionalSlotU64],
+    slot_index: u64,
+    output_values: @mutable [u64]
+) -> OptionCollectOutcome
+    requires slot_index <= slots.length
+    requires slots.length <= output_values.length
+    terminates by slots.length - slot_index
+{
+    transition {
+        slot_index >= slots.length -> OptionCollectOutcome {
+                is_some: true,
+                written_count: slot_index,
+                first_none_index: NO_MATCH_INDEX
+            },
+        _ -> {
+            let slot: OptionalSlotU64 = slots[slot_index];
+            match slot.is_some {
+                true -> {
+                    output_values[slot_index] = slot.value;
+                    collect_option_slots_loop(slots, slot_index + 1u64, output_values)
+                },
+                _ -> OptionCollectOutcome {
+                        is_some: false,
+                        written_count: slot_index,
+                        first_none_index: slot_index
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_option_slots_u64(
+    slots: @[OptionalSlotU64],
+    output_values: @mutable [u64]
+) -> OptionCollectOutcome {
+    match slots.length <= output_values.length {
+        true -> collect_option_slots_loop(slots, 0u64, output_values),
+        _ -> OptionCollectOutcome {
+                is_some: false,
+                written_count: 0u64,
+                first_none_index: NO_MATCH_INDEX
+            }
+    }
+}
+
+machine min_by_key_loop(
+    items: @[KeyedItemU64],
+    item_index: u64,
+    best_found: bool,
+    best_index: u64,
+    best_value: u64,
+    best_key: u64
+) -> MinByKeyResult
+    requires item_index <= items.length
+    terminates by items.length - item_index
+{
+    transition {
+        item_index >= items.length -> MinByKeyResult {
+                found: best_found,
+                winning_index: best_index,
+                winning_value: best_value,
+                winning_key: best_key
+            },
+        _ -> {
+            let candidate: KeyedItemU64 = items[item_index];
+            let takes_lead: bool = !best_found || candidate.key < best_key;
+            match takes_lead {
+                true -> min_by_key_loop(items, item_index + 1u64, true, item_index, candidate.value, candidate.key),
+                _ -> min_by_key_loop(items, item_index + 1u64, best_found, best_index, best_value, best_key)
+            }
+        }
+    }
+}
+
+public machine min_by_key_u64(
+    items: @[KeyedItemU64]
+) -> MinByKeyResult {
+    min_by_key_loop(items, 0u64, false, NO_MATCH_INDEX, 0u64, 0u64)
+}

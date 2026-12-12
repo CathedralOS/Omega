@@ -945,4 +945,106 @@ mod tests {
             assert_eq!(target, (0..10).map(|x| x * x).collect::<Vec<_>>());
         });
     }
+
+    #[test]
+    fn try_for_each_find_map_first_and_direct_combinator_for_each() {
+        let budget = ExecutionBudget::with_workers(4).unwrap();
+        budget.run(|| {
+            assert_eq!(
+                (0..0usize).into_par_iter().try_for_each(|_| Err(1usize)),
+                Ok(())
+            );
+            let ok_sum = AtomicUsize::new(0);
+            let ok_result: Result<(), usize> = (1..33usize).into_par_iter().try_for_each(|value| {
+                ok_sum.fetch_add(value, Ordering::Relaxed);
+                Ok(())
+            });
+            assert_eq!(ok_result, Ok(()));
+            assert_eq!(ok_sum.load(Ordering::Relaxed), (1..33usize).sum());
+
+            let single_err: Result<(), usize> = (0..64usize)
+                .into_par_iter()
+                .try_for_each(|value| if value == 19 { Err(value) } else { Ok(()) });
+            assert_eq!(single_err, Err(19));
+
+            assert_eq!((0..0usize).into_par_iter().find_map_first(Some), None);
+            assert_eq!(
+                (0..128usize)
+                    .into_par_iter()
+                    .find_map_first(|value| (value >= 37 && value % 7 == 0).then_some(value * 10)),
+                Some(420)
+            );
+            assert_eq!(
+                (0..64usize).into_par_iter().find_first(|&value| value > 50),
+                Some(51)
+            );
+            assert!((0..64usize).into_par_iter().any(|value| value == 63));
+            assert!((0..64usize).into_par_iter().all(|value| value < 64));
+            assert!(!(0..64usize).into_par_iter().all(|value| value < 30));
+
+            let filter_sum = AtomicUsize::new(0);
+            (0..64usize)
+                .into_par_iter()
+                .filter(|value| value % 2 == 0)
+                .for_each(|value| {
+                    filter_sum.fetch_add(value, Ordering::Relaxed);
+                });
+            assert_eq!(
+                filter_sum.load(Ordering::Relaxed),
+                (0..64usize).filter(|value| value % 2 == 0).sum()
+            );
+
+            let filter_map_sum = AtomicUsize::new(0);
+            (0..40usize)
+                .into_par_iter()
+                .filter_map(|value| (value % 5 == 0).then_some(value + 3))
+                .for_each(|value| {
+                    filter_map_sum.fetch_add(value, Ordering::Relaxed);
+                });
+            assert_eq!(
+                filter_map_sum.load(Ordering::Relaxed),
+                (0..40usize)
+                    .filter_map(|value| (value % 5 == 0).then_some(value + 3))
+                    .sum()
+            );
+
+            let flat_map_sum = AtomicUsize::new(0);
+            (0..12usize)
+                .into_par_iter()
+                .flat_map(|value| vec![value, value * 2])
+                .for_each(|value| {
+                    flat_map_sum.fetch_add(value, Ordering::Relaxed);
+                });
+            assert_eq!(
+                flat_map_sum.load(Ordering::Relaxed),
+                (0..12usize).flat_map(|value| [value, value * 2]).sum()
+            );
+
+            let source_values: Vec<usize> = (10..26).collect();
+            let copied_indexed: Vec<(usize, usize)> =
+                source_values.par_iter().copied().enumerate().collect();
+            assert_eq!(
+                copied_indexed,
+                (10..26usize).enumerate().collect::<Vec<_>>()
+            );
+
+            let cloned_mapped: Vec<usize> = source_values
+                .par_iter()
+                .cloned()
+                .map(|value| value + 1)
+                .collect();
+            assert_eq!(cloned_mapped, (11..27usize).collect::<Vec<_>>());
+
+            let zipped = (0..16usize)
+                .into_par_iter()
+                .with_min_len(4)
+                .zip((100..116usize).into_par_iter().with_min_len(8));
+            assert_eq!(zipped.chunk_step(), 8);
+            let zipped_pairs: Vec<(usize, usize)> = zipped.collect();
+            assert_eq!(
+                zipped_pairs,
+                (0..16usize).zip(100..116usize).collect::<Vec<_>>()
+            );
+        });
+    }
 }
