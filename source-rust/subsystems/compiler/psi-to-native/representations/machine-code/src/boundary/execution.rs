@@ -45,7 +45,9 @@ pub fn derive_completion_provider_custody(
             .enumerate()
             .map(|(source_index, source)| (source.claim(), source_index))
             .collect();
-        by_claim.sort_unstable_by_key(|&(claim, source_index)| (claim, source_index));
+        if !by_claim.is_sorted_by_key(|&(claim, source_index)| (claim, source_index)) {
+            by_claim.sort_unstable_by_key(|&(claim, source_index)| (claim, source_index));
+        }
         let mut bindings = Vec::with_capacity(receipts.len());
         for receipt in receipts {
             let claim_lookup_index = by_claim.partition_point(|&(claim, _)| claim < receipt.claim);

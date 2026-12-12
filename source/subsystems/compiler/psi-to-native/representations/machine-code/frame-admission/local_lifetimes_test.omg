@@ -2,6 +2,7 @@
 // `frame-admission/src/frame_layout/local_lifetimes.rs`.
 
 use local_lifetimes.omg as ll;
+use local_lifetimes_address_uses.omg as au;
 
 public data LocalLifetimesTestBufs {
     graph: |ll|::PredecessorGraph;
@@ -12,6 +13,8 @@ public data LocalLifetimesTestBufs {
     slots: [|ll|::OverlaySlotGeometry; 16];
     lifetimes: [|ll|::LocalLifetime; 16];
     coloring: |ll|::OverlayColoringResult;
+    addr_blocks: [|au|::AddressBlockSummary; 16];
+    confined_result: |au|::ConfinedReadsResult;
 }
 
 public trait LocalLifetimesTests {
@@ -240,4 +243,99 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
     require_true(!bufs.coloring.has_backing[3u64]);
     require_true(!bufs.coloring.has_backing[4u64]);
     require_true(!bufs.coloring.has_backing[5u64]);
+}
+
+public machine test_confined_address_reads_and_escape_rejection(
+    bufs: @mutable LocalLifetimesTestBufs
+)
+    satisfies LocalLifetimesTests::run
+    crashes? Trap
+{
+    let ptr_op: |au|::AddressOperandFootprint = |au|::AddressOperandFootprint {
+        operand_id: 0u16,
+        view_id: 7u32,
+        virtual_register: 11u32,
+        storage_units_mask: 4u64,
+        read_units_mask: 0u64,
+        write_units_mask: 4u64,
+        write_semantics: |au|::WRITE_SEMANTICS_EXACT_VIEW
+    };
+    let load_base_op: |au|::AddressOperandFootprint = |au|::AddressOperandFootprint {
+        operand_id: 1u16,
+        view_id: 7u32,
+        virtual_register: 11u32,
+        storage_units_mask: 4u64,
+        read_units_mask: 4u64,
+        write_units_mask: 0u64,
+        write_semantics: |au|::WRITE_SEMANTICS_NONE
+    };
+    let dst_op: |au|::AddressOperandFootprint = |au|::AddressOperandFootprint {
+        operand_id: 0u16,
+        view_id: 8u32,
+        virtual_register: 12u32,
+        storage_units_mask: 8u64,
+        read_units_mask: 0u64,
+        write_units_mask: 8u64,
+        write_semantics: |au|::WRITE_SEMANTICS_EXACT_VIEW
+    };
+
+    mutable addr_inst: |au|::AddressInstructionSummary = |au|::empty_address_instruction();
+    addr_inst.operand_count = 1u64;
+    addr_inst.operands[0u64] = ptr_op;
+    addr_inst.unit_defs_mask = 4u64;
+
+    mutable load_inst: |au|::AddressInstructionSummary = |au|::empty_address_instruction();
+    load_inst.operand_count = 2u64;
+    load_inst.operands[0u64] = dst_op;
+    load_inst.operands[1u64] = load_base_op;
+    load_inst.address_op_kind = |au|::ADDR_OP_LOAD_DIRECT;
+    load_inst.load_base_operand_id = 1u16;
+    load_inst.unit_uses_mask = 4u64;
+    load_inst.unit_defs_mask = 8u64;
+
+    mutable kill_inst: |au|::AddressInstructionSummary = |au|::empty_address_instruction();
+    kill_inst.operand_count = 1u64;
+    kill_inst.operands[0u64] = ptr_op;
+    kill_inst.unit_defs_mask = 4u64;
+
+    // 1. Positive case: FrameAddress at point 0, two direct loads at points 1 & 2, exact overwrite at point 3.
+    |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], load_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], load_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], kill_inst));
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(bufs.confined_result.confined && bufs.confined_result.read_count == 2u64);
+    require_true(bufs.confined_result.read_points[0u64] == 1u64 && bufs.confined_result.read_points[1u64] == 2u64);
+
+    // 2. Positive CFG case: branch to successor block 1 which returns without touching the pointer register.
+    |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_BRANCH_OR_JUMP);
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], load_inst));
+    require_true(|au|::address_block_add_successor(@mutable bufs.addr_blocks[0u64], 1u64, false, 0u32));
+    |au|::address_block_init(@mutable bufs.addr_blocks[1u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(bufs.confined_result.confined && bufs.confined_result.read_count == 1u64);
+
+    // 3. Negative twin: successor block reads pointer (start == 0) -> rejected.
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[1u64], load_inst));
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(!bufs.confined_result.confined);
+
+    // 4. Negative twin: edge register transport of pointer virtual register -> rejected.
+    |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_BRANCH_OR_JUMP);
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));
+    require_true(|au|::address_block_add_successor(@mutable bufs.addr_blocks[0u64], 1u64, true, 11u32));
+    |au|::address_block_init(@mutable bufs.addr_blocks[1u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(!bufs.confined_result.confined);
+
+    // 5. Negative twin: implicit unit use of pointer storage units -> rejected.
+    mutable implicit_use_inst: |au|::AddressInstructionSummary = |au|::empty_address_instruction();
+    implicit_use_inst.implicit_unit_uses_mask = 4u64;
+    |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], implicit_use_inst));
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(!bufs.confined_result.confined);
 }

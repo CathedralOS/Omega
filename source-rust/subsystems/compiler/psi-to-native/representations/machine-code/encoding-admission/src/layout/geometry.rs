@@ -316,6 +316,12 @@ pub fn resolve_baseline_branches(
         positions.sort_unstable_by_key(|(id, _)| *id);
     }
     let find_block_index = |id: SelectedBlockId| -> Option<usize> {
+        let direct_index = id.0 as usize;
+        if let Some(&(block_id, block_index)) = positions.get(direct_index)
+            && block_id == id
+        {
+            return Some(block_index);
+        }
         positions
             .binary_search_by_key(&id, |(block_id, _)| *block_id)
             .ok()
@@ -413,7 +419,9 @@ pub fn resolve_baseline_branches(
             resolved.push((block.id, target));
         }
     }
-    resolved.sort_unstable_by_key(|(id, _)| *id);
+    if !resolved.is_sorted_by_key(|(id, _)| *id) {
+        resolved.sort_unstable_by_key(|(id, _)| *id);
+    }
 
     let resolve_id = |id: SelectedBlockId| -> SelectedBlockId {
         resolved
@@ -454,7 +462,10 @@ pub fn resolve_baseline_branches(
             blocks_at_end.push(block.id);
         }
     }
-    elided_jumps.sort_unstable_by_key(|(id, _)| *id);
+    elided_jumps.reverse();
+    if !elided_jumps.is_sorted_by_key(|(id, _)| *id) {
+        elided_jumps.sort_unstable_by_key(|(id, _)| *id);
+    }
 
     Ok(BaselineBranchTargets {
         resolved,

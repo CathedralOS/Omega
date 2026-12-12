@@ -1,0 +1,571 @@
+// Physical frame-address use confinement analysis, ported 1:1 from
+// `frame-admission/src/frame_layout/local_lifetimes/address_uses.rs`.
+// Tracks a single frame-slot address register until it is overwritten or the
+// activation returns, admitting only direct loads through that pointer in the
+// origin block and rejecting copies, stores, implicit uses, clobbers, or edge
+// register transports.
+
+public const MAX_ADDR_BLOCKS: u64 = 16u64;
+public const MAX_ADDR_INSTS_PER_BLOCK: u64 = 16u64;
+public const MAX_ADDR_OPERANDS_PER_INST: u64 = 4u64;
+public const MAX_ADDR_SUCCS_PER_BLOCK: u64 = 4u64;
+public const MAX_ADDR_READS: u64 = 32u64;
+
+public const WRITE_SEMANTICS_NONE: u8 = 0u8;
+public const WRITE_SEMANTICS_EXACT_VIEW: u8 = 1u8;
+public const WRITE_SEMANTICS_ZERO_EXTENDS_PARENT: u8 = 2u8;
+public const WRITE_SEMANTICS_PARTIAL_OTHER: u8 = 3u8;
+
+public const ADDR_OP_NONE: u8 = 0u8;
+public const ADDR_OP_LOAD_DIRECT: u8 = 1u8;
+public const ADDR_OP_OTHER: u8 = 2u8;
+
+public const TERM_RETURN_UNIT_OR_SCALAR: u8 = 0u8;
+public const TERM_BRANCH_OR_JUMP: u8 = 1u8;
+public const TERM_OTHER_OR_TRAP: u8 = 2u8;
+
+public data AddressOperandFootprint [copy] {
+    operand_id: u16;
+    view_id: u32;
+    virtual_register: u32;
+    storage_units_mask: u64;
+    read_units_mask: u64;
+    write_units_mask: u64;
+    write_semantics: u8;
+}
+
+public data AddressInstructionSummary [copy] {
+    operand_count: u64;
+    operands: [AddressOperandFootprint; 4];
+    address_op_kind: u8;
+    load_base_operand_id: u16;
+    implicit_unit_uses_mask: u64;
+    unit_uses_mask: u64;
+    unit_defs_mask: u64;
+    unit_clobbers_mask: u64;
+}
+
+public data AddressBlockSummary {
+    instruction_count: u64;
+    instructions: [AddressInstructionSummary; 16];
+    terminator_kind: u8;
+    successor_count: u64;
+    successor_blocks: [u64; 4];
+    edge_transports_virtual_register: [bool; 4];
+    edge_transported_virtual_register: [u32; 4];
+}
+
+public data ConfinedReadsResult {
+    confined: bool;
+    read_count: u64;
+    read_points: [u64; 32];
+}
+
+public machine empty_address_operand(
+) -> AddressOperandFootprint {
+    AddressOperandFootprint {
+        operand_id: 0u16,
+        view_id: 0u32,
+        virtual_register: 0u32,
+        storage_units_mask: 0u64,
+        read_units_mask: 0u64,
+        write_units_mask: 0u64,
+        write_semantics: WRITE_SEMANTICS_NONE
+    }
+}
+
+public machine empty_address_instruction(
+) -> AddressInstructionSummary {
+    let empty_op: AddressOperandFootprint = empty_address_operand();
+    AddressInstructionSummary {
+        operand_count: 0u64,
+        operands: [empty_op, empty_op, empty_op, empty_op],
+        address_op_kind: ADDR_OP_NONE,
+        load_base_operand_id: 0u16,
+        implicit_unit_uses_mask: 0u64,
+        unit_uses_mask: 0u64,
+        unit_defs_mask: 0u64,
+        unit_clobbers_mask: 0u64
+    }
+}
+
+public machine address_block_init(
+    block: @mutable AddressBlockSummary,
+    terminator_kind: u8
+) {
+    block.instruction_count = 0u64;
+    block.terminator_kind = terminator_kind;
+    block.successor_count = 0u64;
+}
+
+public machine address_block_push_instruction(
+    block: @mutable AddressBlockSummary,
+    inst: AddressInstructionSummary
+) -> bool {
+    let count: u64 = block.instruction_count;
+    match count < MAX_ADDR_INSTS_PER_BLOCK {
+        false -> false,
+        true -> {
+            block.instructions[count] = inst;
+            block.instruction_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine address_block_add_successor(
+    block: @mutable AddressBlockSummary,
+    target_block: u64,
+    transports_vreg: bool,
+    transported_vreg: u32
+) -> bool {
+    let count: u64 = block.successor_count;
+    match count < MAX_ADDR_SUCCS_PER_BLOCK {
+        false -> false,
+        true -> {
+            block.successor_blocks[count] = target_block;
+            block.edge_transports_virtual_register[count] = transports_vreg;
+            block.edge_transported_virtual_register[count] = transported_vreg;
+            block.successor_count = count + 1u64;
+            true
+        }
+    }
+}
+
+// Mirrors `address_uses.rs::overwritten`.
+public machine is_pointer_overwritten(
+    inst: @AddressInstructionSummary,
+    pointer: AddressOperandFootprint
+) -> bool {
+    let op_count: u64 = match inst.operand_count <= MAX_ADDR_OPERANDS_PER_INST {
+        true -> inst.operand_count,
+        false -> MAX_ADDR_OPERANDS_PER_INST
+    };
+    scan(inst, pointer, 0u64, op_count)
+
+    machine scan(
+        inst: @AddressInstructionSummary,
+        pointer: AddressOperandFootprint,
+        operand_index: u64,
+        op_count: u64
+    ) -> bool
+        requires operand_index <= op_count && op_count <= MAX_ADDR_OPERANDS_PER_INST
+        terminates by op_count - operand_index
+    {
+        transition operand_index < op_count {
+            false -> false,
+            true -> {
+                let operand: AddressOperandFootprint = inst.operands[operand_index];
+                let full_overwrite: bool = operand.view_id == pointer.view_id && operand.write_units_mask == pointer.storage_units_mask && (operand.write_semantics == WRITE_SEMANTICS_EXACT_VIEW
+                    || operand.write_semantics == WRITE_SEMANTICS_ZERO_EXTENDS_PARENT);
+                transition full_overwrite {
+                    true -> true,
+                    false -> scan(inst, pointer, operand_index + 1u64, op_count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `address_uses.rs::load_through`: only a direct load whose base operand
+// matches `(view_id, virtual_register)` and whose other operands read none of
+// `pointer.storage_units_mask` is admitted.
+public machine is_direct_load_through_pointer(
+    inst: @AddressInstructionSummary,
+    pointer: AddressOperandFootprint
+) -> bool {
+    transition inst.address_op_kind != ADDR_OP_LOAD_DIRECT {
+        true -> false,
+        false -> {
+            let op_count: u64 = match inst.operand_count <= MAX_ADDR_OPERANDS_PER_INST {
+                true -> inst.operand_count,
+                false -> MAX_ADDR_OPERANDS_PER_INST
+            };
+            check_operands(inst, pointer, 0u64, op_count, false)
+        }
+    }
+
+    machine check_operands(
+        inst: @AddressInstructionSummary,
+        pointer: AddressOperandFootprint,
+        operand_index: u64,
+        op_count: u64,
+        saw_matching_base: bool
+    ) -> bool
+        requires operand_index <= op_count && op_count <= MAX_ADDR_OPERANDS_PER_INST
+        terminates by op_count - operand_index
+    {
+        transition operand_index < op_count {
+            false -> saw_matching_base,
+            true -> {
+                let operand: AddressOperandFootprint = inst.operands[operand_index];
+                transition operand.operand_id == inst.load_base_operand_id {
+                    true -> {
+                        let base_ok: bool = operand.view_id == pointer.view_id && operand.virtual_register == pointer.virtual_register;
+                        transition base_ok {
+                            false -> false,
+                            true -> check_operands(inst, pointer, operand_index + 1u64, op_count, true)
+                        }
+                    },
+                    false -> {
+                        transition (operand.read_units_mask & pointer.storage_units_mask) != 0u64 {
+                            true -> false,
+                            false -> check_operands(inst, pointer, operand_index + 1u64, op_count, saw_matching_base)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data BlockScanOutcome [copy] {
+    escaped: bool;
+    killed: bool;
+    remaining_budget: u64;
+}
+
+data EnqueueOutcome [copy] {
+    ok: bool;
+    pending_count: u64;
+}
+
+// Mirrors `address_uses.rs::confined_reads`.
+public machine analyze_confined_address_reads(
+    blocks: @[AddressBlockSummary; 16],
+    block_count: u64,
+    origin_block: u64,
+    origin_point: u64,
+    step_budget: u64,
+    out_result: @mutable ConfinedReadsResult
+)
+    requires block_count <= MAX_ADDR_BLOCKS
+{
+    out_result.confined = false;
+    out_result.read_count = 0u64;
+    transition origin_block >= block_count || origin_block >= MAX_ADDR_BLOCKS {
+        true -> {
+        },
+        false -> {
+            let origin_inst_count: u64 = blocks[origin_block].instruction_count;
+            transition origin_point >= origin_inst_count || origin_point >= MAX_ADDR_INSTS_PER_BLOCK {
+                true -> {
+                },
+                false -> {
+                    let origin_inst: AddressInstructionSummary = blocks[origin_block].instructions[origin_point];
+                    transition origin_inst.operand_count != 1u64 {
+                        true -> {
+                        },
+                        false -> {
+                            let pointer: AddressOperandFootprint = origin_inst.operands[0u64];
+                            transition pointer.storage_units_mask == 0u64 || pointer.write_units_mask != pointer.storage_units_mask {
+                                true -> {
+                                },
+                                false -> {
+                                    mutable pending_blocks: [u64; 17];
+                                    mutable pending_starts: [u64; 17];
+                                    mutable visited: [bool; 16];
+                                    clear_visited(@mutable visited, 0u64, block_count);
+                                    pending_blocks[0u64] = origin_block;
+                                    pending_starts[0u64] = origin_point + 1u64;
+                                    let ok: bool = walk_worklist(
+                                        blocks,
+                                        block_count,
+                                        pointer,
+                                        @mutable pending_blocks,
+                                        @mutable pending_starts,
+                                        1u64,
+                                        @mutable visited,
+                                        step_budget,
+                                        MAX_ADDR_BLOCKS + 1u64,
+                                        out_result
+                                    );
+                                    out_result.confined = ok;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_visited(
+        visited: @mutable [bool; 16],
+        block_index: u64,
+        block_count: u64
+    )
+        requires block_index <= block_count && block_count <= MAX_ADDR_BLOCKS
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                visited[block_index] = false;
+                clear_visited(visited, block_index + 1u64, block_count)
+            }
+        }
+    }
+
+    machine scan_block_instructions(
+        block: @AddressBlockSummary,
+        inst_count: u64,
+        start_point: u64,
+        inst_index: u64,
+        pointer: AddressOperandFootprint,
+        budget: u64,
+        out_result: @mutable ConfinedReadsResult
+    ) -> BlockScanOutcome
+        requires inst_index <= inst_count && inst_count <= MAX_ADDR_INSTS_PER_BLOCK
+        terminates by inst_count - inst_index
+    {
+        transition inst_index < inst_count {
+            false -> BlockScanOutcome { escaped: false, killed: false, remaining_budget: budget },
+            true -> {
+                transition budget == 0u64 {
+                    true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: 0u64 },
+                    false -> {
+                        let next_budget: u64 = budget - 1u64;
+                        let inst: AddressInstructionSummary = block.instructions[inst_index];
+                        transition (inst.implicit_unit_uses_mask & pointer.storage_units_mask) != 0u64 {
+                            true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
+                            false -> {
+                                let uses_pointer_units: bool = (inst.unit_uses_mask & pointer.storage_units_mask) != 0u64;
+                                transition uses_pointer_units {
+                                    true -> {
+                                        let allowed_load: bool = start_point > 0u64 && is_direct_load_through_pointer(@inst, pointer);
+                                        transition !allowed_load {
+                                            true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
+                                            false -> {
+                                                let read_count: u64 = out_result.read_count;
+                                                transition read_count >= MAX_ADDR_READS {
+                                                    true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
+                                                    false -> {
+                                                        out_result.read_points[read_count] = inst_index;
+                                                        out_result.read_count = read_count + 1u64;
+                                                        transition is_pointer_overwritten(@inst, pointer) {
+                                                            true -> BlockScanOutcome { escaped: false, killed: true, remaining_budget: next_budget },
+                                                            false -> {
+                                                                let touches_def_or_clobber: bool = ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64;
+                                                                transition touches_def_or_clobber {
+                                                                    true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
+                                                                    false ->
+                                                                        scan_block_instructions(
+                                                                            block,
+                                                                            inst_count,
+                                                                            start_point,
+                                                                            inst_index + 1u64,
+                                                                            pointer,
+                                                                            next_budget,
+                                                                            out_result
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition is_pointer_overwritten(@inst, pointer) {
+                                            true -> BlockScanOutcome { escaped: false, killed: true, remaining_budget: next_budget },
+                                            false -> {
+                                                let touches_def_or_clobber: bool = ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64;
+                                                transition touches_def_or_clobber {
+                                                    true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
+                                                    false ->
+                                                        scan_block_instructions(
+                                                            block,
+                                                            inst_count,
+                                                            start_point,
+                                                            inst_index + 1u64,
+                                                            pointer,
+                                                            next_budget,
+                                                            out_result
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_successors(
+        block: @AddressBlockSummary,
+        block_count: u64,
+        pointer: AddressOperandFootprint,
+        succ_index: u64,
+        succ_count: u64,
+        pending_blocks: @mutable [u64; 17],
+        pending_starts: @mutable [u64; 17],
+        pending_count: u64,
+        visited: @mutable [bool; 16]
+    ) -> EnqueueOutcome
+        requires block_count <= MAX_ADDR_BLOCKS && succ_index <= succ_count && succ_count <= MAX_ADDR_SUCCS_PER_BLOCK
+        requires pending_count <= MAX_ADDR_BLOCKS + 1u64
+        ensures result.pending_count <= MAX_ADDR_BLOCKS + 1u64
+        terminates by succ_count - succ_index
+    {
+        transition succ_index < succ_count {
+            false -> EnqueueOutcome { ok: true, pending_count: pending_count },
+            true -> {
+                let escapes_on_edge: bool = block.edge_transports_virtual_register[succ_index] && block.edge_transported_virtual_register[succ_index] == pointer.virtual_register;
+                transition escapes_on_edge {
+                    true -> EnqueueOutcome { ok: false, pending_count: pending_count },
+                    false -> {
+                        let target_block: u64 = block.successor_blocks[succ_index];
+                        transition target_block >= block_count {
+                            true -> EnqueueOutcome { ok: false, pending_count: pending_count },
+                            false -> {
+                                transition visited[target_block] {
+                                    true ->
+                                        enqueue_successors(
+                                            block,
+                                            block_count,
+                                            pointer,
+                                            succ_index + 1u64,
+                                            succ_count,
+                                            pending_blocks,
+                                            pending_starts,
+                                            pending_count,
+                                            visited
+                                        ),
+                                    false -> {
+                                        transition pending_count >= MAX_ADDR_BLOCKS + 1u64 {
+                                            true -> EnqueueOutcome { ok: false, pending_count: pending_count },
+                                            false -> {
+                                                visited[target_block] = true;
+                                                pending_blocks[pending_count] = target_block;
+                                                pending_starts[pending_count] = 0u64;
+                                                enqueue_successors(
+                                                    block,
+                                                    block_count,
+                                                    pointer,
+                                                    succ_index + 1u64,
+                                                    succ_count,
+                                                    pending_blocks,
+                                                    pending_starts,
+                                                    pending_count + 1u64,
+                                                    visited
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // At most 1 initial `(origin, point + 1)` entry + 1 entry per visited block.
+    machine walk_worklist(
+        blocks: @[AddressBlockSummary; 16],
+        block_count: u64,
+        pointer: AddressOperandFootprint,
+        pending_blocks: @mutable [u64; 17],
+        pending_starts: @mutable [u64; 17],
+        pending_count: u64,
+        visited: @mutable [bool; 16],
+        budget: u64,
+        remaining_pops: u64,
+        out_result: @mutable ConfinedReadsResult
+    ) -> bool
+        requires block_count <= MAX_ADDR_BLOCKS && pending_count <= MAX_ADDR_BLOCKS + 1u64
+        requires remaining_pops <= MAX_ADDR_BLOCKS + 1u64
+        terminates by remaining_pops
+    {
+        transition pending_count == 0u64 {
+            true -> true,
+            false -> {
+                transition remaining_pops == 0u64 {
+                    true -> false,
+                    false -> {
+                        let next_pending: u64 = pending_count - 1u64;
+                        let current_block: u64 = pending_blocks[next_pending];
+                        let start_point: u64 = pending_starts[next_pending];
+                        transition current_block >= block_count {
+                            true -> false,
+                            false -> {
+                                let raw_inst_count: u64 = blocks[current_block].instruction_count;
+                                let inst_count: u64 = match raw_inst_count <= MAX_ADDR_INSTS_PER_BLOCK {
+                                    true -> raw_inst_count,
+                                    false -> MAX_ADDR_INSTS_PER_BLOCK
+                                };
+                                let scan_outcome: BlockScanOutcome = match start_point <= inst_count && inst_count <= MAX_ADDR_INSTS_PER_BLOCK {
+                                    true -> scan_block_instructions(@blocks[current_block], inst_count, start_point, start_point, pointer, budget, out_result),
+                                    false -> BlockScanOutcome { escaped: false, killed: false, remaining_budget: budget }
+                                };
+                                transition scan_outcome.escaped {
+                                    true -> false,
+                                    false -> {
+                                        transition scan_outcome.killed || blocks[current_block].terminator_kind == TERM_RETURN_UNIT_OR_SCALAR {
+                                            true ->
+                                                walk_worklist(
+                                                    blocks,
+                                                    block_count,
+                                                    pointer,
+                                                    pending_blocks,
+                                                    pending_starts,
+                                                    next_pending,
+                                                    visited,
+                                                    scan_outcome.remaining_budget,
+                                                    remaining_pops - 1u64,
+                                                    out_result
+                                                ),
+                                            false -> {
+                                                let raw_succ_count: u64 = blocks[current_block].successor_count;
+                                                transition raw_succ_count == 0u64 || raw_succ_count > MAX_ADDR_SUCCS_PER_BLOCK {
+                                                    true -> false,
+                                                    false -> {
+                                                        let enq: EnqueueOutcome = enqueue_successors(
+                                                            @blocks[current_block],
+                                                            block_count,
+                                                            pointer,
+                                                            0u64,
+                                                            raw_succ_count,
+                                                            pending_blocks,
+                                                            pending_starts,
+                                                            next_pending,
+                                                            visited
+                                                        );
+                                                        transition !enq.ok {
+                                                            true -> false,
+                                                            false ->
+                                                                walk_worklist(
+                                                                    blocks,
+                                                                    block_count,
+                                                                    pointer,
+                                                                    pending_blocks,
+                                                                    pending_starts,
+                                                                    enq.pending_count,
+                                                                    visited,
+                                                                    scan_outcome.remaining_budget,
+                                                                    remaining_pops - 1u64,
+                                                                    out_result
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

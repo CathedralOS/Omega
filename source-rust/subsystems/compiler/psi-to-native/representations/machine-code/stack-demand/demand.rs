@@ -115,7 +115,9 @@ fn derive_physical_stack_demand_unchecked_entry(
                 .enumerate()
                 .map(|(idx, (identity, _))| (identity.to_bytes(), idx))
                 .collect();
-            index.sort_unstable();
+            if !index.is_sorted() {
+                index.sort_unstable();
+            }
             index.dedup_by_key(|(key, _)| *key);
             Some(index)
         } else {
@@ -154,14 +156,30 @@ fn derive_physical_stack_demand_unchecked_entry(
             contributing_machines.push(function.machine);
         }
     }
-    composition.reports.sort_unstable();
-    composition.reports.dedup();
-    composition.commitments.sort_unstable();
-    composition.commitments.dedup();
-    composition.hosted.sort_unstable();
-    composition.hosted.dedup();
-    composition.compiler_imports.sort_unstable();
-    composition.compiler_imports.dedup();
+    if composition.reports.len() > 1 {
+        if !composition.reports.is_sorted() {
+            composition.reports.sort_unstable();
+        }
+        composition.reports.dedup();
+    }
+    if composition.commitments.len() > 1 {
+        if !composition.commitments.is_sorted() {
+            composition.commitments.sort_unstable();
+        }
+        composition.commitments.dedup();
+    }
+    if composition.hosted.len() > 1 {
+        if !composition.hosted.is_sorted() {
+            composition.hosted.sort_unstable();
+        }
+        composition.hosted.dedup();
+    }
+    if composition.compiler_imports.len() > 1 {
+        if !composition.compiler_imports.is_sorted() {
+            composition.compiler_imports.sort_unstable();
+        }
+        composition.compiler_imports.dedup();
+    }
     Ok(StackDemand {
         psi: program.psi,
         target: program.target,
