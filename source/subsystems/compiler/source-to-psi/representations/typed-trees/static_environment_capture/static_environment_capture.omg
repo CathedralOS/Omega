@@ -177,8 +177,7 @@ public machine capture_dag_checked(
             states[root] = STATE_ACTIVE;
             stack_nodes[0u64] = root;
             stack_phase[0u64] = 0u8;
-            let max_steps: u64 = nodes.length * 4u64 + 1u64;
-            let status: u8 = step(nodes, states, stack_nodes, stack_phase, 1u64, max_steps);
+            let status: u8 = step(nodes, states, stack_nodes, stack_phase, 1u64, nodes.length - 1u64, 3u64);
             match status == CAPTURE_OK {
                 false -> DagCaptureResult { status: status, unique_count: 0u64 },
                 true -> DagCaptureResult {
@@ -195,19 +194,23 @@ public machine capture_dag_checked(
         s_nodes: @mutable [u64],
         s_phase: @mutable [u8],
         sp: u64,
-        fuel: u64
+        rem_unvisited: u64,
+        rem_phases: u64
     ) -> u8
         requires ns.length == st.length
         requires ns.length == s_nodes.length
         requires ns.length == s_phase.length
+        requires ns.length <= 1000000u64
         requires sp <= ns.length
+        requires rem_unvisited <= ns.length
+        requires rem_phases <= 3u64 * ns.length
         reaches none
-        terminates by fuel
+        terminates by 3u64 * rem_unvisited + rem_phases
     {
         match sp == 0u64 {
             true -> CAPTURE_OK,
             false ->
-                match fuel == 0u64 {
+                match rem_phases == 0u64 {
                     true -> CAPTURE_CYCLE,
                     false -> {
                         let top: u64 = sp - 1u64;
@@ -219,7 +222,7 @@ public machine capture_dag_checked(
                                 match phase == 2u8 {
                                     true -> {
                                         st[cur] = STATE_DONE;
-                                        step(ns, st, s_nodes, s_phase, top, fuel - 1u64)
+                                        step(ns, st, s_nodes, s_phase, top, rem_unvisited, rem_phases - 1u64)
                                     },
                                     false -> {
                                         let node: DagNode = ns[cur];
@@ -232,22 +235,22 @@ public machine capture_dag_checked(
                                             false -> 2u8
                                         };
                                         match child == NO_NODE {
-                                            true -> step(ns, st, s_nodes, s_phase, sp, fuel - 1u64),
+                                            true -> step(ns, st, s_nodes, s_phase, sp, rem_unvisited, rem_phases - 1u64),
                                             false ->
                                                 match child < ns.length {
                                                     false -> CAPTURE_INVALID_EDGE,
                                                     true -> {
                                                         let c_state: u8 = st[child];
                                                         match c_state == STATE_DONE {
-                                                            true -> step(ns, st, s_nodes, s_phase, sp, fuel - 1u64),
+                                                            true -> step(ns, st, s_nodes, s_phase, sp, rem_unvisited, rem_phases - 1u64),
                                                             false ->
-                                                                match c_state == STATE_ACTIVE || sp == ns.length {
+                                                                match c_state == STATE_ACTIVE || sp == ns.length || rem_unvisited == 0u64 || rem_phases + 2u64 > 3u64 * ns.length {
                                                                     true -> CAPTURE_CYCLE,
                                                                     false -> {
                                                                         st[child] = STATE_ACTIVE;
                                                                         s_nodes[sp] = child;
                                                                         s_phase[sp] = 0u8;
-                                                                        step(ns, st, s_nodes, s_phase, sp + 1u64, fuel - 1u64)
+                                                                        step(ns, st, s_nodes, s_phase, sp + 1u64, rem_unvisited - 1u64, rem_phases + 2u64)
                                                                     }
                                                                 }
                                                         }

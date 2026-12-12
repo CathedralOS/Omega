@@ -32,20 +32,21 @@ public machine uf_find(
     machine walk(
         p: @[u64],
         cur: u64,
-        fuel: u64
+        rem_hops: u64
     ) -> u64
         requires cur < p.length
+        requires rem_hops <= p.length
         ensures result < p.length
         reaches none
-        terminates by fuel
+        terminates by rem_hops
     {
-        match fuel == 0u64 {
+        match rem_hops == 0u64 {
             true -> cur,
             false -> {
                 let next: u64 = p[cur];
                 match next == cur || next >= p.length {
                     true -> cur,
-                    false -> walk(p, next, fuel - 1u64)
+                    false -> walk(p, next, rem_hops - 1u64)
                 }
             }
         }
