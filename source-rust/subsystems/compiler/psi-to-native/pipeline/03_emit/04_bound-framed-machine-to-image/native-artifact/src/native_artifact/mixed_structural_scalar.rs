@@ -13,27 +13,49 @@ pub(super) fn validate(
     module: &TerminalModule,
     object: &ObjectArtifact,
 ) -> Result<(), &'static str> {
-    for function in object
-        .functions()
-        .iter()
-        .filter(|function| function.mixed_structural_scalar_abi.is_some())
-    {
-        let mut matching = module
-            .machines
-            .iter()
-            .filter(|machine| machine.id == function.machine);
-        let (Some(machine), None) = (matching.next(), matching.next()) else {
-            return Err("mixed structural/scalar object ABI does not rejoin one Terminal machine");
+    let mut machines_strictly_sorted: Option<bool> = None;
+    for function in object.functions() {
+        let Some(abi) = function.mixed_structural_scalar_abi.as_ref() else {
+            continue;
         };
-        if function.attachment != machine.attachment
-            || !matches_terminal_machine(
-                machine,
-                function
-                    .mixed_structural_scalar_abi
-                    .as_ref()
-                    .expect("filtered mixed structural/scalar ABI exists"),
-            )
-        {
+        let strictly_sorted = *machines_strictly_sorted.get_or_insert_with(|| {
+            module
+                .machines
+                .windows(2)
+                .all(|pair| pair[0].id < pair[1].id)
+        });
+        let machine = if strictly_sorted {
+            let slot = function.machine.get().saturating_sub(1) as usize;
+            if let Some(candidate) = module
+                .machines
+                .get(slot)
+                .filter(|candidate| candidate.id == function.machine)
+            {
+                candidate
+            } else {
+                let Ok(index) = module
+                    .machines
+                    .binary_search_by_key(&function.machine, |candidate| candidate.id)
+                else {
+                    return Err(
+                        "mixed structural/scalar object ABI does not rejoin one Terminal machine",
+                    );
+                };
+                &module.machines[index]
+            }
+        } else {
+            let mut matching = module
+                .machines
+                .iter()
+                .filter(|machine| machine.id == function.machine);
+            let (Some(machine), None) = (matching.next(), matching.next()) else {
+                return Err(
+                    "mixed structural/scalar object ABI does not rejoin one Terminal machine",
+                );
+            };
+            machine
+        };
+        if function.attachment != machine.attachment || !matches_terminal_machine(machine, abi) {
             return Err(
                 "mixed structural/scalar object ABI disagrees with canonical Terminal declarations",
             );
