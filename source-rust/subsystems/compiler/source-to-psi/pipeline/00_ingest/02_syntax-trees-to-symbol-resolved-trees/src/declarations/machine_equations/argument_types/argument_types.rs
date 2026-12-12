@@ -142,20 +142,22 @@ pub(super) fn closed_type(trees: &SymbolResolvedTrees, root: &TypeReference) -> 
                     | SymbolKind::ConformanceParameter
             )
     };
-    let mut pending = vec![root];
-    while let Some(reference) = pending.pop() {
+    let mut binders: Option<super::BinderClosures> = None;
+    let mut pending: Vec<&TypeReference> = Vec::new();
+    let mut current = Some(root);
+    while let Some(reference) = current.take().or_else(|| pending.pop()) {
         match reference {
-            TypeReference::AliasUse { expansion, .. } => pending.push(expansion),
+            TypeReference::AliasUse { expansion, .. } => current = Some(expansion),
             TypeReference::Named { symbol, .. } => {
                 if binder(*symbol) {
                     return false;
                 }
             }
             TypeReference::Reference(reference) => {
-                pending.push(trees.child_type_reference(reference.referee))
+                current = Some(trees.child_type_reference(reference.referee));
             }
             TypeReference::Slice(slice) => {
-                pending.push(trees.child_type_reference(slice.element_type))
+                current = Some(trees.child_type_reference(slice.element_type));
             }
             TypeReference::FixedArray(array) => {
                 match &array.length {
@@ -165,10 +167,10 @@ pub(super) fn closed_type(trees: &SymbolResolvedTrees, root: &TypeReference) -> 
                             && trees.symbols.get(*symbol).kind == SymbolKind::Const => {}
                     _ => return false,
                 }
-                pending.push(trees.child_type_reference(array.element_type));
+                current = Some(trees.child_type_reference(array.element_type));
             }
             TypeReference::Constrained(constrained) => {
-                pending.push(trees.child_type_reference(constrained.base_type));
+                current = Some(trees.child_type_reference(constrained.base_type));
                 for constraint in trees
                     .tables
                     .types
@@ -197,8 +199,8 @@ pub(super) fn closed_type(trees: &SymbolResolvedTrees, root: &TypeReference) -> 
                 );
             }
             TypeReference::Callable { contract, .. } => {
-                let binders = super::BinderClosures::build(trees);
-                if super::classify_callable_contract(&binders, trees, *contract, &[], 0)
+                let binders = binders.get_or_insert_with(|| super::BinderClosures::build(trees));
+                if super::classify_callable_contract(binders, trees, *contract, &[], 0)
                     != super::ArgumentClosure::Closed
                 {
                     return false;
@@ -329,19 +331,21 @@ fn expression_types<'trees>(
                 .expressions
                 .iter()
                 .find(|(_, resolved)| *resolved == expression)?;
-            let syntax_trees::expression::ExpressionNode::Call(authored) =
-                syntax.expressions.expression(*original).clone()
-            else {
-                return None;
-            };
+            let (authored_target, authored_machine_arguments) =
+                match syntax.expressions.expression(*original) {
+                    syntax_trees::expression::ExpressionNode::Call(authored) => {
+                        (authored.target.clone(), authored.machine_arguments.clone())
+                    }
+                    _ => return None,
+                };
             let ordinary_types =
                 call_constraints(syntax, trees, sources, call, Some(expression), selection);
             pending_diagnostics.extend(ordinary_types.pending_diagnostics);
             let completed = super::complete_arguments(
                 syntax,
                 index,
-                &authored.target,
-                &authored.machine_arguments,
+                &authored_target,
+                &authored_machine_arguments,
                 Some(authored_result),
                 &ordinary_types.types,
                 sources,
@@ -392,6 +396,10 @@ fn constraints(
     pending_diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<(TypeReferenceHandle, TypeReferenceHandle)> {
     let mut observations = Vec::new();
+    let arguments = body_expressions(trees).expression_handles(arguments);
+    if arguments.is_empty() {
+        return observations;
+    }
     let Some((_, state)) = resolved_declarations(trees)
         .machine_states
         .iter()
@@ -399,7 +407,6 @@ fn constraints(
     else {
         return observations;
     };
-    let arguments = body_expressions(trees).expression_handles(arguments);
     if arguments.len() != state.parameters.count() as usize {
         return observations;
     }

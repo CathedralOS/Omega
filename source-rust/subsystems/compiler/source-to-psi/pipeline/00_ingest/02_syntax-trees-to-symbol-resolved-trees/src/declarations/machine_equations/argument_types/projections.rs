@@ -43,7 +43,7 @@ pub(super) fn member_types<'trees>(
         return None;
     }
     let receivers = expression_types(syntax, trees, sources, member.receiver, selection, pending)?;
-    let mut fields = Vec::new();
+    let mut fields = Vec::with_capacity(receivers.len());
     for (authored, resolved) in receivers {
         let mut reference = authored;
         loop {
@@ -53,25 +53,16 @@ pub(super) fn member_types<'trees>(
                 _ => break,
             };
         }
-        let (selected, application) = match syntax.type_references.type_reference(reference) {
+        let (selected, is_generic) = match syntax.type_references.type_reference(reference) {
             TypeReferenceNode::Named(name) => (
                 generic_data::selected_data_item(syntax, Some(selection), name),
-                None,
+                false,
             ),
-            TypeReferenceNode::Generic {
-                base_name,
-                arguments,
-                ..
-            } => (
+            TypeReferenceNode::Generic { base_name, .. } => (
                 generic_data::selected_data_item(syntax, Some(selection), base_name),
-                Some((
-                    base_name.clone(),
-                    syntax_type_references(syntax)
-                        .type_reference_handles(*arguments)
-                        .to_vec(),
-                )),
+                true,
             ),
-            _ => (None, None),
+            _ => (None, false),
         };
         let owner = selected
             .and_then(|declaration| {
@@ -88,8 +79,28 @@ pub(super) fn member_types<'trees>(
             member.member.as_str(),
             SymbolKind::Field,
         )?;
-        if let Some((base_name, arguments)) = application {
-            let declaration = syntax.root_item(selected?).as_data()?.clone();
+        if is_generic {
+            let (base_name, arguments) = match syntax.type_references.type_reference(reference) {
+                TypeReferenceNode::Generic {
+                    base_name,
+                    arguments,
+                    ..
+                } => (
+                    base_name.clone(),
+                    syntax_type_references(syntax)
+                        .type_reference_handles(*arguments)
+                        .to_vec(),
+                ),
+                _ => return None,
+            };
+            let (type_parameters, requires_facts, name) = {
+                let declaration = syntax.root_item(selected?).as_data()?;
+                (
+                    declaration.type_parameters,
+                    declaration.requires_facts,
+                    declaration.name.as_str(syntax).to_owned(),
+                )
+            };
             let (field_type, resolved_type) =
                 sources
                     .declared_types
@@ -102,7 +113,7 @@ pub(super) fn member_types<'trees>(
                         (symbol == field).then_some((authored, resolved))
                     })?;
             let parameters = syntax_items(syntax)
-                .type_parameters(declaration.type_parameters)
+                .type_parameters(type_parameters)
                 .to_vec();
             let names = parameters
                 .iter()
@@ -118,13 +129,12 @@ pub(super) fn member_types<'trees>(
             let equations = type_equations::classify_type_equations(
                 syntax,
                 &parameters,
-                syntax.items.proof_facts(declaration.requires_facts),
+                syntax.items.proof_facts(requires_facts),
             );
-            let name = declaration.name.as_str(syntax).to_owned();
             let template = EquationTemplate {
                 kind: "data",
                 name: &name,
-                parameters: declaration.type_parameters,
+                parameters: type_parameters,
                 invocation_lifetimes: &[],
                 parameter_names: &names,
                 const_parameter_types: &const_types,
@@ -165,12 +175,9 @@ fn closed_nominal_owner(
     trees: &SymbolResolvedTrees,
     reference: &TypeReference,
 ) -> Option<SymbolHandle> {
-    if !closed_type(trees, reference) {
-        return None;
-    }
-    let mut reference = reference;
+    let mut leaf = reference;
     loop {
-        reference = match reference {
+        leaf = match leaf {
             TypeReference::Reference(reference) => trees.child_type_reference(reference.referee),
             TypeReference::Constrained(reference) => {
                 trees.child_type_reference(reference.base_type)
@@ -178,12 +185,11 @@ fn closed_nominal_owner(
             _ => break,
         };
     }
-    match reference {
-        TypeReference::Named { symbol, .. }
-            if trees.data_definition_by_symbol(*symbol).is_some() =>
-        {
-            Some(*symbol)
-        }
-        _ => None,
+    let TypeReference::Named { symbol, .. } = leaf else {
+        return None;
+    };
+    if trees.data_definition_by_symbol(*symbol).is_none() || !closed_type(trees, reference) {
+        return None;
     }
+    Some(*symbol)
 }
