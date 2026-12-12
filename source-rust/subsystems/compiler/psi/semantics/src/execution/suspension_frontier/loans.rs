@@ -311,8 +311,12 @@ impl LoanGraph {
                 }
             }
         }
-        byte_literals.sort_unstable();
-        byte_literals.dedup();
+        if byte_literals.len() > 1 && !byte_literals.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !byte_literals.is_sorted() {
+                byte_literals.sort_unstable();
+            }
+            byte_literals.dedup();
+        }
 
         // Load full interprocedural BorrowedStorage flow when available,
         // falling back cleanly to raw machine flow or empty flow so minimal
@@ -395,7 +399,9 @@ impl LoanGraph {
                 }
             }
         }
-        incoming_whole.sort_unstable_by_key(|(place, _)| *place);
+        if incoming_whole.len() > 1 && !incoming_whole.is_sorted_by_key(|(place, _)| *place) {
+            incoming_whole.sort_unstable_by_key(|(place, _)| *place);
+        }
 
         // 2. Reference / view formations and edge borrows first, then completed
         //    call outputs (so call outputs can see which derivations already
@@ -467,7 +473,7 @@ impl LoanGraph {
             //    post-call loan (for example a checked helper returning a
             //    borrowed field or a boundary/provider view).
             let pre_call_len = surviving_index.len();
-            if !candidate_calls.is_empty() && pre_call_len > 1 {
+            if !candidate_calls.is_empty() && pre_call_len > 1 && !surviving_index.is_sorted() {
                 surviving_index.sort_unstable();
             }
             for (at, operation, result) in candidate_calls {
@@ -567,7 +573,9 @@ impl LoanGraph {
                 }
             }
         }
-        surviving_index.sort_unstable();
+        if surviving_index.len() > 1 && !surviving_index.is_sorted() {
+            surviving_index.sort_unstable();
+        }
 
         Self {
             births,
@@ -666,8 +674,12 @@ impl LoanGraph {
 
         if !extra_roots.is_empty() {
             live.extend(extra_roots.into_iter().map(Name::Root));
-            live.sort_unstable();
-            live.dedup();
+            if live.len() > 1 && !live.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !live.is_sorted() {
+                    live.sort_unstable();
+                }
+                live.dedup();
+            }
         }
     }
 
@@ -877,8 +889,7 @@ impl LoanGraph {
                 emitter.collect_slot_loans_for_row(at, param_place, &[], param_ty, &mut links)?;
             }
             if !links.is_empty() {
-                links.sort_unstable_by_key(|h| h.arena_index());
-                links.dedup();
+                sort_dedup_handles(&mut links);
                 let span = emitter.loans.value_links.insert_many(links);
                 emitter.rows[row_idx].loans =
                     TerminalSuspensionValueLoans::Retained { links: span };
@@ -915,8 +926,7 @@ impl LoanGraph {
             let mut links = Vec::new();
             emitter.collect_slot_loans_for_row(at, place, &[], ty, &mut links)?;
             if !links.is_empty() {
-                links.sort_unstable_by_key(|h| h.arena_index());
-                links.dedup();
+                sort_dedup_handles(&mut links);
                 let span = emitter.loans.value_links.insert_many(links);
                 emitter.rows[row_idx].loans =
                     TerminalSuspensionValueLoans::Retained { links: span };
@@ -950,8 +960,7 @@ impl LoanGraph {
                     .collect_call_argument_carried_loans(at, row_idx, &argument, ty, &mut links)?;
             }
             if !links.is_empty() {
-                links.sort_unstable_by_key(|h| h.arena_index());
-                links.dedup();
+                sort_dedup_handles(&mut links);
                 let span = emitter.loans.value_links.insert_many(links);
                 emitter.rows[row_idx].loans =
                     TerminalSuspensionValueLoans::Retained { links: span };
@@ -960,6 +969,20 @@ impl LoanGraph {
 
         Ok(emitter.loans)
     }
+}
+
+fn sort_dedup_handles(handles: &mut Vec<Handle<TerminalSuspensionLoan>>) {
+    if handles.len() <= 1
+        || handles
+            .windows(2)
+            .all(|pair| pair[0].arena_index() < pair[1].arena_index())
+    {
+        return;
+    }
+    if !handles.is_sorted_by_key(|handle| handle.arena_index()) {
+        handles.sort_unstable_by_key(|handle| handle.arena_index());
+    }
+    handles.dedup();
 }
 
 struct LoanEmitter<'a, 'b> {
@@ -1163,8 +1186,7 @@ impl LoanEmitter<'_, '_> {
                                 parents.push(handle);
                             }
                         }
-                        parents.sort_unstable_by_key(|h| h.arena_index());
-                        parents.dedup();
+                        sort_dedup_handles(&mut parents);
                         let (parent, backing) = match parents.as_slice() {
                             [] => return Ok(None),
                             [single] => (*single, self.inherited_backing(*single)),
@@ -1256,8 +1278,7 @@ impl LoanEmitter<'_, '_> {
                                 suppliers.push(handle);
                             }
                         }
-                        suppliers.sort_unstable_by_key(|h| h.arena_index());
-                        suppliers.dedup();
+                        sort_dedup_handles(&mut suppliers);
                         if suppliers.is_empty() {
                             return Ok(None);
                         }
@@ -1322,8 +1343,7 @@ impl LoanEmitter<'_, '_> {
                                         suppliers.push(handle);
                                     }
                                 }
-                                suppliers.sort_unstable_by_key(|h| h.arena_index());
-                                suppliers.dedup();
+                                sort_dedup_handles(&mut suppliers);
                                 let backing = match self.common_backing(&suppliers) {
                                     TerminalSuspensionLoanBacking::Unresolved => {
                                         TerminalSuspensionLoanBacking::CapturedInput
@@ -1349,8 +1369,7 @@ impl LoanEmitter<'_, '_> {
                                 &mut suppliers,
                             )?;
                         }
-                        suppliers.sort_unstable_by_key(|h| h.arena_index());
-                        suppliers.dedup();
+                        sort_dedup_handles(&mut suppliers);
                         let backing = match self.common_backing(&suppliers) {
                             TerminalSuspensionLoanBacking::Unresolved => {
                                 TerminalSuspensionLoanBacking::CapturedInput
@@ -1450,8 +1469,7 @@ impl LoanEmitter<'_, '_> {
                     handles.push(handle);
                 }
             }
-            handles.sort_unstable_by_key(|h| h.arena_index());
-            handles.dedup();
+            sort_dedup_handles(&mut handles);
             match handles.as_slice() {
                 [] => {}
                 [single] => out.push(*single),
@@ -1499,8 +1517,7 @@ impl LoanEmitter<'_, '_> {
                     slot_handles.push(handle);
                 }
             }
-            slot_handles.sort_unstable_by_key(|h| h.arena_index());
-            slot_handles.dedup();
+            sort_dedup_handles(&mut slot_handles);
             match slot_handles.as_slice() {
                 [] => {}
                 [single] => out.push(*single),
@@ -1591,8 +1608,7 @@ impl LoanEmitter<'_, '_> {
                         parents.push(handle);
                     }
                 }
-                parents.sort_unstable_by_key(|h| h.arena_index());
-                parents.dedup();
+                sort_dedup_handles(&mut parents);
                 match parents.as_slice() {
                     [] => return Ok(None),
                     [single] => {
@@ -1678,8 +1694,7 @@ impl LoanEmitter<'_, '_> {
                     suppliers.push(handle);
                 }
             }
-            suppliers.sort_unstable_by_key(|h| h.arena_index());
-            suppliers.dedup();
+            sort_dedup_handles(&mut suppliers);
             if suppliers.is_empty() {
                 continue;
             }

@@ -62,9 +62,13 @@ fn summarize_direct_paths(
     // Keep execution state indexed by catalog position. Decoded modules may
     // use sparse identities; their numeric magnitude never controls allocation.
     let mut machines: Vec<_> = module.machines.iter().collect();
-    machines.sort_unstable_by_key(|machine| machine.id);
-    if let Some(pair) = machines.windows(2).find(|pair| pair[0].id == pair[1].id) {
-        return Err(CompletionGraphError::AmbiguousMachine(pair[0].id));
+    if machines.len() > 1 && !machines.windows(2).all(|pair| pair[0].id < pair[1].id) {
+        if !machines.is_sorted_by_key(|machine| machine.id) {
+            machines.sort_unstable_by_key(|machine| machine.id);
+        }
+        if let Some(pair) = machines.windows(2).find(|pair| pair[0].id == pair[1].id) {
+            return Err(CompletionGraphError::AmbiguousMachine(pair[0].id));
+        }
     }
     let position = |id| {
         machines
@@ -105,7 +109,9 @@ fn summarize_direct_paths(
             error,
         })?;
         let mut blocks: Vec<_> = machine.blocks.iter().collect();
-        blocks.sort_unstable_by_key(|block| block.id);
+        if blocks.len() > 1 && !blocks.is_sorted_by_key(|block| block.id) {
+            blocks.sort_unstable_by_key(|block| block.id);
+        }
         let block_position = |id: BlockId| {
             blocks
                 .binary_search_by_key(&id, |block| block.id)

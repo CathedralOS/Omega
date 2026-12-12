@@ -151,13 +151,30 @@ fn declared_boolean_bounds(
     ]
 }
 
+fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    if !items.is_sorted() {
+        items.sort_unstable();
+    }
+    items.dedup();
+}
+
 fn union<T: Ord + Clone>(target: &mut Vec<T>, source: &[T]) {
     if source.is_empty() {
         return;
     }
+    if target.is_empty() {
+        target.extend_from_slice(source);
+        sort_dedup_if_needed(target);
+        return;
+    }
+    if source.len() <= 4 && source.iter().all(|item| target.binary_search(item).is_ok()) {
+        return;
+    }
     target.extend_from_slice(source);
-    target.sort_unstable();
-    target.dedup();
+    sort_dedup_if_needed(target);
 }
 
 fn join(target: &mut StaticReachTerm, source: &StaticReachTerm) {
@@ -321,10 +338,13 @@ fn direct_service_reach(
             .ok_or("static reach call has no exact runtime callable contract")?;
         union(&mut direct, &contract.envelope.service_reach);
     }
+    let mut reach = Vec::new();
+    let mut pending = Vec::new();
     for operation in UnoptimizedMachineBehavior::capture(machine).operations {
         if let UnoptimizedBehaviorOperation::InstructionService { service, .. } = operation {
-            let mut reach = Vec::new();
-            let mut pending = vec![service];
+            reach.clear();
+            pending.clear();
+            pending.push(service);
             while let Some(service) = pending.pop() {
                 let Err(insert_at) = reach.binary_search(&service) else {
                     continue;
@@ -451,8 +471,7 @@ pub fn derive<'bounds>(
         }
         projections.push(parameter.requirement);
     }
-    projections.sort_unstable();
-    projections.dedup();
+    sort_dedup_if_needed(&mut projections);
     for application in applications {
         position(&machines, dense_machines, application.caller)?;
         position(&machines, dense_machines, application.callee)?;
@@ -659,8 +678,7 @@ pub fn derive<'bounds>(
     if used.iter().any(|used| !used) {
         return Err("static callback substitution has no exact lowered invocation".into());
     }
-    pred_edges.sort_unstable();
-    pred_edges.dedup();
+    sort_dedup_if_needed(&mut pred_edges);
     let mut pred_offsets = vec![0usize; machines.len() + 1];
     for &(callee, _) in &pred_edges {
         pred_offsets[callee + 1] += 1;
@@ -955,14 +973,12 @@ pub fn template_commitment<'identity>(
                 .ok_or("generic reach has no exact service identity")
         })
         .collect::<Result<Vec<_>>>()?;
-    services.sort_unstable();
-    services.dedup();
+    sort_dedup_if_needed(&mut services);
     let mut projections = projections.into_iter().collect::<Vec<_>>();
     if projections.iter().any(|(_, identity)| identity.is_empty()) {
         return Err("generic reach has no exact callback member identity");
     }
-    projections.sort_unstable();
-    projections.dedup();
+    sort_dedup_if_needed(&mut projections);
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
         b"omega.generic-callable-reach-contract.v4\0",
     );
@@ -988,8 +1004,7 @@ pub fn template_commitment<'identity>(
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    entries.sort_unstable();
-    entries.dedup();
+    sort_dedup_if_needed(&mut entries);
     digest.len(entries.len());
     for (kind, position, identity, path) in entries {
         digest.raw(&[kind]);
