@@ -2171,7 +2171,8 @@ machine OmegaScalarCompiler::check_value(
     machine borrow(row: OmegaExpressionSyntax) {
         transition omega_slice_element(expected) > 0 {
             true -> explicit_range(row)
-            _ -> return self.check_borrow(source, state_index, before, expression, expected)
+            _ -> return self.check_borrow(source, state_index, before, expression, expected,
+                row.payload0, row.payload1, row.payload2)
         }
     }
     machine explicit_range(row: OmegaExpressionSyntax) {
@@ -8165,85 +8166,88 @@ machine OmegaScalarCompiler::check_place_value(
 }
 
 machine OmegaScalarCompiler::check_borrow(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32,
+    place_expression: i32, access: i32, coordinate: i32
 ) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition (omega_reference_target(expected) > 0) && (row.payload1 == expected / 100000 - 4) {
-        true -> place(row)
-        _ -> unsupported(row)
+    // A shared parameter can observe an exclusive loan. Check and retain
+    // the caller's actual loan until the argument list is complete.
+    transition (omega_reference_target(expected) > 0) &&
+        ((access == expected / 100000 - 4) || ((access == 1) && (expected / 100000 == 4))) {
+        true -> place()
+        _ -> unsupported()
     }
-    machine place(row: OmegaExpressionSyntax) {
-        transition self.check_place(source, state_index, before, row.payload0, row.payload1) {
-            1 -> type(row)
+    machine place() {
+        transition self.check_place(source, state_index, before, place_expression, access) {
+            1 -> type()
             _ -> return 0
         }
     }
-    machine type(row: OmegaExpressionSyntax) {
-        transition self.matches_array_or_value(source, self.place_types[row.payload0], omega_reference_target(expected)) {
-            true -> access(row)
-            _ -> rejected(row)
+    machine type() {
+        transition self.matches_array_or_value(source, self.place_types[place_expression], omega_reference_target(expected)) {
+            true -> permission()
+            _ -> rejected()
         }
     }
-    machine access(row: OmegaExpressionSyntax) {
-        transition (row.payload1 == 0) || (self.place_writable[row.payload0] == 1) {
-            true -> storage(row)
-            _ -> rejected(row)
+    machine permission() {
+        transition (access == 0) || (self.place_writable[place_expression] == 1) {
+            true -> storage()
+            _ -> rejected()
         }
     }
-    machine storage(row: OmegaExpressionSyntax) {
+    machine storage() {
         // A reference to a scalar binding addresses a full Alpha word.
         // Projected elements can be packed or owe their owner an invariant.
         transition omega_scalar_referent(expected) > 0 {
-            true -> scalar_root(row, self.view_cell_type(self.place_roots[row.payload0]))
-            _ -> available(row)
+            true -> scalar_root(self.view_cell_type(self.place_roots[place_expression]))
+            _ -> available()
         }
     }
-    machine scalar_root(row: OmegaExpressionSyntax, owner_type: i32) {
+    machine scalar_root(owner_type: i32) {
         transition (owner_type == omega_scalar_referent(expected)) ||
             (omega_scalar_referent(owner_type) == omega_scalar_referent(expected)) {
-            true -> available(row)
-            _ -> scalar_field_kind(row, owner_type)
+            true -> available()
+            _ -> scalar_field_kind(owner_type)
         }
     }
-    machine scalar_field_kind(row: OmegaExpressionSyntax, owner_type: i32) {
-        transition self.parser.expressions[row.payload0].kind {
-            OmegaExpressionKind::Path -> scalar_field(row, owner_type)
-            _ -> unsupported(row)
+    machine scalar_field_kind(owner_type: i32) {
+        transition self.parser.expressions[place_expression].kind {
+            OmegaExpressionKind::Path -> scalar_field(owner_type)
+            _ -> unsupported()
         }
     }
-    machine scalar_field(row: OmegaExpressionSyntax, owner_type: i32) {
-        transition (self.place_fields[row.payload0] >= 0) &&
-            (self.place_extent[row.payload0] == 8) &&
-            ((row.payload1 == 0) || (self.record_path_unconstrained(source, row.payload0, owner_type) == 1)) {
-            true -> available(row)
-            _ -> unsupported(row)
+    machine scalar_field(owner_type: i32) {
+        transition (self.place_fields[place_expression] >= 0) &&
+            (self.place_extent[place_expression] == 8) &&
+            ((access == 0) || (self.record_path_unconstrained(source, place_expression, owner_type) == 1)) {
+            true -> available()
+            _ -> unsupported()
         }
     }
-    machine available(row: OmegaExpressionSyntax) {
-        transition self.place_available(source, row.payload0, row.payload1) {
-            1 -> loan(row)
+    machine available() {
+        transition self.place_available(source, place_expression, access) {
+            1 -> loan()
             _ -> return 0
         }
     }
-    machine loan(row: OmegaExpressionSyntax) {
+    machine loan() {
         transition self.loan_count < 16384 {
-            true -> retain(row)
-            _ -> unsupported(row)
+            true -> retain()
+            _ -> unsupported()
         }
     }
-    machine retain(row: OmegaExpressionSyntax) {
-        self.loan_access[self.loan_count] = row.payload1;
+    machine retain() {
+        self.loan_access[self.loan_count] = access;
         self.loan_context[self.loan_count] = 0;
-        self.loan_roots[self.loan_count] = self.place_roots[row.payload0];
-        self.loan_offsets[self.loan_count] = self.place_offsets[row.payload0];
-        self.loan_sizes[self.loan_count] = self.place_extent[row.payload0];
+        self.loan_roots[self.loan_count] = self.place_roots[place_expression];
+        self.loan_offsets[self.loan_count] = self.place_offsets[place_expression];
+        self.loan_sizes[self.loan_count] = self.place_extent[place_expression];
         self.loan_count = self.loan_count + 1;
         self.value_kinds[expression] = OmegaCheckedValueKind::Borrow;
-        self.value_payloads[expression] = row.payload0;
+        self.value_payloads[expression] = place_expression;
         return 1;
     }
-    machine rejected(row: OmegaExpressionSyntax) { self.record_reject(-1, 4, row.payload2); return 0; }
-    machine unsupported(row: OmegaExpressionSyntax) { self.record_incomplete(4, row.payload2); return 0; }
+    machine rejected() { self.record_reject(-1, 4, coordinate); return 0; }
+    machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
 // Mutable scalar borrows of record fields are permitted only when no
@@ -9336,7 +9340,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         _ -> unsupported()
     }
     machine path(row: OmegaExpressionSyntax) {
-        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+        transition (row.payload1 > 0) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> name(self.parser.members[row.payload0])
             _ -> unsupported()
         }
@@ -9344,11 +9348,26 @@ machine OmegaScalarCompiler::check_forward_reference(
     machine name(name: OmegaRelativeSpan) {
         transition self.pattern_binding(source, name) >= 0 {
             true -> unsupported()
-            _ -> parameter(name)
+            _ -> binding(name, self.value_cell(source, state_index, before, name.start, name.end))
         }
     }
-    machine parameter(name: OmegaRelativeSpan) {
-        let slot: i32 = self.value_cell(source, state_index, before, name.start, name.end);
+    // Only an existing reference forwards a carrier. A shared parameter
+    // can instead borrow a named place, including a field of an input.
+    // Use that path as the place so its root and byte range survive calls.
+    machine binding(name: OmegaRelativeSpan, slot: i32) {
+        transition (self.parser.expressions[expression].payload1 == 1) && (self.view_cell_type(slot) >= 400000) {
+            true -> parameter(name, slot)
+            _ -> implicit(name, slot)
+        }
+    }
+    machine implicit(name: OmegaRelativeSpan, slot: i32) {
+        transition (slot >= 0) && (expected / 100000 == 4) && (omega_reference_target(expected) > 0) {
+            true -> return self.check_borrow(source, state_index, before, expression, expected,
+                expression, 0, name.start)
+            _ -> unsupported()
+        }
+    }
+    machine parameter(name: OmegaRelativeSpan, slot: i32) {
         let entry: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (slot >= entry.first_parameter) && (slot < entry.first_parameter + entry.parameter_count) {
             true -> type(slot, name.start, self.parameter_types[slot])

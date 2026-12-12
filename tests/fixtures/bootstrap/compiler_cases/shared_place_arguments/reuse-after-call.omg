@@ -1,0 +1,16 @@
+data Cell {
+    number: u8;
+}
+machine main(
+) -> u8 {
+    mutable cell: Cell;
+    cell.number = 7;
+    let old: u8 = read(@mutable cell);
+    cell.number = 42;
+    read(@cell)
+}
+machine read(
+    cell: @Cell
+) -> u8 {
+    cell.number
+}
