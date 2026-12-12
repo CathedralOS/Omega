@@ -1,0 +1,254 @@
+use obligations_and_custody.omg as obl;
+use descriptors_mapped_and_staging.omg as dms;
+
+public trait FilesystemRuntimeTests {
+    machine run()
+        crashes? Trap;
+}
+
+data PoolWrite [copy] {
+    span: |obl|::TextSpan;
+    next_len: u64;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine append_literal(
+    pool: @mutable [u8],
+    pool_len: u64,
+    text: @[u8]
+) -> PoolWrite
+    requires pool_len <= pool.length
+    ensures result.next_len <= pool.length
+    crashes? Trap
+{
+    transition text.length <= pool.length - pool_len {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            copy_literal(pool, pool_len, text, 0u64);
+            let span: |obl|::TextSpan = |obl|::TextSpan { offset: pool_len, len: text.length };
+            PoolWrite { span: span, next_len: pool_len + text.length }
+        }
+    }
+}
+
+machine copy_literal(
+    pool: @mutable [u8],
+    dst: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires dst <= pool.length
+    requires src.length <= pool.length - dst
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx == src.length {
+        true -> {
+        },
+        false -> {
+            pool[dst + idx] = src[idx];
+            copy_literal(pool, dst, src, idx + 1u64)
+        }
+    }
+}
+
+public machine test_obligations_completion_failure_and_custody()
+    satisfies FilesystemRuntimeTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    let p_out_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
+    let p_out: PoolWrite = append_literal(@mutable pool[..], p_out_a.next_len, "out");
+    let p_out_a_sub: PoolWrite = append_literal(@mutable pool[..], p_out.next_len, "out/a.bin/nested");
+    let p_out_b: PoolWrite = append_literal(@mutable pool[..], p_out_a_sub.next_len, "out/b.bin");
+
+    // 1. Require obligations + ancestor/descendant collision checks.
+    mutable obligations: [|obl|::OutputObligationRow; 4];
+    let r1: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], 0u64, 1u64, p_out_a.span);
+    require_true(r1.status == |obl|::RT_OK && r1.obligation_id == 0u64 && r1.next_count == 1u64);
+
+    // Exact duplicate, ancestor ("out"), and descendant ("out/a.bin/nested") all collide.
+    let r_dup: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], r1.next_count, 2u64, p_out_a.span);
+    require_true(r_dup.status == |obl|::RT_ERR_NAME_COLLISION);
+    let r_anc: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], r1.next_count, 2u64, p_out.span);
+    require_true(r_anc.status == |obl|::RT_ERR_NAME_COLLISION);
+    let r_desc: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], r1.next_count, 2u64, p_out_a_sub.span);
+    require_true(r_desc.status == |obl|::RT_ERR_NAME_COLLISION);
+
+    // Disjoint sibling succeeds.
+    let r2: |obl|::RequireObligationOutcome = |obl|::require_output_obligation(@pool[..], @mutable obligations[..], r1.next_count, 2u64, p_out_b.span);
+    require_true(r2.status == |obl|::RT_OK && r2.obligation_id == 1u64 && r2.next_count == 2u64);
+
+    // 2. Sealed check & completion receipt.
+    let sealed: [|obl|::SealedOutputRow; 1] = [|obl|::SealedOutputRow { name: p_out_a.span, sealed_at: 4u64 }];
+    let can_a: |obl|::CanCompleteOutcome = |obl|::can_complete_obligation(@pool[..], @obligations[..], r2.next_count, @sealed[..], 1u64, 0u64, p_out_a.span);
+    require_true(can_a.status == |obl|::RT_OK && can_a.can_complete);
+    let can_b: |obl|::CanCompleteOutcome = |obl|::can_complete_obligation(@pool[..], @obligations[..], r2.next_count, @sealed[..], 1u64, 1u64, p_out_b.span);
+    require_true(can_b.status == |obl|::RT_OK && !can_b.can_complete);
+
+    mutable receipts: [|obl|::OutputReceiptRow; 4];
+    let comp_unsealed: |obl|::CompleteOutputOutcome = |obl|::complete_output_obligation(
+        @pool[..],
+        @mutable obligations[..],
+        r2.next_count,
+        @sealed[..],
+        1u64,
+        @mutable receipts[..],
+        0u64,
+        5u64,
+        1u64,
+        p_out_b.span
+    );
+    require_true(comp_unsealed.status == |obl|::RT_ERR_NOT_SEALED);
+
+    let comp_a: |obl|::CompleteOutputOutcome = |obl|::complete_output_obligation(
+        @pool[..],
+        @mutable obligations[..],
+        r2.next_count,
+        @sealed[..],
+        1u64,
+        @mutable receipts[..],
+        0u64,
+        5u64,
+        0u64,
+        p_out_a.span
+    );
+    require_true(comp_a.status == |obl|::RT_OK && comp_a.receipt_id == 0u64 && comp_a.next_receipt_count == 1u64);
+    require_true(receipts[0u64].sealed_at == 4u64 && receipts[0u64].completed_at == 5u64);
+
+    // Consuming an already-completed obligation fails.
+    require_true(|obl|::check_pending_obligation(@obligations[..], r2.next_count, 0u64) == |obl|::RT_ERR_ALREADY_CONSUMED);
+    require_true(|obl|::fail_output_obligation(@mutable obligations[..], r2.next_count, 6u64, 0u64) == |obl|::RT_ERR_ALREADY_CONSUMED);
+
+    // Failing pending obligation 1 succeeds.
+    require_true(|obl|::fail_output_obligation(@mutable obligations[..], r2.next_count, 6u64, 1u64) == |obl|::RT_OK);
+    require_true(obligations[1u64].state == |obl|::OBL_STATE_FAILED && obligations[1u64].failed_at == 6u64);
+
+    // 3. Custody finish accounting.
+    let fin_refused: |obl|::CustodyTotalsOutcome = |obl|::finish_runtime_custody(
+        true,
+        false,
+        6u64,
+        10u64,
+        @obligations[..],
+        r2.next_count,
+        @receipts[..],
+        comp_a.next_receipt_count
+    );
+    require_true(fin_refused.status == |obl|::RT_ERR_REFUSED);
+    let fin_inc: |obl|::CustodyTotalsOutcome = |obl|::finish_runtime_custody(
+        false,
+        true,
+        6u64,
+        10u64,
+        @obligations[..],
+        r2.next_count,
+        @receipts[..],
+        comp_a.next_receipt_count
+    );
+    require_true(fin_inc.status == |obl|::RT_ERR_INCOMPLETE_ATTEMPT);
+    // 6 attempts + 2 obligations + 1 receipt = 9 rows; 10 + 9 + 9 + 9 = 37 bytes.
+    let fin_ok: |obl|::CustodyTotalsOutcome = |obl|::finish_runtime_custody(
+        false,
+        false,
+        6u64,
+        10u64,
+        @obligations[..],
+        r2.next_count,
+        @receipts[..],
+        comp_a.next_receipt_count
+    );
+    require_true(fin_ok.status == |obl|::RT_OK && fin_ok.total_rows == 9u64 && fin_ok.total_bytes == 37u64);
+}
+
+public machine test_descriptors_mapped_readers_and_staging()
+    satisfies FilesystemRuntimeTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    let p_src: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
+    let p_sealed: PoolWrite = append_literal(@mutable pool[..], p_src.next_len, "gen/sealed.omg");
+    let p_open: PoolWrite = append_literal(@mutable pool[..], p_sealed.next_len, "gen/writing.omg");
+
+    // 1. Reader descriptor slot resolution (fd = slot + 3).
+    let descs: [|dms|::DescriptorRow; 3] = [
+        |dms|::DescriptorRow {
+            kind: |dms|::DESC_READER,
+            root: |obl|::BUILD_SOURCE_ROOT_IDENTITY,
+            name: p_src.span
+        },
+        |dms|::DescriptorRow {
+            kind: |dms|::DESC_OUTPUT,
+            root: |obl|::BUILD_OUTPUT_ROOT_IDENTITY,
+            name: p_open.span
+        },
+        |dms|::DescriptorRow { kind: |dms|::DESC_CLOSED, root: 0u64, name: p_src.span }
+    ];
+    let sl_bad_low: |dms|::ReaderSlotOutcome = |dms|::resolve_reader_slot(2u64, @descs[..], 3u64);
+    require_true(!sl_bad_low.valid);
+    let sl_ok: |dms|::ReaderSlotOutcome = |dms|::resolve_reader_slot(3u64, @descs[..], 3u64);
+    require_true(sl_ok.valid && sl_ok.slot == 0u64 && sl_ok.fd == 3i32);
+    let sl_writer: |dms|::ReaderSlotOutcome = |dms|::resolve_reader_slot(4u64, @descs[..], 3u64);
+    require_true(!sl_writer.valid);
+    let sl_closed: |dms|::ReaderSlotOutcome = |dms|::resolve_reader_slot(5u64, @descs[..], 3u64);
+    require_true(!sl_closed.valid);
+
+    // 2. Open flags & snapshot/errno mappings.
+    require_true(|dms|::classify_open_flags(0i32, false) == |dms|::OPEN_FLAGS_READ_OK);
+    require_true(|dms|::classify_open_flags(1i32, false) == |dms|::OPEN_FLAGS_REFUSE_WRITE);
+    require_true(|dms|::classify_open_flags(64i32, true) == |dms|::OPEN_FLAGS_REFUSE_WRITE);
+    require_true(|dms|::classify_open_flags(16i32, false) == |dms|::OPEN_FLAGS_UNSUPPORTED);
+
+    let e_sym: |dms|::ErrnoMapping = |dms|::map_snapshot_open_errno(|dms|::SNAPSHOT_SYMLINK_TRAVERSAL);
+    require_true(!e_sym.is_fatal && e_sym.errno == 40i32);
+    let e_range: |dms|::ErrnoMapping = |dms|::map_snapshot_open_errno(|dms|::SNAPSHOT_INVALID_RANGE);
+    require_true(e_range.is_fatal);
+    require_true(|dms|::map_last_errno_to_io_kind(40i32) == |dms|::IO_ERR_PERMISSION_DENIED);
+    require_true(|dms|::map_last_errno_to_io_kind(21i32) == |dms|::IO_ERR_IS_A_DIRECTORY);
+
+    // 3. Mapped directory access checks.
+    let m_ro_read: |dms|::MappedCheckOutcome = |dms|::check_mapped_access(true, false, true, |dms|::IO_OK, false, 0i32);
+    require_true(m_ro_read.allowed);
+    let m_ro_write: |dms|::MappedCheckOutcome = |dms|::check_mapped_access(true, false, false, |dms|::IO_OK, false, 0i32);
+    require_true(!m_ro_write.allowed && m_ro_write.refuse_access && m_ro_write.errno == 13i32);
+    let m_not_found: |dms|::MappedCheckOutcome = |dms|::check_mapped_access(false, false, true, |dms|::IO_ERR_NOT_FOUND, false, 0i32);
+    require_true(!m_not_found.allowed && !m_not_found.refuse_access && m_not_found.errno == 2i32);
+
+    // 4. Reader open routing across delegated, mapped, sealed output, active output writer, and source.
+    let sealed: [|obl|::SealedOutputRow; 1] = [|obl|::SealedOutputRow { name: p_sealed.span, sealed_at: 1u64 }];
+    require_true(|dms|::route_open_file_read(@pool[..], true, false, true, false, @sealed[..], 1u64, @descs[..], 3u64, p_src.span) == |dms|::OPEN_ROUTE_DELEGATED);
+    require_true(|dms|::route_open_file_read(@pool[..], false, true, false, false, @sealed[..], 1u64, @descs[..], 3u64, p_src.span) == |dms|::OPEN_ROUTE_MAPPED);
+    require_true(|dms|::route_open_file_read(@pool[..], false, false, true, true, @sealed[..], 1u64, @descs[..], 3u64, p_sealed.span) == |dms|::OPEN_ROUTE_OUTPUT_ROOT);
+    require_true(|dms|::route_open_file_read(@pool[..], false, false, true, true, @sealed[..], 1u64, @descs[..], 3u64, p_open.span) == |dms|::OPEN_ROUTE_ERR_PERMISSION_DENIED);
+    require_true(|dms|::route_open_file_read(@pool[..], false, false, true, false, @sealed[..], 1u64, @descs[..], 3u64, p_sealed.span) == |dms|::OPEN_ROUTE_SOURCE_ROOT);
+
+    // 5. Staging private destination & sponsor create errors.
+    require_true(|dms|::check_private_destination(false, |dms|::SNAPSHOT_NOT_FOUND) == |dms|::IO_ERR_INVALID_INPUT);
+    require_true(|dms|::check_private_destination(true, |dms|::SNAPSHOT_NOT_FOUND) == |dms|::IO_OK);
+    require_true(|dms|::check_private_destination(true, |dms|::SNAPSHOT_FOUND) == |dms|::IO_ERR_PERMISSION_DENIED);
+    require_true(|dms|::check_private_destination(true, |dms|::SNAPSHOT_SYMLINK_TRAVERSAL) == |dms|::IO_ERR_PERMISSION_DENIED);
+
+    let st_exists: |dms|::ErrnoMapping = |dms|::map_staging_create_error(|dms|::SPONSOR_ERR_ALREADY_EXISTS);
+    require_true(!st_exists.is_fatal && st_exists.errno == 17i32 && st_exists.io_kind == |dms|::IO_ERR_ALREADY_EXISTS);
+    let st_fatal: |dms|::ErrnoMapping = |dms|::map_staging_create_error(|dms|::SPONSOR_ERR_OTHER);
+    require_true(st_fatal.is_fatal);
+}
