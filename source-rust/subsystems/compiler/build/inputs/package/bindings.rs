@@ -277,8 +277,16 @@ impl IndependentComponentDescription {
     ) -> Self {
         let mut independent_suppliers: Vec<PackageKeyIdentity> =
             independent_suppliers.into_iter().collect();
-        independent_suppliers.sort_unstable();
-        independent_suppliers.dedup();
+        if independent_suppliers.len() > 1
+            && !independent_suppliers
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !independent_suppliers.is_sorted() {
+                independent_suppliers.sort_unstable();
+            }
+            independent_suppliers.dedup();
+        }
         Self {
             package,
             expected_subject,
@@ -301,5 +309,29 @@ impl IndependentComponentDescription {
 
     pub fn description(&self) -> &[u8] {
         &self.description
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn independent_component_suppliers_canonicalize_sorted_and_unsorted_inputs() {
+        let pkg = PackageKeyIdentity::from_digest([1u8; 32]).unwrap();
+        let subject = TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([2u8; 32]),
+        };
+        let a = PackageKeyIdentity::from_digest([3u8; 32]).unwrap();
+        let b = PackageKeyIdentity::from_digest([4u8; 32]).unwrap();
+        let c = PackageKeyIdentity::from_digest([5u8; 32]).unwrap();
+
+        let sorted = IndependentComponentDescription::new(pkg, subject, [a, b, c], vec![1]);
+        assert_eq!(sorted.independent_suppliers(), &[a, b, c]);
+
+        let unsorted_dup =
+            IndependentComponentDescription::new(pkg, subject, [c, a, b, a, c], vec![1]);
+        assert_eq!(unsorted_dup.independent_suppliers(), &[a, b, c]);
     }
 }

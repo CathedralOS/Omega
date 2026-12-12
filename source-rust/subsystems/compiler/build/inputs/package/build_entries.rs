@@ -74,14 +74,19 @@ impl PackageBuildEntries {
             );
             files.push((file, entry));
         }
-        files.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        for adjacent_pair in files.windows(2) {
-            if adjacent_pair[0].0 == adjacent_pair[1].0 && adjacent_pair[0].1 != adjacent_pair[1].1
-            {
-                return Err("Build stages disagree on the selected declaration's source".into());
+        if files.len() > 1 && !files.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !files.is_sorted_by(|left, right| left.0 <= right.0) {
+                files.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             }
+            for adjacent_pair in files.windows(2) {
+                if adjacent_pair[0].0 == adjacent_pair[1].0
+                    && adjacent_pair[0].1 != adjacent_pair[1].1
+                {
+                    return Err("Build stages disagree on the selected declaration's source".into());
+                }
+            }
+            files.dedup_by(|right, left| right.0 == left.0);
         }
-        files.dedup_by(|right, left| right.0 == left.0);
         let entries = Self { files };
         entries.require_capture(tree)?;
         Ok(entries)

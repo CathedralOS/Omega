@@ -251,19 +251,55 @@ public machine build_entries_from_selected(
         true -> collected,
         false -> {
             let raw_count: u64 = collected.entry_count;
-            match raw_count > 1u64 && entries_out.length > 1u64 {
-                true -> {
-                    sort_entries(name_bytes, entries_out, raw_count, 1u64);
-                },
+            let final_outcome: BuildEntriesOutcome = match raw_count <= 1u64 || (raw_count <= entries_out.length && entries_strictly_ascending(
+                    name_bytes,
+                    entries_out,
+                    raw_count,
+                    1u64
+                )) {
+                true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: raw_count },
                 false -> {
+                    match raw_count > 1u64 && entries_out.length > 1u64 {
+                        true -> {
+                            sort_entries(name_bytes, entries_out, raw_count, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    dedup_and_check_conflicts(name_bytes, entries_out, raw_count, 0u64, 0u64)
                 }
             };
-            let deduped: BuildEntriesOutcome = dedup_and_check_conflicts(name_bytes, entries_out, raw_count, 0u64, 0u64);
-            transition deduped.status != BUILD_ENTRIES_OK {
-                true -> deduped,
+            transition final_outcome.status != BUILD_ENTRIES_OK {
+                true -> final_outcome,
                 false -> {
-                    let capture_status: u8 = verify_build_entries_capture(name_bytes, entries_out, deduped.entry_count, captured_files);
-                    BuildEntriesOutcome { status: capture_status, entry_count: deduped.entry_count }
+                    let capture_status: u8 = verify_build_entries_capture(name_bytes, entries_out, final_outcome.entry_count, captured_files);
+                    BuildEntriesOutcome {
+                        status: capture_status,
+                        entry_count: final_outcome.entry_count
+                    }
+                }
+            }
+        }
+    }
+
+    machine entries_strictly_ascending(
+        bytes: @[u8],
+        buffer: @[PackageBuildEntryRow],
+        limit: u64,
+        index: u64
+    ) -> bool
+        requires limit <= buffer.length && index >= 1u64 && index <= limit
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> true,
+            true -> {
+                let prev: PackageBuildEntryRow = buffer[index - 1u64];
+                let cur: PackageBuildEntryRow = buffer[index];
+                let ordering: u8 = compare_name_ranges(bytes, prev.name_start, prev.name_length, cur.name_start, cur.name_length);
+                transition ordering == 0u8 {
+                    true -> entries_strictly_ascending(bytes, buffer, limit, index + 1u64),
+                    false -> false
                 }
             }
         }
