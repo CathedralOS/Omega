@@ -1,0 +1,330 @@
+/*
+source-to-psi/driver/parsed_files/parsed_files.omg:
+1:1 Omega port of source-import qualifier usage classification, selected
+parsed-file verification, and canonical file-order ranking from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const QUALIFIER_ROLE_CODE: u8 = 0u8;
+public const QUALIFIER_ROLE_PRODUCT: u8 = 1u8;
+public const QUALIFIER_ROLE_DESCRIPTION: u8 = 2u8;
+
+public const TAKE_SELECTED_OK: u8 = 0u8;
+public const TAKE_SELECTED_MISMATCH_OR_DUPLICATE: u8 = 1u8;
+public const TAKE_SELECTED_MISSING_SOURCE: u8 = 2u8;
+
+public const MAX_PARSED_FILES: u64 = 16u64;
+
+public data FileQualifierSummary [copy] {
+    role: u8;
+    in_machine_body: bool;
+}
+
+public data ParsedFileOccurrence [copy] {
+    source_id: u64;
+    matches_selected_metadata: bool;
+    has_package_identity: bool;
+    package_identity_id: u64;
+    logical_name_id: u64;
+    path_id: u64;
+}
+
+public data CanonicalFileOrder [copy] {
+    status: u8;
+    count: u64;
+    ordered_source_ids: [u64; 16];
+}
+
+data SeenSourceIds [copy] {
+    count: u64;
+    ids: [u64; 16];
+}
+
+data CanonicalOrderBuffer [copy] {
+    count: u64;
+    rows: [ParsedFileOccurrence; 16];
+}
+
+// Mirrors `SourceImport::requires_build_binding`.
+public machine import_requires_build_binding(
+    qualifiers: @[FileQualifierSummary]
+) -> bool
+    reaches none
+{
+    has_code_role(qualifiers, 0u64)
+
+    machine has_code_role(
+        qualifiers: @[FileQualifierSummary],
+        qualifier_index: u64
+    ) -> bool
+        reaches none
+        requires qualifier_index <= qualifiers.length
+        terminates by qualifiers.length - qualifier_index
+    {
+        match qualifier_index == qualifiers.length {
+            true -> false,
+            false ->
+                match qualifiers[qualifier_index].role == QUALIFIER_ROLE_CODE {
+                    true -> true,
+                    false -> has_code_role(qualifiers, qualifier_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `SourceImport::used_in`.
+public machine import_used_in_scope(
+    has_target_root: bool,
+    qualifiers: @[FileQualifierSummary],
+    scope: u8
+) -> bool
+    reaches none
+{
+    match scope == SCOPE_PRODUCT {
+        true -> qualifiers.length > 0u64,
+        false -> used_in_build(has_target_root, qualifiers, 0u64)
+    }
+
+    machine used_in_build(
+        has_target_root: bool,
+        qualifiers: @[FileQualifierSummary],
+        qualifier_index: u64
+    ) -> bool
+        reaches none
+        requires qualifier_index <= qualifiers.length
+        terminates by qualifiers.length - qualifier_index
+    {
+        match qualifier_index == qualifiers.length {
+            true -> false,
+            false -> {
+                let role: u8 = qualifiers[qualifier_index].role;
+                let counts: bool = role == QUALIFIER_ROLE_CODE || (role == QUALIFIER_ROLE_DESCRIPTION && has_target_root);
+                match counts {
+                    true -> true,
+                    false -> used_in_build(has_target_root, qualifiers, qualifier_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SourceImport::used_in_declaration_query`.
+public machine import_used_in_declaration_query(
+    has_target_root: bool,
+    qualifiers: @[FileQualifierSummary],
+    scope: u8
+) -> bool
+    reaches none
+{
+    match scope == SCOPE_PRODUCT {
+        true -> any_outside_machine_body(qualifiers, 0u64),
+        false -> import_used_in_scope(has_target_root, qualifiers, scope)
+    }
+
+    machine any_outside_machine_body(
+        qualifiers: @[FileQualifierSummary],
+        qualifier_index: u64
+    ) -> bool
+        reaches none
+        requires qualifier_index <= qualifiers.length
+        terminates by qualifiers.length - qualifier_index
+    {
+        match qualifier_index == qualifiers.length {
+            true -> false,
+            false ->
+                match !qualifiers[qualifier_index].in_machine_body {
+                    true -> true,
+                    false -> any_outside_machine_body(qualifiers, qualifier_index + 1u64)
+                }
+        }
+    }
+}
+
+machine canonical_occurrence_less_than(
+    left: ParsedFileOccurrence,
+    right: ParsedFileOccurrence
+) -> bool
+    reaches none
+{
+    match left.has_package_identity != right.has_package_identity {
+        true -> !left.has_package_identity,
+        false ->
+            match left.has_package_identity && left.package_identity_id != right.package_identity_id {
+                true -> left.package_identity_id < right.package_identity_id,
+                false ->
+                    match left.logical_name_id != right.logical_name_id {
+                        true -> left.logical_name_id < right.logical_name_id,
+                        false -> left.path_id < right.path_id
+                    }
+            }
+    }
+}
+
+// Mirrors `SourceSyntax::take_selected_items` + `canonicalize_file_order`.
+public machine take_and_canonicalize_selected_files(
+    parsed_files: @[ParsedFileOccurrence],
+    expected_selected_count: u64,
+    output: @mutable CanonicalFileOrder
+) -> u8
+    reaches none
+    requires parsed_files.length <= MAX_PARSED_FILES
+{
+    output.status = TAKE_SELECTED_OK;
+    output.count = 0u64;
+    mutable seen: SeenSourceIds;
+    seen.count = 0u64;
+    let validate_status: u8 = validate_files(parsed_files, 0u64, @mutable seen);
+    match validate_status != TAKE_SELECTED_OK {
+        true -> {
+            output.status = validate_status;
+            validate_status
+        },
+        false ->
+            match seen.count != expected_selected_count {
+                true -> {
+                    output.status = TAKE_SELECTED_MISSING_SOURCE;
+                    TAKE_SELECTED_MISSING_SOURCE
+                },
+                false -> {
+                    mutable sorted: CanonicalOrderBuffer;
+                    sorted.count = 0u64;
+                    insert_all_canonical(parsed_files, 0u64, @mutable sorted);
+                    copy_ordered_ids(@sorted, 0u64, parsed_files.length, output);
+                    output.status = TAKE_SELECTED_OK;
+                    TAKE_SELECTED_OK
+                }
+            }
+    }
+
+    machine seen_contains(
+        seen: @SeenSourceIds,
+        remaining: u64,
+        source_id: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_PARSED_FILES
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match seen.ids[item_index] == source_id {
+                    true -> true,
+                    false -> seen_contains(seen, item_index, source_id)
+                }
+            }
+        }
+    }
+
+    machine validate_files(
+        parsed_files: @[ParsedFileOccurrence],
+        file_index: u64,
+        seen: @mutable SeenSourceIds
+    ) -> u8
+        reaches none
+        requires parsed_files.length <= MAX_PARSED_FILES
+        requires file_index <= parsed_files.length
+        terminates by parsed_files.length - file_index
+    {
+        match file_index == parsed_files.length {
+            true -> TAKE_SELECTED_OK,
+            false -> {
+                let file: ParsedFileOccurrence = parsed_files[file_index];
+                let bounded_seen: u64 = match seen.count <= MAX_PARSED_FILES {
+                    true -> seen.count,
+                    false -> MAX_PARSED_FILES
+                };
+                match !file.matches_selected_metadata || seen_contains(seen, bounded_seen, file.source_id) {
+                    true -> TAKE_SELECTED_MISMATCH_OR_DUPLICATE,
+                    false ->
+                        match seen.count < MAX_PARSED_FILES {
+                            true -> {
+                                let write_index: u64 = seen.count;
+                                seen.ids[write_index] = file.source_id;
+                                seen.count = write_index + 1u64;
+                                validate_files(parsed_files, file_index + 1u64, seen)
+                            },
+                            false -> TAKE_SELECTED_MISMATCH_OR_DUPLICATE
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_and_insert(
+        sorted: @mutable CanonicalOrderBuffer,
+        insert_index: u64,
+        candidate: ParsedFileOccurrence
+    )
+        reaches none
+        requires insert_index < MAX_PARSED_FILES
+        terminates by insert_index
+    {
+        match insert_index == 0u64 {
+            true -> {
+                sorted.rows[0u64] = candidate;
+            },
+            false -> {
+                let prev_index: u64 = insert_index - 1u64;
+                match canonical_occurrence_less_than(candidate, sorted.rows[prev_index]) {
+                    false -> {
+                        sorted.rows[insert_index] = candidate;
+                    },
+                    true -> {
+                        sorted.rows[insert_index] = sorted.rows[prev_index];
+                        shift_and_insert(sorted, prev_index, candidate)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_all_canonical(
+        parsed_files: @[ParsedFileOccurrence],
+        file_index: u64,
+        sorted: @mutable CanonicalOrderBuffer
+    )
+        reaches none
+        requires parsed_files.length <= MAX_PARSED_FILES
+        requires file_index <= parsed_files.length
+        terminates by parsed_files.length - file_index
+    {
+        match file_index == parsed_files.length {
+            true -> {
+                sorted.count = parsed_files.length;
+            },
+            false -> {
+                shift_and_insert(sorted, file_index, parsed_files[file_index]);
+                insert_all_canonical(parsed_files, file_index + 1u64, sorted)
+            }
+        }
+    }
+
+    machine copy_ordered_ids(
+        sorted: @CanonicalOrderBuffer,
+        file_index: u64,
+        total_count: u64,
+        output: @mutable CanonicalFileOrder
+    )
+        reaches none
+        requires total_count <= MAX_PARSED_FILES
+        requires file_index <= total_count
+        terminates by total_count - file_index
+    {
+        match file_index == total_count {
+            true -> {
+                output.count = total_count;
+            },
+            false -> {
+                output.ordered_source_ids[file_index] = sorted.rows[file_index].source_id;
+                copy_ordered_ids(sorted, file_index + 1u64, total_count, output)
+            }
+        }
+    }
+}

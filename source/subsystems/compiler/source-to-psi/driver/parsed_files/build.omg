@@ -1,0 +1,8 @@
+use parsed_files_test.omg as parsed_files_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_parsed_files" };
+    _ = builder.tests.group::<|parsed_files_tests|::CompilerDriverParsedFilesTests::run>();
+}
