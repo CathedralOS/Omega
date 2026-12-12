@@ -600,6 +600,52 @@ machine binary_search_projected_coordinate_loop(
     }
 }
 
+machine binary_search_projected_coordinate(
+    projected: @[ProjectedCatalogDependency; 16],
+    projected_count: u64,
+    target: ProjectedCatalogDependency
+) -> CoordinateSearchResult
+    requires projected_count <= 16u64
+{
+    match projected_count == 0u64 {
+        true -> CoordinateSearchResult { found: false, slot_index: 0u64 },
+        false -> {
+            let last_index: u64 = projected_count - 1u64;
+            let last_order: u64 = compare_projected_coordinate(projected[last_index], target);
+            transition (last_order == COMPARE_LESS) {
+                true -> CoordinateSearchResult { found: false, slot_index: projected_count },
+                false -> {
+                    transition (last_order == COMPARE_EQUAL) {
+                        true -> CoordinateSearchResult { found: true, slot_index: last_index },
+                        false -> {
+                            match last_index == 0u64 {
+                                true -> CoordinateSearchResult { found: false, slot_index: 0u64 },
+                                false -> {
+                                    let first_order: u64 = compare_projected_coordinate(projected[0u64], target);
+                                    transition (first_order == COMPARE_GREATER) {
+                                        true -> CoordinateSearchResult { found: false, slot_index: 0u64 },
+                                        false -> {
+                                            transition (first_order == COMPARE_EQUAL) {
+                                                true -> CoordinateSearchResult { found: true, slot_index: 0u64 },
+                                                false -> {
+                                                    match last_index == 1u64 {
+                                                        true -> CoordinateSearchResult { found: false, slot_index: 1u64 },
+                                                        false -> binary_search_projected_coordinate_loop(projected, target, 1u64, last_index - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_projected_right_loop(
     projected: @mutable [ProjectedCatalogDependency; 16],
     insert_index: u64,
@@ -633,16 +679,31 @@ machine project_catalog_dependencies_loop(
         false -> CatalogProjectionSummary { status: CAT_OK, projected_count: projected_count },
         true -> {
             let candidate: ProjectedCatalogDependency = observations[observation_index];
-            let append_tail: bool = match projected_count == 0u64 {
-                true -> true,
-                false -> compare_projected_coordinate(projected[projected_count - 1u64], candidate) == COMPARE_LESS
-            };
-            transition (append_tail) {
+            let search: CoordinateSearchResult = binary_search_projected_coordinate(projected, projected_count, candidate);
+            transition (search.found) {
                 true -> {
-                    transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64) {
+                    transition (search.slot_index < 16u64 && projected[search.slot_index].custody_digest == candidate.custody_digest) {
+                        true ->
+                            project_catalog_dependencies_loop(
+                                observations,
+                                observation_count,
+                                observation_index + 1u64,
+                                maximum_dependency_requests,
+                                projected,
+                                projected_count
+                            ),
+                        false -> CatalogProjectionSummary {
+                                status: CAT_ERR_OBSERVATION_DISAGREES,
+                                projected_count: projected_count
+                            }
+                    }
+                },
+                false -> {
+                    transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64 || search.slot_index > projected_count) {
                         true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: projected_count },
                         false -> {
-                            projected[projected_count] = candidate;
+                            shift_projected_right_loop(projected, search.slot_index, projected_count);
+                            projected[search.slot_index] = candidate;
                             project_catalog_dependencies_loop(
                                 observations,
                                 observation_count,
@@ -651,45 +712,6 @@ machine project_catalog_dependencies_loop(
                                 projected,
                                 projected_count + 1u64
                             )
-                        }
-                    }
-                },
-                false -> {
-                    let search: CoordinateSearchResult = binary_search_projected_coordinate_loop(projected, candidate, 0u64, projected_count);
-                    transition (search.found) {
-                        true -> {
-                            transition (search.slot_index < 16u64 && projected[search.slot_index].custody_digest == candidate.custody_digest) {
-                                true ->
-                                    project_catalog_dependencies_loop(
-                                        observations,
-                                        observation_count,
-                                        observation_index + 1u64,
-                                        maximum_dependency_requests,
-                                        projected,
-                                        projected_count
-                                    ),
-                                false -> CatalogProjectionSummary {
-                                        status: CAT_ERR_OBSERVATION_DISAGREES,
-                                        projected_count: projected_count
-                                    }
-                            }
-                        },
-                        false -> {
-                            transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64 || search.slot_index > projected_count) {
-                                true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: projected_count },
-                                false -> {
-                                    shift_projected_right_loop(projected, search.slot_index, projected_count);
-                                    projected[search.slot_index] = candidate;
-                                    project_catalog_dependencies_loop(
-                                        observations,
-                                        observation_count,
-                                        observation_index + 1u64,
-                                        maximum_dependency_requests,
-                                        projected,
-                                        projected_count + 1u64
-                                    )
-                                }
-                            }
                         }
                     }
                 }

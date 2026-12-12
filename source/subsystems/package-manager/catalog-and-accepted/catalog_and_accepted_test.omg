@@ -801,3 +801,213 @@ public machine test_catalog_projection_dedup_and_unsorted_custody_validation()
     assert_true(|cv|::validate_catalog_dependencies(@repeated_workspace_deps, 2u64, @sources_unsorted_ok, 3u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_OK);
     assert_true(|cv|::validate_catalog_dependencies(@repeated_workspace_deps, 2u64, @sources_unsorted_conflict, 3u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_ERR_CUSTODY_CONFLICT);
 }
+
+public machine test_catalog_and_accepted_lookup_fast_paths()
+    satisfies CatalogAndAcceptedTests::run
+    crashes? Trap
+{
+    let empty_projected: |cv|::ProjectedCatalogDependency = empty_projected_dependency();
+    let row_1: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 1u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        custody_digest: 11u64
+    };
+    let row_2: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 2u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        custody_digest: 22u64
+    };
+    let row_3: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 3u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        custody_digest: 33u64
+    };
+    let row_4: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 4u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        custody_digest: 44u64
+    };
+    let row_5: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 5u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        custody_digest: 55u64
+    };
+    // Exercises empty, prepend before head, tail append, middle insert (len==2),
+    // narrowed interior insert (len>=3), plus head/tail/interior duplicate hits
+    let observations: [|cv|::ProjectedCatalogDependency; 16] = [
+        row_4,
+        row_2,
+        row_5,
+        row_1,
+        row_3,
+        row_1,
+        row_5,
+        row_3,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected
+    ];
+    mutable projected_out: [|cv|::ProjectedCatalogDependency; 16] = [
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected
+    ];
+    let summary: |cv|::CatalogProjectionSummary = |cv|::project_catalog_dependencies(@observations, 8u64, 16u64, @mutable projected_out);
+    assert_true(summary.status == |cv|::CAT_OK);
+    assert_true(summary.projected_count == 5u64);
+    assert_true(projected_out[0u64].custody_digest == 11u64);
+    assert_true(projected_out[1u64].custody_digest == 22u64);
+    assert_true(projected_out[2u64].custody_digest == 33u64);
+    assert_true(projected_out[3u64].custody_digest == 44u64);
+    assert_true(projected_out[4u64].custody_digest == 55u64);
+
+    // Exercises bsearch_pkg and bsearch_edge empty, 1-elem, 2-elem, head, tail, interior, and misses
+    let p0: |asa|::LockedPackageRow = empty_lpkg();
+    let e0: |asa|::LockedEdgeRow = empty_ledge();
+    let pkgs: [|asa|::LockedPackageRow; 16] = [
+        |asa|::LockedPackageRow {
+            key_id: 10u64,
+            lineage: 100u64,
+            resolution_id: 1u64,
+            nav_id: 0u64,
+            projection_hash: 11u64
+        },
+        |asa|::LockedPackageRow {
+            key_id: 20u64,
+            lineage: 200u64,
+            resolution_id: 2u64,
+            nav_id: 0u64,
+            projection_hash: 22u64
+        },
+        |asa|::LockedPackageRow {
+            key_id: 30u64,
+            lineage: 300u64,
+            resolution_id: 3u64,
+            nav_id: 0u64,
+            projection_hash: 33u64
+        },
+        |asa|::LockedPackageRow {
+            key_id: 40u64,
+            lineage: 400u64,
+            resolution_id: 4u64,
+            nav_id: 0u64,
+            projection_hash: 44u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let edges: [|asa|::LockedEdgeRow; 32] = [
+        |asa|::LockedEdgeRow {
+            requester_key: 10u64,
+            purpose: |asa|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            request_hash: 101u64
+        },
+        |asa|::LockedEdgeRow {
+            requester_key: 20u64,
+            purpose: |asa|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            request_hash: 201u64
+        },
+        |asa|::LockedEdgeRow {
+            requester_key: 30u64,
+            purpose: |asa|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            request_hash: 301u64
+        },
+        |asa|::LockedEdgeRow {
+            requester_key: 40u64,
+            purpose: |asa|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            request_hash: 401u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    // Empty table misses
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 0u64, @edges, 4u64, 10u64, true, 10u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 0u64, 10u64, true, 10u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_ERR_OCCURRENCE_ABSENT);
+    // 1-element table hit & miss
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 1u64, @edges, 1u64, 10u64, true, 10u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 1u64, @edges, 1u64, 10u64, true, 15u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+    // 2-element table middle miss
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 15u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 2u64, 10u64, true, 10u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_BUILD, 0u64, 101u64) == |asa|::ADM_ERR_OCCURRENCE_ABSENT);
+    // 4-element table head, interior, tail hits, and before-head / interior / after-tail misses
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 10u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 30u64, 3u64, 0u64, 33u64, |asa|::PURPOSE_PRODUCT, 0u64, 301u64) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 40u64, 4u64, 0u64, 44u64, |asa|::PURPOSE_PRODUCT, 0u64, 401u64) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 5u64, 1u64, 0u64, 11u64, |asa|::PURPOSE_PRODUCT, 0u64, 101u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 25u64, 2u64, 0u64, 22u64, |asa|::PURPOSE_PRODUCT, 0u64, 201u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 50u64, 4u64, 0u64, 44u64, |asa|::PURPOSE_PRODUCT, 0u64, 401u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 4u64, @edges, 4u64, 10u64, true, 20u64, 2u64, 0u64, 22u64, |asa|::PURPOSE_PRODUCT, 1u64, 201u64) == |asa|::ADM_ERR_OCCURRENCE_ABSENT);
+}

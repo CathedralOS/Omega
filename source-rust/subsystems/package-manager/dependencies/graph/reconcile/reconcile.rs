@@ -235,15 +235,33 @@ impl PendingSourceResolution {
 
 impl SourceClosureTraversal {
     fn lookup_package_slot(&self, target: &PackageKey) -> Result<usize, usize> {
-        if let Some(&last_slot) = self.package_indices_by_key.last() {
-            match self.packages[last_slot].key.cmp(target) {
-                std::cmp::Ordering::Less => return Err(self.package_indices_by_key.len()),
-                std::cmp::Ordering::Equal => return Ok(self.package_indices_by_key.len() - 1),
-                std::cmp::Ordering::Greater => {}
-            }
+        let Some(&last_slot) = self.package_indices_by_key.last() else {
+            return Err(0);
+        };
+        let last_index = self.package_indices_by_key.len() - 1;
+        match self.packages[last_slot].key.cmp(target) {
+            std::cmp::Ordering::Less => return Err(self.package_indices_by_key.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Greater => {}
         }
-        self.package_indices_by_key
+        if last_index == 0 {
+            return Err(0);
+        }
+        let first_slot = self.package_indices_by_key[0];
+        match self.packages[first_slot].key.cmp(target) {
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index == 1 {
+            return Err(1);
+        }
+        match self.package_indices_by_key[1..last_index]
             .binary_search_by(|&slot| self.packages[slot].key.cmp(target))
+        {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
     }
 
     fn lookup_acquired(
@@ -251,15 +269,32 @@ impl SourceClosureTraversal {
         lineage: &build_consent::source_acquisition::SourceLineage,
         navigation: &PackageSourceNavigation,
     ) -> Result<usize, usize> {
-        if let Some(last) = self.acquired.last() {
-            match compare_acquired_custody(last, lineage, navigation) {
-                std::cmp::Ordering::Less => return Err(self.acquired.len()),
-                std::cmp::Ordering::Equal => return Ok(self.acquired.len() - 1),
-                std::cmp::Ordering::Greater => {}
-            }
+        let Some(last) = self.acquired.last() else {
+            return Err(0);
+        };
+        let last_index = self.acquired.len() - 1;
+        match compare_acquired_custody(last, lineage, navigation) {
+            std::cmp::Ordering::Less => return Err(self.acquired.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Greater => {}
         }
-        self.acquired
+        if last_index == 0 {
+            return Err(0);
+        }
+        match compare_acquired_custody(&self.acquired[0], lineage, navigation) {
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index == 1 {
+            return Err(1);
+        }
+        match self.acquired[1..last_index]
             .binary_search_by(|custody| compare_acquired_custody(custody, lineage, navigation))
+        {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
     }
 
     fn advance<E>(mut self) -> Result<SourceClosureStep, PackageSourceClosureResolutionError<E>> {

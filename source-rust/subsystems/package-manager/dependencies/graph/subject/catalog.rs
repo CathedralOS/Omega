@@ -31,6 +31,79 @@ impl CanonicalCatalogDependency {
     }
 }
 
+fn lookup_catalog_coordinate(
+    dependencies: &[CanonicalCatalogDependency],
+    coordinate: &(&CatalogObserver, Option<usize>, DependencyPurpose, usize),
+) -> Result<usize, usize> {
+    let Some(last) = dependencies.last() else {
+        return Err(0);
+    };
+    let last_index = dependencies.len() - 1;
+    match last.coordinate().cmp(coordinate) {
+        std::cmp::Ordering::Less => return Err(dependencies.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match dependencies[0].coordinate().cmp(coordinate) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match dependencies[1..last_index]
+        .binary_search_by(|existing| existing.coordinate().cmp(coordinate))
+    {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
+fn contains_sorted_pair<T: Ord>(pairs: &[T], target: &T) -> bool {
+    let Some(first) = pairs.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = pairs.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match pairs[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    pairs[1..last_index].binary_search(target).is_ok()
+}
+
+fn first_membership_index(memberships: &[(&PackageKey, usize)], target: &PackageKey) -> usize {
+    let Some((first_key, _)) = memberships.first() else {
+        return 0;
+    };
+    if *first_key >= target {
+        return 0;
+    }
+    let last_index = memberships.len() - 1;
+    if memberships[last_index].0 < target {
+        return memberships.len();
+    }
+    if last_index == 1 || memberships[last_index - 1].0 < target {
+        return last_index;
+    }
+    1 + memberships[1..last_index].partition_point(|(key, _)| *key < target)
+}
+
 fn record_catalog_inputs<'a>(
     observer: &CatalogObserver,
     inputs: &'a [CatalogInput],
@@ -55,18 +128,7 @@ fn record_catalog_inputs<'a>(
             provider,
         };
         let coordinate = dependency.coordinate();
-        if dependencies
-            .last()
-            .is_none_or(|last| last.coordinate() < coordinate)
-        {
-            if dependencies.len() >= limits.maximum_dependency_requests {
-                return Err(Error::new("catalog execution exceeds its dependency limit"));
-            }
-            dependencies.push(dependency);
-            pending.push(&graph.closure);
-            continue;
-        }
-        match dependencies.binary_search_by(|existing| existing.coordinate().cmp(&coordinate)) {
+        match lookup_catalog_coordinate(dependencies, &coordinate) {
             Ok(existing_index) => {
                 if dependencies[existing_index] != dependency {
                     return Err(Error::new(
@@ -78,7 +140,11 @@ fn record_catalog_inputs<'a>(
                 if dependencies.len() >= limits.maximum_dependency_requests {
                     return Err(Error::new("catalog execution exceeds its dependency limit"));
                 }
-                dependencies.insert(insert_index, dependency);
+                if insert_index == dependencies.len() {
+                    dependencies.push(dependency);
+                } else {
+                    dependencies.insert(insert_index, dependency);
+                }
                 pending.push(&graph.closure);
             }
         }
@@ -220,17 +286,44 @@ fn graph_matches_member_ledger(
     expected_alias: &str,
     selected: &ResolvedSourceIdentity,
 ) -> bool {
-    graph
-        .dependency_requests
-        .binary_search_by(|recorded| {
-            recorded
-                .requester
-                .cmp(member_key)
-                .then(recorded.purpose.cmp(&dependency.purpose))
-                .then(recorded.dependency_index.cmp(&dependency.ordinal))
-        })
-        .ok()
-        .map(|recorded_index| &graph.dependency_requests[recorded_index])
+    let requests = &graph.dependency_requests;
+    let compare = |recorded: &super::CanonicalDependencySourceSelection| {
+        recorded
+            .requester
+            .cmp(member_key)
+            .then(recorded.purpose.cmp(&dependency.purpose))
+            .then(recorded.dependency_index.cmp(&dependency.ordinal))
+    };
+    let Some(first) = requests.first() else {
+        return false;
+    };
+    let recorded_index = match compare(first) {
+        std::cmp::Ordering::Equal => Some(0),
+        std::cmp::Ordering::Greater => None,
+        std::cmp::Ordering::Less => {
+            let last_index = requests.len() - 1;
+            if last_index == 0 {
+                None
+            } else {
+                match compare(&requests[last_index]) {
+                    std::cmp::Ordering::Equal => Some(last_index),
+                    std::cmp::Ordering::Less => None,
+                    std::cmp::Ordering::Greater => {
+                        if last_index == 1 {
+                            None
+                        } else {
+                            requests[1..last_index]
+                                .binary_search_by(compare)
+                                .ok()
+                                .map(|offset| offset + 1)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    recorded_index
+        .map(|index| &requests[index])
         .is_some_and(|recorded| {
             recorded.request == dependency.request
                 && recorded.alias.as_str() == expected_alias
@@ -310,10 +403,10 @@ pub(super) fn validate(
             );
             if previous_anchored_workspace != Some(workspace_key) {
                 let anchored = if let Some(pairs) = anchored_member_pairs.as_deref() {
-                    pairs.binary_search(&workspace_key).is_ok()
+                    contains_sorted_pair(pairs, &workspace_key)
                 } else if previous_anchored_workspace.is_some() {
                     let pairs = collect_anchored_member_pairs(subject, dependencies, budget)?;
-                    let found = pairs.binary_search(&workspace_key).is_ok();
+                    let found = contains_sorted_pair(&pairs, &workspace_key);
                     anchored_member_pairs = Some(pairs);
                     found
                 } else {
@@ -354,7 +447,7 @@ pub(super) fn validate(
                         package_graphs.insert(built).as_slice()
                     }
                 };
-                let start = memberships.partition_point(|(key, _)| *key < member.key());
+                let start = first_membership_index(memberships, member.key());
                 for &(key, graph_index) in &memberships[start..] {
                     if key != member.key() {
                         break;
