@@ -90,7 +90,7 @@ The additional files `graphs.csv` and `problems.csv` preserve the raw graph and 
 
 ```text
 mbx test -p selected-instructions-to-bound-framed-machine --features allocation-research --lib
-mbx test -p selected-instructions-to-bound-framed-machine --features allocation-research --lib replay_allocation_capture -- --ignored --nocapture
+mbx test -p selected-instructions-to-bound-framed-machine --features allocation-research --lib replay_allocation_capture -- --nocapture
 mbx test -p selected-instructions-to-bound-framed-machine --lib
 mbx clippy -p selected-instructions-to-bound-framed-machine --all-targets --features allocation-research -- -D warnings
 ```

@@ -307,9 +307,27 @@ fn audit(directory: &Path) {
 }
 
 #[test]
-#[ignore = "requires OMEGA_REPLAY_DIR with independent capture directories"]
 fn replay_allocation_capture() {
-    let root = std::path::PathBuf::from(std::env::var_os("OMEGA_REPLAY_DIR").unwrap());
+    // Identifying the ends of an induced path closes a chordless square.
+    let raw = "1,0,0 1 2 3 4,0 0.1 0.1 0.1 0.1,0.1 1.2 2.3 3.4,,0.4.7,,0.2";
+    let projected = "1,0,0:0:0: 1:1:1:,0 0.1 0.1 0.1,0.1 1.2 2.3 3.0,,0.2,0.1.0.1";
+    let fields = raw.split(',').collect::<Vec<_>>();
+    let (instance, homes) = problem(&projected.split(',').collect::<Vec<_>>());
+    let mut steps = Vec::new();
+    trace(&fields, &instance, &mut steps);
+    let steps = String::from_utf8(steps).unwrap();
+    assert_eq!(steps.lines().count(), 2);
+    assert!(steps.contains("transfer,0.4.7,true,4,4,false,loss,"));
+    assert!(steps.trim_end().ends_with(",0.1.2.3.4"));
+    assert_eq!(
+        super::certificate::certify(&instance, &homes).cost,
+        Some((0, 0))
+    );
+
+    let Some(directory) = std::env::var_os("OMEGA_REPLAY_DIR") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(directory);
     let mut cases = Vec::new();
     if root.join("graphs.csv").is_file() {
         cases.push(root);
