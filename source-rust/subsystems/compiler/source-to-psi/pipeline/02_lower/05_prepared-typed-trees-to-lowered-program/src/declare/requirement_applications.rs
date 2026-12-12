@@ -259,6 +259,14 @@ impl RequirementApplicationSource {
         &self,
         identities: &mut TerminalIdentityTableBuilder,
     ) -> Vec<terminal_psi::ClosedReachArgument> {
+        if self.arguments.is_empty()
+            || self
+                .arguments
+                .iter()
+                .any(|argument| matches!(argument, RequirementArgumentSource::Machine(..)))
+        {
+            return Vec::new();
+        }
         self.publish_arguments(identities, |_, _| Err(()))
             .unwrap_or_default()
     }
@@ -271,6 +279,9 @@ impl RequirementApplicationSource {
             Option<&super::CallbackBounds>,
         ) -> Result<(terminal_psi::TerminalIdentityIndex, [u8; 32]), E>,
     ) -> Result<Vec<terminal_psi::ClosedReachArgument>, E> {
+        if self.arguments.is_empty() {
+            return Ok(Vec::new());
+        }
         self.arguments
             .iter()
             .map(|argument| {
@@ -346,18 +357,19 @@ pub(super) fn complete_callbacks(
         return Ok(());
     }
     let symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
-    let mut contracts: Vec<_> = module
-        .machines
-        .iter()
-        .filter_map(|machine| {
-            Some((
-                symbol_key(*program.symbols.get(machine.id)?),
-                machine,
-                machine.declaration.as_ref()?,
-            ))
-        })
-        .collect();
-    contracts.sort_unstable_by_key(|(symbol, _, _)| *symbol);
+    let mut contracts = Vec::with_capacity(module.machines.len());
+    for machine in &module.machines {
+        let (Some(symbol), Some(declaration)) = (
+            program.symbols.get(machine.id),
+            machine.declaration.as_ref(),
+        ) else {
+            continue;
+        };
+        contracts.push((symbol_key(*symbol), machine, declaration));
+    }
+    if contracts.len() > 1 {
+        contracts.sort_unstable_by_key(|(symbol, _, _)| *symbol);
+    }
     for boundary in &mut module.interfaces.boundary_machines {
         let Some(application) = selected_application(boundary.id) else {
             continue;
