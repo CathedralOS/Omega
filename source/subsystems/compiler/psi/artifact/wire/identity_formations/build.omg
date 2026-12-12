@@ -1,0 +1,8 @@
+use identity_formations_test.omg as iftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_identity_formations" };
+    _ = builder.tests.group::<|iftest|::IdentityFormationsTests::run>();
+}
