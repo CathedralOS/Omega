@@ -20,6 +20,8 @@ public data Bufs {
     large_frame: [u64; 10];
     large_trans: [u64; 6];
     seen_scratch: [u64; 12];
+    hashed_frame: [u64; 10];
+    hash_buckets: [u64; 32];
 }
 
 public trait ProjectServicesAndCommandStateTests {
@@ -237,6 +239,24 @@ machine test_services_requests_handoffs_and_frames(
         && bufs.large_frame[4] == 5u64 && bufs.large_frame[5] == 2u64 && bufs.large_frame[6] == 8u64 && bufs.large_frame[7] == 4u64 && bufs.large_frame[8] == 6u64);
     let m2: u64 = |ps|::merge_bundled_child_frame_indexed(@mutable bufs.large_frame[..], m1, @bufs.large_trans[0..1], 3u64, @mutable bufs.seen_scratch[..]);
     require_true(m2 == 9u64);
+
+    // O(1) flat open-addressed hashed deduplication matches arrival order and handles collisions (keys mod 32 colliding at slot 1)
+    bufs.hashed_frame[0] = 9u64;
+    bufs.hashed_frame[1] = 3u64;
+    bufs.hashed_frame[2] = 7u64;
+    bufs.hashed_frame[3] = 1u64;
+    bufs.hashed_frame[4] = 33u64;
+    bufs.large_trans[0] = 7u64;
+    bufs.large_trans[1] = 65u64;
+    bufs.large_trans[2] = 9u64;
+    bufs.large_trans[3] = 33u64;
+    bufs.large_trans[4] = 65u64;
+    bufs.large_trans[5] = 4u64;
+    let h1: u64 = |ps|::merge_bundled_child_frame_hashed(@mutable bufs.hashed_frame[..], 5u64, @bufs.large_trans[..], 97u64, @mutable bufs.hash_buckets[..]);
+    require_true(h1 == 8u64 && bufs.hashed_frame[0] == 9u64 && bufs.hashed_frame[1] == 3u64 && bufs.hashed_frame[2] == 7u64 && bufs.hashed_frame[3] == 1u64
+        && bufs.hashed_frame[4] == 33u64 && bufs.hashed_frame[5] == 65u64 && bufs.hashed_frame[6] == 4u64 && bufs.hashed_frame[7] == 97u64);
+    let h2: u64 = |ps|::merge_bundled_child_frame_hashed(@mutable bufs.hashed_frame[..], h1, @bufs.large_trans[0..2], 33u64, @mutable bufs.hash_buckets[..]);
+    require_true(h2 == 8u64);
 }
 
 machine test_command_admission_targets_and_completion(

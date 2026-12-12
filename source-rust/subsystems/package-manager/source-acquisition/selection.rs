@@ -280,8 +280,10 @@ impl<Member> SelectedPathTable<Member> {
     }
 
     fn into_sorted_vec(mut self) -> Vec<(Vec<u8>, Member)> {
-        self.rows
-            .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        if self.rows.len() > 1 && !self.rows.is_sorted_by(|left, right| left.0 <= right.0) {
+            self.rows
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
         self.rows
     }
 }

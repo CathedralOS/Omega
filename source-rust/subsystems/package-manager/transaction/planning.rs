@@ -189,27 +189,63 @@ fn root_dependency_requests(
     &requests[start..end]
 }
 
-fn insert_sorted_unique<'a>(seen: &mut Vec<&'a PackageKey>, package: &'a PackageKey) -> bool {
-    if let Some(&last) = seen.last() {
-        match last.cmp(package) {
-            std::cmp::Ordering::Less => {
-                seen.push(package);
-                return true;
-            }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {
-                return match seen[..seen.len() - 1].binary_search(&package) {
-                    Ok(_) => false,
-                    Err(insert_at) => {
-                        seen.insert(insert_at, package);
-                        true
-                    }
-                };
-            }
+struct FlatSelectedPackageIndex {
+    buckets: Vec<usize>,
+    entry_count: usize,
+}
+
+impl FlatSelectedPackageIndex {
+    fn with_capacity(expected_entries: usize) -> Self {
+        let bucket_count = (expected_entries.saturating_mul(2))
+            .next_power_of_two()
+            .max(16);
+        Self {
+            buckets: vec![usize::MAX; bucket_count],
+            entry_count: 0,
         }
     }
-    seen.push(package);
-    true
+
+    #[inline]
+    fn key_seed(package: &PackageKey) -> usize {
+        let digest = package.identity().digest();
+        let mut low_bytes = [0u8; 8];
+        low_bytes.copy_from_slice(&digest[..8]);
+        u64::from_ne_bytes(low_bytes) as usize
+    }
+
+    fn grow(&mut self, selected: &[PackageKey]) {
+        let new_bucket_count = (self.buckets.len() * 2).max(16);
+        let mask = new_bucket_count - 1;
+        let mut new_buckets = vec![usize::MAX; new_bucket_count];
+        for (selected_index, existing) in selected.iter().enumerate() {
+            let mut slot = Self::key_seed(existing) & mask;
+            while new_buckets[slot] != usize::MAX {
+                slot = (slot + 1) & mask;
+            }
+            new_buckets[slot] = selected_index;
+        }
+        self.buckets = new_buckets;
+    }
+
+    fn insert_unique(&mut self, selected: &[PackageKey], package: &PackageKey) -> bool {
+        if (self.entry_count + 1) * 2 > self.buckets.len() {
+            self.grow(selected);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::key_seed(package) & mask;
+        loop {
+            let occupied = self.buckets[slot];
+            if occupied == usize::MAX {
+                self.buckets[slot] = selected.len();
+                self.entry_count += 1;
+                return true;
+            }
+            if &selected[occupied] == package {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
 }
 
 fn select_packages(
@@ -220,8 +256,8 @@ fn select_packages(
     let root_edges = root_dependency_requests(subject);
     let packages = subject.packages();
     let mut selected: Vec<PackageKey> = Vec::with_capacity(names.len());
-    let mut seen_large: Option<Vec<&PackageKey>> =
-        (names.len() > 4).then(|| Vec::with_capacity(names.len()));
+    let mut seen_large: Option<FlatSelectedPackageIndex> =
+        (names.len() > 4).then(|| FlatSelectedPackageIndex::with_capacity(names.len()));
     let mut aliased = Vec::new();
     for name in names {
         aliased.clear();
@@ -248,7 +284,7 @@ fn select_packages(
             }
             let package = candidate.key();
             let is_duplicate = if let Some(seen) = &mut seen_large {
-                !insert_sorted_unique(seen, package)
+                !seen.insert_unique(&selected, package)
             } else {
                 selected.contains(package)
             };
@@ -259,13 +295,15 @@ fn select_packages(
             }
             selected.push(package.clone());
         } else {
-            if aliased.len() > 1 {
-                aliased.sort_unstable();
+            if aliased.len() > 1 && !aliased.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !aliased.is_sorted() {
+                    aliased.sort_unstable();
+                }
                 aliased.dedup();
             }
             for &package in &aliased {
                 let is_duplicate = if let Some(seen) = &mut seen_large {
-                    !insert_sorted_unique(seen, package)
+                    !seen.insert_unique(&selected, package)
                 } else {
                     selected.contains(package)
                 };

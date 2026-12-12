@@ -1050,6 +1050,190 @@ public machine merge_bundled_child_frame_indexed(
     }
 }
 
+public const FRAME_BUCKET_EMPTY: u64 = 18446744073709551615u64;
+
+machine clear_frame_buckets(
+    buckets: @mutable [u64],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    terminates by buckets.length - bucket_index
+{
+    transition bucket_index < buckets.length {
+        true -> {
+            buckets[bucket_index] = FRAME_BUCKET_EMPTY;
+            clear_frame_buckets(buckets, bucket_index + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+data BucketInsertOutcome [copy] {
+    status: u8;
+    bucket_slot: u64;
+}
+
+const BUCKET_OUTCOME_EMPTY_SLOT: u8 = 0u8;
+const BUCKET_OUTCOME_ALREADY_PRESENT: u8 = 1u8;
+const BUCKET_OUTCOME_TABLE_FULL: u8 = 2u8;
+
+machine probe_frame_bucket(
+    frame: @[u64],
+    frame_count: u64,
+    buckets: @[u64],
+    target_key: u64,
+    bucket_slot: u64,
+    remaining_probes: u64
+) -> BucketInsertOutcome
+    requires frame_count <= frame.length
+    requires buckets.length > 0u64
+    requires bucket_slot < buckets.length
+    requires remaining_probes <= buckets.length
+    ensures result.status != BUCKET_OUTCOME_EMPTY_SLOT || result.bucket_slot < buckets.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> BucketInsertOutcome { status: BUCKET_OUTCOME_TABLE_FULL, bucket_slot: 0u64 },
+        false -> {
+            let occupied_index: u64 = buckets[bucket_slot];
+            transition occupied_index == FRAME_BUCKET_EMPTY {
+                true -> BucketInsertOutcome { status: BUCKET_OUTCOME_EMPTY_SLOT, bucket_slot: bucket_slot },
+                false -> {
+                    let matches_target: bool = match occupied_index < frame.length {
+                        true -> occupied_index < frame_count && frame[occupied_index] == target_key,
+                        false -> false
+                    };
+                    transition matches_target {
+                        true -> BucketInsertOutcome {
+                                status: BUCKET_OUTCOME_ALREADY_PRESENT,
+                                bucket_slot: bucket_slot
+                            },
+                        false -> {
+                            let next_slot: u64 = match bucket_slot + 1u64 < buckets.length {
+                                true -> bucket_slot + 1u64,
+                                false -> 0u64
+                            };
+                            probe_frame_bucket(frame, frame_count, buckets, target_key, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_frame_buckets(
+    frame: @[u64],
+    frame_count: u64,
+    existing_index: u64,
+    buckets: @mutable [u64]
+)
+    requires frame_count <= frame.length
+    requires existing_index <= frame_count
+    requires buckets.length > 0u64
+    terminates by frame_count - existing_index
+{
+    transition existing_index < frame_count {
+        true -> {
+            let existing_key: u64 = frame[existing_index];
+            let start_slot: u64 = existing_key % buckets.length;
+            let outcome: BucketInsertOutcome = probe_frame_bucket(frame, frame_count, @buckets[..], existing_key, start_slot, buckets.length);
+            match outcome.status == BUCKET_OUTCOME_EMPTY_SLOT {
+                true -> {
+                    buckets[outcome.bucket_slot] = existing_index;
+                },
+                false -> {
+                }
+            };
+            seed_frame_buckets(frame, frame_count, existing_index + 1u64, buckets)
+        },
+        false -> {
+        }
+    }
+}
+
+machine append_frame_key_hashed(
+    frame: @mutable [u64],
+    frame_count: u64,
+    candidate_key: u64,
+    buckets: @mutable [u64]
+) -> u64
+    requires frame_count <= frame.length
+    requires buckets.length > 0u64
+    ensures result <= frame.length
+{
+    let start_slot: u64 = candidate_key % buckets.length;
+    let outcome: BucketInsertOutcome = probe_frame_bucket(@frame[..], frame_count, @buckets[..], candidate_key, start_slot, buckets.length);
+    match outcome.status {
+        0u8 -> {
+            transition frame_count < frame.length {
+                true -> {
+                    buckets[outcome.bucket_slot] = frame_count;
+                    frame[frame_count] = candidate_key;
+                    frame_count + 1u64
+                },
+                false -> frame_count
+            }
+        },
+        1u8 -> frame_count,
+        _ ->
+            match contains_u64_prefix(@frame[..], frame_count, candidate_key, 0u64) {
+                true -> frame_count,
+                false -> {
+                    transition frame_count < frame.length {
+                        true -> {
+                            frame[frame_count] = candidate_key;
+                            frame_count + 1u64
+                        },
+                        false -> frame_count
+                    }
+                }
+            }
+    }
+}
+
+machine merge_transitive_keys_hashed(
+    frame: @mutable [u64],
+    frame_count: u64,
+    transitive_keys: @[u64],
+    key_index: u64,
+    buckets: @mutable [u64]
+) -> u64
+    requires frame_count <= frame.length
+    requires key_index <= transitive_keys.length
+    requires buckets.length > 0u64
+    ensures result <= frame.length
+    terminates by transitive_keys.length - key_index
+{
+    transition key_index < transitive_keys.length {
+        true -> {
+            let next_count: u64 = append_frame_key_hashed(frame, frame_count, transitive_keys[key_index], buckets);
+            merge_transitive_keys_hashed(frame, next_count, transitive_keys, key_index + 1u64, buckets)
+        },
+        false -> frame_count
+    }
+}
+
+// Mirrors `project/services.rs::merge_bundled_children_into_frame` O(1) flat
+// open-addressed bucket deduplication without sorting or O(N^2) shifts.
+public machine merge_bundled_child_frame_hashed(
+    frame: @mutable [u64],
+    frame_count: u64,
+    transitive_keys: @[u64],
+    self_key: u64,
+    buckets: @mutable [u64]
+) -> u64
+    requires frame_count <= frame.length
+    requires buckets.length > 0u64
+    ensures result <= frame.length
+{
+    clear_frame_buckets(buckets, 0u64);
+    seed_frame_buckets(@frame[..], frame_count, 0u64, buckets);
+    let after_transitive: u64 = merge_transitive_keys_hashed(frame, frame_count, transitive_keys, 0u64, buckets);
+    append_frame_key_hashed(frame, after_transitive, self_key, buckets)
+}
+
 public machine needs_all_settled_live(
     has_accepted_lock: bool,
     root_has_dep_validation: bool,
