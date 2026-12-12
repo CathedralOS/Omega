@@ -96,7 +96,7 @@ pub struct DependencyServiceEdge {
     pub max_reach: DependencyReach,
 }
 
-pub use language_core::core_vocabulary::UnsafeAtom;
+pub use language_core::core_vocabulary::{UnsafeAtom, UnsafeAtomSet};
 
 /// Execution policy of the actual Product or Build being admitted. Each package
 /// supplies its own opt-ins, independently of its requester's edge ceiling.
@@ -106,10 +106,8 @@ pub struct ExecutionReachPolicy {
     /// Authored Product names used to display a witnessed call path.
     pub package_names: std::collections::BTreeMap<crate::PackageKeyIdentity, String>,
     pub edges: Vec<DependencyServiceEdge>,
-    pub enabled_unsafe: std::collections::BTreeMap<
-        Option<crate::PackageKeyIdentity>,
-        std::collections::BTreeSet<UnsafeAtom>,
-    >,
+    pub enabled_unsafe:
+        std::collections::BTreeMap<Option<crate::PackageKeyIdentity>, UnsafeAtomSet>,
 }
 
 pub type UnsafeServices = arena::IdTable<crate::ServiceId, Option<UnsafeAtom>>;

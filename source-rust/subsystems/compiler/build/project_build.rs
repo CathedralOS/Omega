@@ -282,7 +282,7 @@ struct BuildPreparations {
         String,
         Vec<package_compilation::source_imports::SuppliedBuildLibrary>,
         source_compiler::InterpretedProviderSelections,
-        std::collections::BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+        language_core::core_vocabulary::UnsafeAtomSet,
     )>,
 }
 
@@ -290,7 +290,7 @@ struct BuildPreparations {
 pub struct PreparedSuccessor {
     directories: package_compilation::build_execution::BuildDirectoryMappings,
     issuer: package_compilation::CapturedLocalSource,
-    enabled_unsafe_atoms: std::collections::BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+    enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     source_owner: Option<package_compilation::CompletedAnonymousSource>,
     providers: source_compiler::InterpretedProviderSelections,
     capture: package_compilation::CapturedLocalSource,
@@ -375,7 +375,7 @@ impl ReturnedPlanningStage {
         let identity = &capture.normalized().content_identity;
         let (providers, source_owner) =
             source.successor_provider_selections(&entry, &libraries, &evaluated)?;
-        let enabled_unsafe_atoms = evaluated.configuration.enabled_unsafe_atoms.clone();
+        let enabled_unsafe_atoms = evaluated.configuration.enabled_unsafe_atoms;
         if preparations
             .entries
             .iter()
@@ -398,7 +398,7 @@ impl ReturnedPlanningStage {
             identity.clone(),
             libraries.clone(),
             providers.clone(),
-            enabled_unsafe_atoms.clone(),
+            enabled_unsafe_atoms,
         ));
         Ok(PreparedSuccessor {
             directories,

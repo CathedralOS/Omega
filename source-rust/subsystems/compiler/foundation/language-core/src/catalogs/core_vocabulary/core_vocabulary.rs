@@ -130,6 +130,22 @@ pub enum UnsafeAtom {
 }
 
 impl UnsafeAtom {
+    pub const ALL: [Self; 4] = [
+        Self::RawMemoryRead,
+        Self::RawMemoryWrite,
+        Self::BorrowMutabilityUpgrade,
+        Self::ForeignCodeExecution,
+    ];
+
+    const fn bit(self) -> u8 {
+        match self {
+            Self::RawMemoryRead => 1 << 0,
+            Self::RawMemoryWrite => 1 << 1,
+            Self::BorrowMutabilityUpgrade => 1 << 2,
+            Self::ForeignCodeExecution => 1 << 3,
+        }
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::RawMemoryRead => "RawMemoryRead",
@@ -137,6 +153,147 @@ impl UnsafeAtom {
             Self::BorrowMutabilityUpgrade => "BorrowMutabilityUpgrade",
             Self::ForeignCodeExecution => "ForeignCodeExecution",
         }
+    }
+}
+
+/// Compact 1-byte bitset of enabled `UnsafeAtom` opt-ins, iterating in canonical
+/// `UnsafeAtom` declaration order with byte-identical `record_storage` encoding
+/// to `BTreeSet<UnsafeAtom>`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnsafeAtomSet(u8);
+
+impl UnsafeAtomSet {
+    pub const fn new() -> Self {
+        Self(0)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    pub const fn insert(&mut self, atom: UnsafeAtom) -> bool {
+        let bit = atom.bit();
+        let inserted = (self.0 & bit) == 0;
+        self.0 |= bit;
+        inserted
+    }
+
+    pub fn contains(self, atom: impl std::borrow::Borrow<UnsafeAtom>) -> bool {
+        (self.0 & atom.borrow().bit()) != 0
+    }
+
+    pub const fn iter(self) -> UnsafeAtomSetIter {
+        UnsafeAtomSetIter {
+            bits: self.0,
+            index: 0,
+        }
+    }
+}
+
+impl std::fmt::Debug for UnsafeAtomSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.iter()).finish()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct UnsafeAtomSetIter {
+    bits: u8,
+    index: usize,
+}
+
+impl Iterator for UnsafeAtomSetIter {
+    type Item = &'static UnsafeAtom;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.index < UnsafeAtom::ALL.len() {
+            let i = self.index;
+            self.index += 1;
+            if (self.bits & (1u8 << i)) != 0 {
+                return Some(&UnsafeAtom::ALL[i]);
+            }
+        }
+        None
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = (self.bits >> self.index).count_ones() as usize;
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for UnsafeAtomSetIter {}
+impl std::iter::FusedIterator for UnsafeAtomSetIter {}
+
+impl IntoIterator for &UnsafeAtomSet {
+    type Item = &'static UnsafeAtom;
+    type IntoIter = UnsafeAtomSetIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl IntoIterator for UnsafeAtomSet {
+    type Item = UnsafeAtom;
+    type IntoIter = std::iter::Copied<UnsafeAtomSetIter>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter().copied()
+    }
+}
+
+impl FromIterator<UnsafeAtom> for UnsafeAtomSet {
+    fn from_iter<T: IntoIterator<Item = UnsafeAtom>>(iter: T) -> Self {
+        let mut set = Self::new();
+        for atom in iter {
+            set.insert(atom);
+        }
+        set
+    }
+}
+
+impl Extend<UnsafeAtom> for UnsafeAtomSet {
+    fn extend<T: IntoIterator<Item = UnsafeAtom>>(&mut self, iter: T) {
+        for atom in iter {
+            self.insert(atom);
+        }
+    }
+}
+
+impl<const N: usize> From<[UnsafeAtom; N]> for UnsafeAtomSet {
+    fn from(atoms: [UnsafeAtom; N]) -> Self {
+        atoms.into_iter().collect()
+    }
+}
+
+impl record_storage::Record for UnsafeAtomSet {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.sequence(self.len())?;
+        for atom in self {
+            atom.write(output)?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let length = input.sequence::<UnsafeAtom>()?;
+        let mut values = Self::new();
+        for _ in 0..length {
+            if !values.insert(UnsafeAtom::read(input)?) {
+                return Err(input.error("duplicate set entry"));
+            }
+        }
+        Ok(values)
     }
 }
 
@@ -1192,6 +1349,42 @@ impl CoreVocabularyCatalog {
             BundledFile::CoreCodeLayout => CoreSource::CodeLayout,
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod unsafe_atom_set_tests {
+    use super::{UnsafeAtom, UnsafeAtomSet};
+    use record_storage::{RecordLimits, decode, encode};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn unsafe_atom_set_is_one_byte_and_wire_identical_to_btreeset() {
+        assert_eq!(std::mem::size_of::<UnsafeAtomSet>(), 1);
+        let atoms = [
+            UnsafeAtom::ForeignCodeExecution,
+            UnsafeAtom::RawMemoryRead,
+            UnsafeAtom::ForeignCodeExecution,
+            UnsafeAtom::BorrowMutabilityUpgrade,
+        ];
+        let set: UnsafeAtomSet = atoms.into_iter().collect();
+        let btree: BTreeSet<UnsafeAtom> = atoms.into_iter().collect();
+        assert_eq!(set.len(), 3);
+        assert!(set.contains(UnsafeAtom::RawMemoryRead));
+        assert!(set.contains(&UnsafeAtom::ForeignCodeExecution));
+        assert!(!set.contains(UnsafeAtom::RawMemoryWrite));
+        assert_eq!(
+            set.iter().copied().collect::<Vec<_>>(),
+            btree.iter().copied().collect::<Vec<_>>()
+        );
+
+        let limits = RecordLimits::default();
+        let set_bytes = encode(&set, limits).unwrap();
+        let btree_bytes = encode(&btree, limits).unwrap();
+        assert_eq!(set_bytes, btree_bytes);
+
+        let restored: UnsafeAtomSet = decode(&set_bytes, limits).unwrap();
+        assert_eq!(restored, set);
     }
 }
 

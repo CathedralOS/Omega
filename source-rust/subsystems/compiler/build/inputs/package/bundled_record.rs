@@ -11,7 +11,7 @@ use crate::normalized_build_settings::{
 };
 use build_consent::build_output::PackageGeneratedSource;
 use build_model::receipts::NativeBuildEvaluation;
-use language_core::core_vocabulary::UnsafeAtom;
+use language_core::core_vocabulary::UnsafeAtomSet;
 use optimization_selections::{Optimization, OptimizationSelections};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use retained_product_selections::{
@@ -28,7 +28,6 @@ use source_declarations::declaration_selection::{
     product_operands::ProductStaticOperandGraph,
 };
 use source_symbol_table::source_inputs::SourceMap;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use symbols::SymbolKind;
 use target::{ApplicationIdentifier, HostedApplicationIntent, TargetProfile};
@@ -527,7 +526,7 @@ pub fn read_build_handoff<Context>(
         let declarations = read_vec_with(input, read_captured_native_declaration)?;
         let intents = read_vec_with(input, read_captured_native_intent)?;
         let evaluation = Option::<Arc<NativeBuildEvaluation>>::read(input)?;
-        let enabled_unsafe_atoms = BTreeSet::<UnsafeAtom>::read(input)?;
+        let enabled_unsafe_atoms = UnsafeAtomSet::read(input)?;
         let deferred_services = read_vec_with(input, |input| {
             input.record(|input| {
                 let path = String::read(input)?;

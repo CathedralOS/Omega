@@ -162,8 +162,7 @@ pub struct ReturnedBuild {
     pub(crate) settings: EvaluatedBuildSettings,
     pub(crate) optimization_report:
         package_compilation::optimization_requests::OptimizationReportRequest,
-    pub(crate) enabled_unsafe_atoms:
-        std::collections::BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+    pub(crate) enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     pub(crate) root_bindings: Vec<ProductEntryBinding>,
     pub(crate) product_selections: Vec<ExecutedProductSelection>,
     pub(crate) native_formations: Vec<NativeBindingFormation>,
@@ -915,7 +914,7 @@ impl TerminalBuildActivation {
         drop(self.instance);
         let mut root_bindings = Vec::new();
         let mut product_selections = Vec::new();
-        let mut enabled_unsafe_atoms = std::collections::BTreeSet::new();
+        let mut enabled_unsafe_atoms = language_core::core_vocabulary::UnsafeAtomSet::new();
         let mut exclusions = Vec::new();
         let mut native_bindings = Vec::new();
         let mut native_exports = Vec::new();
