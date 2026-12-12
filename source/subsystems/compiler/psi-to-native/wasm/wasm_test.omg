@@ -3,6 +3,7 @@ use cabi_realloc.omg as cr;
 use cfg_stackifier.omg as cfg;
 use component_model.omg as cm;
 use leb128.omg as leb;
+use lower_storage_and_scalar.omg as lss;
 use memory_arena_and_validator.omg as mav;
 use memory_layout.omg as mlay;
 use module_codec.omg as mc;
@@ -25,6 +26,7 @@ public data WasmTestBufs {
     body_scratch: [u8; 384];
     val_stack: [u8; 16];
     ctrl_stack: [|vb|::ControlFrame; 8];
+    place_slots: [|lss|::PlaceSlot; 8];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
@@ -1104,4 +1106,64 @@ public machine test_wasm_binary_section_and_stack_validator(
 
     let br_err: |vb|::StackCheckerState = |vb|::stack_step_branch(@mutable bufs.val_stack[..], @mutable bufs.ctrl_stack[..], mis0, 5u32, false);
     require_ok(br_err.status == |vb|::VALIDATE_ERR_BAD_BRANCH_DEPTH);
+}
+
+public machine test_wasm_lower_storage_and_scalar_primitives(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // FrameAllocator: empty frame = 0, deduplicate place 1, align place 2 to 8 -> total 16, scratch -> 32.
+    require_ok(|lss|::frame_total_size(0u64) == 0u64);
+    let a1: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], 0u64, 0u64, 1u32, 1u64, 1u64);
+    require_ok(a1.ok && a1.slot.offset == 0u64 && a1.next_slot_count == 1u64 && a1.next_cursor == 1u64);
+
+    let a1_dup: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], a1.next_slot_count, a1.next_cursor, 1u32, 8u64, 8u64);
+    require_ok(a1_dup.ok && a1_dup.slot.offset == 0u64 && a1_dup.slot.size == 1u64 && a1_dup.next_slot_count == 1u64 && a1_dup.next_cursor == 1u64);
+
+    let a2: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], a1_dup.next_slot_count, a1_dup.next_cursor, 2u32, 8u64, 8u64);
+    require_ok(a2.ok && a2.slot.offset == 8u64 && a2.next_slot_count == 2u64 && a2.next_cursor == 16u64);
+    require_ok(|lss|::frame_total_size(a2.next_cursor) == 16u64);
+
+    let scr: |lss|::FrameAllocScratchResult = |lss|::frame_alloc_scratch(a2.next_cursor, 4u64, 4u64);
+    require_ok(scr.offset == 16u64 && scr.next_cursor == 20u64 && |lss|::frame_total_size(scr.next_cursor) == 32u64);
+
+    // Shadow-stack prologue (11 ops on wasm32) and epilogue (4 ops on wasm64).
+    let pro32: |am|::EmitStreamResult = |lss|::emit_shadow_stack_prologue(@mutable bufs.ops[..], 0u64, 32u64, 1040u64, false, 7u32);
+    require_ok(pro32.ok && pro32.count == 11u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_GLOBAL_GET && bufs.ops[0u64].imm_u32 == |am|::GLOBAL_STACK_POINTER);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 32u32);
+    require_ok(bufs.ops[2u64].kind == |lss|::OP_I32_SUB_TAG);
+    require_ok(bufs.ops[3u64].kind == |am|::OP_LOCAL_TEE && bufs.ops[3u64].imm_u32 == 7u32);
+    require_ok(bufs.ops[5u64].kind == |am|::OP_I32_LT_U);
+    require_ok(bufs.ops[7u64].kind == |am|::OP_UNREACHABLE);
+
+    let epi64: |am|::EmitStreamResult = |lss|::emit_shadow_stack_epilogue(@mutable bufs.ops[..], pro32.count, 32u64, true);
+    require_ok(epi64.ok && epi64.count == 15u64);
+    require_ok(bufs.ops[12u64].kind == |am|::OP_I64_CONST && bufs.ops[12u64].imm_u64 == 32u64);
+    require_ok(bufs.ops[13u64].kind == |am|::OP_I64_ADD);
+
+    // Scalar value types & load/store opcode selection across wasm32/wasm64.
+    require_ok(|lss|::scalar_to_val_type(|mlay|::SCALAR_KIND_ADDRESS, 0u16, false) == |am|::VALTYPE_I32);
+    require_ok(|lss|::scalar_to_val_type(|mlay|::SCALAR_KIND_ADDRESS, 0u16, true) == |am|::VALTYPE_I64);
+    require_ok(|lss|::integer_bit_width(|mlay|::SCALAR_KIND_ADDRESS, 0u16, true) == 64u32);
+    require_ok(|lss|::scalar_load_opcode(|mlay|::SCALAR_KIND_INT, 8u16, true, false) == |lss|::WASM_MEM_OP_I32_LOAD8_S);
+    require_ok(|lss|::scalar_load_opcode(|mlay|::SCALAR_KIND_INT, 16u16, false, false) == |lss|::WASM_MEM_OP_I32_LOAD16_U);
+    require_ok(|lss|::scalar_store_opcode(|mlay|::SCALAR_KIND_F64, 64u16, false) == |lss|::WASM_MEM_OP_F64_STORE);
+    require_ok(|lss|::sum_tag_load_opcode(1u64, true) == |lss|::WASM_MEM_OP_I32_LOAD8_S);
+    require_ok(|lss|::sum_tag_store_opcode(8u64) == |lss|::WASM_MEM_OP_I64_STORE);
+
+    // Checked range traps: i8 signed (7 ops: min = -128, span = 255), u16 unsigned (5 ops: max = 65535), 64-bit drop (1 op).
+    let trap_i8: |am|::EmitStreamResult = |lss|::emit_trap_if_out_of_range_i64(@mutable bufs.ops[..], 0u64, 8u32, true);
+    require_ok(trap_i8.ok && trap_i8.count == 7u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_I64_CONST && bufs.ops[0u64].imm_u64 == 0xFFFFFFFFFFFFFF80u64);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I64_CONST && bufs.ops[2u64].imm_u64 == 255u64);
+
+    let trap_u16: |am|::EmitStreamResult = |lss|::emit_trap_if_out_of_range_i64(@mutable bufs.ops[..], trap_i8.count, 16u32, false);
+    require_ok(trap_u16.ok && trap_u16.count == 12u64);
+    require_ok(bufs.ops[7u64].kind == |am|::OP_I64_CONST && bufs.ops[7u64].imm_u64 == 65535u64);
+
+    let trap_64: |am|::EmitStreamResult = |lss|::emit_trap_if_out_of_range_i64(@mutable bufs.ops[..], trap_u16.count, 64u32, true);
+    require_ok(trap_64.ok && trap_64.count == 13u64 && bufs.ops[12u64].kind == |lss|::OP_DROP_TAG);
 }

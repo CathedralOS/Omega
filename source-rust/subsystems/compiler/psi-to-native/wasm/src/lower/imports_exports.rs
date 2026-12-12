@@ -50,22 +50,27 @@ impl WasmImportPlan {
                 if matches!(
                     binding.mechanism,
                     NormalizedForeignCallMechanism::FixedActivation(_)
-                ) {
+                ) || plan.by_boundary.contains_key(&settlement.boundary)
+                {
                     continue;
                 }
                 if let Some(locator) = binding.foreign_import_locator() {
                     let (mod_name, field_name) = match locator.locator() {
                         ForeignLocatorCandidate::WasmImport { module, name } => (
-                            String::from_utf8(module.clone()).map_err(|_| {
-                                vec![Diagnostic::error(
-                                    "wasm import module name is not valid UTF-8",
-                                )]
-                            })?,
-                            String::from_utf8(name.clone()).map_err(|_| {
-                                vec![Diagnostic::error(
-                                    "wasm import field name is not valid UTF-8",
-                                )]
-                            })?,
+                            core::str::from_utf8(module)
+                                .map_err(|_| {
+                                    vec![Diagnostic::error(
+                                        "wasm import module name is not valid UTF-8",
+                                    )]
+                                })?
+                                .to_owned(),
+                            core::str::from_utf8(name)
+                                .map_err(|_| {
+                                    vec![Diagnostic::error(
+                                        "wasm import field name is not valid UTF-8",
+                                    )]
+                                })?
+                                .to_owned(),
                         ),
                         other => {
                             return Err(vec![Diagnostic::error(format!(
@@ -100,7 +105,7 @@ impl WasmImportPlan {
         }) {
             Ok(idx) => self.by_module_name[idx].1,
             Err(insert_at) => {
-                let type_idx = intern_type_vec(types, sig.clone());
+                let type_idx = intern_type_ref(types, &sig);
                 let fidx = self.imports.len() as u32;
                 self.imports.push(Import {
                     module: module.clone(),
@@ -153,6 +158,16 @@ pub fn intern_type_vec(types: &mut Vec<FuncType>, sig: FuncType) -> u32 {
     } else {
         let pos = types.len() as u32;
         types.push(sig);
+        pos
+    }
+}
+
+pub fn intern_type_ref(types: &mut Vec<FuncType>, sig: &FuncType) -> u32 {
+    if let Some(pos) = types.iter().position(|t| t == sig) {
+        pos as u32
+    } else {
+        let pos = types.len() as u32;
+        types.push(sig.clone());
         pos
     }
 }

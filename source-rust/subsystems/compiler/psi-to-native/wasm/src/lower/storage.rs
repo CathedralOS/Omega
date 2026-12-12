@@ -1,4 +1,4 @@
-﻿//! Linear memory storage helpers: shadow stack frames, scalar loads/stores,
+//! Linear memory storage helpers: shadow stack frames, scalar loads/stores,
 //! bulk copy/zero, structural field addressing, fat slice descriptors, and
 //! `ScalarReferenceLayout` descriptors.
 
@@ -10,7 +10,8 @@ use semantic_vocabulary::{
 use crate::wasm::codec::{BlockType, Instruction, MemArg, ValType};
 use crate::wasm::lower::scalar::scalar_to_val_type;
 use crate::wasm::memory::{
-    GLOBAL_STACK_POINTER, SHADOW_STACK_ALIGN, WasmLayouts, WasmTypeLayoutKind, align_up,
+    GLOBAL_STACK_POINTER, SHADOW_STACK_ALIGN, WasmLayouts, WasmSumCaseLayout, WasmTypeLayoutKind,
+    align_up,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,13 +292,14 @@ pub fn resolve_field_in_layout(
     }
 }
 
-/// Emits a read of the sum tag onto the stack as an `i32` (for `StructuralCase` switching).
-pub fn emit_read_sum_tag_i32(
-    layouts: &WasmLayouts,
+/// Emits a read of the sum tag onto the stack as an `i32` (for `StructuralCase` switching)
+/// and returns the borrowed case layout slice directly without allocating.
+pub fn emit_read_sum_tag_i32<'a>(
+    layouts: &'a WasmLayouts,
     struct_id: StructuralTypeId,
     addr_local: u32,
     out: &mut Vec<Instruction>,
-) -> Option<Vec<(StructuralCaseId, i64)>> {
+) -> Option<&'a [WasmSumCaseLayout]> {
     let layout = layouts.get(struct_id)?;
     let WasmTypeLayoutKind::Sum {
         tag_offset,
@@ -325,7 +327,7 @@ pub fn emit_read_sum_tag_i32(
         }
         _ => out.push(Instruction::I32Load(mem0)),
     }
-    Some(cases.iter().map(|c| (c.id, c.tag_value)).collect())
+    Some(cases.as_slice())
 }
 
 pub fn emit_write_sum_tag(
@@ -383,4 +385,55 @@ pub fn val_type_for_field(
     field_type
         .scalar_type()
         .map(|scalar| scalar_to_val_type(scalar, is_memory64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_allocator_aligns_deduplicates_and_pads_shadow_stack_frame() {
+        let mut frame = FrameAllocator::default();
+        assert_eq!(frame.total_frame_size(), 0);
+
+        let p1 = PlaceId::new(1).unwrap();
+        let p2 = PlaceId::new(2).unwrap();
+
+        let s1 = frame.alloc_place(p1, 1, 1, None, Some(ScalarType::Boolean));
+        assert_eq!((s1.offset, s1.size, s1.align), (0, 1, 1));
+        // Duplicate allocation returns the existing slot without advancing cursor.
+        let s1_again = frame.alloc_place(p1, 8, 8, None, None);
+        assert_eq!(s1_again, s1);
+
+        let s2 = frame.alloc_place(p2, 8, 8, None, None);
+        assert_eq!((s2.offset, s2.size, s2.align), (8, 8, 8));
+        assert_eq!(frame.total_frame_size(), 16);
+
+        let scratch_off = frame.alloc_scratch(4, 4);
+        assert_eq!(scratch_off, 16);
+        assert_eq!(frame.total_frame_size(), 32);
+    }
+
+    #[test]
+    fn shadow_stack_prologue_and_epilogue_emit_expected_wasm32_and_wasm64_ops() {
+        let mut ops32 = Vec::new();
+        emit_shadow_stack_prologue(32, 1040, false, 7, &mut ops32);
+        assert_eq!(ops32.len(), 11);
+        assert_eq!(ops32[0], Instruction::GlobalGet(GLOBAL_STACK_POINTER));
+        assert_eq!(ops32[1], Instruction::I32Const(32));
+        assert_eq!(ops32[2], Instruction::I32Sub);
+        assert_eq!(ops32[5], Instruction::I32LtU);
+
+        let mut epi64 = Vec::new();
+        emit_shadow_stack_epilogue(32, true, &mut epi64);
+        assert_eq!(
+            epi64,
+            vec![
+                Instruction::GlobalGet(GLOBAL_STACK_POINTER),
+                Instruction::I64Const(32),
+                Instruction::I64Add,
+                Instruction::GlobalSet(GLOBAL_STACK_POINTER),
+            ]
+        );
+    }
 }
