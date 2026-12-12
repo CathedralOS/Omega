@@ -635,4 +635,59 @@ public machine test_activation_driver_lease_lookup_and_output_preflight()
     require_true(|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @reordered_claim_paths[..], 3u64));
     require_true(!|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @mismatched_claim_paths[..], 3u64));
     require_true(!|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @lockstep_claim_paths[..], 2u64));
+
+    // Frame slot lookup edge cases: reverse last-wins scan and sorted dense/sparse fast paths.
+    let empty_frames: [|af|::TaskFrameRow; 0] = [];
+    require_true(!|af|::find_frame_slot(@empty_frames[..], 1u64).found);
+    require_true(!|af|::find_sorted_frame_slot(@empty_frames[..], 1u64).found);
+
+    let dup_frames: [|af|::TaskFrameRow; 3] = [
+        make_frame(5u64, false, 0u64, 0u64),
+        make_frame(7u64, false, 0u64, 0u64),
+        make_frame(5u64, true, 0u64, 0u64)
+    ];
+    let dup_hit: |af|::SlotOption = |af|::find_frame_slot(@dup_frames[..], 5u64);
+    require_true(dup_hit.found && dup_hit.slot == 2u64);
+    let mid_hit: |af|::SlotOption = |af|::find_frame_slot(@dup_frames[..], 7u64);
+    require_true(mid_hit.found && mid_hit.slot == 1u64);
+    require_true(!|af|::find_frame_slot(@dup_frames[..], 9u64).found);
+
+    let one_frame: [|af|::TaskFrameRow; 1] = [make_frame(10u64, false, 0u64, 0u64)];
+    let one_hit: |af|::SlotOption = |af|::find_sorted_frame_slot(@one_frame[..], 10u64);
+    require_true(one_hit.found && one_hit.slot == 0u64);
+    require_true(!|af|::find_sorted_frame_slot(@one_frame[..], 9u64).found);
+    require_true(!|af|::find_sorted_frame_slot(@one_frame[..], 11u64).found);
+
+    let two_frames: [|af|::TaskFrameRow; 2] = [
+        make_frame(10u64, false, 0u64, 0u64),
+        make_frame(30u64, false, 0u64, 0u64)
+    ];
+    let two_first: |af|::SlotOption = |af|::find_sorted_frame_slot(@two_frames[..], 10u64);
+    let two_last: |af|::SlotOption = |af|::find_sorted_frame_slot(@two_frames[..], 30u64);
+    require_true(two_first.found && two_first.slot == 0u64);
+    require_true(two_last.found && two_last.slot == 1u64);
+    require_true(!|af|::find_sorted_frame_slot(@two_frames[..], 20u64).found);
+
+    let dense_frames: [|af|::TaskFrameRow; 4] = [
+        make_frame(10u64, false, 0u64, 0u64),
+        make_frame(11u64, false, 0u64, 0u64),
+        make_frame(12u64, false, 0u64, 0u64),
+        make_frame(13u64, false, 0u64, 0u64)
+    ];
+    let dense_hit: |af|::SlotOption = |af|::find_sorted_frame_slot(@dense_frames[..], 12u64);
+    require_true(dense_hit.found && dense_hit.slot == 2u64);
+    require_true(!|af|::find_sorted_frame_slot(@dense_frames[..], 14u64).found);
+
+    let sparse_frames: [|af|::TaskFrameRow; 5] = [
+        make_frame(10u64, false, 0u64, 0u64),
+        make_frame(11u64, false, 0u64, 0u64),
+        make_frame(20u64, false, 0u64, 0u64),
+        make_frame(40u64, false, 0u64, 0u64),
+        make_frame(90u64, false, 0u64, 0u64)
+    ];
+    let sp_opp: |af|::SlotOption = |af|::find_sorted_frame_slot(@sparse_frames[..], 11u64);
+    let sp_mid: |af|::SlotOption = |af|::find_sorted_frame_slot(@sparse_frames[..], 40u64);
+    require_true(sp_opp.found && sp_opp.slot == 1u64);
+    require_true(sp_mid.found && sp_mid.slot == 3u64);
+    require_true(!|af|::find_sorted_frame_slot(@sparse_frames[..], 25u64).found);
 }

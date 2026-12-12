@@ -31,6 +31,35 @@ fn commitment() -> DomainDigestEncoder {
     DomainDigestEncoder::new(b"omega.interpreter.owned-activation.scalar-spills.v1")
 }
 
+fn find_sorted_by_key<T, K: Ord>(
+    entries: &[T],
+    target: &K,
+    key_of: impl Fn(&T) -> K,
+) -> Option<usize> {
+    let first = key_of(entries.first()?);
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match key_of(&entries[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by(|entry| key_of(entry).cmp(target))
+        .ok()
+        .map(|offset| offset + 1)
+}
+
 impl ScalarSpills {
     pub(super) fn save(
         execution: &mut TerminalExecution<'_>,
@@ -67,11 +96,10 @@ impl ScalarSpills {
                     operation.and_then(|op| Some((op, op.suspension_crossing?)))
                 {
                     let plans = &program.catalogs.execution.suspension_call_plans;
-                    let key = plans
-                        .binary_search_by_key(&(op.id, crossing), |plan| {
-                            (plan.operation, plan.crossing)
-                        })
-                        .map_err(|_| malformed())?;
+                    let key = find_sorted_by_key(plans, &(op.id, crossing), |plan| {
+                        (plan.operation, plan.crossing)
+                    })
+                    .ok_or(malformed())?;
                     live.extend(
                         plans[key]
                             .live_values
@@ -83,10 +111,8 @@ impl ScalarSpills {
                     );
                 }
             }
-            if live.len() > 1 {
-                if !live.is_sorted() {
-                    live.sort_unstable();
-                }
+            if !live.windows(2).all(|pair| pair[0] < pair[1]) {
+                live.sort_unstable();
                 live.dedup();
             }
             for &id in &live {

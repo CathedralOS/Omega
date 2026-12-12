@@ -83,7 +83,31 @@ impl<'a> FrameTable<'a> {
             let slot = *self.dense_slots.get(idx)?;
             return (slot != u32::MAX).then_some(slot as usize);
         }
-        self.ids.binary_search(&id).ok()
+        let first = *self.ids.first()?;
+        if id < first {
+            return None;
+        }
+        if id == first {
+            return Some(0);
+        }
+        let last_index = self.ids.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = self.ids[last_index];
+        if id > last {
+            return None;
+        }
+        if id == last {
+            return Some(last_index);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        self.ids[1..last_index]
+            .binary_search(&id)
+            .ok()
+            .map(|offset| offset + 1)
     }
 
     fn frame_at(&self, slot: usize) -> &'a TerminalTaskFrame {

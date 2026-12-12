@@ -52,11 +52,51 @@ impl ParkSites {
             }
             sites
         });
-        let index = sites
-            .binary_search_by_key(&id, |site| site.0)
-            .map_err(|_| malformed())?;
+        let index = find_sorted_id(sites, id, |site| site.0, |key| key.get()).ok_or(malformed())?;
         sites[index].1.map_err(|_| malformed())
     }
+}
+
+fn find_sorted_id<T, K: Copy + Ord>(
+    entries: &[T],
+    target: K,
+    key_of: impl Fn(&T) -> K,
+    raw: impl Fn(K) -> u64,
+) -> Option<usize> {
+    let first = key_of(entries.first()?);
+    if target < first {
+        return None;
+    }
+    if target == first {
+        return Some(0);
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = key_of(&entries[last_index]);
+    if target > last {
+        return None;
+    }
+    if target == last {
+        return Some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    let first_raw = raw(first);
+    let target_raw = raw(target);
+    let offset = (target_raw - first_raw) as usize;
+    if raw(last) - first_raw == last_index as u64 {
+        return Some(offset);
+    }
+    if offset < last_index && key_of(&entries[offset]) == target {
+        return Some(offset);
+    }
+    entries[1..last_index]
+        .binary_search_by_key(&target, key_of)
+        .ok()
+        .map(|interior| interior + 1)
 }
 
 /// Prepared by the ordinary value-transfer machinery for the stopped call.
@@ -399,10 +439,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
                         Some(crate::engine::custody::rebind_structural_result_claims(
                             &remaining,
                             |claim| {
-                                source
-                                    .held
-                                    .binary_search_by_key(&claim, |row| row.0)
-                                    .ok()
+                                find_sorted_id(&source.held, claim, |row| row.0, |key| key.get())
                                     .map(|index| &source.held[index].1)
                             },
                             source.place,
