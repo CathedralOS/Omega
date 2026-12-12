@@ -3543,7 +3543,7 @@ machine proves_scaled_step(
             true -> {
                 let instruction: |psi|::Inst = ir.insts[definition];
                 match instruction.op == operation && instruction.type_id == |psi|::TY_U64 && (instruction.imm == |psi|::ARITH_EXACT || instruction.imm == |psi|::ARITH_TRAP)
-                        && |cpoly|::exact_unsigned_step(state, instruction) {
+                        && |cpoly|::exact_unsigned_step(ir, state, instruction) {
                     true -> instruction,
                     _ -> |psi|::Inst { .. }
                 }
@@ -6243,8 +6243,8 @@ machine prove_struct_subterm(
     }
 }
 
-// Equal limits reverse the order of the cursors. A bounded distance also
-// decreases if the limit shrinks while the cursor does not retreat.
+// A distance shrinks when either endpoint moves inward and the other
+// does not move outward. Equality of the limits is one way to prove it.
 // Unsigned saturating ranks require a positive entry distance for strictness.
 // Exact casts retain their input's mathematical value after the ordinary range check.
 machine difference_rank_step(
@@ -6283,7 +6283,7 @@ machine difference_rank_step(
         let new_subject: u64 = |crel|::unwrap_math_val(ir, n.arg1, 0);
         let old_subject: u64 = |crel|::unwrap_math_val(ir, e.arg1, 0);
         transition {
-            comparable && !same_limit && bounded_distance && saturating && prove_val_lt(cs, ir, old_subject, e.arg0) && prove_val_lt(cs, ir, n.arg0, e.arg0) && prove_val_le(cs, ir, old_subject, new_subject) ->
+            comparable && !same_limit && (exact || (bounded_distance && saturating && prove_val_lt(cs, ir, old_subject, e.arg0))) && prove_val_lt(cs, ir, n.arg0, e.arg0) && prove_val_le(cs, ir, old_subject, new_subject) ->
                 |arena|::EDGE_STRICT,
             !same_limit -> 0,
             (exact || prove_val_lt(cs, ir, old_subject, e.arg0)) && prove_val_lt(cs, ir, old_subject, new_subject) -> |arena|::EDGE_STRICT,
@@ -6304,10 +6304,14 @@ machine polynomial_rank_step(
     next: u64,
     before: u64
 ) -> u8 {
-    let left: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, entry, before, |psi|::TY_U64);
+    let carrier: u16 = match entry > 0 && entry < |psi|::MAX_VALS && |cpoly|::exact_unsigned_carrier(ir.vals[entry].type_id) {
+        true -> ir.vals[entry].type_id,
+        _ -> |psi|::TY_NONE
+    };
+    let left: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, entry, before, carrier);
     transition left.status == |polynomial|::POLY_OK {
         true -> {
-            let right: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, next, before, |psi|::TY_U64);
+            let right: |polynomial|::PolyResult = |cpoly|::normalize(prog, ir, cs, next, before, carrier);
             transition right.status == |polynomial|::POLY_OK {
                 true -> {
                     let delta: |polynomial|::ConstDiffResult = |polynomial|::poly_constant_difference(left.form, right.form);
@@ -6433,14 +6437,18 @@ public machine check_rank_check_inst(
                             !stable -> |cint|::reject(cs, fail_code, idx, ins.src_tok),
                             prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
                             difference == |arena|::EDGE_STRICT || copied == |arena|::EDGE_STRICT || prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
-                            difference == |arena|::EDGE_PRESERVE || copied == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) ->
-                                check_lex(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
-                            _ ->
-                                match polynomial_rank_step(prog, ir, cs, ev, nv, idx) {
-                                    |arena|::EDGE_STRICT -> finish_strict(eid, cs),
-                                    |arena|::EDGE_PRESERVE -> check_lex(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
+                            // A non-strict order (for example monotonicity of a product)
+                            // need not be equality. Look for a strict delta before advancing
+                            // to the next component or closing a preserving SCC edge.
+                            _ -> {
+                                let delta: u8 = polynomial_rank_step(prog, ir, cs, ev, nv, idx);
+                                transition {
+                                    delta == |arena|::EDGE_STRICT -> finish_strict(eid, cs),
+                                    delta == |arena|::EDGE_PRESERVE || difference == |arena|::EDGE_PRESERVE || copied == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) ->
+                                        check_lex(prog, ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
                                     _ -> |cint|::reject(cs, fail_code, idx, ins.src_tok)
                                 }
+                            }
                         }
                     },
                     _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
