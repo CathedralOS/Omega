@@ -248,10 +248,18 @@ pub enum SelectedBlockOrigin {
 
 impl SelectedBlock {
     pub fn instruction(&self, instruction: SelectedInstructionId) -> Option<&SelectedInstruction> {
-        self.instructions.iter().find(|row| row.id == instruction)
+        self.instruction_index(instruction)
+            .map(|instruction_index| &self.instructions[instruction_index])
     }
 
     pub fn instruction_index(&self, instruction: SelectedInstructionId) -> Option<usize> {
+        if let Some(first) = self.instructions.first()
+            && let Some(offset) = instruction.0.checked_sub(first.id.0)
+            && let Some(row) = self.instructions.get(offset as usize)
+            && row.id == instruction
+        {
+            return Some(offset as usize);
+        }
         self.instructions
             .iter()
             .position(|row| row.id == instruction)

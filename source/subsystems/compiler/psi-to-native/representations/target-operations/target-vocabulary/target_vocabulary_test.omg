@@ -975,8 +975,7 @@ public machine test_boundary_execution_and_realizations()
                 require_true(|bnd|::ieee_float_op_ordinal(op) == ord);
                 verify_all_float_ordinals(ord + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1169,4 +1168,16 @@ public machine test_values_and_identity_codec()
     |idc|::encode_option_u64(@mutable enc2, true, 0u64);
     let d_some_zero: [u8; 32] = |de|::dde_finish(@enc2);
     require_true(!|pubf|::digest32_eq(@d_none, @d_some_zero));
+
+    // Dense 1-based lookup fast path + sparse fallback (`LegalizedStructuralContract`).
+    let dense_ids: [u64; 3] = [1u64, 2u64, 3u64];
+    require_true(|callv|::find_dense_one_based_u64_id(@dense_ids[..], 1u64) == 0u64);
+    require_true(|callv|::find_dense_one_based_u64_id(@dense_ids[..], 3u64) == 2u64);
+    require_true(|callv|::find_dense_one_based_u64_id(@dense_ids[..], 0u64) == 3u64);
+    require_true(|callv|::find_dense_one_based_u64_id(@dense_ids[..], 9u64) == 3u64);
+    let sparse_ids: [u64; 3] = [5u64, 2u64, 11u64];
+    require_true(|callv|::find_dense_one_based_u64_id(@sparse_ids[..], 5u64) == 0u64);
+    require_true(|callv|::find_dense_one_based_u64_id(@sparse_ids[..], 2u64) == 1u64);
+    require_true(|callv|::find_dense_one_based_u64_id(@sparse_ids[..], 11u64) == 2u64);
+    require_true(|callv|::find_dense_one_based_u64_id(@sparse_ids[..], 7u64) == 3u64);
 }

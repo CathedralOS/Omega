@@ -207,8 +207,7 @@ public machine functions_table_push(
                     tbl.pages[p_idx].len = 0u64;
                     tbl.page_count = p_idx + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             tbl.pages[p_idx].entries[e_idx] = FunctionSlotRef { machine_id: machine_id, storage_id: fn_sid };
             tbl.pages[p_idx].len = e_idx + 1u64;
@@ -334,6 +333,53 @@ public machine functions_table_count_changed_since(
                 scan_entries(cur, baseline, p, e + 1u64, c_len, b_len, next_acc)
             },
             _ -> acc
+        }
+    }
+}
+
+// Mirrors `SelectedBlock::instruction_index`: O(1) relative-offset fast path
+// from the first instruction ID with exact linear fallback when non-contiguous.
+public machine block_instruction_index(
+    instruction_ids: @[u32],
+    target_instruction_id: u32
+) -> OptionalIndex {
+    transition instruction_ids.length == 0u64 {
+        true -> OptionalIndex { present: false, index: 0u64 },
+        false -> {
+            let first_id: u32 = instruction_ids[0u64];
+            let fast_hit: OptionalIndex = match target_instruction_id >= first_id {
+                true -> {
+                    let offset_index: u64 = (target_instruction_id - first_id) as u64;
+                    match offset_index < instruction_ids.length && instruction_ids[offset_index] == target_instruction_id {
+                        true -> OptionalIndex { present: true, index: offset_index },
+                        false -> OptionalIndex { present: false, index: 0u64 }
+                    }
+                },
+                false -> OptionalIndex { present: false, index: 0u64 }
+            };
+            transition fast_hit.present {
+                true -> fast_hit,
+                false -> scan_instructions(instruction_ids, target_instruction_id, 0u64)
+            }
+        }
+    }
+
+    machine scan_instructions(
+        instruction_ids: @[u32],
+        target_instruction_id: u32,
+        instruction_index: u64
+    ) -> OptionalIndex
+        requires instruction_index <= instruction_ids.length
+        terminates by instruction_ids.length - instruction_index
+    {
+        transition instruction_index < instruction_ids.length {
+            true -> {
+                transition instruction_ids[instruction_index] == target_instruction_id {
+                    true -> OptionalIndex { present: true, index: instruction_index },
+                    false -> scan_instructions(instruction_ids, target_instruction_id, instruction_index + 1u64)
+                }
+            },
+            false -> OptionalIndex { present: false, index: 0u64 }
         }
     }
 }
