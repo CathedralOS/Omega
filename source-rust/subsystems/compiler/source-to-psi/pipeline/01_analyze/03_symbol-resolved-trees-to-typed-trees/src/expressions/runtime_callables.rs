@@ -578,23 +578,27 @@ pub(crate) fn prepare_named_value(
             arguments,
             lifetime_arguments,
         }) => {
-            let references = arguments
-                .iter()
-                .map(|argument| {
-                    if program
-                        .type_reference_table
-                        .contains_type_reference(argument.type_reference)
-                    {
-                        Ok(argument.type_reference)
-                    } else {
-                        Err(Diagnostic::error(
-                            "applied named machine value argument has no retained type reference",
-                        )
-                        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
-                        .with_source_span(program.expression_table.source_span(value)))
-                    }
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let references = if arguments.is_empty() {
+                Vec::new()
+            } else {
+                arguments
+                    .iter()
+                    .map(|argument| {
+                        if program
+                            .type_reference_table
+                            .contains_type_reference(argument.type_reference)
+                        {
+                            Ok(argument.type_reference)
+                        } else {
+                            Err(Diagnostic::error(
+                                "applied named machine value argument has no retained type reference",
+                            )
+                            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                            .with_source_span(program.expression_table.source_span(value)))
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            };
             let scope = typed::trait_definition::AppliedTraitScope::from_conformance_application(
                 program,
                 conformance,
@@ -685,7 +689,18 @@ pub(crate) fn prepare_named_value(
                     .with_source_span(program.expression_table.source_span(value))
             })?;
         match applied.application.as_deref() {
-            Some(app) => (app.arguments.to_vec(), app.lifetime_arguments.to_vec()),
+            Some(app) => (
+                if app.arguments.is_empty() {
+                    Vec::new()
+                } else {
+                    app.arguments.to_vec()
+                },
+                if app.lifetime_arguments.is_empty() {
+                    Vec::new()
+                } else {
+                    app.lifetime_arguments.to_vec()
+                },
+            ),
             None => (Vec::new(), Vec::new()),
         }
     } else {
@@ -743,10 +758,14 @@ pub(crate) fn prepare_named_value(
         } else if let Some([edge]) = program.machine_trait_conformances(machine).as_array()
             && edge.requirement_symbol.is_valid()
         {
-            let trait_arguments = program
-                .type_reference_table
-                .type_reference_handles(edge.arguments)
-                .to_vec();
+            let trait_arguments = if edge.arguments.is_empty() {
+                Vec::new()
+            } else {
+                program
+                    .type_reference_table
+                    .type_reference_handles(edge.arguments)
+                    .to_vec()
+            };
             let declaring_trait_symbol = program
                 .trait_machine_signature(edge.requirement_symbol)
                 .map_or(edge.symbol, |(owner, _)| owner.symbol);
@@ -775,10 +794,14 @@ pub(crate) fn prepare_named_value(
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
-    let names = program
-        .expression_table
-        .name_path_members(path.members)
-        .to_vec();
+    let names = if path.members.is_empty() {
+        Vec::new()
+    } else {
+        program
+            .expression_table
+            .name_path_members(path.members)
+            .to_vec()
+    };
     let selected = StaticMachineArgument {
         path: names.into_boxed_slice(),
         symbol: entry.symbol,
@@ -787,19 +810,20 @@ pub(crate) fn prepare_named_value(
     };
     let target = machine.symbol;
     let target_name = machine.name.clone();
-    let lifetime_bindings = (!lifetime_arguments.is_empty()).then(|| {
-        machine
-            .lifetime_parameters
-            .iter()
-            .zip(lifetime_arguments.iter())
-            .map(
-                |(parameter, argument)| typed::static_applications::StaticMachineLifetimeBinding {
-                    parameter: parameter.clone(),
-                    argument: argument.clone(),
-                },
-            )
-            .collect::<Vec<_>>()
-    });
+    let lifetime_bindings =
+        (!lifetime_arguments.is_empty() && !machine.lifetime_parameters.is_empty()).then(|| {
+            machine
+                .lifetime_parameters
+                .iter()
+                .zip(lifetime_arguments.iter())
+                .map(|(parameter, argument)| {
+                    typed::static_applications::StaticMachineLifetimeBinding {
+                        parameter: parameter.clone(),
+                        argument: argument.clone(),
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
     let application = program.expression_table.retain_static_machine_application(
         target,
         target_name,
@@ -966,7 +990,9 @@ impl<Node, Row> Default for ArenaAssociations<Node, Row> {
 }
 impl<Node, Row: Default> ArenaAssociations<Node, Row> {
     fn prepare(handles: impl Iterator<Item = arena::Handle<Node>>) -> Self {
-        let mut rows = Self::default();
+        let mut rows = Self {
+            rows: Vec::with_capacity(handles.size_hint().0),
+        };
         for handle in handles {
             rows.retain(handle, Row::default());
         }
@@ -1556,11 +1582,8 @@ impl typed::references::TypedReferences for CallInventory<'_> {
                 typed::types::TypeReferenceNode::Callable { .. }
             )
         {
-            let mut scopes = self
-                .outer
-                .iter()
-                .map(|(owner, _)| *owner)
-                .collect::<Vec<_>>();
+            let mut scopes = Vec::with_capacity(self.outer.len() + 1);
+            scopes.extend(self.outer.iter().map(|(owner, _)| *owner));
             scopes.push(self.owner);
             if !matches!(self.owner, CallOwner::Signature { .. }) {
                 scopes.extend(
@@ -1724,12 +1747,10 @@ pub(crate) fn bind_calls_in_cohort(
     if scoped && !inventory.reached_new_sites(expression_frontier, type_frontier) {
         inventory = inventory_calls(program, None, type_frontier)?;
     }
-    let mut uses = inventory.ordered;
-    uses.extend(inventory.statements);
     let admission = inventory.admission;
     let mut indexes = inventory.indexes;
     let mut seen = Vec::new();
-    for (owner, site) in uses {
+    for (owner, site) in inventory.ordered.into_iter().chain(inventory.statements) {
         let binding = match site {
             CallUse::Expression(expression) => program
                 .expression_table
@@ -1961,6 +1982,9 @@ pub(crate) fn admit_types(
     program: &typed::TypedTrees,
     admission: &RuntimeCallableAdmission,
 ) -> Result<(), Diagnostic> {
+    if admission.types.is_empty() {
+        return Ok(());
+    }
     let mut seen = Vec::new();
     let mut binders = Vec::new();
     for (scopes, reference) in &admission.types {
