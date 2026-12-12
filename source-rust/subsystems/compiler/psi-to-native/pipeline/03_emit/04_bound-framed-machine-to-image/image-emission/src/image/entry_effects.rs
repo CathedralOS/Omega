@@ -3,11 +3,69 @@ use crate::entries::hosted_unit_entry::{EntryShim, EntrySurface};
 use diagnostics::Diagnostic;
 use image::{EmittedImageOutput, FinalExecutableRegionOrigin, FinalImage};
 
+fn find_compiler_region_mut(
+    regions: &mut [image::FinalExecutableRegion],
+    sorted_by_offset: bool,
+    offset: usize,
+    size: Option<usize>,
+) -> Option<&mut image::FinalExecutableRegion> {
+    if sorted_by_offset {
+        let start = regions.partition_point(|region| region.section_offset < offset);
+        for region in &mut regions[start..] {
+            if region.section_offset != offset {
+                break;
+            }
+            if region.origin == FinalExecutableRegionOrigin::CompilerFunction
+                && size.is_none_or(|expected| region.byte_count == expected)
+            {
+                return Some(region);
+            }
+        }
+        return None;
+    }
+    regions.iter_mut().find(|region| {
+        region.origin == FinalExecutableRegionOrigin::CompilerFunction
+            && region.section_offset == offset
+            && size.is_none_or(|expected| region.byte_count == expected)
+    })
+}
+
+fn find_compiler_region(
+    regions: &[image::PlacedExecutableRegion],
+    sorted_by_offset: bool,
+    offset: usize,
+    size: Option<usize>,
+) -> Option<&image::PlacedExecutableRegion> {
+    if sorted_by_offset {
+        let start = regions.partition_point(|region| region.section_offset < offset);
+        for region in &regions[start..] {
+            if region.section_offset != offset {
+                break;
+            }
+            if region.origin == FinalExecutableRegionOrigin::CompilerFunction
+                && size.is_none_or(|expected| region.byte_count == expected)
+            {
+                return Some(region);
+            }
+        }
+        return None;
+    }
+    regions.iter().find(|region| {
+        region.origin == FinalExecutableRegionOrigin::CompilerFunction
+            && region.section_offset == offset
+            && size.is_none_or(|expected| region.byte_count == expected)
+    })
+}
+
 pub(crate) fn attach(
     artifact: &ObjectArtifact,
     image: &mut FinalImage,
     shim: Option<&EntryShim>,
 ) -> Result<(), Diagnostic> {
+    let regions_sorted = image
+        .executable_regions
+        .windows(2)
+        .all(|pair| pair[0].section_offset <= pair[1].section_offset);
     for private in artifact.private_functions() {
         let (handle, symbol) = native_object::object_function_symbol(
             artifact.object(),
@@ -30,20 +88,16 @@ pub(crate) fn attach(
         }
         let offset = symbol.offset;
         let size = symbol.size;
-        let region = image
-            .executable_regions
-            .iter_mut()
-            .find(|region| {
-                region.origin == FinalExecutableRegionOrigin::CompilerFunction
-                    && region.section_offset == offset
-                    && region.byte_count == size
-            })
-            .ok_or_else(|| {
-                Diagnostic::error("entry state evidence lost its exact private region")
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-            })?;
+        let region = find_compiler_region_mut(
+            &mut image.executable_regions,
+            regions_sorted,
+            offset,
+            Some(size),
+        )
+        .ok_or_else(|| {
+            Diagnostic::error("entry state evidence lost its exact private region")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
         region.entry_effects = Some(private.entry_effects.clone());
         if let Some(bridge) = &private.entry_bridge {
             region.footprint = Some(bridge.adapter_effects().footprint().clone());
@@ -60,14 +114,9 @@ pub(crate) fn attach(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     )
             })?;
-        let region = image
-            .executable_regions
-            .iter_mut()
-            .find(|region| {
-                region.origin == FinalExecutableRegionOrigin::CompilerFunction
-                    && region.section_offset == offset
-            })
-            .ok_or_else(|| {
+        let region =
+            find_compiler_region_mut(&mut image.executable_regions, regions_sorted, offset, None)
+                .ok_or_else(|| {
                 Diagnostic::error("physical entry has no exact state-evidence region")
                     .with_refusal_kind(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
@@ -84,22 +133,21 @@ pub(crate) fn validate(
     output: &EmittedImageOutput,
     shim: Option<&EntryShim>,
 ) -> Result<(), Diagnostic> {
+    let regions = &output.executable_regions.regions;
+    let regions_sorted = regions
+        .windows(2)
+        .all(|pair| pair[0].section_offset <= pair[1].section_offset);
     for private in artifact.private_functions() {
-        let region = output
-            .executable_regions
-            .regions
-            .iter()
-            .find(|region| {
-                region.origin == FinalExecutableRegionOrigin::CompilerFunction
-                    && region.section_offset == private.function.text_offset
-                    && region.byte_count == private.function.byte_count
-            })
-            .ok_or_else(|| {
-                Diagnostic::error("final private entry state has no exact placed region")
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-            })?;
+        let region = find_compiler_region(
+            regions,
+            regions_sorted,
+            private.function.text_offset,
+            Some(private.function.byte_count),
+        )
+        .ok_or_else(|| {
+            Diagnostic::error("final private entry state has no exact placed region")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
         if region.entry_effects.as_ref() != Some(&private.entry_effects) {
             return Err(Diagnostic::error(
                 "final private entry state differs from its checked body and plan",
@@ -110,8 +158,15 @@ pub(crate) fn validate(
             let body = private.body.entry_function();
             let binding = private
                 .symbol_bindings
-                .iter()
-                .find(|(_, binding)| binding.local == body.symbol)
+                .iter_from(body.symbol.arena_index() as usize)
+                .next()
+                .filter(|(_, binding)| binding.local == body.symbol)
+                .or_else(|| {
+                    private
+                        .symbol_bindings
+                        .iter()
+                        .find(|(_, binding)| binding.local == body.symbol)
+                })
                 .ok_or_else(|| {
                     Diagnostic::error("entry body call lost its retained body symbol")
                         .with_refusal_kind(
@@ -189,15 +244,8 @@ pub(crate) fn validate(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     )
             })?;
-        let region = output
-            .executable_regions
-            .regions
-            .iter()
-            .find(|region| {
-                region.origin == FinalExecutableRegionOrigin::CompilerFunction
-                    && region.section_offset == offset
-            })
-            .ok_or_else(|| {
+        let region =
+            find_compiler_region(regions, regions_sorted, offset, None).ok_or_else(|| {
                 Diagnostic::error("physical entry state has no exact placed region")
                     .with_refusal_kind(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,

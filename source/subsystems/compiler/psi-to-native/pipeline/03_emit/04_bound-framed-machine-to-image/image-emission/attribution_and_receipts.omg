@@ -186,6 +186,25 @@ machine coalesce_sorted_loop(
     }
 }
 
+machine attributions_sorted_loop(
+    rows: @[SemanticAttributionRow],
+    len: u64,
+    idx: u64,
+    group_sites: bool
+) -> bool
+    requires len <= rows.length && idx >= 1u64 && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true ->
+            match attribution_row_lt(rows[idx], rows[idx - 1u64], group_sites) {
+                true -> false,
+                _ -> attributions_sorted_loop(rows, len, idx + 1u64, group_sites)
+            },
+        _ -> true
+    }
+}
+
 public machine coalesce_semantic_attributions(
     rows: @mutable [SemanticAttributionRow],
     len: u64
@@ -198,12 +217,23 @@ public machine coalesce_semantic_attributions(
         _ -> {
             // Multiple edges can share an operation ordinal. Coalesce each
             // site's spans before restoring the published instruction order.
-            _ = sort_attributions_loop(rows, len, 1u64, true);
+            match attributions_sorted_loop(rows, len, 1u64, true) {
+                true -> {
+                },
+                _ -> {
+                    _ = sort_attributions_loop(rows, len, 1u64, true);
+                }
+            };
             let result: CoalesceResult = coalesce_sorted_loop(rows, len, 0u64, 0u64);
             match result.status == 0u32 && result.count > 1 && result.count <= len {
-                true -> {
-                    _ = sort_attributions_loop(rows, result.count, 1u64, false);
-                },
+                true ->
+                    match attributions_sorted_loop(rows, result.count, 1u64, false) {
+                        true -> {
+                        },
+                        _ -> {
+                            _ = sort_attributions_loop(rows, result.count, 1u64, false);
+                        }
+                    },
                 _ -> {
                 }
             };
@@ -284,21 +314,6 @@ public machine validate_attributions_canonical(
 // Completion receipt exact custody (completion_receipts.rs)
 // =========================================================================
 
-machine claim_source_lt(
-    a: ClaimSource,
-    b: ClaimSource
-) -> bool {
-    match a.claim_id != b.claim_id {
-        true -> a.claim_id < b.claim_id,
-        _ -> {
-            match a.input_place != b.input_place {
-                true -> a.input_place < b.input_place,
-                _ -> a.entry_path_hash < b.entry_path_hash
-            }
-        }
-    }
-}
-
 machine receipt_lt(
     a: CompletionReceiptRow,
     b: CompletionReceiptRow
@@ -309,26 +324,8 @@ machine receipt_lt(
     }
 }
 
-machine source_claim_seen_earlier(
-    sources: @[ClaimSource],
-    claim_id: u32,
-    limit: u64,
-    scan: u64
-) -> bool
-    requires limit <= sources.length && scan <= limit
-    terminates by limit - scan
-{
-    transition scan < limit {
-        true -> {
-            match sources[scan].claim_id == claim_id {
-                true -> true,
-                _ -> source_claim_seen_earlier(sources, claim_id, limit, scan + 1u64)
-            }
-        },
-        _ -> false
-    }
-}
-
+// Strict claim_id increase implies both canonical `claim_source_lt` ordering
+// and uniqueness across all prior sources in O(1) per element.
 machine sources_strictly_sorted_canonical(
     sources: @[ClaimSource],
     idx: u64
@@ -341,10 +338,9 @@ machine sources_strictly_sorted_canonical(
             let cur: ClaimSource = sources[idx];
             let prev_ok: bool = match idx == 0u64 {
                 true -> true,
-                _ -> claim_source_lt(sources[idx - 1u64], cur)
+                _ -> sources[idx - 1u64].claim_id < cur.claim_id
             };
-            let dup: bool = source_claim_seen_earlier(sources, cur.claim_id, idx, 0u64);
-            match cur.canonical && prev_ok && !dup {
+            match cur.canonical && prev_ok {
                 true -> sources_strictly_sorted_canonical(sources, idx + 1u64),
                 _ -> false
             }
@@ -412,24 +408,44 @@ machine source_matches_argument(
     }
 }
 
-machine receipts_contains_pair(
+machine receipts_contains_pair_binary(
     receipts: @[CompletionReceiptRow],
     arg_idx: u32,
     claim_id: u32,
-    idx: u64
+    lo: u64,
+    span: u64
 ) -> bool
-    requires idx <= receipts.length
-    terminates by receipts.length - idx
+    requires lo <= receipts.length && span <= receipts.length - lo
+    terminates by span
 {
-    transition idx < receipts.length {
+    let half: u64 = span >> 1u64;
+    match half < span && half < receipts.length - lo {
+        false -> false,
         true -> {
-            let r: CompletionReceiptRow = receipts[idx];
-            match r.argument_index == arg_idx && r.claim_id == claim_id {
-                true -> true,
-                _ -> receipts_contains_pair(receipts, arg_idx, claim_id, idx + 1u64)
+            let mid: u64 = lo + half;
+            let rem: u64 = span - half;
+            match mid < receipts.length && rem >= 1u64 {
+                false -> false,
+                true -> {
+                    let r: CompletionReceiptRow = receipts[mid];
+                    match r.argument_index == arg_idx && r.claim_id == claim_id {
+                        true -> true,
+                        false -> {
+                            let right_lo: u64 = mid + 1u64;
+                            let right_span: u64 = rem - 1u64;
+                            match right_lo <= receipts.length && right_span <= receipts.length - right_lo {
+                                false -> false,
+                                true ->
+                                    match r.argument_index < arg_idx || (r.argument_index == arg_idx && r.claim_id < claim_id) {
+                                        true -> receipts_contains_pair_binary(receipts, arg_idx, claim_id, right_lo, right_span),
+                                        false -> receipts_contains_pair_binary(receipts, arg_idx, claim_id, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
             }
-        },
-        _ -> false
+        }
     }
 }
 
@@ -449,7 +465,7 @@ machine check_arg_sources_loop(
             let src: ClaimSource = sources[s_idx];
             match source_matches_argument(arg, src) {
                 true -> {
-                    match receipts_contains_pair(receipts, arg_idx, src.claim_id, 0u64) {
+                    match receipts_contains_pair_binary(receipts, arg_idx, src.claim_id, 0u64, receipts.length) {
                         true -> {
                             match matched < 18446744073709551615u64 {
                                 true -> check_arg_sources_loop(arg, arg_idx, sources, receipts, s_idx + 1u64, matched + 1u64),
