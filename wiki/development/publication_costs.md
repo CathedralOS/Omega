@@ -75,3 +75,48 @@ input to each sampled operation, including speculative attempts.
 The work counters describe opportunities for reuse. They cannot show by
 themselves that two queries have identical evidence, or how much memory
 an operation allocated.
+
+## Full compiler baseline
+
+The first full trace completed source publication in 1,857.855 s. The
+1,900 s command timeout fired during release, after inspecting Psi and
+before writing the report. Do not count this run as a completed analysis.
+The two main structural qualification checks took 699 s together.
+By comparison, application of the selected optimizations took 6.578 s.
+The [optimization contract](../spec/build/optimizations.md) requires a
+verdict before and after transformation. Look for repeated work *within*
+each judgment. Carrying evidence across the transformation is unsound.
+
+| Scope | Wall seconds |
+| --- | ---: |
+| Build planning | 33.328 |
+| Source publication, inclusive | 1,857.855 |
+| Product resolution | 56.688 |
+| Typed preparation | 11.324 |
+| Lowering | 218.873 |
+| Checking including optimization | 1,519.363 |
+| First / second main structural qualification | 336.906 / 362.094 |
+| First / second main discharge completion | 243.081 / 260.380 |
+| Final Product publication including encoding | 17.535 |
+| Encoding checked module | 8.178 |
+| Psi inspection | 0.864 |
+
+Reproduce on the full Compiler input from the [workload list](../../source-rust/subsystems/source/analysis/validation.md#inputs-and-counting)
+at `ca06db0de8b83d5c3eb1c8453f775b03542c4aa4`. The development CLI at
+`2c78b1eca36` (PR #14815, SHA-256 prefix `7fa8862789870352`) was built by
+the feature-enabled CLI tests. Run from the input checkout. This was a
+single Linux x86-64 process on a four-CPU quota with 16 GiB RAM, fresh
+Omega cache and uncontrolled OS page cache. It used 6,114.09 user and
+329.04 system CPU seconds and peaked at 13,526 MiB RSS.
+
+```sh
+export OMEGA_CACHE_DIR="$(mktemp -d)"
+MIMALLOC_SHOW_STATS=1 timeout -k 5s 1900s omega source analyze source/application/build.omg --timings --details --wire "$OMEGA_CACHE_DIR/compiler.omanalysis" </dev/null >compiler.txt 2>compiler.log
+```
+
+The main checker window recorded 833,980 searches, 826,975 proof
+verifications, 94,136 knowledge index constructions and 41,802 byte
+qualification checks. The byte checks alone saw 49,207,042 structural
+declaration entries in aggregate. That path spent 17.13 worker-seconds,
+separate from the two main structural qualification windows. Its
+allocation volume warrants attention but it cannot explain the 699 s.
