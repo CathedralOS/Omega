@@ -435,6 +435,25 @@ fn admit_inner<'source>(
             keys.frame_address
                 .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
+        RematerializationClass::IncomingFrameAddress => {
+            if local_batch
+                || !valid_pure_lineage()
+                || !matches!(victim.scalar_type, ScalarType::Integer(integer) if integer.bits() == Some(64))
+                || has_memory_access()
+            {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            frame_address_alignment_is_one = true;
+            keys.frame_address
+                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
+        RematerializationClass::ByteLiteralImageAddress => {
+            if local_batch || !valid_pure_lineage() || has_memory_access() {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            keys.byte_literal_image_address
+                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
         RematerializationClass::IncomingFrameLoad => {
             if local_batch || !valid_pure_lineage() || has_memory_access() {
                 return Err(RuntimeRematerializationError::UnsupportedValue);

@@ -66,7 +66,16 @@ pub(crate) fn compute_function_with_avoided_views(
             domain_of[member.virtual_register.0 as usize] = domain_index as u32;
         }
     }
-    let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+    let loop_topology =
+        crate::allocation::assignment::runtime_spill::recovery::compute_loop_topology(
+            ranges, selected,
+        );
+    let affinities = PreparedAffinities::new_weighted(
+        domains.len(),
+        &domain_of,
+        &ranges.copy_affinities,
+        &loop_topology.depths,
+    );
     let consecutive =
         PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
     let conflicts = PreparedConflicts::new(
@@ -77,12 +86,13 @@ pub(crate) fn compute_function_with_avoided_views(
         physical,
         &affinities,
     )?;
-    let two_address = PreparedTwoAddressPreferences::new(
+    let two_address = PreparedTwoAddressPreferences::new_weighted(
         physical.model().architecture,
         domains.len(),
         &domain_of,
         selected,
         &conflicts,
+        &loop_topology.depths,
     );
     let preference = PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
     if conflicts.uses_bitmasks() {
@@ -253,7 +263,7 @@ fn preferred_view(
                 && viable[neighbor].binary_search(&view).is_ok()
                 && conflicts.conflicts_with_pair(rev_pair, view, view)
             {
-                stolen_by_pool[pool_idx] += 1;
+                stolen_by_pool[pool_idx] += usize::from(affinity.weight);
             }
         }
     }
@@ -272,7 +282,7 @@ fn preferred_view(
         let mut guaranteed = 0usize;
         for affinity in domain_affinities {
             if homes.get(affinity.partner.0 as usize).copied().flatten() == Some(view) {
-                guaranteed += 1;
+                guaranteed += usize::from(affinity.weight);
             }
         }
         let mut votes = 0usize;
@@ -355,11 +365,11 @@ impl PartnerOutlook {
             .unwrap_or(0)
     }
 
-    fn increment_assigned(&mut self, view: RegisterViewId) {
+    fn increment_assigned(&mut self, view: RegisterViewId, weight: usize) {
         if let Some((_, count)) = self.assigned.iter_mut().find(|(v, _)| *v == view) {
-            *count += 1;
+            *count += weight;
         } else {
-            self.assigned.push((view, 1));
+            self.assigned.push((view, weight));
         }
     }
 }
@@ -382,12 +392,12 @@ fn partner_outlooks(
             && !conflicts.constrained(partner_domain, domain_index)
         {
             if let Some((_, outlook)) = outlooks.iter_mut().find(|(d, _)| *d == partner_domain) {
-                outlook.pending += 1;
+                outlook.pending += usize::from(affinity.weight);
             } else {
                 outlooks.push((
                     partner_domain,
                     PartnerOutlook {
-                        pending: 1,
+                        pending: usize::from(affinity.weight),
                         assigned: Vec::new(),
                         peak: 0,
                     },
@@ -398,7 +408,7 @@ fn partner_outlooks(
     for (partner_domain, outlook) in &mut outlooks {
         for affinity in affinities.get_domain_affinities(*partner_domain) {
             if let Some(home) = homes.get(affinity.partner.0 as usize).copied().flatten() {
-                outlook.increment_assigned(home);
+                outlook.increment_assigned(home, usize::from(affinity.weight));
             }
         }
     }
@@ -875,24 +885,26 @@ fn preferred_view_mask(
         let mut guaranteed_mask = 0u128;
         let mut best_guaranteed_mask = 0u128;
         let mut max_guaranteed = 0usize;
-        let mut guaranteed_counts = [0u16; 128];
+        let mut guaranteed_counts = [0u32; 128];
         let mut has_active_partner = false;
         for affinity in domain_affinities {
             if let Some(view) = homes.get(affinity.partner.0 as usize).copied().flatten() {
                 let bit = 1u128 << view.0;
                 if (pool_mask & bit) != 0 {
                     let idx = usize::from(view.0);
+                    let w = u32::from(affinity.weight);
                     let count = if (guaranteed_mask & bit) == 0 {
                         guaranteed_mask |= bit;
-                        1usize
+                        w
                     } else {
-                        usize::from(guaranteed_counts[idx]) + 1
+                        guaranteed_counts[idx].saturating_add(w)
                     };
-                    guaranteed_counts[idx] = count as u16;
-                    if count > max_guaranteed {
-                        max_guaranteed = count;
+                    guaranteed_counts[idx] = count;
+                    let count_usize = count as usize;
+                    if count_usize > max_guaranteed {
+                        max_guaranteed = count_usize;
                         best_guaranteed_mask = bit;
-                    } else if count == max_guaranteed {
+                    } else if count_usize == max_guaranteed {
                         best_guaranteed_mask |= bit;
                     }
                 }
@@ -945,7 +957,7 @@ fn preferred_view_mask(
         ));
     }
     let mut stolen_mask = 0u128;
-    let mut stolen_by_view = [0u16; 128];
+    let mut stolen_by_view = [0u32; 128];
     for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
         if !active[neighbor] {
             continue;
@@ -963,11 +975,12 @@ fn preferred_view_mask(
                 if (common_mask & bit) != 0 && (conflicts.conflict_mask(rev_pair, view) & bit) != 0
                 {
                     let idx = usize::from(view.0);
+                    let w = u32::from(affinity.weight);
                     if (stolen_mask & bit) == 0 {
                         stolen_mask |= bit;
-                        stolen_by_view[idx] = 1;
+                        stolen_by_view[idx] = w;
                     } else {
-                        stolen_by_view[idx] = stolen_by_view[idx].saturating_add(1);
+                        stolen_by_view[idx] = stolen_by_view[idx].saturating_add(w);
                     }
                 }
             }
@@ -993,7 +1006,7 @@ fn preferred_view_mask(
             choice,
         ));
     }
-    let mut best_stolen = u16::MAX;
+    let mut best_stolen = u32::MAX;
     let mut best_stolen_mask = 0u128;
     let mut sm = search_mask;
     while sm != 0 {
@@ -1304,27 +1317,28 @@ fn narrow_by_partner_votes_mask(
             && active[partner_domain]
             && !conflicts.constrained(partner_domain, domain_index)
         {
+            let w = usize::from(affinity.weight);
             if spill_partners.is_empty() {
                 if let Some((_, pending)) = inline_partners[..inline_len]
                     .iter_mut()
                     .find(|(d, _)| *d == partner_domain)
                 {
-                    *pending += 1;
+                    *pending += w;
                 } else if inline_len < INLINE_PARTNERS {
-                    inline_partners[inline_len] = (partner_domain, 1);
+                    inline_partners[inline_len] = (partner_domain, w);
                     inline_len += 1;
                 } else {
                     spill_partners.reserve(INLINE_PARTNERS + 4);
                     spill_partners.extend_from_slice(&inline_partners);
-                    spill_partners.push((partner_domain, 1));
+                    spill_partners.push((partner_domain, w));
                 }
             } else if let Some((_, pending)) = spill_partners
                 .iter_mut()
                 .find(|(d, _)| *d == partner_domain)
             {
-                *pending += 1;
+                *pending += w;
             } else {
-                spill_partners.push((partner_domain, 1));
+                spill_partners.push((partner_domain, w));
             }
         }
     }
@@ -1340,8 +1354,8 @@ fn narrow_by_partner_votes_mask(
     let mut voted_mask = 0u128;
     let mut best_votes_mask = search_mask;
     let mut max_votes = 0usize;
-    let mut vote_counts = [0u16; 128];
-    let mut assigned_counts = [0u16; 128];
+    let mut vote_counts = [0u32; 128];
+    let mut assigned_counts = [0u32; 128];
     for &(partner_domain, pending) in partners {
         let v_mask = viable_masks[partner_domain];
         let candidate_v_mask = v_mask & search_mask;
@@ -1357,14 +1371,15 @@ fn narrow_by_partner_votes_mask(
                     let bit = 1u128 << home.0;
                     if (assigned_in_v & bit) != 0 {
                         let idx = usize::from(home.0);
+                        let w = u32::from(affinity.weight);
                         let count = if (assigned_mask & bit) == 0 {
                             assigned_mask |= bit;
-                            1u16
+                            w
                         } else {
-                            assigned_counts[idx].saturating_add(1)
+                            assigned_counts[idx].saturating_add(w)
                         };
                         assigned_counts[idx] = count;
-                        let count_usize = usize::from(count);
+                        let count_usize = count as usize;
                         if count_usize > peak {
                             peak = count_usize;
                         }
@@ -1383,7 +1398,7 @@ fn narrow_by_partner_votes_mask(
                 let bit = am.trailing_zeros() as u16;
                 am &= am - 1;
                 let bit_mask = 1u128 << bit;
-                let count = usize::from(assigned_counts[usize::from(bit)]);
+                let count = assigned_counts[usize::from(bit)] as usize;
                 let gain = (count + pending).saturating_sub(peak);
                 if gain > best_gain {
                     best_gain = gain;
@@ -1408,7 +1423,7 @@ fn narrow_by_partner_votes_mask(
             let bit = am.trailing_zeros() as u16;
             am &= am - 1;
             let bit_mask = 1u128 << bit;
-            let count = usize::from(assigned_counts[usize::from(bit)]);
+            let count = assigned_counts[usize::from(bit)] as usize;
             let gain = (count + pending).saturating_sub(peak);
             if gain == 0 {
                 continue;
@@ -1418,9 +1433,9 @@ fn narrow_by_partner_votes_mask(
                 voted_mask |= bit_mask;
                 gain
             } else {
-                usize::from(vote_counts[idx]) + gain
+                vote_counts[idx] as usize + gain
             };
-            vote_counts[idx] = total.min(u16::MAX as usize) as u16;
+            vote_counts[idx] = total.min(u32::MAX as usize) as u32;
             if total > max_votes {
                 max_votes = total;
                 best_votes_mask = bit_mask;
@@ -1439,9 +1454,9 @@ fn narrow_by_partner_votes_mask(
                     voted_mask |= bit_mask;
                     base_gain
                 } else {
-                    usize::from(vote_counts[idx]) + base_gain
+                    vote_counts[idx] as usize + base_gain
                 };
-                vote_counts[idx] = total.min(u16::MAX as usize) as u16;
+                vote_counts[idx] = total.min(u32::MAX as usize) as u32;
                 if total > max_votes {
                     max_votes = total;
                     best_votes_mask = bit_mask;
@@ -2970,5 +2985,131 @@ mod tests {
         let empty_homes =
             compute_function(0, &empty_leg, &empty_ranges, None, env.physical(), None).unwrap();
         assert!(empty_homes.assignments.is_empty());
+    }
+
+    #[test]
+    fn loop_depth_weighted_affinities_prefer_inner_loop_partner_over_outer_loop() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64())
+            .expect("x86_64 baseline environment");
+        let class = env.physical().model().views[0].class;
+        let gpr_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .views
+            .iter()
+            .filter(|v| v.allocatable && v.class == class)
+            .map(|v| v.id)
+            .take(4)
+            .collect();
+        let view_outer = gpr_views[0];
+        let view_inner = gpr_views[1];
+        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let count = 3usize;
+        let leg: Vec<_> = (0..count as u32)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let mut masks = vec![all_mask; count];
+        masks[0] = 1u128 << view_outer.0;
+        masks[1] = 1u128 << view_inner.0;
+        let domains = setup_domains(&leg, &masks);
+        let domain_of: Vec<u32> = (0..count as u32).collect();
+
+        // Domain 2 has TWO outer-loop (block 0, depth 0 -> weight 1 each = 2) copies to domain 0,
+        // and ONE inner-loop (block 1, depth 2 -> weight 4) copy to domain 1.
+        // Without loop weighting, outer-loop (2) beats inner-loop (1); with loop weighting,
+        // inner-loop (4) beats outer-loop (2).
+        let copy_affinities = vec![
+            selected_instructions::CopyAffinity {
+                instruction: selected_instructions::SelectedInstructionId(0),
+                block: selected_instructions::SelectedBlockId(0),
+                source: VirtualRegisterId(0),
+                destination: VirtualRegisterId(2),
+            },
+            selected_instructions::CopyAffinity {
+                instruction: selected_instructions::SelectedInstructionId(1),
+                block: selected_instructions::SelectedBlockId(0),
+                source: VirtualRegisterId(0),
+                destination: VirtualRegisterId(2),
+            },
+            selected_instructions::CopyAffinity {
+                instruction: selected_instructions::SelectedInstructionId(2),
+                block: selected_instructions::SelectedBlockId(1),
+                source: VirtualRegisterId(1),
+                destination: VirtualRegisterId(2),
+            },
+        ];
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities,
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let block_depths = [0u32, 2u32];
+        let affinities = PreparedAffinities::new_weighted(
+            domains.len(),
+            &domain_of,
+            &ranges.copy_affinities,
+            &block_depths,
+        );
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let empty_two_addr = PreparedTwoAddressPreferences::empty();
+        let consecutive = PreparedConsecutiveTuples::new(domains.len(), &domain_of, &[]);
+        let active = vec![false; count];
+        let homes = vec![Some(view_outer), Some(view_inner), None];
+        let assigned_partner_mask = vec![0u128; count];
+        let viable: Vec<Vec<RegisterViewId>> = domains
+            .iter()
+            .map(AllocationDomain::materialize_candidates)
+            .collect();
+
+        let mask_choice = preferred_view_mask(
+            2,
+            &domains,
+            &masks,
+            &active,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &empty_two_addr,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+            ViewChoice::neutral(),
+        );
+        let fallback_choice = preferred_view(
+            2,
+            &domains,
+            &viable,
+            &active,
+            &homes,
+            &affinities,
+            &empty_two_addr,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+            ViewChoice::neutral(),
+        );
+        assert_eq!(mask_choice, Some(view_inner));
+        assert_eq!(fallback_choice, Some(view_inner));
     }
 }

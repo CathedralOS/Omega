@@ -295,7 +295,7 @@ fn loop_depth_weight(depth: u32) -> u64 {
 
 #[derive(Default)]
 pub(crate) struct LoopTopology {
-    pub(super) depths: Vec<u32>,
+    pub(crate) depths: Vec<u32>,
     // One row per exited natural loop. SCC-only exits have at least one row.
     exits: Vec<(SelectedBlockId, SelectedBlockId)>,
 }
@@ -322,7 +322,7 @@ impl LoopTopology {
 /// When only `FunctionLiveRanges` is available (synthetic tests without a
 /// `SelectedFunction`), falls back to merging backward-branch intervals
 /// `[target..=max_latch]`.
-pub(super) fn compute_loop_topology(
+pub(crate) fn compute_loop_topology(
     ranges: &FunctionLiveRanges,
     body: Option<&SelectedFunction>,
 ) -> LoopTopology {

@@ -2,6 +2,7 @@
 
 mod batch_loop;
 mod candidates;
+pub(crate) use candidates::compute_loop_topology;
 mod next_use;
 mod selection;
 mod single_function;

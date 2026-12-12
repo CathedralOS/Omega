@@ -1840,3 +1840,95 @@ fn x86_peephole_elides_duplicate_mov_imm_dead_writes_and_folds_gpr_copies() {
     optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f5.bytes, f5_before);
 }
+
+#[test]
+fn x86_peephole_folds_mov_plus_alu_into_three_address_lea_when_flags_dead() {
+    // 1. `mov %rdi, %rax; shl $1, %rax; xor %ecx, %ecx` (xor kills RFLAGS)
+    //    -> `lea (%rdi, %rdi, 1), %rax; xor %ecx, %ecx`.
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xf8],       // mov %rdi, %rax
+        &[0x48, 0xc1, 0xe0, 0x01], // shl $1, %rax
+        &[0x31, 0xc9],             // xor %ecx, %ecx (kills RFLAGS)
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f1.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x8d, 0x04, 0x3f] // lea (%rdi, %rdi, 1), %rax
+    );
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. `mov %r12, %r9; shl $2, %r9; xor %ecx, %ecx`
+    //    -> `lea 0x0(,%r12,4), %r9; xor %ecx, %ecx`.
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x4d, 0x89, 0xe1],       // mov %r12, %r9
+        &[0x49, 0xc1, 0xe1, 0x02], // shl $2, %r9
+        &[0x31, 0xc9],             // xor %ecx, %ecx
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f2.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f2.blocks[0].instructions[1].bytes,
+        vec![0x4e, 0x8d, 0x0c, 0xa5, 0x00, 0x00, 0x00, 0x00] // lea 0x0(,%r12,4), %r9
+    );
+
+    // 3. `mov %rbp, %r8; add %r13, %r8; xor %ecx, %ecx` (base=rbp -> mod=1 disp8=0)
+    //    -> `lea 0x0(%rbp, %r13, 1), %r8; xor %ecx, %ecx`.
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x49, 0x89, 0xe8], // mov %rbp, %r8
+        &[0x4d, 0x01, 0xe8], // add %r13, %r8
+        &[0x31, 0xc9],       // xor %ecx, %ecx
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f3.blocks[0].instructions[1].bytes,
+        vec![0x4e, 0x8d, 0x44, 0x2d, 0x00] // lea 0x0(%rbp, %r13, 1), %r8
+    );
+
+    // 4. Chain with Pass 2 (Rule A):
+    //    `mov %rdi, %rax; add $0x20, %rax; vmovups (%rax), %ymm0; xor %eax, %eax`
+    //    -> Pass 1d makes `lea 0x20(%rdi), %rax` -> Pass 2 folds into `vmovups 0x20(%rdi), %ymm0`!
+    let mut f4 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xf8],       // mov %rdi, %rax
+        &[0x48, 0x83, 0xc0, 0x20], // add $0x20, %rax
+        &[0xc5, 0xfc, 0x10, 0x00], // vmovups (%rax), %ymm0
+        &[0x31, 0xc0],             // xor %eax, %eax (kills %rax and RFLAGS)
+    ]);
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(
+        f4.bytes,
+        vec![
+            0xc5, 0xfc, 0x10, 0x47, 0x20, // vmovups 0x20(%rdi), %ymm0
+            0x31, 0xc0, // xor %eax, %eax
+        ]
+    );
+
+    // 5. `mov %rsp, %rax; sub $0x10, %rax; xor %ecx, %ecx` -> `lea -0x10(%rsp), %rax`.
+    let mut f5 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xe0],       // mov %rsp, %rax
+        &[0x48, 0x83, 0xe8, 0x10], // sub $0x10, %rax
+        &[0x31, 0xc9],             // xor %ecx, %ecx
+    ]);
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f5.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f5.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x8d, 0x44, 0x24, 0xf0] // lea -0x10(%rsp), %rax
+    );
+
+    // 6. Negative: RFLAGS live after `add` (region ends without killing flags) -> unchanged!
+    let mut f6 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xf8],       // mov %rdi, %rax
+        &[0x48, 0x83, 0xc0, 0x20], // add $0x20, %rax
+    ]);
+    let f6_before = f6.bytes.clone();
+    optimize_function_fragment(&mut f6, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f6.bytes, f6_before);
+}

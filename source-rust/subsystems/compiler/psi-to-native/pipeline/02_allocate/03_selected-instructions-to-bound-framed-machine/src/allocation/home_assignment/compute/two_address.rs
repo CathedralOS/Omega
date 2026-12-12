@@ -27,12 +27,31 @@ impl PreparedTwoAddressPreferences {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(
         architecture: target::Architecture,
         domain_count: usize,
         domain_of: &[u32],
         selected: Option<&SelectedFunction>,
         conflicts: &PreparedConflicts,
+    ) -> Self {
+        Self::new_weighted(
+            architecture,
+            domain_count,
+            domain_of,
+            selected,
+            conflicts,
+            &[],
+        )
+    }
+
+    pub(crate) fn new_weighted(
+        architecture: target::Architecture,
+        domain_count: usize,
+        domain_of: &[u32],
+        selected: Option<&SelectedFunction>,
+        conflicts: &PreparedConflicts,
+        block_depths: &[u32],
     ) -> Self {
         let Some(function) = selected else {
             return Self::empty();
@@ -69,6 +88,8 @@ impl PreparedTwoAddressPreferences {
         };
 
         for block in &function.blocks {
+            let depth = block_depths.get(block.id.0 as usize).copied().unwrap_or(0);
+            let scale = 1i16 << depth.min(4);
             for instruction in &block.instructions {
                 match architecture {
                     target::Architecture::X86_64 => match instruction.kind {
@@ -85,7 +106,7 @@ impl PreparedTwoAddressPreferences {
                         | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
                         | SelectedInstructionKind::BitwiseXorI64Immediate { .. } => {
                             if let [src, dst] = instruction.operands.as_slice() {
-                                push_edge(src.virtual_register, dst.virtual_register, 1);
+                                push_edge(src.virtual_register, dst.virtual_register, scale);
                             }
                         }
                         SelectedInstructionKind::BitwiseAndI64
@@ -94,36 +115,48 @@ impl PreparedTwoAddressPreferences {
                         | SelectedInstructionKind::ExactMultiplyI64 { .. }
                         | SelectedInstructionKind::WrappingMultiplyI64 => {
                             if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                                push_edge(lhs.virtual_register, dst.virtual_register, 1);
+                                push_edge(lhs.virtual_register, dst.virtual_register, scale);
                                 if rhs.virtual_register != lhs.virtual_register {
-                                    push_edge(rhs.virtual_register, dst.virtual_register, 1);
+                                    push_edge(rhs.virtual_register, dst.virtual_register, scale);
                                 }
                             }
                         }
                         SelectedInstructionKind::ExactSubtractI64 { .. }
                         | SelectedInstructionKind::WrappingSubtractI64 => {
                             if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                                push_edge(lhs.virtual_register, dst.virtual_register, 1);
+                                push_edge(lhs.virtual_register, dst.virtual_register, scale);
                                 if rhs.virtual_register != lhs.virtual_register {
-                                    push_edge(rhs.virtual_register, dst.virtual_register, -1);
+                                    push_edge(rhs.virtual_register, dst.virtual_register, -scale);
                                 }
                             }
                         }
                         SelectedInstructionKind::SelectI64 { .. } => {
                             if let [when_true, when_false, dst] = instruction.operands.as_slice() {
-                                push_edge(when_false.virtual_register, dst.virtual_register, 2);
+                                push_edge(
+                                    when_false.virtual_register,
+                                    dst.virtual_register,
+                                    2 * scale,
+                                );
                                 if when_true.virtual_register != when_false.virtual_register {
-                                    push_edge(when_true.virtual_register, dst.virtual_register, 2);
+                                    push_edge(
+                                        when_true.virtual_register,
+                                        dst.virtual_register,
+                                        2 * scale,
+                                    );
                                 }
                             }
                         }
                         SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
                             if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                                push_edge(lhs.virtual_register, dst.virtual_register, 1);
+                                push_edge(lhs.virtual_register, dst.virtual_register, scale);
                                 if rhs.virtual_register != lhs.virtual_register {
                                     // `dst == rhs` emits a 2-`movapd` scratch swap and
                                     // blocks `lhs` from matching `dst`.
-                                    push_edge(rhs.virtual_register, dst.virtual_register, -2);
+                                    push_edge(
+                                        rhs.virtual_register,
+                                        dst.virtual_register,
+                                        -2 * scale,
+                                    );
                                 }
                             }
                         }
@@ -143,14 +176,14 @@ impl PreparedTwoAddressPreferences {
                         | SelectedInstructionKind::PackedFmaF32x4Reg
                         | SelectedInstructionKind::PackedFmaF64x2Reg => {
                             if let [a, b, acc, dst] = instruction.operands.as_slice() {
-                                push_edge(acc.virtual_register, dst.virtual_register, 1);
+                                push_edge(acc.virtual_register, dst.virtual_register, scale);
                                 if a.virtual_register != acc.virtual_register {
-                                    push_edge(a.virtual_register, dst.virtual_register, -2);
+                                    push_edge(a.virtual_register, dst.virtual_register, -2 * scale);
                                 }
                                 if b.virtual_register != acc.virtual_register
                                     && b.virtual_register != a.virtual_register
                                 {
-                                    push_edge(b.virtual_register, dst.virtual_register, -2);
+                                    push_edge(b.virtual_register, dst.virtual_register, -2 * scale);
                                 }
                             }
                         }
@@ -158,14 +191,14 @@ impl PreparedTwoAddressPreferences {
                         SelectedInstructionKind::PackedBitSelectF32x4Reg
                         | SelectedInstructionKind::PackedBitSelectI16x8Reg => {
                             if let [mask, a, b, dst] = instruction.operands.as_slice() {
-                                push_edge(mask.virtual_register, dst.virtual_register, 1);
+                                push_edge(mask.virtual_register, dst.virtual_register, scale);
                                 if a.virtual_register != mask.virtual_register {
-                                    push_edge(a.virtual_register, dst.virtual_register, -2);
+                                    push_edge(a.virtual_register, dst.virtual_register, -2 * scale);
                                 }
                                 if b.virtual_register != mask.virtual_register
                                     && b.virtual_register != a.virtual_register
                                 {
-                                    push_edge(b.virtual_register, dst.virtual_register, -2);
+                                    push_edge(b.virtual_register, dst.virtual_register, -2 * scale);
                                 }
                             }
                         }
