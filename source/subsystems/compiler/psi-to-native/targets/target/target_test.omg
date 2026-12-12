@@ -604,7 +604,7 @@ machine test_elf_loader(
 {
     let raw_path: [u8; 6] = [47u8, 108u8, 105u8, 98u8, 255u8, 120u8];
     let plan_raw: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(@raw_path[..], |tp|::PROFILE_LINUX_X64);
-    require_true(plan_raw.error == |el|::ELF_LOADER_OK && plan_raw.path_len == 6u64 && plan_raw.non_authoritative_compatibility_fingerprint != 0u64);
+    require_true(plan_raw.error == |el|::ELF_LOADER_OK && plan_raw.path_len == 6u64 && plan_raw.target == |tp|::PROFILE_LINUX_X64);
 
     require_true(|el|::normalize_elf_interpreter_plan("/loader", |tp|::PROFILE_MACOS_ARM64).error == |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET);
     require_true(|el|::normalize_elf_interpreter_plan("/loader", |tp|::PROFILE_WINDOWS_X64).error == |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET);
@@ -620,10 +620,10 @@ machine test_elf_loader(
     let p_abc_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/abc", |tp|::PROFILE_LINUX_X64);
     let p_ac_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/ac", |tp|::PROFILE_LINUX_X64);
     let p_ab_arm: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/ab", |tp|::PROFILE_LINUX_ARM64);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_a_x64.non_authoritative_compatibility_fingerprint);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_abc_x64.non_authoritative_compatibility_fingerprint);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_ac_x64.non_authoritative_compatibility_fingerprint);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_ab_arm.non_authoritative_compatibility_fingerprint);
+    require_true(p_ab_x64.error == |el|::ELF_LOADER_OK && p_ab_x64.path_len == 3u64 && p_a_x64.path_len == 2u64);
+    require_true(p_abc_x64.error == |el|::ELF_LOADER_OK && p_abc_x64.path_len == 4u64);
+    require_true(p_ac_x64.error == |el|::ELF_LOADER_OK && p_ac_x64.path_len == 3u64);
+    require_true(p_ab_arm.error == |el|::ELF_LOADER_OK && p_ab_arm.target == |tp|::PROFILE_LINUX_ARM64);
 
     let def_x64: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(|tp|::PROFILE_LINUX_X64);
     let def_arm: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(|tp|::PROFILE_LINUX_ARM64);
@@ -645,7 +645,6 @@ machine test_target_semantics(
     require_true(app.ok);
     require_true(app.projection_semantics_version == 1u32);
     require_true(app.selected_profile == |tp|::PROFILE_UEFI_X64);
-    require_true(app.non_authoritative_compatibility_report_identity != 0u64);
     let zero: [u8; 32] = |af|::digest32_zero();
     require_true(!|af|::digest32_eq(@app.compatibility_commitment, @zero));
     require_true(|ts|::application_matches_exact_uefi_x64(@mutable bufs.enc, @app));
@@ -667,7 +666,7 @@ machine test_target_semantics(
     require_true(g.guaranteed_available_bytes == 131072u64);
     require_true(g.required_alignment == 16u64);
     require_true(g.admission_reserve_bytes == 4096u64);
-    require_true(g.non_authoritative_compatibility_report_identity != g.application.non_authoritative_compatibility_report_identity);
+    require_true(!|af|::digest32_eq(@g.compatibility_commitment, @g.application.compatibility_commitment));
     require_true(!|af|::digest32_eq(@g.compatibility_commitment, @zero));
 
     let avail: u64 = 131072u64 - 4096u64;

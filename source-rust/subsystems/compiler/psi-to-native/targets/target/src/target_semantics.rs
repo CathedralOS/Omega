@@ -7,8 +7,6 @@ closure binds those symbolic applications to exact target-contract bounds such
 as the UEFI x86-64 128 KiB entry-stack guarantee.
 */
 
-use crate::compatibility_fingerprint::Fnv1a;
-
 use crate::TargetProfile;
 
 const GUARANTEED_ENTRY_STACK_PROJECTION: &str = "TargetSemantics::guaranteed_entry_stack";
@@ -46,7 +44,6 @@ pub struct SymbolicTargetObservationApplication {
     subject: &'static str,
     projection_semantics_version: u32,
     selected_profile: TargetProfile,
-    non_authoritative_compatibility_report_identity: u64,
     compatibility_commitment: [u8; 32],
 }
 
@@ -67,10 +64,6 @@ impl SymbolicTargetObservationApplication {
         self.selected_profile
     }
 
-    pub const fn non_authoritative_compatibility_report_identity(&self) -> u64 {
-        self.non_authoritative_compatibility_report_identity
-    }
-
     pub const fn compatibility_commitment(&self) -> &[u8; 32] {
         &self.compatibility_commitment
     }
@@ -88,7 +81,6 @@ pub struct TargetEntryStackGuarantee {
     guaranteed_available_bytes: u64,
     required_alignment: u64,
     admission_reserve_bytes: u64,
-    non_authoritative_compatibility_report_identity: u64,
     compatibility_commitment: [u8; 32],
 }
 
@@ -115,10 +107,6 @@ impl TargetEntryStackGuarantee {
             && bytes
                 .checked_add(self.admission_reserve_bytes)
                 .is_some_and(|total| total <= self.guaranteed_available_bytes)
-    }
-
-    pub const fn non_authoritative_compatibility_report_identity(&self) -> u64 {
-        self.non_authoritative_compatibility_report_identity
     }
 
     pub const fn compatibility_commitment(&self) -> &[u8; 32] {
@@ -230,15 +218,12 @@ impl TargetSemantics {
                 required_profile: Subject::REQUIRED_PROFILE,
             });
         }
-        let non_authoritative_compatibility_report_identity =
-            report_identity(Subject::SUBJECT_IDENTITY, selected_profile);
         let compatibility_commitment = commitment(Subject::SUBJECT_IDENTITY, selected_profile);
         Ok(SymbolicTargetObservationApplication {
             projection: GUARANTEED_ENTRY_STACK_PROJECTION,
             subject: Subject::SUBJECT_IDENTITY,
             projection_semantics_version: PROJECTION_SEMANTICS_VERSION,
             selected_profile,
-            non_authoritative_compatibility_report_identity,
             compatibility_commitment,
         })
     }
@@ -250,28 +235,15 @@ impl TargetSemantics {
         Subject: TargetEntryStackSubject,
     {
         let application = Self::guaranteed_entry_stack::<Subject>(selected_profile)?;
-        let non_authoritative_compatibility_report_identity =
-            closed_report_identity::<Subject>(&application);
         let compatibility_commitment = closed_commitment::<Subject>(&application);
         Ok(TargetEntryStackGuarantee {
             application,
             guaranteed_available_bytes: Subject::GUARANTEED_AVAILABLE_BYTES,
             required_alignment: Subject::REQUIRED_ALIGNMENT,
             admission_reserve_bytes: Subject::ADMISSION_RESERVE_BYTES,
-            non_authoritative_compatibility_report_identity,
             compatibility_commitment,
         })
     }
-}
-
-fn report_identity(subject: &str, profile: TargetProfile) -> u64 {
-    let mut hash = Fnv1a::new();
-    hash.bytes(b"omega.target-semantics.observation-application.v1");
-    hash.bytes(GUARANTEED_ENTRY_STACK_PROJECTION.as_bytes());
-    hash.bytes(subject.as_bytes());
-    hash.bytes(&PROJECTION_SEMANTICS_VERSION.to_le_bytes());
-    hash.bytes(profile.identity().as_str().as_bytes());
-    hash.finish()
 }
 
 fn commitment(subject: &str, profile: TargetProfile) -> [u8; 32] {
@@ -282,23 +254,6 @@ fn commitment(subject: &str, profile: TargetProfile) -> [u8; 32] {
     digest.bytes(&PROJECTION_SEMANTICS_VERSION.to_le_bytes());
     digest.bytes(profile.identity().as_str().as_bytes());
     digest.finish()
-}
-
-fn closed_report_identity<Subject>(application: &SymbolicTargetObservationApplication) -> u64
-where
-    Subject: TargetEntryStackSubject,
-{
-    let mut hash = Fnv1a::new();
-    hash.bytes(b"omega.target-semantics.closed-entry-stack-guarantee.v2");
-    hash.bytes(
-        &application
-            .non_authoritative_compatibility_report_identity
-            .to_le_bytes(),
-    );
-    hash.bytes(&Subject::GUARANTEED_AVAILABLE_BYTES.to_le_bytes());
-    hash.bytes(&Subject::REQUIRED_ALIGNMENT.to_le_bytes());
-    hash.bytes(&Subject::ADMISSION_RESERVE_BYTES.to_le_bytes());
-    hash.finish()
 }
 
 fn closed_commitment<Subject>(application: &SymbolicTargetObservationApplication) -> [u8; 32]
@@ -346,10 +301,6 @@ mod tests {
         assert_eq!(application.subject(), UEFI_X86_64_SUBJECT);
         assert_eq!(application.projection_semantics_version(), 1);
         assert_eq!(application.selected_profile(), TargetProfile::UefiX64);
-        assert_ne!(
-            application.non_authoritative_compatibility_report_identity(),
-            0
-        );
         assert_ne!(application.compatibility_commitment(), &[0; 32]);
         assert!(application.matches_exact_uefi_x64_entry_stack_application());
     }
@@ -387,10 +338,6 @@ mod tests {
         profile.selected_profile = TargetProfile::WindowsX64;
         assert!(!profile.matches_exact_uefi_x64_entry_stack_application());
 
-        let mut report = exact.clone();
-        report.non_authoritative_compatibility_report_identity ^= 1;
-        assert!(!report.matches_exact_uefi_x64_entry_stack_application());
-
         let mut commitment = exact;
         commitment.compatibility_commitment[0] ^= 1;
         assert!(!commitment.matches_exact_uefi_x64_entry_stack_application());
@@ -410,10 +357,8 @@ mod tests {
                 .matches_exact_uefi_x64_entry_stack_application()
         );
         assert_ne!(
-            guarantee.non_authoritative_compatibility_report_identity(),
-            guarantee
-                .application()
-                .non_authoritative_compatibility_report_identity(),
+            guarantee.compatibility_commitment(),
+            guarantee.application().compatibility_commitment()
         );
         assert_ne!(guarantee.compatibility_commitment(), &[0; 32]);
     }
@@ -462,10 +407,6 @@ mod tests {
         let mut reserve = exact.clone();
         reserve.admission_reserve_bytes += 1;
         assert!(!reserve.matches_exact_uefi_x64_entry_stack_guarantee());
-
-        let mut report = exact.clone();
-        report.non_authoritative_compatibility_report_identity ^= 1;
-        assert!(!report.matches_exact_uefi_x64_entry_stack_guarantee());
 
         let mut commitment = exact;
         commitment.compatibility_commitment[0] ^= 1;

@@ -1,4 +1,4 @@
-// The OMGINST1 review envelope and the installation rows embedded in retained
+// The OMGINST2 review envelope and the installation rows embedded in retained
 // native inputs.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/conditions/src/review.rs` 1:1
 // with O(1) profile tag mapping and zero-copy provenance decoding over the wire buffer.
@@ -10,8 +10,8 @@ use {omega_record_storage}/writer.omg as rw;
 use {psi_program_identity}/identity.omg as pid;
 use environment.omg as env;
 
-// "OMGINST1"
-public const REVIEW_SCHEMA: [u8; 8] = [0x4fu8, 0x4du8, 0x47u8, 0x49u8, 0x4eu8, 0x53u8, 0x54u8, 0x31u8];
+// "OMGINST2"
+public const REVIEW_SCHEMA: [u8; 8] = [0x4fu8, 0x4du8, 0x47u8, 0x49u8, 0x4eu8, 0x53u8, 0x54u8, 0x32u8];
 public const REVIEW_PROFILE_COUNT: u16 = 15u16;
 public const INVALID_PROFILE_TAG: u16 = 65535u16;
 
@@ -54,52 +54,21 @@ machine review_err(
     ReviewStatus { code: code, detail: detail, bytes_written: 0u64 }
 }
 
-// O(1) mapping from canonical `TargetProfile` identity tag (1..=15) to the
-// stable OMGINST1 wire tag (0..=14), preserving legacy indices 0..=9.
 public machine profile_to_review_tag(
     profile: u8
 ) -> u16 {
-    match profile {
-        1u8 -> 0u16, // LinuxArm64
-        2u8 -> 1u16, // LinuxX64
-        3u8 -> 2u16, // MacosArm64
-        9u8 -> 3u16, // MacosX64
-        4u8 -> 4u16, // WindowsX64
-        5u8 -> 5u16, // UefiX64
-        6u8 -> 6u16, // CrossPlatformCli
-        7u8 -> 7u16, // LocalUnchecked
-        8u8 -> 8u16, // AlphaBootstrap
-        10u8 -> 9u16, // WindowsArm64
-        11u8 -> 10u16, // Wasm32Wasi
-        12u8 -> 11u16, // Wasm32Freestanding
-        13u8 -> 12u16, // Wasm32WasiP2
-        14u8 -> 13u16, // Wasm64Wasi
-        15u8 -> 14u16, // Wasm64Freestanding
+    let tag: u16 = |tp|::profile_identity_tag(profile) as u16;
+    match tag > 0u16 && tag <= REVIEW_PROFILE_COUNT {
+        true -> tag,
         _ -> INVALID_PROFILE_TAG
     }
 }
 
-// O(1) mapping from stable OMGINST1 wire tag (0..=14) to canonical
-// `TargetProfile` identity tag (1..=15), or `PROFILE_NONE` (0) if out of range.
 public machine review_tag_to_profile(
     tag: u16
 ) -> u8 {
-    match tag {
-        0u16 -> |tp|::PROFILE_LINUX_ARM64,
-        1u16 -> |tp|::PROFILE_LINUX_X64,
-        2u16 -> |tp|::PROFILE_MACOS_ARM64,
-        3u16 -> |tp|::PROFILE_MACOS_X64,
-        4u16 -> |tp|::PROFILE_WINDOWS_X64,
-        5u16 -> |tp|::PROFILE_UEFI_X64,
-        6u16 -> |tp|::PROFILE_CROSS_PLATFORM_CLI,
-        7u16 -> |tp|::PROFILE_LOCAL_UNCHECKED,
-        8u16 -> |tp|::PROFILE_ALPHA_BOOTSTRAP,
-        9u16 -> |tp|::PROFILE_WINDOWS_ARM64,
-        10u16 -> |tp|::PROFILE_WASM32_WASI,
-        11u16 -> |tp|::PROFILE_WASM32_FREESTANDING,
-        12u16 -> |tp|::PROFILE_WASM32_WASI_P2,
-        13u16 -> |tp|::PROFILE_WASM64_WASI,
-        14u16 -> |tp|::PROFILE_WASM64_FREESTANDING,
+    match tag > 0u16 && tag <= REVIEW_PROFILE_COUNT {
+        true -> tag as u8,
         _ -> |tp|::PROFILE_NONE
     }
 }
@@ -123,7 +92,7 @@ machine write_span_str(
 }
 
 // Writes one embedded `InstallationEnvironmentAssumption` record without the
-// OMGINST1 file header or row count (mirrors `Record::write`).
+// OMGINST2 file header or row count (mirrors `Record::write`).
 public machine write_assumption(
     row: @|env|::InstallationEnvironmentAssumption,
     arena: @[u8],
@@ -473,7 +442,7 @@ public machine read_assumption(
     }
 }
 
-// Encodes `rows[0..count]` into an `OMGINST1` review envelope after validating
+// Encodes `rows[0..count]` into an `OMGINST2` review envelope after validating
 // every row's description digest, target architecture, and provenance strings.
 public machine encode_installation_assumptions(
     rows: @[|env|::InstallationEnvironmentAssumption],
@@ -578,7 +547,7 @@ machine schema_matches(
     }
 }
 
-// Decodes an `OMGINST1` review envelope into `out_rows` with zero-copy
+// Decodes an `OMGINST2` review envelope into `out_rows` with zero-copy
 // provenance spans referencing `bytes`, verifying EOF and every row's
 // description digest, target architecture, and provenance strings.
 public machine decode_installation_assumptions(
