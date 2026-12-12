@@ -1357,3 +1357,77 @@ public machine check_rotate_right_fusion(
         }
     }
 }
+
+// Mirrors `block_has_mul_before_add` per-block peephole pre-scan in
+// `jump_contraction.rs::fuse_multiply_add`.
+public machine block_has_multiply_before_add(
+    instructions: @[PeepholeInst]
+) -> bool {
+    match instructions.length < 2u64 {
+        true -> false,
+        false -> scan_multiply_add(instructions, 0u64, false)
+    }
+
+    machine scan_multiply_add(
+        instructions: @[PeepholeInst],
+        instruction_index: u64,
+        seen_multiply: bool
+    ) -> bool
+        requires instruction_index <= instructions.length
+        terminates by instructions.length - instruction_index
+    {
+        transition instruction_index < instructions.length {
+            false -> false,
+            true -> {
+                let current: PeepholeInst = instructions[instruction_index];
+                match current.kind {
+                    PeepholeInstKind::MultiplyI64 -> scan_multiply_add(instructions, instruction_index + 1u64, true),
+                    PeepholeInstKind::AddOrAddressI64 ->
+                        match seen_multiply {
+                            true -> true,
+                            false -> scan_multiply_add(instructions, instruction_index + 1u64, false)
+                        },
+                    _ -> scan_multiply_add(instructions, instruction_index + 1u64, seen_multiply)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `block_has_rotate_candidate` per-block peephole pre-scan in
+// `jump_contraction.rs::fuse_rotate_right`.
+public machine block_has_rotate_candidate(
+    instructions: @[PeepholeInst]
+) -> bool {
+    match instructions.length < 3u64 {
+        true -> false,
+        false -> scan_rotate(instructions, 0u64, false, false)
+    }
+
+    machine scan_rotate(
+        instructions: @[PeepholeInst],
+        instruction_index: u64,
+        seen_left_shift: bool,
+        seen_right_shift: bool
+    ) -> bool
+        requires instruction_index <= instructions.length
+        terminates by instructions.length - instruction_index
+    {
+        transition instruction_index < instructions.length {
+            false -> false,
+            true -> {
+                let current: PeepholeInst = instructions[instruction_index];
+                match current.kind {
+                    PeepholeInstKind::ShiftLeftImmediate -> scan_rotate(instructions, instruction_index + 1u64, true, seen_right_shift),
+                    PeepholeInstKind::ShiftRightUnsignedImmediate -> scan_rotate(instructions, instruction_index + 1u64, seen_left_shift, true),
+                    PeepholeInstKind::BitwiseOrXorOrWrapAdd ->
+                        match seen_left_shift && seen_right_shift {
+                            true -> true,
+                            false -> scan_rotate(instructions, instruction_index + 1u64, seen_left_shift, seen_right_shift)
+                        },
+                    _ -> scan_rotate(instructions, instruction_index + 1u64, seen_left_shift, seen_right_shift)
+                }
+            }
+        }
+    }
+}
