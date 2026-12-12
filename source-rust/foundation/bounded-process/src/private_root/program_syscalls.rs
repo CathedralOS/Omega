@@ -10,7 +10,7 @@
 use std::io;
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-pub(crate) fn filter() -> Vec<libc::sock_filter> {
+pub(crate) fn filter() -> &'static [libc::sock_filter] {
     const LOAD_WORD: u16 = 0x20;
     const EQUAL: u16 = 0x15;
     const RETURN: u16 = 0x06;
@@ -63,7 +63,7 @@ pub(crate) fn filter() -> Vec<libc::sock_filter> {
         }
     }
     #[cfg(target_arch = "x86_64")]
-    let filter = common!(
+    const FILTER: &[libc::sock_filter] = &common!(
         SYS_arch_prctl,
         SYS_access,
         SYS_open,
@@ -84,13 +84,13 @@ pub(crate) fn filter() -> Vec<libc::sock_filter> {
         SYS_getrlimit
     );
     #[cfg(target_arch = "aarch64")]
-    let filter = common!();
-    filter.to_vec()
+    const FILTER: &[libc::sock_filter] = &common!();
+    FILTER
 }
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-pub(crate) fn filter() -> Vec<libc::sock_filter> {
-    Vec::new()
+pub(crate) fn filter() -> &'static [libc::sock_filter] {
+    &[]
 }
 
 #[cfg(all(

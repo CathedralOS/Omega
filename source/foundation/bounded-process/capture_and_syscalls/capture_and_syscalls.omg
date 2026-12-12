@@ -1,0 +1,256 @@
+// Bounded-process stream capture state machine, deadline reserve calculation,
+// seccomp BPF syscall filter policy, private-root purpose dispatch, and ambient
+// file descriptor closure rules.
+//
+// Mirrors:
+// - `foundation/bounded-process/src/bounded_process/bounded_process.rs`
+// - `foundation/bounded-process/src/bounded_process/capture_contract.rs`
+// - `foundation/bounded-process/src/private_root/program_syscalls.rs`
+// - `foundation/bounded-process/src/private_root/private_root.rs`
+// - `foundation/bounded-process/src/process_child/descriptors.rs`
+
+public const MAX_FDS: u64 = 16u64;
+public const MAX_SYSCALLS: u64 = 16u64;
+
+// Stream capture outcomes (`bounded_process.rs`)
+public const CAPTURE_OK: u8 = 0u8;
+public const CAPTURE_OVERFLOW: u8 = 1u8;
+public const CAPTURE_AGGREGATE_OVERFLOW: u8 = 2u8;
+
+// Run poll outcomes (`bounded_process.rs`)
+public const POLL_CONTINUE: u8 = 0u8;
+public const POLL_COMPLETE: u8 = 1u8;
+public const POLL_TIMED_OUT: u8 = 2u8;
+public const POLL_WORKERS_ENDED_EARLY: u8 = 3u8;
+
+// PrivateFilesystemPurpose tags (`private_root.rs`)
+public const PURPOSE_NATIVE_TEST: u8 = 0u8;
+public const PURPOSE_REVIEWED_PROGRAM: u8 = 1u8;
+public const PURPOSE_ADMISSION_PROBE: u8 = 2u8;
+
+// Linux audit architecture constants (`program_syscalls.rs`)
+public const AUDIT_ARCH_X86_64: u32 = 3221225534u32;
+public const AUDIT_ARCH_AARCH64: u32 = 3221225655u32;
+
+// Seccomp BPF action verdicts
+public const SECCOMP_ALLOW: u32 = 2147418112u32;
+public const SECCOMP_KILL_PROCESS: u32 = 2147483648u32;
+public const SECCOMP_ERRNO_ENOSYS: u32 = 327718u32;
+
+// ---------------------------------------------------------------------------
+// 1. Capture limits, cleanup reserve & stream capture (`bounded_process.rs`)
+// ---------------------------------------------------------------------------
+
+public machine validate_capture_limits(
+    timeout_ns: u64,
+    cleanup_timeout_ns: u64,
+    poll_interval_ns: u64
+) -> bool {
+    timeout_ns > 0u64 && cleanup_timeout_ns > 0u64 && poll_interval_ns > 0u64
+}
+
+public machine compute_execution_budget_ns(
+    timeout_ns: u64,
+    cleanup_timeout_ns: u64
+) -> u64 {
+    let quarter: u64 = timeout_ns / 4u64;
+    let reserve: u64 = match cleanup_timeout_ns < quarter {
+        true -> cleanup_timeout_ns,
+        _ -> quarter
+    };
+    match reserve > timeout_ns {
+        true -> 0u64,
+        _ -> timeout_ns - reserve
+    }
+}
+
+public data StreamCaptureState [copy] {
+    captured_bytes: u64;
+    stream_limit: u64;
+    aggregate_used: u64;
+    aggregate_ceiling: u64;
+    truncate: bool;
+    truncated: bool;
+}
+
+public data StreamStepOutcome [copy] {
+    code: u8;
+    kept_bytes: u64;
+}
+
+public machine capture_stream_chunk(
+    state: @mutable StreamCaptureState,
+    chunk_len: u64
+) -> StreamStepOutcome
+    requires state.captured_bytes <= state.stream_limit
+    requires state.aggregate_used <= state.aggregate_ceiling
+    ensures state.captured_bytes <= state.stream_limit
+    ensures state.aggregate_used <= state.aggregate_ceiling
+{
+    match state.truncate {
+        true -> {
+            match chunk_len > state.aggregate_ceiling - state.aggregate_used {
+                true -> StreamStepOutcome { code: CAPTURE_AGGREGATE_OVERFLOW, kept_bytes: 0u64 },
+                _ -> {
+                    state.aggregate_used = state.aggregate_used + chunk_len;
+                    let remaining: u64 = state.stream_limit - state.captured_bytes;
+                    let keep: u64 = match chunk_len < remaining {
+                        true -> chunk_len,
+                        _ -> remaining
+                    };
+                    match keep < chunk_len {
+                        true -> {
+                            state.truncated = true;
+                        },
+                        _ -> {
+                        }
+                    };
+                    state.captured_bytes = state.captured_bytes + keep;
+                    StreamStepOutcome { code: CAPTURE_OK, kept_bytes: keep }
+                }
+            }
+        },
+        _ -> {
+            match chunk_len > state.stream_limit - state.captured_bytes {
+                true -> StreamStepOutcome { code: CAPTURE_OVERFLOW, kept_bytes: 0u64 },
+                _ ->
+                    match chunk_len > state.aggregate_ceiling - state.aggregate_used {
+                        true -> StreamStepOutcome { code: CAPTURE_AGGREGATE_OVERFLOW, kept_bytes: 0u64 },
+                        _ -> {
+                            state.aggregate_used = state.aggregate_used + chunk_len;
+                            state.captured_bytes = state.captured_bytes + chunk_len;
+                            StreamStepOutcome { code: CAPTURE_OK, kept_bytes: chunk_len }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_poll_state(
+    now_ns: u64,
+    deadline_ns: u64,
+    exec_deadline_ns: u64,
+    status_complete: bool,
+    input_complete: bool,
+    stdout_ready: bool,
+    stderr_ready: bool,
+    channel_disconnected: bool
+) -> u8 {
+    match now_ns >= deadline_ns {
+        true -> POLL_TIMED_OUT,
+        _ ->
+            match status_complete && input_complete && stdout_ready && stderr_ready {
+                true -> POLL_COMPLETE,
+                _ ->
+                    match now_ns >= exec_deadline_ns {
+                        true -> POLL_TIMED_OUT,
+                        _ ->
+                            match channel_disconnected && (!stdout_ready || !stderr_ready || !input_complete) {
+                                true -> POLL_WORKERS_ENDED_EARLY,
+                                _ -> POLL_CONTINUE
+                            }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Private-root seccomp BPF policy & purpose (`program_syscalls.rs`, `private_root.rs`)
+// ---------------------------------------------------------------------------
+
+public machine purpose_requires_seccomp(
+    purpose: u8
+) -> bool {
+    match purpose {
+        0u8 -> false,
+        _ -> true
+    }
+}
+
+public machine purpose_uses_synthetic_argv0(
+    purpose: u8
+) -> bool {
+    match purpose {
+        0u8 -> false,
+        _ -> true
+    }
+}
+
+machine syscall_in_allowlist_loop(
+    allowed: @[u32; 16],
+    remaining: u64,
+    nr: u32
+) -> bool
+    requires remaining <= MAX_SYSCALLS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match allowed[idx] == nr {
+                true -> true,
+                _ -> syscall_in_allowlist_loop(allowed, idx, nr)
+            }
+        }
+    }
+}
+
+public machine evaluate_seccomp_filter(
+    expected_arch: u32,
+    actual_arch: u32,
+    allowed_nrs: @[u32; 16],
+    allowed_count: u64,
+    syscall_nr: u32
+) -> u32
+    requires allowed_count <= MAX_SYSCALLS
+{
+    match actual_arch != expected_arch {
+        true -> SECCOMP_KILL_PROCESS,
+        _ ->
+            match syscall_in_allowlist_loop(allowed_nrs, allowed_count, syscall_nr) {
+                true -> SECCOMP_ALLOW,
+                _ -> SECCOMP_ERRNO_ENOSYS
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Ambient descriptor CLOEXEC & explicit retention (`descriptors.rs`)
+// ---------------------------------------------------------------------------
+
+machine fd_in_list_loop(
+    fds: @[u32; 16],
+    remaining: u64,
+    fd: u32
+) -> bool
+    requires remaining <= MAX_FDS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match fds[idx] == fd {
+                true -> true,
+                _ -> fd_in_list_loop(fds, idx, fd)
+            }
+        }
+    }
+}
+
+public machine descriptor_survives_exec(
+    fd: u32,
+    retained: @[u32; 16],
+    retained_count: u64
+) -> bool
+    requires retained_count <= MAX_FDS
+{
+    // Standard streams 0..2 are inherited; descriptors >= 3 are marked CLOEXEC
+    // unless explicitly cleared by retain_descriptors().
+    match fd < 3u32 {
+        true -> true,
+        _ -> fd_in_list_loop(retained, retained_count, fd)
+    }
+}
