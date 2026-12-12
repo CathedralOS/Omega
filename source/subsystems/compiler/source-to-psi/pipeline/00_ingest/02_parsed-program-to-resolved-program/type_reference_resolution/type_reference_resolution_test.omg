@@ -540,3 +540,30 @@ public machine test_trait_slot_binding_gate_skips_empty_and_non_trait_targets()
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, 10u32, |vesb|::SYM_KIND_DATA), false);
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, 10u32, |vesb|::SYM_KIND_TRAIT), true);
 }
+
+// 12. Empty-argument slot-table skip and nested-machine type scope filter.
+public machine test_empty_argument_slot_skip_and_nested_scope_filter()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+{
+    mutable ranges: [|trait_slot_classification|::TraitSlotRangeRow; 1];
+    ranges[0u64] = |trait_slot_classification|::TraitSlotRangeRow { trait_symbol: 10u32, slot_start: 0u32, slot_count: 2u32 };
+    let skipped: |trait_slot_classification|::TraitSlotRangeResult = |trait_slot_classification|::lookup_trait_slot_range_for_arguments(
+        @ranges[..],
+        10u32,
+        0u64
+    );
+    assert_equal_bool(skipped.found, false);
+
+    let matched: |trait_slot_classification|::TraitSlotRangeResult = |trait_slot_classification|::lookup_trait_slot_range_for_arguments(
+        @ranges[..],
+        10u32,
+        2u64
+    );
+    assert_equal_bool(matched.found, true);
+    assert_equal_u32(matched.slot_count, 2u32);
+
+    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 0u64, 0u64), false);
+    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(1u64, 0u64, 0u64, 0u64), true);
+    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 0u64, 2u64), true);
+}
