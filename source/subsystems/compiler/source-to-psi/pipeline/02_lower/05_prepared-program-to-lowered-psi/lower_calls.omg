@@ -1382,6 +1382,17 @@ public machine lower_inline_record_lit_by_did(
         let is_sub_match: bool = cur < 4088 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_MATCH;
         let is_sub_at: bool = |lcor|::tok_kind(ts, vi) == |lex|::TOK_AT;
         let b_fty_vf: u16 = |psi|::strip_domains(prog, fi.type_id);
+        let field_decl: u64 = |psi|::data_decl_id(b_fty_vf);
+        let nested_case: bool = vi < 4089 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_COLON2
+            && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, vi + 4) == |lex|::TOK_IDENT
+            && field_decl > 0 && field_decl < |arena|::MAX_DECLS && prog.decls[field_decl].parent_decl == did && |lcor|::is_sum_decl(prog, field_decl)
+            && |lcor|::lookup_data_decl(src, prog, |lcor|::tok_abs_start(ts, vi, base), |lcor|::tok_len(ts, vi)) == did && |lcor|::spans_equal(
+            src,
+            prog.decls[field_decl].name_start,
+            prog.decls[field_decl].name_len,
+            |lcor|::tok_abs_start(ts, vi + 2, base),
+            |lcor|::tok_len(ts, vi + 2)
+        );
         let is_array_view: bool = b_fty_vf == |psi|::TY_SLICE && is_sub_at && vi < 4088 && ((|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_LBRACKET) || (|lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, vi + 3) == |lex|::TOK_LBRACKET));
@@ -1421,6 +1432,7 @@ public machine lower_inline_record_lit_by_did(
                 lower_array_view_field(src, prog, mono, ts, vi, did, fi.member_slot, base, ir),
             is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, vi, |psi|::TY_U8, false, base, ir),
             (is_q_tf || is_u_tf) && vi < 4091 -> eval_tf_data_val(src, prog, mono, prov, ts, vi, is_q_tf, fi.type_id, base, ir),
+            nested_case && vi < 4089 -> lower_inline_sum_case_by_did(src, prog, mono, prov, ts, field_decl, vi + 4, f_pos, base, fi.type_id, ir),
             is_sub_sum ->
                 match is_q_sum && vi < 4087 {
                     true -> eval_q_sum_val(src, prog, mono, prov, ts, vi, fi.type_id, base, ir),
@@ -7223,7 +7235,13 @@ public machine lower_nonscalar_const_ref(
             true -> |arena|::lookup_decl_scoped(src, prog, 0, cfid, |arena|::DECL_MACHINE, false, |lcor|::tok_abs_start(@cts, 1, s), |lcor|::tok_len(@cts, 1)),
             _ -> 0
         };
-        let call_pure: bool = call_did > 0 && call_did < |arena|::MAX_DECLS && prog.decls[call_did].req_count == 0;
+        let call_pure: bool = |lcor|::pure_closed_machine(prog, call_did) && call_did == |lcor|::lookup_machine_decl(
+            src,
+            prog,
+            ir.decl_id,
+            |lcor|::tok_abs_start(@cts, 1, s),
+            |lcor|::tok_len(@cts, 1)
+        ) && closed_literal_arguments(@cts, 3);
         let raw_q_sdid: u64 = match is_q_sum {
             true ->
                 |lali|::lookup_data_or_alias_qual(
@@ -7247,10 +7265,10 @@ public machine lower_nonscalar_const_ref(
             _ -> raw_q_sdid
         };
         let int_width: u64 = |psi|::int_bit_width(decl.elem_type);
-        transition type_ok && is_const_alias && alias_cid > 0 && alias_cid < |arena|::MAX_DECLS && alias_cid != cid {
+        transition depth < 8 && type_ok && is_const_alias && alias_cid > 0 && alias_cid < |arena|::MAX_DECLS && alias_cid != cid {
             true -> {
                 prog.mods.active_fid = prev_fid;
-                eval_c(src, prog, mono, prov, alias_cid, next_i, pos, expected_ty, depth + 1, ir)
+                eval_c(src, prog, mono, prov, alias_cid, next_i, pos, decl_ty, depth + 1, ir)
             },
             _ -> {
                 let res: |lcor|::ExprResult = match {
@@ -7276,6 +7294,26 @@ public machine lower_nonscalar_const_ref(
 
 // These initializer forms can be materialized directly in the caller's IR
 // because every field is a literal. Other const expressions need evaluation.
+machine closed_literal_arguments(
+    tokens: @|lex|::TokenStream,
+    token: u64
+) -> bool
+    terminates?
+{
+    let kind: u16 = |lcor|::tok_kind(tokens, token);
+    let next: u64 = match {
+        token < 4092 && (kind == |lex|::TOK_INT || kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE || kind == |lex|::TOK_FLOAT) -> token + 1,
+        token < 4092 && kind == |lex|::TOK_MINUS && (|lcor|::tok_kind(tokens, token + 1) == |lex|::TOK_INT || |lcor|::tok_kind(tokens, token + 1) == |lex|::TOK_FLOAT) ->
+            token + 2,
+        _ -> 0
+    };
+    transition {
+        next > token && next < 4094 && |lcor|::tok_kind(tokens, next) == |lex|::TOK_COMMA -> closed_literal_arguments(tokens, next + 1),
+        next > token && next < 4094 && |lcor|::tok_kind(tokens, next) == |lex|::TOK_RPAREN -> (|lcor|::tok_kind(tokens, next + 1) == |lex|::TOK_EOF),
+        _ -> false
+    }
+}
+
 machine closed_const_case(
     ts: @|lex|::TokenStream,
     next: u64

@@ -2016,11 +2016,12 @@ public machine lower_qualified_atom(
         args_s: u64,
         args_e: u64,
         cur_fid: u64,
+        alias_start: u64,
+        alias_length: u64,
         n_s: u64,
         n_l: u64,
         pos: u64,
         base: u64,
-        expected_ty: u16,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
@@ -2046,9 +2047,22 @@ public machine lower_qualified_atom(
                         }
                 }
         };
+        // The imported primitive owns the schema carrier. A contextual
+        // result type must never turn a schema into an unrelated record.
+        let schema_machine: u64 = match qk == |psi|::REFLECT_Q_SCHEMA {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, alias_start, alias_length, n_s, n_l, |arena|::DECL_MACHINE),
+            _ -> 0
+        };
+        let schema_type: u16 = match schema_machine > 0 && schema_machine < |arena|::MAX_DECLS {
+            true -> {
+                let declaration: |ptab|::Decl = prog.decls[schema_machine];
+                |llfp|::resolve_type_in_file(src, prog, declaration.file_id, declaration.ret_type_start, declaration.ret_type_len)
+            },
+            _ -> |psi|::TY_NONE
+        };
         transition vmode > 0 {
             true -> lower_reflect_visit_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, cur_fid, vmode, pos, base, ir),
-            _ -> do_simple_rq(src, prog, mono, ts, arg_i, args_s, args_e, qk, pos, expected_ty, ir)
+            _ -> do_simple_rq(src, prog, mono, ts, arg_i, args_s, args_e, qk, pos, schema_type, ir)
         }
         machine do_simple_rq(
             src: @[u8],
@@ -2060,7 +2074,7 @@ public machine lower_qualified_atom(
             args_e: u64,
             qk: u64,
             pos: u64,
-            expected_ty: u16,
+            schema_type: u16,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             terminates?
@@ -2080,7 +2094,7 @@ public machine lower_qualified_atom(
             let ok_rp: bool = qk > 0 && rt.ok && arg_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_RPAREN;
             let rty: u16 = match {
                 qk == |psi|::REFLECT_Q_TYPE_KEY -> |psi|::TY_TYPE_KEY,
-                qk == |psi|::REFLECT_Q_SCHEMA && |psi|::is_data_type(expected_ty) -> expected_ty,
+                qk == |psi|::REFLECT_Q_SCHEMA && |psi|::is_data_type(schema_type) -> schema_type,
                 _ -> |psi|::TY_U64
             };
             transition ok_rp {
@@ -2950,7 +2964,7 @@ public machine lower_qualified_atom(
     {
         transition {
             |lcal|::is_reflect_alias(src, a_s, a_l) ->
-                lower_reflect_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, cur_fid, n_s, n_l, pos, base, expected_ty, ir),
+                lower_reflect_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, cur_fid, a_s, a_l, n_s, n_l, pos, base, ir),
             is_access_alias(src, a_s, a_l) -> lower_access_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, n_s, n_l, pos, base, expected_ty, ir),
             is_layout_alias(src, a_s, a_l) && (|lcor|::span_eq(src, n_s, n_l, "read") || |lcor|::span_eq(src, n_s, n_l, "write") || |lcor|::span_eq(src, n_s, n_l, "take") || |lcor|::span_eq(src, n_s, n_l, "swap")) ->
                 |lcal|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, n_s, n_l, pos, base, expected_ty, ir),

@@ -777,7 +777,7 @@ machine indexed_field_type(
         _ -> 0
     };
     let applied: bool = match concrete > 0 && concrete <= prog.decl_count && concrete < |arena|::MAX_DECLS {
-        true -> prog.decls[concrete].mono_origin_decl > 0,
+        true -> prog.decls[concrete].mono_origin_decl > 0 || prog.decls[concrete].parent_decl > 0,
         _ -> false
     };
     transition {

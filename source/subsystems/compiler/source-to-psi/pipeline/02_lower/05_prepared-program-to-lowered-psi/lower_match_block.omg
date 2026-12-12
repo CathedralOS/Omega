@@ -7226,9 +7226,17 @@ machine is_rval_indexed_data_ty(
     }
 }
 
-machine same_indexed_data_family(
+// A dependent payload refers to earlier constructor arguments. Match those
+// values, including the other type and constant arguments of the family.
+machine indexed_payload_matches(
+    src: @[u8],
     prog: @|pops|::ProgramArena,
     mono: @|mcor|::MonoTable,
+    ir: @|psi|::TerminalMachine,
+    variant: |lcor|::VariantInfo,
+    values: @[u64; 16],
+    offsets: @[u64; 16],
+    count: u64,
     actual_ty: u16,
     expected_ty: u16
 ) -> bool
@@ -7250,11 +7258,19 @@ machine same_indexed_data_family(
         true -> {
             let a_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, a_did);
             let e_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, e_did);
-            a_sub.template_decl == e_sub.template_decl && a_sub.arg_count == e_sub.arg_count && type_args_match(@a_sub, @e_sub, 0)
+            a_sub.template_decl > 0 && a_sub.template_decl == e_sub.template_decl && a_sub.arg_count == e_sub.arg_count && a_sub.arg_count <= 16
+                && type_args_match(src, prog, ir, variant, values, offsets, count, @a_sub, @e_sub, 0)
         },
         _ -> false
     }
     machine type_args_match(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        variant: |lcor|::VariantInfo,
+        values: @[u64; 16],
+        offsets: @[u64; 16],
+        count: u64,
         a_sub: @|mcor|::TypeSubst,
         e_sub: @|mcor|::TypeSubst,
         slot: u64
@@ -7262,10 +7278,66 @@ machine same_indexed_data_family(
         terminates?
     {
         transition {
-            slot >= 16 || slot >= (a_sub.arg_count as u64) -> true,
-            (a_sub.arg_kinds[slot] == |arena|::GPARAM_TYPE || e_sub.arg_kinds[slot] == |arena|::GPARAM_TYPE) && (a_sub.arg_kinds[slot] != e_sub.arg_kinds[slot] || a_sub.arg_types[slot] != e_sub.arg_types[slot]) ->
-                false,
-            _ -> type_args_match(a_sub, e_sub, slot + 1)
+            slot >= (a_sub.arg_count as u64) -> true,
+            slot < 16 -> {
+                let expected: u64 = e_sub.arg_consts[slot];
+                let actual: u64 = a_sub.arg_consts[slot];
+                let matches: bool = match e_sub.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL {
+                    true -> {
+                        let field: u64 = |lcor|::find_variant_field(src, prog, variant, expected >> 32, expected & 0xFFFF_FFFF);
+                        field > 0 && field < |arena|::MAX_MEMBERS && (prog.member_flags[field] & |arena|::MEMBER_ERASED) == 0 && index_matches(
+                            src,
+                            ir,
+                            values,
+                            offsets,
+                            count,
+                            prog.members[field].byte_offset,
+                            a_sub.arg_kinds[slot],
+                            actual,
+                            0
+                        )
+                    },
+                    _ -> a_sub.arg_kinds[slot] == e_sub.arg_kinds[slot] && a_sub.arg_types[slot] == e_sub.arg_types[slot] && actual == expected
+                };
+                transition matches {
+                    true -> type_args_match(src, prog, ir, variant, values, offsets, count, a_sub, e_sub, slot + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine index_matches(
+        src: @[u8],
+        ir: @|psi|::TerminalMachine,
+        values: @[u64; 16],
+        offsets: @[u64; 16],
+        count: u64,
+        offset: u64,
+        kind: u8,
+        actual: u64,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index < count && index < 16 && offsets[index] != offset -> index_matches(src, ir, values, offsets, count, offset, kind, actual, index + 1),
+            index < count && index < 16 -> {
+                let definition: u64 = |psi|::defining_inst(ir, values[index], |psi|::MAX_INSTS);
+                transition definition > 0 && definition < |psi|::MAX_INSTS {
+                    true -> {
+                        let instruction: |psi|::Inst = ir.insts[definition];
+                        match {
+                            kind == |arena|::GPARAM_CONST -> instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 && instruction.imm == actual,
+                            kind == |arena|::GPARAM_RUNTIME_VAL && instruction.op == |psi|::OP_READ && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_PLACES ->
+                                ir.places[instruction.arg0].mutable_flag == 0 && |lcor|::lookup_place(src, ir, actual >> 32, actual & 0xFFFF_FFFF) == instruction.arg0,
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 }
@@ -7277,6 +7349,7 @@ machine lower_one_sum_brace_field(
     prov: @|ptab|::ProviderTable,
     ts: @|lex|::TokenStream,
     cur: u64,
+    vi: |lcor|::VariantInfo,
     m_slot: u64,
     k: u64,
     arg_vals: @mutable [u64; 16],
@@ -7289,7 +7362,7 @@ machine lower_one_sum_brace_field(
     terminates?
 {
     transition |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
-        true -> eval_bf(src, prog, mono, prov, ts, cur + 2, k, m_slot, arg_vals, arg_offs, pos, base, ir),
+        true -> eval_bf(src, prog, mono, prov, ts, cur + 2, vi, k, m_slot, arg_vals, arg_offs, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 188, pos)
     }
     machine eval_bf(
@@ -7299,6 +7372,7 @@ machine lower_one_sum_brace_field(
         prov: @|ptab|::ProviderTable,
         ts: @|lex|::TokenStream,
         expr_i: u64,
+        vi: |lcor|::VariantInfo,
         k: u64,
         m_slot: u64,
         arg_vals: @mutable [u64; 16],
@@ -7328,7 +7402,18 @@ machine lower_one_sum_brace_field(
         };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
-        let ty_ok: bool = |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) || (rval_indexed && same_indexed_data_family(prog, mono, e.type_id, exp_ty));
+        let ty_ok: bool = |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) || (rval_indexed && indexed_payload_matches(
+            src,
+            prog,
+            mono,
+            ir,
+            vi,
+            arg_vals,
+            arg_offs,
+            k,
+            e.type_id,
+            exp_ty
+        ));
         transition e.val_id > 0 && ty_ok {
             true -> next_i,
             _ -> |lcor|::fail_zero_d(ir, 188, pos)
@@ -7420,7 +7505,18 @@ machine lower_sum_paren_fields(
         };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
-        let ty_ok: bool = |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) || (rval_indexed && same_indexed_data_family(prog, mono, e.type_id, exp_ty));
+        let ty_ok: bool = |lcor|::ret_ty_compat(prog, e.type_id, exp_ty) || (rval_indexed && indexed_payload_matches(
+            src,
+            prog,
+            mono,
+            ir,
+            vi,
+            arg_vals,
+            arg_offs,
+            k,
+            e.type_id,
+            exp_ty
+        ));
         transition e.val_id > 0 && ty_ok {
             true -> walk(src, prog, mono, prov, ts, next_i, pid, vi, k + 1, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 189, pos)
@@ -7543,7 +7639,7 @@ machine lower_sum_brace_fields(
     {
         let m_slot: u64 = |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
         let next_i: u64 = match m_slot > 0 && !contains_field(seen, k, m_slot) {
-            true -> lower_one_sum_brace_field(src, prog, mono, prov, ts, cur, m_slot, k, arg_vals, arg_offs, pos, base, ir),
+            true -> lower_one_sum_brace_field(src, prog, mono, prov, ts, cur, vi, m_slot, k, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 188, pos)
         };
         transition next_i > 0 {
