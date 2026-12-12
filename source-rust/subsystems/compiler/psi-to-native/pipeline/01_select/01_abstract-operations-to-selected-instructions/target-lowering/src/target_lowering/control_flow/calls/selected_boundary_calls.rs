@@ -1,5 +1,5 @@
-use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use crate::target_lowering::selected_boundary_calls::SelectedBoundaryCall;
+use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{
     AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractStructuralCallResult,
 };
@@ -41,14 +41,16 @@ pub(crate) fn resolve(
     let candidate = candidate
         .filter(|candidate| candidate.machine == callee)
         .ok_or_else(invalid)?;
-    let claim_transfers = completion_receipts
-        .iter()
-        .map(|receipt| terminal_psi::ClaimTransfer {
-            claim: receipt.claim,
-            argument_index: receipt.argument_index,
-            path: receipt.path.clone(),
-        })
-        .collect::<Vec<_>>();
+    let build_claim_transfers = || {
+        completion_receipts
+            .iter()
+            .map(|receipt| terminal_psi::ClaimTransfer {
+                claim: receipt.claim,
+                argument_index: receipt.argument_index,
+                path: receipt.path.clone(),
+            })
+            .collect::<Vec<_>>()
+    };
     let resolved = match (result, &candidate.result) {
         (abstract_operations::AbstractBoundaryResult::Unit, AbstractFunctionResult::Unit) => {
             AbstractOperation::CallStructural {
@@ -58,7 +60,7 @@ pub(crate) fn resolve(
                 callee: callee.into(),
                 arguments: arguments.clone(),
                 structural_arguments: structural_arguments.clone(),
-                claim_transfers,
+                claim_transfers: build_claim_transfers(),
                 requirement_obligations: Vec::new(),
                 crash_continuations: Vec::new(),
                 result: AbstractStructuralCallResult::Unit,
@@ -81,7 +83,7 @@ pub(crate) fn resolve(
                 callee: callee.into(),
                 arguments: arguments.clone(),
                 structural_arguments: structural_arguments.clone(),
-                claim_transfers,
+                claim_transfers: build_claim_transfers(),
                 requirement_obligations: Vec::new(),
                 crash_continuations: Vec::new(),
             }
@@ -90,7 +92,7 @@ pub(crate) fn resolve(
             abstract_operations::AbstractBoundaryResult::Scalar(result),
             AbstractFunctionResult::Scalar(candidate_result),
         ) if result.scalar_type == candidate_result.scalar_type => {
-            if structural_arguments.is_empty() && claim_transfers.is_empty() {
+            if structural_arguments.is_empty() && completion_receipts.is_empty() {
                 AbstractOperation::Call {
                     psi_operation: *psi_operation,
                     suspension_crossing: *suspension_crossing,
@@ -110,7 +112,7 @@ pub(crate) fn resolve(
                     callee: callee.into(),
                     arguments: arguments.clone(),
                     structural_arguments: structural_arguments.clone(),
-                    claim_transfers,
+                    claim_transfers: build_claim_transfers(),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
                 }

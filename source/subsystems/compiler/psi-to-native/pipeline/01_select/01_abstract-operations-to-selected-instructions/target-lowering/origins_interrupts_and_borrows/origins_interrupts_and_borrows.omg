@@ -1,0 +1,477 @@
+// Target-lowering boundary call origin authentication, qualified numeric
+// execution checks, lazy installed-interrupt authorization, aggregate borrow
+// argument routing, byte concatenation / element-view write validation, and
+// selected boundary call resolution.
+//
+// 1:1 port of:
+//   - target-lowering/src/preparation/legalization/scalar_graph/call_origin.rs
+//   - target-lowering/src/preparation/installed_interrupts.rs
+//   - target-lowering/src/target_lowering/control_flow/storage/aggregate_borrows.rs
+//   - target-lowering/src/target_lowering/control_flow/storage/byte_concatenation.rs
+//   - target-lowering/src/target_lowering/control_flow/storage/element_view_write.rs
+//   - target-lowering/src/target_lowering/control_flow/calls/selected_boundary_calls.rs
+//   - target-lowering/src/target_lowering/control_flow/operations/system/program_image.rs
+
+public const MAX_OPS: u64 = 16u64;
+public const MAX_DECLS: u64 = 16u64;
+public const MAX_SCOPES: u64 = 16u64;
+
+// StructuralAccess tags
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// StructuralMultiplicity tags
+public const MULT_AFFINE: u8 = 0u8;
+public const MULT_UNRESTRICTED: u8 = 1u8;
+
+// NativeCallOrigin tags
+public const ORIGIN_AUTHORED: u8 = 0u8;
+public const ORIGIN_PROGRAM_ENTRY: u8 = 1u8;
+public const ORIGIN_INSTALLED_PROVIDER: u8 = 2u8;
+
+// Interrupt op tags
+public const OP_OTHER: u8 = 0u8;
+public const OP_STATIC_INTERRUPT: u8 = 1u8;
+public const OP_INSTALL_STATIC_INTERRUPT: u8 = 2u8;
+
+// InstallationCallRole tags
+public const ROLE_VALIDATE: u8 = 0u8;
+public const ROLE_WORK: u8 = 1u8;
+
+// Aggregate borrow route tags
+public const ROUTE_INVALID: u8 = 0u8;
+public const ROUTE_STORAGE_ARG: u8 = 1u8;
+public const ROUTE_OWNED_HOME: u8 = 2u8;
+public const ROUTE_OWNED_INGRESS: u8 = 3u8;
+
+// Result kind tags
+public const RES_UNIT: u8 = 0u8;
+public const RES_SCALAR: u8 = 1u8;
+public const RES_STRUCTURAL: u8 = 2u8;
+
+// Resolved selected call target op tags
+public const RESOLVED_INVALID: u8 = 0u8;
+public const RESOLVED_CALL_SCALAR_FAST: u8 = 1u8;
+public const RESOLVED_CALL_STRUCTURAL: u8 = 2u8;
+
+// TargetProfile tags
+public const PROFILE_LINUX_X64: u8 = 0u8;
+public const PROFILE_UEFI_X64: u8 = 1u8;
+
+// Error codes
+public const ERR_OK: u8 = 0u8;
+public const ERR_CUSTODY: u8 = 1u8;
+public const ERR_INTERRUPT_PSI_MISMATCH: u8 = 2u8;
+public const ERR_INTERRUPT_SCOPE_NON_UNIQUE: u8 = 3u8;
+public const ERR_INTERRUPT_ROLES_MISMATCH: u8 = 4u8;
+public const ERR_INTERRUPT_HELPER_INVALID: u8 = 5u8;
+public const ERR_BYTE_CONCAT_INVALID: u8 = 6u8;
+public const ERR_ELEM_WRITE_INVALID: u8 = 7u8;
+public const ERR_PROGRAM_IMAGE_INVALID: u8 = 8u8;
+public const ERR_ORIGIN_RETAIN_MISMATCH: u8 = 9u8;
+
+// ---------------------------------------------------------------------------
+// 1. Qualified numeric boundary authentication & call origins (`call_origin.rs`)
+// ---------------------------------------------------------------------------
+
+public data FloatOpRow [copy] {
+    boundary_id: u64;
+    realization_op: u64;
+    execution_op: u64;
+}
+
+public data BoundaryDeclRow [copy] {
+    boundary_id: u64;
+    is_qualified_scalar: bool;
+    expected_exec_op: u64;
+}
+
+public data UniqueDeclLookup [copy] {
+    found_unique: bool;
+    idx: u64;
+}
+
+machine find_unique_decl_loop(
+    decls: @[BoundaryDeclRow; 16],
+    count: u64,
+    id: u64,
+    idx: u64,
+    matched_idx: u64,
+    found_one: bool
+) -> UniqueDeclLookup
+    requires count <= MAX_DECLS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
+        _ ->
+            match decls[idx].boundary_id == id {
+                true ->
+                    match found_one {
+                        false -> find_unique_decl_loop(decls, count, id, idx + 1u64, idx, true),
+                        true -> UniqueDeclLookup { found_unique: false, idx: 0u64 }
+                    },
+                _ -> find_unique_decl_loop(decls, count, id, idx + 1u64, matched_idx, found_one)
+            }
+    }
+}
+
+machine validate_float_ops_loop(
+    ops: @[FloatOpRow; 16],
+    op_count: u64,
+    decls: @[BoundaryDeclRow; 16],
+    decl_count: u64,
+    idx: u64
+) -> u8
+    requires op_count <= MAX_OPS
+    requires decl_count <= MAX_DECLS
+    requires idx <= op_count
+    terminates by op_count - idx
+{
+    match idx == op_count {
+        true -> ERR_OK,
+        _ -> {
+            let op: FloatOpRow = ops[idx];
+            let lk: UniqueDeclLookup = find_unique_decl_loop(decls, decl_count, op.boundary_id, 0u64, 0u64, false);
+            match !lk.found_unique || lk.idx >= decl_count {
+                true -> ERR_CUSTODY,
+                _ -> {
+                    let d: BoundaryDeclRow = decls[lk.idx];
+                    match d.is_qualified_scalar {
+                        true ->
+                            match op.realization_op == d.expected_exec_op && op.execution_op == d.expected_exec_op {
+                                true -> validate_float_ops_loop(ops, op_count, decls, decl_count, idx + 1u64),
+                                _ -> ERR_CUSTODY
+                            },
+                        _ -> validate_float_ops_loop(ops, op_count, decls, decl_count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `call_origin.rs::validate_qualified_numeric_executions` with O(1)
+// empty fast path when no float ops are consumed.
+public machine validate_qualified_numeric_ops(
+    ops: @[FloatOpRow; 16],
+    op_count: u64,
+    decls: @[BoundaryDeclRow; 16],
+    decl_count: u64
+) -> u8
+    requires op_count <= MAX_OPS
+    requires decl_count <= MAX_DECLS
+{
+    match op_count == 0u64 {
+        true -> ERR_OK,
+        _ -> validate_float_ops_loop(ops, op_count, decls, decl_count, 0u64)
+    }
+}
+
+public data CallOriginCheckSpec [copy] {
+    origin_kind: u8;
+    is_external_completion: bool;
+    boundary_id: u64;
+    origin_boundary_id: u64;
+    callee_machine: u64;
+    has_program_entry: bool;
+    entry_boundary_id: u64;
+    entry_machine: u64;
+    entry_sig_matches: bool;
+    has_installed_provider: bool;
+    provider_boundary_id: u64;
+    provider_candidate: u64;
+    provider_evidence_matches: bool;
+}
+
+public machine validate_boundary_origin_call(
+    spec: @CallOriginCheckSpec
+) -> u8 {
+    match spec.origin_kind {
+        0u8 ->
+            match spec.is_external_completion {
+                true -> ERR_CUSTODY,
+                _ -> ERR_OK
+            },
+        1u8 ->
+            match (spec.has_program_entry && (!spec.is_external_completion || spec.origin_boundary_id == spec.boundary_id) && spec.entry_boundary_id == spec.boundary_id
+                    && spec.entry_machine == spec.callee_machine && spec.entry_sig_matches) {
+                true -> ERR_OK,
+                _ -> ERR_CUSTODY
+            },
+        2u8 ->
+            match (spec.has_installed_provider && (!spec.is_external_completion || spec.origin_boundary_id == spec.boundary_id) && spec.provider_boundary_id == spec.boundary_id
+                    && spec.provider_candidate == spec.callee_machine && spec.provider_evidence_matches) {
+                true -> ERR_OK,
+                _ -> ERR_CUSTODY
+            },
+        _ -> ERR_CUSTODY
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Lazy installed-interrupt authorization & program_image (`installed_interrupts.rs`)
+// ---------------------------------------------------------------------------
+
+public data InterruptOpRow [copy] {
+    op_kind: u8;
+    machine: u64;
+    psi_operation: u64;
+    boundary_id: u64;
+    helper_valid: bool;
+    call0_role: u8;
+    call0_callee: u64;
+    call1_role: u8;
+    call1_callee: u64;
+    args_match_scope: bool;
+    decl_is_install: bool;
+}
+
+public data AdmittedScopeRow [copy] {
+    machine: u64;
+    operation: u64;
+    boundary_id: u64;
+    validator_callee: u64;
+    work_callee: u64;
+}
+
+machine find_unique_scope_loop(
+    scopes: @[AdmittedScopeRow; 16],
+    remaining: u64,
+    machine: u64,
+    op: u64,
+    matched_idx: u64,
+    found_one: bool
+) -> UniqueDeclLookup
+    requires remaining <= MAX_SCOPES
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match scopes[idx].machine == machine && scopes[idx].operation == op {
+                true ->
+                    match found_one {
+                        false -> find_unique_scope_loop(scopes, idx, machine, op, idx, true),
+                        true -> UniqueDeclLookup { found_unique: false, idx: 0u64 }
+                    },
+                _ -> find_unique_scope_loop(scopes, idx, machine, op, matched_idx, found_one)
+            }
+        }
+    }
+}
+
+machine authorize_interrupt_ops_loop(
+    ops: @[InterruptOpRow; 16],
+    op_count: u64,
+    scopes: @[AdmittedScopeRow; 16],
+    scope_count: u64,
+    idx: u64
+) -> u8
+    requires op_count <= MAX_OPS
+    requires scope_count <= MAX_SCOPES
+    requires idx <= op_count
+    terminates by op_count - idx
+{
+    match idx == op_count {
+        true -> ERR_OK,
+        _ -> {
+            let row: InterruptOpRow = ops[idx];
+            match row.op_kind {
+                0u8 -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, idx + 1u64),
+                1u8 ->
+                    match row.helper_valid {
+                        true -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, idx + 1u64),
+                        _ -> ERR_INTERRUPT_HELPER_INVALID
+                    },
+                2u8 -> {
+                    let lk: UniqueDeclLookup = find_unique_scope_loop(scopes, scope_count, row.machine, row.psi_operation, 0u64, false);
+                    match !lk.found_unique || lk.idx >= scope_count {
+                        true -> ERR_INTERRUPT_SCOPE_NON_UNIQUE,
+                        _ -> {
+                            let s: AdmittedScopeRow = scopes[lk.idx];
+                            match (s.boundary_id == row.boundary_id && row.args_match_scope && row.call0_role == ROLE_VALIDATE && row.call0_callee == s.validator_callee
+                                    && row.call1_role == ROLE_WORK && row.call1_callee == s.work_callee && row.decl_is_install) {
+                                true -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, idx + 1u64),
+                                _ -> ERR_INTERRUPT_ROLES_MISMATCH
+                            }
+                        }
+                    }
+                },
+                _ -> ERR_INTERRUPT_HELPER_INVALID
+            }
+        }
+    }
+}
+
+public machine authorize_interrupt_target(
+    cohort_psi: u64,
+    target_psi: u64,
+    ops: @[InterruptOpRow; 16],
+    op_count: u64,
+    scopes: @[AdmittedScopeRow; 16],
+    scope_count: u64
+) -> u8
+    requires op_count <= MAX_OPS
+    requires scope_count <= MAX_SCOPES
+{
+    match cohort_psi != target_psi {
+        true -> ERR_INTERRUPT_PSI_MISMATCH,
+        _ -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, 0u64)
+    }
+}
+
+// Mirrors `program_image.rs::lower` validation rules.
+public machine validate_program_image_address(
+    profile: u8,
+    has_suspension: bool,
+    binding_matches: bool,
+    param_or_arg_count: u64,
+    receipt_count: u64,
+    result_is_addr64: bool
+) -> u8 {
+    match (profile == PROFILE_UEFI_X64 && !has_suspension && binding_matches && param_or_arg_count == 0u64 && receipt_count == 0u64 && result_is_addr64) {
+        true -> ERR_OK,
+        _ -> ERR_PROGRAM_IMAGE_INVALID
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Aggregate borrow routing, byte concat, element-view write & selected calls
+// ---------------------------------------------------------------------------
+
+public data AggregateBorrowSpec [copy] {
+    decl_access: u8;
+    decl_mult: u8;
+    decl_is_aggregate: bool;
+    arg_access: u8;
+    in_address_joins: bool;
+    in_block_views: bool;
+    has_ingress_param: bool;
+    ingress_access: u8;
+    has_structural_home: bool;
+    home_access: u8;
+    selected_matches_decl: bool;
+}
+
+// Mirrors `aggregate_borrows.rs::argument` using a single ingress lookup.
+public machine route_aggregate_borrow_argument(
+    spec: @AggregateBorrowSpec
+) -> u8 {
+    let borrow_access: bool = spec.decl_access == ACCESS_SHARED_BORROW || spec.decl_access == ACCESS_MUTABLE_BORROW || spec.decl_access == ACCESS_WRITE_ONLY_BORROW;
+    match (!borrow_access || spec.decl_mult != MULT_UNRESTRICTED || !spec.decl_is_aggregate || spec.arg_access != spec.decl_access) {
+        true -> ROUTE_INVALID,
+        _ ->
+            match spec.in_address_joins || spec.in_block_views || (spec.has_ingress_param && spec.ingress_access != ACCESS_OWNED) {
+                true -> ROUTE_STORAGE_ARG,
+                _ ->
+                    match !spec.selected_matches_decl {
+                        true -> ROUTE_INVALID,
+                        _ ->
+                            match spec.has_structural_home {
+                                true ->
+                                    match spec.home_access == ACCESS_OWNED {
+                                        true -> ROUTE_OWNED_HOME,
+                                        _ -> ROUTE_INVALID
+                                    },
+                                _ ->
+                                    match spec.has_ingress_param && spec.ingress_access == ACCESS_OWNED {
+                                        true -> ROUTE_OWNED_INGRESS,
+                                        _ -> ROUTE_INVALID
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data ByteConcatSpec [copy] {
+    result_place: u64;
+    result_mult: u8;
+    result_has_claims_or_quals: bool;
+    result_is_bounded_owned: bool;
+    left_place: u64;
+    left_access: u8;
+    left_valid_byte_and_len: bool;
+    right_place: u64;
+    right_access: u8;
+    right_valid_byte_and_len: bool;
+    view_slot_fresh: bool;
+}
+
+public machine validate_byte_concatenation(
+    spec: @ByteConcatSpec
+) -> u8 {
+    match (spec.result_mult == MULT_UNRESTRICTED && !spec.result_has_claims_or_quals && spec.result_is_bounded_owned && spec.left_access == ACCESS_SHARED_BORROW
+            && spec.left_place != spec.result_place && spec.left_valid_byte_and_len && spec.right_access == ACCESS_SHARED_BORROW && spec.right_place != spec.result_place
+            && spec.right_valid_byte_and_len && spec.view_slot_fresh) {
+        true -> ERR_OK,
+        _ -> ERR_BYTE_CONCAT_INVALID
+    }
+}
+
+public machine validate_element_view_write(
+    observes_count: bool,
+    is_element_view: bool,
+    index_is_u64: bool,
+    leaf_scalar_matches_value: bool
+) -> u8 {
+    match observes_count && is_element_view && index_is_u64 && leaf_scalar_matches_value {
+        true -> ERR_OK,
+        _ -> ERR_ELEM_WRITE_INVALID
+    }
+}
+
+public data SelectedBoundaryResolveSpec [copy] {
+    result_matches_installed: bool;
+    candidate_matches_callee: bool;
+    result_kind: u8;
+    candidate_result_kind: u8;
+    result_type_matches: bool;
+    result_mult_matches: bool;
+    struct_arg_count: u64;
+    receipt_count: u64;
+}
+
+public machine resolve_selected_boundary_call(
+    spec: @SelectedBoundaryResolveSpec
+) -> u8 {
+    match !spec.result_matches_installed || !spec.candidate_matches_callee || spec.result_kind != spec.candidate_result_kind {
+        true -> RESOLVED_INVALID,
+        _ ->
+            match spec.result_kind {
+                0u8 -> RESOLVED_CALL_STRUCTURAL,
+                1u8 ->
+                    match !spec.result_type_matches {
+                        true -> RESOLVED_INVALID,
+                        _ ->
+                            match spec.struct_arg_count == 0u64 && spec.receipt_count == 0u64 {
+                                true -> RESOLVED_CALL_SCALAR_FAST,
+                                _ -> RESOLVED_CALL_STRUCTURAL
+                            }
+                    },
+                2u8 ->
+                    match spec.result_type_matches && spec.result_mult_matches {
+                        true -> RESOLVED_CALL_STRUCTURAL,
+                        _ -> RESOLVED_INVALID
+                    },
+                _ -> RESOLVED_INVALID
+            }
+    }
+}
+
+public machine validate_retain_selected_origin(
+    op_count: u64,
+    site_matches: bool,
+    target_matches_callee: bool,
+    actual_origin: u8
+) -> u8 {
+    match op_count == 1u64 && site_matches && target_matches_callee && actual_origin == ORIGIN_AUTHORED {
+        true -> ERR_OK,
+        _ -> ERR_ORIGIN_RETAIN_MISMATCH
+    }
+}

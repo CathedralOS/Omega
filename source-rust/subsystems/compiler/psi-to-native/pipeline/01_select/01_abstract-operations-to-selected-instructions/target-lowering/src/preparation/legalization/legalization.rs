@@ -54,8 +54,12 @@ fn surviving_installations(
             })
         })
         .collect();
-    operations.sort_unstable();
-    operations.dedup();
+    if operations.len() > 1 {
+        if !operations.is_sorted() {
+            operations.sort_unstable();
+        }
+        operations.dedup();
+    }
     operations
 }
 
@@ -150,7 +154,9 @@ fn function_abis(
             .map(build_abi)
             .collect::<Result<Vec<_>, LegalizationError>>()?
     };
-    abis.sort_unstable_by_key(|row| row.machine);
+    if !abis.is_sorted_by_key(|row| row.machine) {
+        abis.sort_unstable_by_key(|row| row.machine);
+    }
     if abis
         .windows(2)
         .any(|pair| pair[0].machine == pair[1].machine)

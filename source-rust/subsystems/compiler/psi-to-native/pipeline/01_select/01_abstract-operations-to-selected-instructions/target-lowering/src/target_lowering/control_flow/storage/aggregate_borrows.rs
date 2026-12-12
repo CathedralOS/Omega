@@ -41,11 +41,10 @@ pub(crate) fn argument(
     if !is_reference(declaration, types) || argument.access != declaration.access {
         return Err(invalid());
     }
+    let ingress = prepared.parameter(argument.place);
     if live.address_joins.contains(argument.place)
         || live.block_views.contains(argument.place)
-        || prepared.parameters.iter().any(|parameter| {
-            parameter.place == argument.place && parameter.access != StructuralAccess::Owned
-        })
+        || ingress.is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
     {
         return super::borrowed_calls::storage_argument(
             argument,
@@ -64,7 +63,7 @@ pub(crate) fn argument(
         let source = home.argument_source();
         (home.structural_type(), source)
     } else {
-        let parameter = prepared.parameter(argument.place).ok_or_else(invalid)?;
+        let parameter = ingress.ok_or_else(invalid)?;
         if parameter.access != StructuralAccess::Owned {
             return Err(invalid());
         }

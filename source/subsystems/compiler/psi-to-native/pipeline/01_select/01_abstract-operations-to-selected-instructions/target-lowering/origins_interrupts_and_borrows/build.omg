@@ -1,0 +1,8 @@
+use origins_interrupts_and_borrows_test.omg as oibtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "target_lowering_origins_interrupts_and_borrows" };
+    _ = builder.tests.group::<|oibtest|::OriginsInterruptsAndBorrowsTests::run>();
+}

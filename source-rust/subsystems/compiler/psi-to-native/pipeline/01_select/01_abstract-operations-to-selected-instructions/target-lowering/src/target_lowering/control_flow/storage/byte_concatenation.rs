@@ -35,9 +35,13 @@ pub(crate) fn lower(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
+    let values = super::observations::scalar_values(live, &prepared.scalar_parameters, types)?;
     for operand in [left, right] {
         let (source, length) = match operand {
             ByteSequenceOperand::Whole { source, length } => {
+                if source.access != StructuralAccess::SharedBorrow || source.place == result.place {
+                    return Err(LoweringError::unsupported_control_flow(function.machine));
+                }
                 let (selected, indices) =
                     crate::target_lowering::scalar::descriptor_operands::descriptor_projection(
                         function,
@@ -45,10 +49,7 @@ pub(crate) fn lower(
                         live.element_view_backings(),
                         source,
                     )?;
-                let values =
-                    super::observations::scalar_values(live, &prepared.scalar_parameters, types)?;
-                if source.access != StructuralAccess::SharedBorrow
-                    || !indices.is_empty()
+                if !indices.is_empty()
                     || !types.get(selected).is_some_and(|declaration| {
                         matches!(
                             declaration.shape,
