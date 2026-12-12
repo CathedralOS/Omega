@@ -1,0 +1,295 @@
+use reviewed_host_packages.omg as reviewed_host;
+
+public trait ReviewedHostPackagesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_hex_pattern(
+    hex_buffer: @mutable [u8; 64],
+    pair_index: u64
+)
+    requires pair_index <= 32u64
+    terminates by 32u64 - pair_index
+{
+    match pair_index < 32u64 {
+        false -> {
+        },
+        true -> {
+            let offset: u64 = pair_index * 2u64;
+            // Alternating lowercase/uppercase hex: "aF" -> 0xAF, "09" -> 0x09.
+            match (pair_index % 2u64) == 0u64 {
+                true -> {
+                    hex_buffer[offset] = 97u8;
+                    hex_buffer[offset + 1u64] = 70u8;
+                },
+                false -> {
+                    hex_buffer[offset] = 48u8;
+                    hex_buffer[offset + 1u64] = 57u8;
+                }
+            };
+            fill_hex_pattern(hex_buffer, pair_index + 1u64)
+        }
+    }
+}
+
+public machine test_hex_digest_decoding_and_open_checks()
+    satisfies ReviewedHostPackagesTests::run
+    crashes? Trap
+{
+    mutable hex_buffer: [u8; 64];
+    fill_hex_pattern(@mutable hex_buffer, 0u64);
+
+    mutable decoded: [u8; 32];
+    assert_true(|reviewed_host|::decode_hex_digest_ignore_case(@hex_buffer[..], @mutable decoded));
+    assert_true(decoded[0u64] == 175u8);
+    assert_true(decoded[1u64] == 9u8);
+    assert_true(decoded[30u64] == 175u8);
+    assert_true(decoded[31u64] == 9u8);
+
+    // Valid open sequence passes.
+    assert_true(|reviewed_host|::validate_host_lock_open(true, @hex_buffer[..], 512u64, 4096u64, @decoded, true) == |reviewed_host|::OPEN_STATUS_OK);
+
+    // Relative path, byte limit, digest mismatch, and invalid UTF-8 are refused in order.
+    assert_true(|reviewed_host|::validate_host_lock_open(false, @hex_buffer[..], 512u64, 4096u64, @decoded, true) == |reviewed_host|::OPEN_STATUS_RELATIVE_PATH);
+    assert_true(|reviewed_host|::validate_host_lock_open(true, @hex_buffer[..], 4097u64, 4096u64, @decoded, true) == |reviewed_host|::OPEN_STATUS_BYTE_LIMIT_EXCEEDED);
+    assert_true(|reviewed_host|::validate_host_lock_open(true, @hex_buffer[..], 512u64, 4096u64, @decoded, false) == |reviewed_host|::OPEN_STATUS_INVALID_UTF8);
+
+    mutable wrong_digest: [u8; 32] = decoded;
+    wrong_digest[15u64] = 0u8;
+    assert_true(|reviewed_host|::validate_host_lock_open(true, @hex_buffer[..], 512u64, 4096u64, @wrong_digest, true) == |reviewed_host|::OPEN_STATUS_DIGEST_MISMATCH);
+
+    // Non-hex character or wrong length refuses with INVALID_HEX_PIN.
+    mutable bad_hex: [u8; 64] = hex_buffer;
+    bad_hex[10u64] = 103u8;
+    assert_true(|reviewed_host|::validate_host_lock_open(true, @bad_hex[..], 512u64, 4096u64, @decoded, true) == |reviewed_host|::OPEN_STATUS_INVALID_HEX_PIN);
+    mutable short_hex: [u8; 63];
+    assert_true(!|reviewed_host|::decode_hex_digest_ignore_case(@short_hex[..], @mutable decoded));
+}
+
+public machine test_root_role_and_occurrence_coverage()
+    satisfies ReviewedHostPackagesTests::run
+    crashes? Trap
+{
+    mutable occurrences: [|reviewed_host|::ReviewedOccurrenceRow; 3];
+    occurrences[0u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: false,
+        package_identity: 10u64,
+        native_binding_count: 5u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 0u64
+    };
+    occurrences[1u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: true,
+        package_identity: 20u64,
+        native_binding_count: 2u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 0u64
+    };
+    occurrences[2u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: true,
+        package_identity: 10u64,
+        native_binding_count: 3u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 1u64
+    };
+
+    mutable grants: [|reviewed_host|::SemanticGrantRow; 1];
+    grants[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 20u64, semantic_role: 7u64 };
+    mutable pkg_scratch: [u64; 8];
+    mutable role_scratch: [u64; 8];
+
+    // Application and SharedLibrary roots pass, ignoring build-purpose occurrence.
+    let app_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        10u64,
+        @occurrences[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(app_outcome.status == |reviewed_host|::PROVIDER_STATUS_OK);
+    assert_true(app_outcome.product_package_count == 2u64);
+    assert_true(app_outcome.native_binding_total == 5u64);
+    assert_true(app_outcome.root_grant_count == 1u64);
+    assert_true(!app_outcome.used_sorted_fallback);
+
+    let shared_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_SHARED_LIBRARY,
+        10u64,
+        @occurrences[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(shared_outcome.status == |reviewed_host|::PROVIDER_STATUS_OK);
+
+    // Missing target profile, Library root role, or missing root occurrence are refused.
+    let missing_target: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        false,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        10u64,
+        @occurrences[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(missing_target.status == |reviewed_host|::PROVIDER_STATUS_MISSING_TARGET);
+
+    let library_root: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_LIBRARY,
+        10u64,
+        @occurrences[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(library_root.status == |reviewed_host|::PROVIDER_STATUS_INVALID_ROOT_ROLE);
+
+    let missing_root: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        99u64,
+        @occurrences[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(missing_root.status == |reviewed_host|::PROVIDER_STATUS_MISSING_ROOT_OCCURRENCE);
+}
+
+public machine test_sorted_and_unsorted_semantic_role_dedup()
+    satisfies ReviewedHostPackagesTests::run
+    crashes? Trap
+{
+    mutable occurrences: [|reviewed_host|::ReviewedOccurrenceRow; 2];
+    occurrences[0u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: true,
+        package_identity: 1u64,
+        native_binding_count: 0u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 4u64
+    };
+    occurrences[1u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: true,
+        package_identity: 2u64,
+        native_binding_count: 0u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 0u64
+    };
+    mutable pkg_scratch: [u64; 8];
+    mutable role_scratch: [u64; 8];
+
+    // Strictly ascending roles avoid the sorted fallback buffer.
+    mutable sorted_grants: [|reviewed_host|::SemanticGrantRow; 4];
+    sorted_grants[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 10u64 };
+    sorted_grants[1u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 20u64 };
+    sorted_grants[2u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 30u64 };
+    sorted_grants[3u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 40u64 };
+    let fast_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @sorted_grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(fast_outcome.status == |reviewed_host|::PROVIDER_STATUS_OK);
+    assert_true(!fast_outcome.used_sorted_fallback);
+
+    // Unsorted unique roles switch to the flat sorted buffer and succeed.
+    mutable unsorted_grants: [|reviewed_host|::SemanticGrantRow; 4];
+    unsorted_grants[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 30u64 };
+    unsorted_grants[1u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 10u64 };
+    unsorted_grants[2u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 40u64 };
+    unsorted_grants[3u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 20u64 };
+    let fallback_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @unsorted_grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(fallback_outcome.status == |reviewed_host|::PROVIDER_STATUS_OK);
+    assert_true(fallback_outcome.used_sorted_fallback);
+
+    // Adjacent duplicate rejected on fast path without fallback.
+    mutable adjacent_dup: [|reviewed_host|::SemanticGrantRow; 4] = sorted_grants;
+    adjacent_dup[2u64].semantic_role = 20u64;
+    let adj_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @adjacent_dup[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(adj_outcome.status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
+    assert_true(!adj_outcome.used_sorted_fallback);
+
+    // Non-adjacent duplicate rejected in flat sorted buffer.
+    mutable far_dup: [|reviewed_host|::SemanticGrantRow; 4] = unsorted_grants;
+    far_dup[3u64].semantic_role = 30u64;
+    let far_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @far_dup[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(far_outcome.status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
+    assert_true(far_outcome.used_sorted_fallback);
+}
+
+public machine test_foreign_grant_package_refused()
+    satisfies ReviewedHostPackagesTests::run
+    crashes? Trap
+{
+    mutable occurrences: [|reviewed_host|::ReviewedOccurrenceRow; 1];
+    occurrences[0u64] = |reviewed_host|::ReviewedOccurrenceRow {
+        is_product_purpose: true,
+        package_identity: 1u64,
+        native_binding_count: 1u64,
+        semantic_grant_start: 0u64,
+        semantic_grant_count: 1u64
+    };
+    mutable grants: [|reviewed_host|::SemanticGrantRow; 1];
+    grants[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 777u64, semantic_role: 5u64 };
+    mutable pkg_scratch: [u64; 4];
+    mutable role_scratch: [u64; 4];
+
+    let outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @grants[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(outcome.status == |reviewed_host|::PROVIDER_STATUS_FOREIGN_GRANT_PACKAGE);
+}
