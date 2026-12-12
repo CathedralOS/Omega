@@ -167,6 +167,35 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
         @load_places[..]
     );
     require_true(!no_contract.admitted);
+
+    // Exclusive-parameter function precheck and zero-alloc body precheck planning.
+    require_true(|av|::has_exclusive_structural_parameter(true, @params[..]));
+    require_true(!|av|::has_exclusive_structural_parameter(false, @params[..]));
+    let shared_only: [|av|::StructuralParamDesc; 1] = [|av|::StructuralParamDesc { place_id: 2u32, access: |av|::ACCESS_SHARED_BORROW, view_access_kind: |av|::VIEW_NONE }];
+    require_true(!|av|::has_exclusive_structural_parameter(true, @shared_only[..]));
+
+    let missing_load: |av|::BodyPrecheckSummary = |av|::BodyPrecheckSummary {
+        has_unit_stride_store: true,
+        has_unit_stride_load: false,
+        has_const_mat: true,
+        has_desc_load: true,
+        has_scaled_iv: false,
+        has_local_slot_op: false
+    };
+    let rejected_plan: |av|::BodyPrecheckPlan = |av|::plan_auto_vectorize_body_precheck(missing_load, 64u64);
+    require_true(!rejected_plan.proceed && rejected_plan.const_vals_len == 0u64 && rejected_plan.desc_loads_len == 0u64);
+
+    let minimal_loop: |av|::BodyPrecheckSummary = |av|::BodyPrecheckSummary {
+        has_unit_stride_store: true,
+        has_unit_stride_load: true,
+        has_const_mat: false,
+        has_desc_load: true,
+        has_scaled_iv: false,
+        has_local_slot_op: false
+    };
+    let minimal_plan: |av|::BodyPrecheckPlan = |av|::plan_auto_vectorize_body_precheck(minimal_loop, 64u64);
+    require_true(minimal_plan.proceed && minimal_plan.const_vals_len == 0u64 && minimal_plan.desc_loads_len == 64u64 && minimal_plan.scaled_iv_len == 0u64
+        && minimal_plan.slot_ptr_len == 0u64);
 }
 
 public machine test_memory_place_resolution_and_base_index_matching()
