@@ -483,8 +483,11 @@ impl<'a> super::super::Storage<'a> {
                 DescriptorSourceOrigin::Backing(
                     DescriptorCallOrigin::Literal { .. } | DescriptorCallOrigin::Empty,
                 ) => {
+                    // A literal or empty view contributes no borrowed storage.
+                    // Including the descriptor slot here gives a mixed return
+                    // an unrelated parent alongside its actual payload.
                     exact = false;
-                    Backing::direct(raw.clone())
+                    continue;
                 }
                 DescriptorSourceOrigin::Backing(
                     DescriptorCallOrigin::NativeAddress { place, .. }
@@ -512,6 +515,11 @@ impl<'a> super::super::Storage<'a> {
                 }
             };
             parts.push(next);
+        }
+        // Keep the descriptor fallback for an empty payload with no other
+        // storage. Pure literal and provider results were handled above.
+        if parts.is_empty() {
+            parts.push(Backing::direct(raw.clone()));
         }
         let backing =
             Backing::union(raw, parts).map_err(|detail| self.foreign(concerns, detail))?;
