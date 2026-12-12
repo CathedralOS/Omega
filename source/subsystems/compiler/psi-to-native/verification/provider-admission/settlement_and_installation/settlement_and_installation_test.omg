@@ -28,12 +28,14 @@ public machine test_source_and_native_binding_settlement_rules()
     assert_true(|si|::foreign_same_stack_bytes(4096u64) == 4096u64);
     assert_true(|si|::nonzero_report_id(0u64) == 1u64 && |si|::nonzero_report_id(42u64) == 42u64);
 
-    // Legacy table bindings are retired and rejected.
+    // Only known out-of-scope bindings may skip settlement.
     assert_true(|si|::classify_source_binding_kind(|si|::BINDING_IMPORT) == |si|::SOURCE_ROUTE_IMPORT);
     assert_true(|si|::classify_source_binding_kind(|si|::BINDING_SYSCALL) == |si|::SOURCE_ROUTE_SYSCALL);
-    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_LEGACY_VTABLE_FIELD) == |si|::SOURCE_ROUTE_REJECT_LEGACY_TABLE);
-    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_LEGACY_TABLE_FN) == |si|::SOURCE_ROUTE_REJECT_LEGACY_TABLE);
-    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_LEGACY_VTABLE_SLOT) == |si|::SOURCE_ROUTE_REJECT_LEGACY_TABLE);
+    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_OTHER) == |si|::SOURCE_ROUTE_SKIP);
+    assert_true(|si|::classify_source_binding_kind(2u64) == |si|::SOURCE_ROUTE_REJECT_UNKNOWN);
+    assert_true(|si|::classify_source_binding_kind(3u64) == |si|::SOURCE_ROUTE_REJECT_UNKNOWN);
+    assert_true(|si|::classify_source_binding_kind(4u64) == |si|::SOURCE_ROUTE_REJECT_UNKNOWN);
+    assert_true(|si|::classify_source_binding_kind(99u64) == |si|::SOURCE_ROUTE_REJECT_UNKNOWN);
 
     // Native binding exclusivity and duplicate boundary detection.
     assert_true(|si|::check_native_binding_exclusivity(true, false, true) == |si|::NATIVE_SETTLE_ERR_COMPETING);

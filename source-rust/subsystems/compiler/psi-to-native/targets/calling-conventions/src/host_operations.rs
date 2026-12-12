@@ -449,9 +449,6 @@ pub enum ExternalBindingKind {
     Syscall { number: i64 },
     Import { locator: NormalizedForeignLocator },
     CompilerIntrinsic { machine: String },
-    VtableSlot { index: i64 },
-    VtableField { field: String, byte_offset: u32 },
-    TableFunction { field: String, byte_offset: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

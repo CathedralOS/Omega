@@ -20,7 +20,7 @@ macro_rules! wire_tagged {
     };
 }
 
-pub const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3;
+pub const COMPONENT_DESCRIPTION_SCHEMA: u32 = 4;
 
 // Matches terminal-wire's 64 MiB default load budget (`DEFAULT_LOAD_WORK_UNITS`)
 // so independently compiled components with large verified Psi artifacts are not
@@ -137,13 +137,13 @@ pub enum CustodyKind {
 
 wire_tagged!(CustodyKind {
     AccessViewInput = 1,
-    ReborrowRestoredCall = 3,
-    CompletionReceipt = 4,
-    ProgramLocalRootIntroduction = 5,
-    BoundaryContentGuarantee = 6,
-    SuspensionFrontier = 8,
-    Mapping = 9,
-    Lease = 10,
+    ReborrowRestoredCall = 2,
+    CompletionReceipt = 3,
+    ProgramLocalRootIntroduction = 4,
+    BoundaryContentGuarantee = 5,
+    SuspensionFrontier = 6,
+    Mapping = 7,
+    Lease = 8,
 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,9 +181,9 @@ wire_tagged!(ObligationKind {
     StackProvision = 1,
     ProviderOccurrence = 2,
     ImportBinding = 3,
-    ResourceAdmission = 5,
-    Mapping = 6,
-    Lease = 7,
+    ResourceAdmission = 4,
+    Mapping = 5,
+    Lease = 6,
 });
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

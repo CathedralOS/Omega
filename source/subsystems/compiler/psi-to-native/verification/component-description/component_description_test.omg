@@ -71,7 +71,7 @@ machine make_digest(
 machine populate_full_description(
     desc: @mutable |r|::ComponentDescription
 ) {
-    desc.schema = |r|::COMPONENT_DESCRIPTION_SCHEMA_V3;
+    desc.schema = |r|::COMPONENT_DESCRIPTION_SCHEMA;
     desc.frontier = |r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE;
     desc.artifact_bytes[0u64] = 0x50u8;
     desc.artifact_bytes[1u64] = 0x53u8;
@@ -208,7 +208,7 @@ machine populate_full_description(
     desc.realization_identity = make_digest(0x99u8);
 }
 
-machine test_wire_tag_tables_and_non_contiguous_tags(
+machine test_component_wire_tag_ranges(
     _bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -221,28 +221,28 @@ machine test_wire_tag_tables_and_non_contiguous_tags(
     require_true(!|r|::frontier_tag_valid(0u8));
     require_true(!|r|::frontier_tag_valid(4u8));
 
-    // Verify CustodyKind retired gaps (2 and 7) are rejected while active tags pass.
+    // The current schema uses consecutive one-based custody tags.
     require_true(!|r|::custody_kind_tag_valid(0u8));
     require_true(|r|::custody_kind_tag_valid(1u8));
-    require_true(!|r|::custody_kind_tag_valid(2u8));
+    require_true(|r|::custody_kind_tag_valid(2u8));
     require_true(|r|::custody_kind_tag_valid(3u8));
     require_true(|r|::custody_kind_tag_valid(6u8));
-    require_true(!|r|::custody_kind_tag_valid(7u8));
+    require_true(|r|::custody_kind_tag_valid(7u8));
     require_true(|r|::custody_kind_tag_valid(8u8));
-    require_true(|r|::custody_kind_tag_valid(10u8));
+    require_true(!|r|::custody_kind_tag_valid(9u8));
     require_true(!|r|::custody_kind_tag_valid(11u8));
 
-    // Verify ObligationKind retired gap (4) is rejected while active tags pass.
+    // Obligation tags use the same one-based convention.
     require_true(!|r|::obligation_kind_tag_valid(0u8));
     require_true(|r|::obligation_kind_tag_valid(1u8));
     require_true(|r|::obligation_kind_tag_valid(3u8));
-    require_true(!|r|::obligation_kind_tag_valid(4u8));
+    require_true(|r|::obligation_kind_tag_valid(4u8));
     require_true(|r|::obligation_kind_tag_valid(5u8));
-    require_true(|r|::obligation_kind_tag_valid(7u8));
-    require_true(!|r|::obligation_kind_tag_valid(8u8));
+    require_true(|r|::obligation_kind_tag_valid(6u8));
+    require_true(!|r|::obligation_kind_tag_valid(7u8));
 }
 
-machine test_omgcpm_v3_round_trip_all_nine_rosters(
+machine test_component_round_trip_all_nine_rosters(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -255,7 +255,7 @@ machine test_omgcpm_v3_round_trip_all_nine_rosters(
 
     let err: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
     require_true(err == |r|::DEC_OK);
-    require_true(bufs.dst.schema == |r|::COMPONENT_DESCRIPTION_SCHEMA_V3);
+    require_true(bufs.dst.schema == |r|::COMPONENT_DESCRIPTION_SCHEMA);
     require_true(bufs.dst.frontier == |r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE);
     require_true(bufs.dst.artifact_len == 4u64);
     require_true(bufs.dst.import_count == 2u64);
@@ -311,6 +311,9 @@ machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_trailing
     let err_schema: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
     require_true(err_schema == |r|::DEC_ERR_UNSUPPORTED_TAG);
     bufs.wire[8u64] = 3u8;
+    let previous_schema: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
+    require_true(previous_schema == |r|::DEC_ERR_UNSUPPORTED_TAG);
+    bufs.wire[8u64] = |r|::COMPONENT_DESCRIPTION_SCHEMA as u8;
 
     // 4. Unsupported frontier tag rejected as UnsupportedTag.
     bufs.wire[12u64] = 9u8;

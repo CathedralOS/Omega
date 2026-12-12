@@ -21,7 +21,7 @@ pub(crate) fn provider_free_component() -> Vec<u8> {
     let inventory = derive_component_inventory(artifact.semantic_module())
         .expect("an empty program has a component inventory");
     encode_component_description_checked(&ComponentDescription {
-        schema: COMPONENT_DESCRIPTION_SCHEMA_V3,
+        schema: COMPONENT_DESCRIPTION_SCHEMA,
         frontier: DescriptionFrontier::TerminalArtifactClosure,
         artifact_bytes: artifact.to_bytes(),
         imports: Vec::new(),
@@ -57,7 +57,7 @@ fn received_component_keeps_its_bytes_and_rejects_unproved_exports_and_assumptio
     );
     let request = ComponentVerificationRequest {
         expected_subject: artifact.view().identity(),
-        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA_V3],
+        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA],
         accepted_assumptions: AcceptedComponentAssumptions::Exact(Vec::new()),
     };
     let verified = verify_component(&bytes, &request).unwrap();
@@ -75,6 +75,61 @@ fn received_component_keeps_its_bytes_and_rejects_unproved_exports_and_assumptio
     let changed = encode_component_description(&description);
     assert!(matches!(verify_component(&changed, &request),
         Err(ComponentVerificationRejection::UnacceptedAssumption(digest)) if digest == assumption));
+}
+
+#[test]
+fn compact_tags_require_the_current_component_schema() {
+    use crate::records::{CustodyKind, ObligationKind};
+    for tag in 1..=8 {
+        assert_eq!(CustodyKind::from_tag(tag).unwrap().tag(), tag);
+    }
+    for tag in 1..=6 {
+        assert_eq!(ObligationKind::from_tag(tag).unwrap().tag(), tag);
+    }
+    assert!(CustodyKind::from_tag(9).is_none());
+    assert!(ObligationKind::from_tag(7).is_none());
+    let mut encoded = provider_free_component();
+    for version in [0u32, 1, 2, 3, 5] {
+        encoded[8..12].copy_from_slice(&version.to_le_bytes());
+        assert!(matches!(
+            decode_component_description(&encoded),
+            Err(DescriptionDecodeRejection::UnsupportedTag(
+                "description schema"
+            ))
+        ));
+    }
+}
+
+#[test]
+fn rejected_table_bindings_cannot_enter_rehashed_provider_plans() {
+    let bytes = include_bytes!("tests/checked-provider.v8");
+    let adapter = b"Provider::consume(opaque)";
+    let start = bytes
+        .windows(adapter.len())
+        .rposition(|part| part == adapter)
+        .unwrap();
+    let binding = start - 8 - 1;
+    assert_eq!(bytes[binding], 7);
+    for tag in [1, 4, 5, 6] {
+        let mut encoded = bytes[..binding].to_vec();
+        encoded.push(tag);
+        if tag == 4 {
+            encoded.extend(1u64.to_le_bytes());
+        } else if tag == 5 || tag == 6 {
+            for name in ["table", "field"] {
+                encoded.extend((name.len() as u64).to_le_bytes());
+                encoded.extend(name.as_bytes());
+            }
+            encoded.push(0);
+            encoded.extend(4u64.to_le_bytes());
+            encoded.extend(b"slot");
+        }
+        encoded.push(0); // No origin package.
+        assert_eq!(
+            ProviderPlanInput::read(&encoded, &content_identity(&encoded)).unwrap_err(),
+            "unsupported provider binding tag",
+        );
+    }
 }
 
 #[test]
@@ -160,7 +215,7 @@ fn assumption_rows_bind_the_review_to_verified_description_bytes() {
     description.entries.sort();
     let request = ComponentVerificationRequest {
         expected_subject: artifact.view().identity(),
-        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA_V3],
+        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA],
         accepted_assumptions: AcceptedComponentAssumptions::PendingConsumerAcceptance,
     };
     let bytes = encode_component_description_checked(&description).unwrap();
@@ -285,7 +340,7 @@ fn component_description_and_provider_plan_byte_bounds_admit_above_8mib_and_refu
     ));
     let request = ComponentVerificationRequest {
         expected_subject: artifact.view().identity(),
-        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA_V3],
+        accepted_schemas: vec![COMPONENT_DESCRIPTION_SCHEMA],
         accepted_assumptions: AcceptedComponentAssumptions::Exact(Vec::new()),
     };
     assert!(matches!(

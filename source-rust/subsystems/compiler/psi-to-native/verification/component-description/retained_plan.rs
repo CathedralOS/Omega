@@ -194,8 +194,7 @@ impl<'a> ProviderPlanInput<'a> {
                     }
                     None
                 }
-                1 => return Err("retired provider binding tag"),
-                2 | 4 => {
+                2 => {
                     reader.number()?;
                     None
                 }
@@ -203,19 +202,8 @@ impl<'a> ProviderPlanInput<'a> {
                     reader.nonempty_string()?;
                     None
                 }
-                5 | 6 => {
-                    reader.nonempty_string()?;
-                    reader.nonempty_string()?;
-                    if reader.tag(1)? == 1 {
-                        reader.nonempty_string()?;
-                        reader.nonempty_string()?;
-                    } else {
-                        reader.nonempty_string()?;
-                    }
-                    None
-                }
                 7 => Some((reader.nonempty_string()?, reader.package()?)),
-                _ => unreachable!(),
+                _ => return Err("unsupported provider binding tag"),
             };
             if requirement != declared_requirement
                 && (calling_signature.is_none() || !matches!(binding_tag, 0 | 2))
