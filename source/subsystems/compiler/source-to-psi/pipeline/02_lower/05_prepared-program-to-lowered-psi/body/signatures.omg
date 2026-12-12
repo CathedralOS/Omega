@@ -54,47 +54,42 @@ public machine published_operational(
 }
 
 public machine formal_is_declared_value(
-    desc: FormalDescriptor
+    formal: FormalDescriptor
 ) -> bool {
-    desc.value_kind != 1u8
+    formal.value_kind != VALUE_RECORD
 }
 
 // A shared erased reference denotes proof scalars instead of a place.
 public machine formal_is_place(
-    desc: FormalDescriptor
+    formal: FormalDescriptor
 ) -> bool {
-    !desc.is_erased && (desc.is_borrowed || desc.value_kind == 1u8)
+    !formal.is_erased && (formal.is_borrowed || formal.value_kind == VALUE_RECORD)
 }
 
-machine runtime_pos_step(
+machine runtime_position_step(
     formals: @[FormalDescriptor],
     source: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    runtime: u64
 ) -> u64
     requires source <= formals.length
-    requires idx <= source
-    requires acc <= idx
+    requires source < 18446744073709551615u64
+    requires index <= source
+    requires runtime <= index
     ensures result <= source
-    terminates by source - idx
+    terminates by source - index
 {
-    transition idx == source {
-        true -> acc,
-        false -> {
-            let next_acc: u64 = match formals[idx].is_erased {
-                true -> acc,
-                false ->
-                    match acc < source {
-                        true -> acc + 1u64,
-                        false -> acc
-                    }
-            };
-            runtime_pos_step(formals, source, idx + 1u64, next_acc)
-        }
+    transition index == source {
+        true -> runtime,
+        false ->
+            match formals[index].is_erased {
+                true -> runtime_position_step(formals, source, index + 1u64, runtime),
+                false -> runtime_position_step(formals, source, index + 1u64, runtime + 1u64)
+            }
     }
 }
 
-// Returns the 0-based runtime parameter index for `source`, or `count` when
+// Returns the 0-based runtime parameter index for source, or count when
 // out of bounds or erased.
 public machine runtime_parameter_position(
     formals: @[FormalDescriptor],
@@ -104,47 +99,33 @@ public machine runtime_parameter_position(
     requires count <= formals.length
     ensures result <= count
 {
-    match source < count {
-        false -> count,
-        true ->
-            match formals[source].is_erased {
-                true -> count,
-                false -> runtime_pos_step(formals, source, 0u64, 0u64)
-            }
+    transition {
+        source >= count -> count,
+        formals[source].is_erased -> count,
+        _ -> runtime_position_step(formals, source, 0u64, 0u64)
     }
 }
 
-machine source_pos_step(
+machine source_position_step(
     formals: @[FormalDescriptor],
     count: u64,
-    target: u64,
-    idx: u64,
-    seen: u64
+    remaining: u64,
+    index: u64
 ) -> u64
     requires count <= formals.length
-    requires idx <= count
+    requires index <= count
     ensures result <= count
-    terminates by count - idx
+    terminates by count - index
 {
-    transition idx == count {
-        true -> count,
-        false ->
-            match formals[idx].is_erased {
-                true -> source_pos_step(formals, count, target, idx + 1u64, seen),
-                false ->
-                    match seen == target {
-                        true -> idx,
-                        false ->
-                            match seen < count {
-                                true -> source_pos_step(formals, count, target, idx + 1u64, seen + 1u64),
-                                false -> count
-                            }
-                    }
-            }
+    transition {
+        index == count -> count,
+        formals[index].is_erased -> source_position_step(formals, count, remaining, index + 1u64),
+        remaining == 0u64 -> index,
+        _ -> source_position_step(formals, count, remaining - 1u64, index + 1u64)
     }
 }
 
-// Returns the 0-based source parameter index for `runtime`, or `count` when no
+// Returns the 0-based source parameter index for runtime, or count when no
 // such runtime parameter exists.
 public machine source_parameter_position(
     formals: @[FormalDescriptor],
@@ -154,34 +135,32 @@ public machine source_parameter_position(
     requires count <= formals.length
     ensures result <= count
 {
-    source_pos_step(formals, count, runtime, 0u64, 0u64)
+    match runtime >= count {
+        true -> count,
+        false -> source_position_step(formals, count, runtime, 0u64)
+    }
 }
 
 machine count_places_step(
     formals: @[FormalDescriptor],
     count: u64,
-    idx: u64,
+    index: u64,
     places: u64
 ) -> u64
     requires count <= formals.length
-    requires idx <= count
-    requires places <= idx
+    requires index <= count
+    requires count < 18446744073709551615u64
+    requires places <= index
     ensures result <= count
-    terminates by count - idx
+    terminates by count - index
 {
-    transition idx == count {
+    transition index == count {
         true -> places,
-        false -> {
-            let next_places: u64 = match formal_is_place(formals[idx]) {
-                true ->
-                    match places < count {
-                        true -> places + 1u64,
-                        false -> places
-                    },
-                false -> places
-            };
-            count_places_step(formals, count, idx + 1u64, next_places)
-        }
+        false ->
+            match formal_is_place(formals[index]) {
+                true -> count_places_step(formals, count, index + 1u64, places + 1u64),
+                false -> count_places_step(formals, count, index + 1u64, places)
+            }
     }
 }
 
@@ -201,55 +180,60 @@ public machine structural_result_place(
     }
 }
 
+// Each source parameter contributes at most u32::MAX observations.
+// Bounding the parameter count by the same limit leaves room in u64
+// for every observation and the scalar result.
+machine formal_width(
+    formal: FormalDescriptor
+) -> u64
+    ensures result <= 4294967295u64
+{
+    match formal.is_borrowed {
+        true -> formal.proof_field_count as u64,
+        false ->
+            match formal_is_declared_value(formal) {
+                true -> 1u64,
+                false -> 0u64
+            }
+    }
+}
+
 machine formal_positions_step(
     formals: @[FormalDescriptor],
     count: u64,
-    idx: u64,
-    next_pos: u64,
+    index: u64,
+    start: u64,
     out_starts: @mutable [u64],
     out_ends: @mutable [u64]
 ) -> u64
     requires count <= formals.length
     requires count <= out_starts.length
     requires count <= out_ends.length
-    requires idx <= count
-    requires next_pos <= 4294967296u64
-    terminates by count - idx
+    requires count <= 4294967295u64
+    requires index <= count
+    requires start <= index * 4294967295u64
+    terminates by count - index
 {
-    transition idx == count {
-        true -> next_pos,
+    transition index == count {
+        true -> start,
         false -> {
-            let d: FormalDescriptor = formals[idx];
-            let raw_width: u64 = match d.is_borrowed {
-                true ->
-                    match d.proof_field_count > 1u32 {
-                        true -> d.proof_field_count as u64,
-                        false -> 1u64
-                    },
-                false ->
-                    match d.value_kind == 1u8 && d.is_erased {
-                        true -> 0u64,
-                        false -> 1u64
-                    }
+            let formal: FormalDescriptor = formals[index];
+            let observations: u64 = formal_width(formal);
+            // A borrow without proof fields still has one position. Only an
+            // erased by-value record occupies no checker positions.
+            let width: u64 = match observations == 0u64 && (formal.is_borrowed || !formal.is_erased) {
+                true -> 1u64,
+                false -> observations
             };
-            let width: u64 = match raw_width <= 65536u64 {
-                true -> raw_width,
-                false -> 65536u64
-            };
-            let first: u64 = next_pos;
-            let end_pos: u64 = match first <= 4294967296u64 - width {
-                true -> first + width,
-                false -> 4294967296u64
-            };
-            out_starts[idx] = first;
-            out_ends[idx] = end_pos;
-            formal_positions_step(formals, count, idx + 1u64, end_pos, out_starts, out_ends)
+            let end: u64 = start + width;
+            out_starts[index] = start;
+            out_ends[index] = end;
+            formal_positions_step(formals, count, index + 1u64, end, out_starts, out_ends)
         }
     }
 }
 
-// Computes the half-open checker formal-position range `[start, end)` for each
-// source parameter, mirroring `signatures::formal_positions`.
+// Computes the half-open checker formal-position range for each source parameter.
 public machine compute_formal_positions(
     formals: @[FormalDescriptor],
     count: u64,
@@ -259,119 +243,90 @@ public machine compute_formal_positions(
     requires count <= formals.length
     requires count <= out_starts.length
     requires count <= out_ends.length
-    requires count <= 1048576u64
+    requires count <= 4294967295u64
 {
     formal_positions_step(formals, count, 0u64, 0u64, out_starts, out_ends)
 }
 
-machine formal_columns_pass2(
+// Revisit only the suffix starting at the first erased formal, once
+// the runtime IDs and optional result have fixed the erased base.
+machine number_erased_values(
+    formals: @[FormalDescriptor],
     count: u64,
-    j: u64,
+    index: u64,
     erased_base: u64,
+    offset: u64,
     out_value_ids: @mutable [u64]
 ) -> u64
+    requires count <= formals.length
     requires count <= out_value_ids.length
-    requires j <= count
+    requires count <= 4294967295u64
+    requires index <= count
     requires erased_base <= 4294967296u64
-    terminates by count - j
+    requires offset <= index * 4294967295u64
+    terminates by count - index
 {
-    transition j == count {
-        true -> erased_base,
+    transition index == count {
+        true -> {
+            erased_base + offset
+        },
         false -> {
-            let raw: u64 = out_value_ids[j];
-            match (raw & 9223372036854775808u64) != 0u64 {
+            let formal: FormalDescriptor = formals[index];
+            let width: u64 = match formal.is_erased {
+                true -> formal_width(formal),
+                false -> 0u64
+            };
+            match width > 0u64 {
                 true -> {
-                    let off: u64 = raw & 4294967295u64;
-                    out_value_ids[j] = erased_base + off + 1u64;
-                    formal_columns_pass2(count, j + 1u64, erased_base, out_value_ids)
+                    out_value_ids[index] = erased_base + offset + 1u64;
                 },
-                false -> formal_columns_pass2(count, j + 1u64, erased_base, out_value_ids)
-            }
+                false -> {
+                }
+            };
+            number_erased_values(formals, count, index + 1u64, erased_base, offset + width, out_value_ids)
         }
     }
 }
 
-machine formal_columns_pass1(
+machine number_runtime_values(
     formals: @[FormalDescriptor],
     count: u64,
-    idx: u64,
-    next_relevant: u64,
-    next_erased_offset: u64,
-    has_erased: bool,
+    index: u64,
+    assigned: u64,
+    first_erased: u64,
     result_is_declared: bool,
     out_value_ids: @mutable [u64]
 ) -> u64
     requires count <= formals.length
     requires count <= out_value_ids.length
-    requires count <= 1048576u64
-    requires idx <= count
-    requires next_relevant <= idx
-    requires next_erased_offset <= 4294967296u64
-    terminates by count - idx
+    requires count <= 4294967295u64
+    requires index <= count
+    requires assigned <= index
+    requires first_erased <= count
+    terminates by count - index
 {
-    transition idx == count {
+    transition index == count {
         true -> {
-            let result_slot: u64 = match result_is_declared {
-                true -> 1u64,
-                false -> 0u64
-            };
-            let erased_base: u64 = next_relevant + result_slot;
-            match has_erased {
-                false -> erased_base,
-                true -> {
-                    let _: u64 = formal_columns_pass2(count, 0u64, erased_base, out_value_ids);
-                    erased_base + next_erased_offset
-                }
+            match result_is_declared {
+                true -> number_erased_values(formals, count, first_erased, assigned + 1u64, 0u64, out_value_ids),
+                false -> number_erased_values(formals, count, first_erased, assigned, 0u64, out_value_ids)
             }
         },
         false -> {
-            let d: FormalDescriptor = formals[idx];
-            let scalar: bool = d.value_kind != 1u8;
-            match d.is_erased {
+            let formal: FormalDescriptor = formals[index];
+            match !formal.is_erased && !formal.is_borrowed && formal_is_declared_value(formal) {
                 true -> {
-                    let raw_w: u64 = match d.is_borrowed {
-                        true -> d.proof_field_count as u64,
-                        false ->
-                            match scalar {
-                                true -> 1u64,
-                                false -> 0u64
-                            }
-                    };
-                    let w: u64 = match raw_w <= 65536u64 {
-                        true -> raw_w,
-                        false -> 65536u64
-                    };
-                    match w == 0u64 {
-                        true -> {
-                            out_value_ids[idx] = 0u64;
-                            formal_columns_pass1(formals, count, idx + 1u64, next_relevant, next_erased_offset, has_erased, result_is_declared, out_value_ids)
-                        },
-                        false -> {
-                            let clamped_off: u64 = match next_erased_offset <= 4294967295u64 {
-                                true -> next_erased_offset,
-                                false -> 4294967295u64
-                            };
-                            out_value_ids[idx] = 9223372036854775808u64 | clamped_off;
-                            let next_off: u64 = match next_erased_offset <= 4294967296u64 - w {
-                                true -> next_erased_offset + w,
-                                false -> 4294967296u64
-                            };
-                            formal_columns_pass1(formals, count, idx + 1u64, next_relevant, next_off, true, result_is_declared, out_value_ids)
-                        }
-                    }
+                    out_value_ids[index] = assigned + 1u64;
+                    number_runtime_values(formals, count, index + 1u64, assigned + 1u64, first_erased, result_is_declared, out_value_ids)
                 },
-                false ->
-                    match scalar && !d.is_borrowed {
-                        true -> {
-                            let id: u64 = next_relevant + 1u64;
-                            out_value_ids[idx] = id;
-                            formal_columns_pass1(formals, count, idx + 1u64, id, next_erased_offset, has_erased, result_is_declared, out_value_ids)
-                        },
-                        false -> {
-                            out_value_ids[idx] = 0u64;
-                            formal_columns_pass1(formals, count, idx + 1u64, next_relevant, next_erased_offset, has_erased, result_is_declared, out_value_ids)
-                        }
-                    }
+                false -> {
+                    out_value_ids[index] = 0u64;
+                    let first: u64 = match formal.is_erased && first_erased == count {
+                        true -> index,
+                        false -> first_erased
+                    };
+                    number_runtime_values(formals, count, index + 1u64, assigned, first, result_is_declared, out_value_ids)
+                }
             }
         }
     }
@@ -389,9 +344,9 @@ public machine compute_formal_value_columns(
 ) -> u64
     requires count <= formals.length
     requires count <= out_value_ids.length
-    requires count <= 1048576u64
+    requires count <= 4294967295u64
 {
-    formal_columns_pass1(formals, count, 0u64, 0u64, 0u64, false, result_is_declared, out_value_ids)
+    number_runtime_values(formals, count, 0u64, 0u64, count, result_is_declared, out_value_ids)
 }
 
 // Branchless bitmask form of `Signatures::relax_crash_routes`.

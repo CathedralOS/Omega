@@ -172,6 +172,50 @@ machine empty_field_edge(
     |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 0u64 }
 }
 
+public machine test_formal_numbering_preserves_wide_proof_ranges()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    let formals: [|sig|::FormalDescriptor; 4] = [
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_RECORD,
+            is_erased: true,
+            is_borrowed: true,
+            proof_field_count: 4294967295u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_SCALAR,
+            is_erased: false,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_RECORD,
+            is_erased: true,
+            is_borrowed: true,
+            proof_field_count: 65537u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_SCALAR,
+            is_erased: true,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        }
+    ];
+    require_true(|sig|::source_parameter_position(@formals[..], 4u64, 0u64) == 1u64);
+    require_true(|sig|::source_parameter_position(@formals[..], 4u64, 1u64) == 4u64);
+    require_true(|sig|::runtime_parameter_position(@formals[..], 4u64, 1u64) == 0u64);
+    mutable starts: [u64; 4];
+    mutable ends: [u64; 4];
+    mutable value_ids: [u64; 4];
+    let positions: u64 = |sig|::compute_formal_positions(@formals[..], 4u64, @mutable starts[..], @mutable ends[..]);
+    let values: u64 = |sig|::compute_formal_value_columns(@formals[..], 4u64, true, @mutable value_ids[..]);
+    require_true(positions == 4295032834u64 && ends[0] == 4294967295u64);
+    require_true(starts[2] == 4294967296u64 && ends[2] == 4295032833u64);
+    require_true(values == 4295032835u64 && value_ids[0] == 3u64 && value_ids[1] == 1u64);
+    require_true(value_ids[2] == 4294967298u64 && value_ids[3] == 4295032835u64);
+}
+
 public machine test_signatures_formal_numbering_and_relaxation()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
