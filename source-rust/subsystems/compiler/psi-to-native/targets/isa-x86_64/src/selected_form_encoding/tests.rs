@@ -314,7 +314,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::ExtendIntegerWord,
             0,
             &["r8", "r8"],
-            &[0x4d, 0x89, 0xc0, 0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51],
+            &[0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51],
         ),
         (
             Kind::SignExtendI8,
@@ -2448,6 +2448,112 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
         )
         .is_err()
     );
+}
+
+#[test]
+fn group_two_unit_shifts_and_rotations_match_assembler_for_all_register_pairs() {
+    let physical = phys();
+    let registers = [
+        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
+        "r13", "r14", "r15",
+    ];
+    let mut actual = Vec::new();
+    for shift in [1, 2] {
+        for (kind, family) in [
+            (
+                Kind::ShiftLeftI64Immediate { shift },
+                Family::ShiftLeftI64Immediate,
+            ),
+            (
+                Kind::ShiftRightU64Immediate { shift },
+                Family::ShiftRightU64Immediate,
+            ),
+            (
+                Kind::ShiftRightI64Immediate { shift },
+                Family::ShiftRightI64Immediate,
+            ),
+            (
+                Kind::RotateRightI64Immediate { shift },
+                Family::RotateRightI64Immediate,
+            ),
+            (
+                Kind::RotateRightI32Immediate { shift },
+                Family::RotateRightI32Immediate,
+            ),
+        ] {
+            let key = Key { family, variant: 0 };
+            for source in registers {
+                for destination in registers {
+                    let operands = views(physical, &[source, destination]);
+                    let encoded = encode_x86_64_selected_form(physical, kind, key, &operands);
+                    if source == "rsp" || destination == "rsp" {
+                        assert!(encoded.is_err(), "stack pointer must stay reserved");
+                        continue;
+                    }
+                    let encoded = encoded.unwrap();
+                    let bytes = encoded.bytes();
+                    actual.extend_from_slice(bytes);
+                    assert!(encoded.footprint().writes_rflags);
+                    let validate = |candidate: &[u8]| {
+                        validate_x86_64_selected_form_encoding(
+                            physical, kind, key, &operands, candidate,
+                        )
+                    };
+                    assert_eq!(validate(bytes).unwrap(), encoded);
+                    let mut wrong_count = bytes.to_vec();
+                    if shift == 1 {
+                        assert_eq!(bytes[bytes.len() - 2], 0xd1);
+                        wrong_count[bytes.len() - 2] = 0xc1;
+                        wrong_count.push(1);
+                    } else {
+                        assert_eq!(bytes[bytes.len() - 3], 0xc1);
+                        wrong_count[bytes.len() - 1] = 1;
+                    }
+                    assert!(validate(&wrong_count).is_err());
+                }
+            }
+        }
+    }
+    // clang -cc1as -triple x86_64-apple-macos -show-encoding, AT&T syntax.
+    // 2 counts x 5 operations x 15 x 15 allocatable pairs, MOV only for distinct operands.
+    assert_eq!(actual.len(), 13_881);
+    if let Some(path) = std::env::var_os("OMEGA_X86_SHIFT_REFERENCE") {
+        let reference = std::fs::read(path).unwrap();
+        assert_eq!(actual.len(), reference.len());
+        for (offset, (encoded, assembled)) in actual.iter().zip(reference).enumerate() {
+            assert_eq!(*encoded, assembled, "assembler byte {offset}");
+        }
+    }
+    let checksum = actual.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    assert_eq!(checksum, 0x5f30_9508_3784_b081);
+}
+
+#[test]
+fn extending_a_63_bit_word_uses_two_unit_shifts() {
+    use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+    let physical = phys();
+    for (sign, final_operand) in [(Signed, 0xf8), (Unsigned, 0xe8)] {
+        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 63).unwrap();
+        let kind = Kind::ExtendIntegerWord(
+            selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+        );
+        let key = Key {
+            family: Family::ExtendIntegerWord,
+            variant: 0,
+        };
+        for source in ["r8", "rax"] {
+            let operands = views(physical, &[source, "r8"]);
+            let mut expected = Vec::new();
+            if source != "r8" {
+                expected.extend([0x49, 0x89, 0xc0]);
+            }
+            expected.extend([0x49, 0xd1, 0xe0, 0x49, 0xd1, final_operand]);
+            let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+            assert_eq!(encoded.bytes(), expected);
+        }
+    }
 }
 
 #[test]

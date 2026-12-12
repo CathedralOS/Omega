@@ -82,9 +82,52 @@ fn optimize_with_range<const REGISTERS: usize>(
 }
 
 #[test]
-fn a_live_sum_can_replace_both_consumers_of_a_shared_shift() {
-    // Folding the shift into a scaled address costs a literal, but it
-    // also lets the second output read the first instead of the shift.
+fn untied_x86_left_shifts_can_avoid_a_copy_without_clobbering_live_flags() {
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let flags = &rows.mul_imm_key.unwrap().1.clobbers;
+    assert!(!flags.is_empty());
+    for shift in [1, 2, 3, 4, 5, 6, 7, 30, 31, 63] {
+        for live in [false, true] {
+            let caps = rows.rewrite_caps(if live { flags } else { &[] }, None);
+            let mut graph = AeGraph::with_capacity(4);
+            let input = graph.add(ENode::External(VirtualRegisterId(0)));
+            let root = graph.add(ENode::ShlImm(input, shift));
+            rewrites::saturate(&mut graph, caps, 3);
+            let root = graph.find(root);
+            let contains = |node| {
+                graph
+                    .class_nodes(root)
+                    .iter()
+                    .any(|&id| graph.node(id) == node)
+            };
+            assert!(contains(ENode::ShlImm(input, shift)));
+            assert_eq!(contains(ENode::Add(input, input)), shift == 1);
+            let product = graph.class_nodes(root).iter().find_map(|&id| {
+                let ENode::MulImm(source, factor) = graph.node(id) else {
+                    return None;
+                };
+                (source == input).then_some(factor)
+            });
+            assert_eq!(product, (!live && shift <= 30).then(|| 1i32 << shift));
+        }
+        let (before, after, _) = optimize(
+            target,
+            &[(ENode::ShlImm(EClassId(0), shift), 1)],
+            [1, 1, 0],
+            [None; 3],
+        );
+        assert_eq!(before, if shift == 1 { 6 } else { 7 });
+        assert_eq!(after, if shift <= 6 { 4 } else { 7 }, "shift {shift}");
+    }
+}
+
+#[test]
+fn a_shared_shift_can_be_cheaper_than_folding_it_twice() {
+    // All three results can use four-byte forms. Reusing the untied
+    // product beats folding the shift into an address plus a literal.
     for shift in 1..=3 {
         for offset in [1, 3, 19] {
             let nodes = [
@@ -99,8 +142,8 @@ fn a_live_sum_can_replace_both_consumers_of_a_shared_shift() {
                 [None; 4],
                 None,
             );
-            assert_eq!(before, 15);
-            assert_eq!(after, 13, "shift {shift}, offset {offset}");
+            assert_eq!(before, if shift == 1 { 14 } else { 15 });
+            assert_eq!(after, 12, "shift {shift}, offset {offset}");
         }
     }
 }
