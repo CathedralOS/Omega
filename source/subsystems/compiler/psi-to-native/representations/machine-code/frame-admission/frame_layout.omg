@@ -93,6 +93,26 @@ public data StorageWorkUsage [copy] {
     iterations: u64;
 }
 
+public data LocalStorageFrameSlotSpec [copy] {
+    slot_id: u64;
+    size_bytes: u32;
+}
+
+public data OversizedFrameDiagnostic [copy] {
+    has_diagnostic: bool;
+    machine_id: u64;
+    frame_size_bytes: u64;
+    outgoing_bytes: u64;
+    has_largest_local: bool;
+    largest_local_slot_id: u64;
+    largest_local_size_bytes: u32;
+}
+
+public data FrameGeometryValidationResult [copy] {
+    status: u8;
+    oversized: OversizedFrameDiagnostic;
+}
+
 public data FrameGeometrySpec [copy] {
     target: |fp|::NativeTargetSpec;
     contains_call: bool;
@@ -545,6 +565,75 @@ machine align_up_checked(
     }
 }
 
+public machine empty_oversized_frame_diagnostic(
+) -> OversizedFrameDiagnostic
+    reaches none
+{
+    OversizedFrameDiagnostic {
+        has_diagnostic: false,
+        machine_id: 0u64,
+        frame_size_bytes: 0u64,
+        outgoing_bytes: 0u64,
+        has_largest_local: false,
+        largest_local_slot_id: 0u64,
+        largest_local_size_bytes: 0u32
+    }
+}
+
+machine scan_largest_local_slot(
+    local_slots: @[LocalStorageFrameSlotSpec],
+    local_index: u64,
+    has_largest: bool,
+    best_slot_id: u64,
+    best_size_bytes: u32,
+    machine_id: u64,
+    frame_size_bytes: u64,
+    outgoing_bytes: u64
+) -> OversizedFrameDiagnostic
+    requires local_index <= local_slots.length
+    reaches none
+    terminates by local_slots.length - local_index
+{
+    transition local_index < local_slots.length {
+        false ->
+            OversizedFrameDiagnostic {
+                has_diagnostic: true,
+                machine_id: machine_id,
+                frame_size_bytes: frame_size_bytes,
+                outgoing_bytes: outgoing_bytes,
+                has_largest_local: has_largest,
+                largest_local_slot_id: best_slot_id,
+                largest_local_size_bytes: best_size_bytes
+            },
+        true -> {
+            let slot: LocalStorageFrameSlotSpec = local_slots[local_index];
+            let takes_best: bool = !has_largest || slot.size_bytes >= best_size_bytes;
+            let next_slot_id: u64 = match takes_best {
+                true -> slot.slot_id,
+                false -> best_slot_id
+            };
+            let next_size_bytes: u32 = match takes_best {
+                true -> slot.size_bytes,
+                false -> best_size_bytes
+            };
+            scan_largest_local_slot(local_slots, local_index + 1u64, true, next_slot_id, next_size_bytes, machine_id, frame_size_bytes, outgoing_bytes)
+        }
+    }
+}
+
+// 1:1 port of `TargetFrameLayoutError::oversized_frame` in `frame_layout.rs`.
+// Only inspect the local roster on failure; overlaid slots need no summation.
+public machine oversized_frame_diagnostic(
+    machine_id: u64,
+    frame_size_bytes: u64,
+    outgoing_bytes: u64,
+    local_slots: @[LocalStorageFrameSlotSpec]
+) -> OversizedFrameDiagnostic
+    reaches none
+{
+    scan_largest_local_slot(local_slots, 0u64, false, 0u64, 0u32, machine_id, frame_size_bytes, outgoing_bytes)
+}
+
 // Validates core single-function frame geometry equations (AboveLocals & BelowLocals).
 public machine validate_function_frame_geometry(
     spec: FrameGeometrySpec,
@@ -574,6 +663,31 @@ public machine validate_function_frame_geometry(
                 }
             }
         }
+    }
+}
+
+// Validates single-function frame geometry and attaches the responsible machine
+// and largest local slot when the frame exceeds `MAX_FRAME_BYTES`.
+public machine validate_function_frame_geometry_with_diagnostic(
+    machine_id: u64,
+    spec: FrameGeometrySpec,
+    local_slots: @[LocalStorageFrameSlotSpec],
+    callee_save_slots: @[CalleeSaveSlotSpec],
+    expected_restores: @[UnwindRestoreSpec]
+) -> FrameGeometryValidationResult
+    reaches none
+{
+    let status: u8 = validate_function_frame_geometry(spec, callee_save_slots, expected_restores);
+    transition status == FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT {
+        true ->
+            FrameGeometryValidationResult {
+                status: status,
+                oversized: oversized_frame_diagnostic(machine_id, spec.frame_size_bytes, spec.outgoing_bytes, local_slots)
+            },
+        false -> FrameGeometryValidationResult {
+                status: status,
+                oversized: empty_oversized_frame_diagnostic()
+            }
     }
 }
 
