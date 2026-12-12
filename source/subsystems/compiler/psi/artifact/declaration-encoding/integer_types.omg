@@ -231,26 +231,23 @@ data MergeEntriesResult [copy] {
 machine merge_sorted_entries(
     left: @EncodedIntegerTypesTable,
     left_count: u64,
-    left_index: u64,
+    left_rem: u64,
     right: @EncodedIntegerTypesTable,
     right_count: u64,
-    right_index: u64,
+    right_rem: u64,
     merged: @mutable [EncodedIntegerEntry; 16],
-    merged_count: u64,
-    remaining_steps: u64
+    merged_count: u64
 ) -> MergeEntriesResult
-    requires left_count <= INT_MAX_TYPES
-        && left_index <= left_count
-        && right_count <= INT_MAX_TYPES
-        && right_index <= right_count
-        && merged_count <= INT_MAX_TYPES
+    requires left_count <= INT_MAX_TYPES && left_rem <= left_count && right_count <= INT_MAX_TYPES && right_rem <= right_count && merged_count <= INT_MAX_TYPES
     ensures result.merged_count <= INT_MAX_TYPES
     reaches none
-    terminates by remaining_steps
+    terminates by INT_MAX_TYPES - merged_count
 {
-    transition remaining_steps > 0u64 && (left_index < left_count || right_index < right_count) {
+    let left_index: u64 = left_count - left_rem;
+    let right_index: u64 = right_count - right_rem;
+    transition left_rem > 0u64 || right_rem > 0u64 {
         true ->
-            match left_index < left_count && right_index < right_count {
+            match left_rem > 0u64 && right_rem > 0u64 {
                 true ->
                     match merged_count < INT_MAX_TYPES {
                         true -> {
@@ -261,46 +258,25 @@ machine merge_sorted_entries(
                             match left_key < right_key {
                                 true -> {
                                     merged[merged_count] = left_entry;
-                                    merge_sorted_entries(
-                                        left,
-                                        left_count,
-                                        left_index + 1u64,
-                                        right,
-                                        right_count,
-                                        right_index,
-                                        merged,
-                                        merged_count + 1u64,
-                                        remaining_steps - 1u64
-                                    )
+                                    merge_sorted_entries(left, left_count, left_rem - 1u64, right, right_count, right_rem, merged, merged_count + 1u64)
                                 },
                                 _ ->
                                     match left_key > right_key {
                                         true -> {
                                             merged[merged_count] = right_entry;
-                                            merge_sorted_entries(
-                                                left,
-                                                left_count,
-                                                left_index,
-                                                right,
-                                                right_count,
-                                                right_index + 1u64,
-                                                merged,
-                                                merged_count + 1u64,
-                                                remaining_steps - 1u64
-                                            )
+                                            merge_sorted_entries(left, left_count, left_rem, right, right_count, right_rem - 1u64, merged, merged_count + 1u64)
                                         },
                                         _ -> {
                                             merged[merged_count] = right_entry;
                                             merge_sorted_entries(
                                                 left,
                                                 left_count,
-                                                left_index + 1u64,
+                                                left_rem - 1u64,
                                                 right,
                                                 right_count,
-                                                right_index + 1u64,
+                                                right_rem - 1u64,
                                                 merged,
-                                                merged_count + 1u64,
-                                                remaining_steps - 1u64
+                                                merged_count + 1u64
                                             )
                                         }
                                     }
@@ -312,22 +288,12 @@ machine merge_sorted_entries(
                             }
                     },
                 _ ->
-                    match left_index < left_count {
+                    match left_rem > 0u64 {
                         true ->
                             match merged_count < INT_MAX_TYPES {
                                 true -> {
                                     merged[merged_count] = left.entries[left_index];
-                                    merge_sorted_entries(
-                                        left,
-                                        left_count,
-                                        left_index + 1u64,
-                                        right,
-                                        right_count,
-                                        right_index,
-                                        merged,
-                                        merged_count + 1u64,
-                                        remaining_steps - 1u64
-                                    )
+                                    merge_sorted_entries(left, left_count, left_rem - 1u64, right, right_count, right_rem, merged, merged_count + 1u64)
                                 },
                                 _ -> MergeEntriesResult {
                                         status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -338,17 +304,7 @@ machine merge_sorted_entries(
                             match merged_count < INT_MAX_TYPES {
                                 true -> {
                                     merged[merged_count] = right.entries[right_index];
-                                    merge_sorted_entries(
-                                        left,
-                                        left_count,
-                                        left_index,
-                                        right,
-                                        right_count,
-                                        right_index + 1u64,
-                                        merged,
-                                        merged_count + 1u64,
-                                        remaining_steps - 1u64
-                                    )
+                                    merge_sorted_entries(left, left_count, left_rem, right, right_count, right_rem - 1u64, merged, merged_count + 1u64)
                                 },
                                 _ -> MergeEntriesResult {
                                         status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -397,13 +353,12 @@ public machine encoded_integer_types_merge(
                                     let merge_result: MergeEntriesResult = merge_sorted_entries(
                                         dst,
                                         dst_count,
-                                        0u64,
+                                        dst_count,
                                         src,
                                         src_count,
-                                        0u64,
+                                        src_count,
                                         @mutable merged,
-                                        0u64,
-                                        dst_count + src_count
+                                        0u64
                                     );
                                     match merge_result.status != |err|::CODEC_OK {
                                         true -> merge_result.status,
