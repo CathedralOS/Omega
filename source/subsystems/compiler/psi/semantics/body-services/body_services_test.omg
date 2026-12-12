@@ -354,25 +354,109 @@ public machine test_dense_lookups_predecessors_and_union_fast_paths()
     let l3: u64 = |bs|::append_predecessor_ascending(@mutable preds[..], l2, 1u64, 2u64);
     let l4: u64 = |bs|::append_predecessor_ascending(@mutable preds[..], l3, 3u64, 2u64);
     require_true(l4 == 2u64 && preds[0u64] == 1u64 && preds[1u64] == 3u64);
+}
 
-    // Sorted-set union: empty target, subset no-op, tail-append fast path (scratch untouched), and interleaved merge.
-    mutable target: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable scratch: [u64; 8] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
-    let src1: [u64; 2] = [2u64, 4u64];
-    let u1: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], 0u64, @src1[..], @mutable scratch[..]);
-    require_true(u1.changed && u1.new_len == 2u64 && target [0u64] == 2u64 && target [1u64] == 4u64);
+public machine test_full_destination_keeps_existing_services()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    mutable services: [u64; 2] = [2u64, 4u64];
+    let source: [u64; 1] = [1u64];
+    let result: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], 2u64, @source[..]);
+    require_true(result.capacity_error && !result.changed && result.new_len == 2u64);
+    require_true(services[0] == 2u64 && services[1] == 4u64);
+}
 
-    let sub: [u64; 1] = [4u64];
-    let u2: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], u1.new_len, @sub[..], @mutable scratch[..]);
-    require_true(!u2.changed && u2.new_len == 2u64);
+public machine test_exact_destination_keeps_existing_services()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    mutable services: [u64; 3] = [2u64, 4u64, 0u64];
+    let source: [u64; 1] = [1u64];
+    let result: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], 2u64, @source[..]);
+    require_true(!result.capacity_error && result.changed && result.new_len == 3u64);
+    require_true(services[0] == 1u64 && services[1] == 2u64 && services[2] == 4u64);
+}
 
-    // Tail-append fast path: [4, 7, 9] appends [7, 9] in place without touching scratch!
-    let tail_src: [u64; 3] = [4u64, 7u64, 9u64];
-    let u3: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], u2.new_len, @tail_src[..], @mutable scratch[..]);
-    require_true(u3.changed && u3.new_len == 4u64 && target [2u64] == 7u64 && target [3u64] == 9u64 && scratch[0u64] == 99u64);
+machine service_row_from_mask(
+    services: @mutable [u64],
+    mask: u64,
+    bit: u64,
+    count: u64
+) -> u64
+    requires bit <= 4u64 && count <= bit && services.length == 4u64
+    ensures result <= 4u64
+    terminates by 4u64 - bit
+{
+    transition bit < 4u64 {
+        true -> {
+            transition (mask & (1u64 << bit)) != 0u64 {
+                true -> {
+                    services[count] = (bit + 1u64) * 10u64;
+                    service_row_from_mask(services, mask, bit + 1u64, count + 1u64)
+                },
+                _ -> service_row_from_mask(services, mask, bit + 1u64, count)
+            }
+        },
+        _ -> count
+    }
+}
 
-    // Interleaved merge: [1, 4, 5, 10] merges into [1, 2, 4, 5, 7, 9, 10].
-    let inter: [u64; 4] = [1u64, 4u64, 5u64, 10u64];
-    let u4: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable target [..], u3.new_len, @inter[..], @mutable scratch[..]);
-    require_true(u4.changed && u4.new_len == 7u64 && target [0u64] == 1u64 && target [1u64] == 2u64 && target [3u64] == 5u64 && target [6u64] == 10u64);
+machine check_service_unions(
+    pair: u64
+) -> bool
+    requires pair <= 256u64
+    terminates by 256u64 - pair
+{
+    transition pair < 256u64 {
+        true -> {
+            let destination_mask: u64 = pair / 16u64;
+            let source_mask: u64 = pair & 15u64;
+            let combined: u64 = destination_mask | source_mask;
+            mutable services: [u64; 4];
+            mutable source: [u64; 4];
+            mutable expected: [u64; 4];
+            let initial_len: u64 = service_row_from_mask(@mutable services[..], destination_mask, 0u64, 0u64);
+            let source_len: u64 = service_row_from_mask(@mutable source[..], source_mask, 0u64, 0u64);
+            let expected_len: u64 = service_row_from_mask(@mutable expected[..], combined, 0u64, 0u64);
+            let result: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], initial_len, @source[0u64..source_len]);
+            transition !result.capacity_error && result.new_len == expected_len && result.changed == (destination_mask != combined) && services[0] == expected[0]
+                    && services[1] == expected[1] && services[2] == expected[2] && services[3] == expected[3] {
+                true -> check_service_unions(pair + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_all_four_service_unions()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    require_true(check_service_unions(0u64));
+}
+
+public machine test_service_union_append_subset_and_interleave()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    mutable services: [u64; 7];
+    let initial_services: [u64; 2] = [2u64, 4u64];
+    let initial: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], 0u64, @initial_services[..]);
+    require_true(initial.changed && initial.new_len == 2u64 && services[0u64] == 2u64 && services[1u64] == 4u64);
+
+    let existing: [u64; 1] = [4u64];
+    let subset: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], initial.new_len, @existing[..]);
+    require_true(!subset.changed && subset.new_len == 2u64);
+
+    // Only 7 and 9 need to be appended.
+    let tail: [u64; 3] = [4u64, 7u64, 9u64];
+    let appended: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], subset.new_len, @tail[..]);
+    require_true(appended.changed && appended.new_len == 4u64 && services[2u64] == 7u64 && services[3u64] == 9u64);
+
+    // The interleaved result fits exactly in seven slots.
+    let interleaved: [u64; 4] = [1u64, 4u64, 5u64, 10u64];
+    let merged: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], appended.new_len, @interleaved[..]);
+    require_true(merged.changed && merged.new_len == 7u64 && services[0u64] == 1u64 && services[1u64] == 2u64 && services[3u64] == 5u64 && services[6u64] == 10u64);
 }

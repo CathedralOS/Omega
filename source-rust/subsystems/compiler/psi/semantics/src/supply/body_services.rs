@@ -456,55 +456,59 @@ fn propagate_body_service_reaches(predecessors: &[Vec<usize>], rows: &mut [Vec<S
     }
 }
 
+// Both rows are canonical. Count only absent IDs before growing the
+// destination, then merge from the back until the unread prefix is in place.
 fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
-    if source.is_empty() {
+    let Some(&first) = source.first() else {
         return false;
-    }
-    if target.is_empty() {
+    };
+    if target.last().is_none_or(|&last| last < first) {
         target.extend_from_slice(source);
         return true;
     }
-    let mut t = 0;
-    let mut s = 0;
-    while t < target.len() && s < source.len() {
-        match target[t].cmp(&source[s]) {
-            std::cmp::Ordering::Less => t += 1,
-            std::cmp::Ordering::Equal => {
-                t += 1;
-                s += 1;
+
+    let mut target_index = 0;
+    let mut missing = 0;
+    for (source_index, &service) in source.iter().enumerate() {
+        while target_index < target.len() && target[target_index] < service {
+            target_index += 1;
+        }
+        if target_index == target.len() {
+            if missing == 0 {
+                target.extend_from_slice(&source[source_index..]);
+                return true;
             }
-            std::cmp::Ordering::Greater => break,
+            missing += source.len() - source_index;
+            break;
+        }
+        if target[target_index] == service {
+            target_index += 1;
+        } else {
+            missing += 1;
         }
     }
-    if s == source.len() {
+    if missing == 0 {
         return false;
     }
-    if t == target.len() {
-        target.extend_from_slice(&source[s..]);
-        return true;
-    }
-    let mut merged = Vec::with_capacity(target.len() + (source.len() - s));
-    merged.extend_from_slice(&target[..t]);
-    while t < target.len() && s < source.len() {
-        match target[t].cmp(&source[s]) {
-            std::cmp::Ordering::Less => {
-                merged.push(target[t]);
-                t += 1;
+
+    let mut target_end = target.len();
+    let mut source_end = source.len();
+    let mut output_end = target_end + missing;
+    target.resize(output_end, first);
+    while output_end > target_end {
+        let service = source[source_end - 1];
+        output_end -= 1;
+        if target_end > 0 && target[target_end - 1] > service {
+            target_end -= 1;
+            target[output_end] = target[target_end];
+        } else {
+            if target_end > 0 && target[target_end - 1] == service {
+                target_end -= 1;
             }
-            std::cmp::Ordering::Equal => {
-                merged.push(target[t]);
-                t += 1;
-                s += 1;
-            }
-            std::cmp::Ordering::Greater => {
-                merged.push(source[s]);
-                s += 1;
-            }
+            source_end -= 1;
+            target[output_end] = service;
         }
     }
-    merged.extend_from_slice(&target[t..]);
-    merged.extend_from_slice(&source[s..]);
-    *target = merged;
     true
 }
 
@@ -520,6 +524,28 @@ mod tests {
                 .iter()
                 .map(|&parent| ServiceId::new(parent).unwrap())
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn service_union_reuses_capacity_for_every_pair_of_small_sets() {
+        let rows: [Vec<_>; 16] = std::array::from_fn(|mask| {
+            (0..4u64)
+                .filter(|bit| mask & (1usize << bit) != 0)
+                .map(|bit| ServiceId::new(10 * (bit + 1)).unwrap())
+                .collect()
+        });
+        let mut services = Vec::with_capacity(4);
+        let allocation = services.as_ptr();
+        for (destination, initial) in rows.iter().enumerate() {
+            for (source, additions) in rows.iter().enumerate() {
+                services.clear();
+                services.extend_from_slice(initial);
+                let changed = union(&mut services, additions);
+                assert_eq!(changed, source & !destination != 0);
+                assert_eq!(services, rows[destination | source]);
+                assert_eq!(services.as_ptr(), allocation);
+            }
         }
     }
 
