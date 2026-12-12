@@ -314,6 +314,228 @@ pub fn establish_behavior_exclusions(
     )
 }
 
+struct VisitedMachines {
+    dense_limit: usize,
+    words: Vec<u64>,
+    overflow: Vec<MachineId>,
+}
+
+impl VisitedMachines {
+    fn new(machine_count: usize) -> Self {
+        let dense_limit = machine_count.saturating_mul(2).clamp(64, 1 << 20);
+        Self {
+            dense_limit,
+            words: vec![0u64; dense_limit.div_ceil(64)],
+            overflow: Vec::new(),
+        }
+    }
+
+    fn contains(&self, id: MachineId) -> bool {
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && slot < self.dense_limit
+        {
+            return (self.words[slot >> 6] & (1u64 << (slot & 63))) != 0;
+        }
+        self.overflow.binary_search(&id).is_ok()
+    }
+
+    fn insert(&mut self, id: MachineId) -> bool {
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && slot < self.dense_limit
+        {
+            let word = &mut self.words[slot >> 6];
+            let bit = 1u64 << (slot & 63);
+            if (*word & bit) != 0 {
+                return false;
+            }
+            *word |= bit;
+            return true;
+        }
+        match self.overflow.binary_search(&id) {
+            Ok(_) => false,
+            Err(pos) => {
+                self.overflow.insert(pos, id);
+                true
+            }
+        }
+    }
+}
+
+fn service_index(module: &TerminalModule, id: ServiceId) -> Option<usize> {
+    let services = &module.interfaces.services;
+    if let Some(slot) = usize::try_from(id.get())
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        && let Some(service) = services.get(slot)
+        && service.id == id
+        && (slot == 0 || services[slot - 1].id < id)
+    {
+        return Some(slot);
+    }
+    if services.is_sorted_by_key(|service| service.id) {
+        services
+            .binary_search_by_key(&id, |service| service.id)
+            .ok()
+    } else {
+        services.iter().position(|service| service.id == id)
+    }
+}
+
+struct ClosureIndex {
+    candidates_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>,
+    callback_targets: Vec<(MachineId, OperationId, MachineId)>,
+    service_reaches_excluded: Vec<bool>,
+}
+
+impl ClosureIndex {
+    fn build(module: &TerminalModule, exclusions: &BehaviorExclusions) -> Self {
+        let candidates_by_boundary = if module.interfaces.provider_candidates.len() > 8 {
+            let mut rows: Vec<(BoundaryMachineId, usize)> = module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .enumerate()
+                .map(|(index, candidate)| (candidate.boundary, index))
+                .collect();
+            rows.sort_by_key(|&(boundary, _)| boundary);
+            Some(rows)
+        } else {
+            None
+        };
+
+        let callback_targets = if module.interfaces.callback_applications.is_empty() {
+            Vec::new()
+        } else {
+            let mut targets = Vec::new();
+            for callback in &module.interfaces.callback_applications {
+                for candidate in &module.machines {
+                    if candidate.declaration.as_ref() == Some(&callback.body) {
+                        targets.push((
+                            callback.registrar_machine,
+                            callback.registrar,
+                            candidate.id,
+                        ));
+                    }
+                }
+            }
+            targets.sort_by_key(|&(machine, operation, _)| (machine, operation));
+            targets
+        };
+
+        let services = &module.interfaces.services;
+        let service_reaches_excluded = if exclusions.services().is_empty() || services.is_empty() {
+            Vec::new()
+        } else {
+            let mut reaches = vec![false; services.len()];
+            let mut reverse_children: Vec<Vec<usize>> = vec![Vec::new(); services.len()];
+            let mut worklist = Vec::new();
+            for (child_idx, service) in services.iter().enumerate() {
+                let mut excluded = exclusions.excludes_service(service.id);
+                for &parent in &service.parents {
+                    if exclusions.excludes_service(parent) {
+                        excluded = true;
+                    }
+                    if let Some(parent_idx) = service_index(module, parent) {
+                        reverse_children[parent_idx].push(child_idx);
+                    }
+                }
+                if excluded {
+                    reaches[child_idx] = true;
+                    worklist.push(child_idx);
+                }
+            }
+            while let Some(idx) = worklist.pop() {
+                for &child_idx in &reverse_children[idx] {
+                    if !reaches[child_idx] {
+                        reaches[child_idx] = true;
+                        worklist.push(child_idx);
+                    }
+                }
+            }
+            reaches
+        };
+
+        Self {
+            candidates_by_boundary,
+            callback_targets,
+            service_reaches_excluded,
+        }
+    }
+
+    fn service_can_reach_excluded(
+        &self,
+        module: &TerminalModule,
+        exclusions: &BehaviorExclusions,
+        service: ServiceId,
+    ) -> bool {
+        if exclusions.excludes_service(service) {
+            return true;
+        }
+        if self.service_reaches_excluded.is_empty() {
+            return false;
+        }
+        service_index(module, service).is_some_and(|index| self.service_reaches_excluded[index])
+    }
+
+    fn any_service_can_reach_excluded(
+        &self,
+        module: &TerminalModule,
+        exclusions: &BehaviorExclusions,
+        services: &[ServiceId],
+    ) -> bool {
+        services
+            .iter()
+            .any(|&service| self.service_can_reach_excluded(module, exclusions, service))
+    }
+
+    fn candidates_for_boundary<'module>(
+        &self,
+        module: &'module TerminalModule,
+        boundary: BoundaryMachineId,
+    ) -> Vec<&'module ProviderCandidateConformance> {
+        let all = &module.interfaces.provider_candidates;
+        if let Some(rows) = &self.candidates_by_boundary {
+            let start = rows.partition_point(|&(row_boundary, _)| row_boundary < boundary);
+            let mut matched = Vec::new();
+            for &(row_boundary, index) in &rows[start..] {
+                if row_boundary != boundary {
+                    break;
+                }
+                matched.push(&all[index]);
+            }
+            matched
+        } else {
+            all.iter()
+                .filter(|candidate| candidate.boundary == boundary)
+                .collect()
+        }
+    }
+
+    fn callback_targets_for(
+        &self,
+        machine: MachineId,
+        operation: OperationId,
+    ) -> &[(MachineId, OperationId, MachineId)] {
+        if self.callback_targets.is_empty() {
+            return &[];
+        }
+        let key = (machine, operation);
+        let start = self
+            .callback_targets
+            .partition_point(|&(m, op, _)| (m, op) < key);
+        let end = start
+            + self.callback_targets[start..]
+                .iter()
+                .take_while(|&&(m, op, _)| (m, op) == key)
+                .count();
+        &self.callback_targets[start..end]
+    }
+}
+
 pub fn establish_behavior_exclusions_with_components(
     module: &TerminalModule,
     entries: &[MachineId],
@@ -326,9 +548,10 @@ pub fn establish_behavior_exclusions_with_components(
     if !exclusions.has_semantic_exclusions() {
         return report;
     }
-    let mut visited: Vec<MachineId> = Vec::new();
+    let index = ClosureIndex::build(module, exclusions);
+    let mut visited = VisitedMachines::new(module.machines.len());
     for &entry in entries {
-        if visited.binary_search(&entry).is_ok() {
+        if visited.contains(entry) {
             continue;
         }
         let Some(entry_body) = module.machine(entry) else {
@@ -361,12 +584,12 @@ pub fn establish_behavior_exclusions_with_components(
             .collect();
         let mut pending = VecDeque::from([machine]);
         while let Some(machine) = pending.pop_front() {
-            match visited.binary_search(&machine.machine) {
-                Ok(_) => continue,
-                Err(insert_pos) => visited.insert(insert_pos, machine.machine),
+            if !visited.insert(machine.machine) {
+                continue;
             }
             inspect_machine(
                 module,
+                &index,
                 entry,
                 machine,
                 exclusions,
@@ -502,6 +725,7 @@ fn boundary_realization_coverage(
 #[allow(clippy::too_many_arguments)]
 fn inspect_machine<'module>(
     module: &'module TerminalModule,
+    index: &ClosureIndex,
     entry: MachineId,
     machine: &'module UnoptimizedMachineBehavior,
     exclusions: &BehaviorExclusions,
@@ -537,6 +761,7 @@ fn inspect_machine<'module>(
             } => {
                 inspect_boundary(
                     module,
+                    index,
                     entry,
                     machine.machine,
                     block,
@@ -555,7 +780,9 @@ fn inspect_machine<'module>(
                 operation,
                 service,
             } => {
-                if !exclusions.services().is_empty() {
+                if !exclusions.services().is_empty()
+                    && index.service_can_reach_excluded(module, exclusions, service)
+                {
                     for reached in invoked_services(module, [service]) {
                         if exclusions.excludes_service(reached) {
                             report.prohibited.push(ProhibitedBehavior {
@@ -619,6 +846,11 @@ fn inspect_machine<'module>(
                         if let Some(callable) = module.execution.callables.contract(*contract) {
                             if !exclusions.services().is_empty()
                                 && !callable.envelope.service_reach.is_empty()
+                                && index.any_service_can_reach_excluded(
+                                    module,
+                                    exclusions,
+                                    &callable.envelope.service_reach,
+                                )
                             {
                                 for service in invoked_services(
                                     module,
@@ -655,25 +887,19 @@ fn inspect_machine<'module>(
                         }
                     }
                     OperationKind::BoundaryCall { .. } => {
-                        for callback in &module.interfaces.callback_applications {
-                            if callback.registrar_machine == machine.machine
-                                && callback.registrar == operation.id
-                            {
-                                for candidate in &module.machines {
-                                    if candidate.declaration.as_ref() == Some(&callback.body) {
-                                        enqueue_callee(
-                                            module,
-                                            entry,
-                                            machine.machine,
-                                            block.id,
-                                            Some(operation.id),
-                                            candidate.id,
-                                            report,
-                                            pending,
-                                        );
-                                    }
-                                }
-                            }
+                        for &(_, _, candidate_id) in
+                            index.callback_targets_for(machine.machine, operation.id)
+                        {
+                            enqueue_callee(
+                                module,
+                                entry,
+                                machine.machine,
+                                block.id,
+                                Some(operation.id),
+                                candidate_id,
+                                report,
+                                pending,
+                            );
                         }
                     }
                     _ => {}
@@ -735,6 +961,7 @@ fn enqueue_callee<'module>(
 #[allow(clippy::too_many_arguments)]
 fn inspect_boundary<'module>(
     module: &'module TerminalModule,
+    index: &ClosureIndex,
     entry: MachineId,
     machine: MachineId,
     block: BlockId,
@@ -782,7 +1009,14 @@ fn inspect_boundary<'module>(
     // (`published_service_ceiling` when `fixed_service_reach` is narrower)
     // defer to the verified selected implementation when complete checked
     // evidence is available, and remain binding conservatively otherwise.
-    if !exclusions.services().is_empty() && !declaration.fixed_service_reach.is_empty() {
+    if !exclusions.services().is_empty()
+        && !declaration.fixed_service_reach.is_empty()
+        && index.any_service_can_reach_excluded(
+            module,
+            exclusions,
+            &declaration.fixed_service_reach,
+        )
+    {
         for service in invoked_services(module, declaration.fixed_service_reach.iter().copied()) {
             if exclusions.excludes_service(service) {
                 report.prohibited.push(ProhibitedBehavior {
@@ -803,12 +1037,7 @@ fn inspect_boundary<'module>(
     let (realizations, needs_contract) = if component_verified {
         (Vec::new(), false)
     } else {
-        let candidates: Vec<&ProviderCandidateConformance> = module
-            .interfaces
-            .provider_candidates
-            .iter()
-            .filter(|candidate| candidate.boundary == boundary)
-            .collect();
+        let candidates = index.candidates_for_boundary(module, boundary);
         match boundary_realization_coverage(
             module,
             declaration,
@@ -834,7 +1063,14 @@ fn inspect_boundary<'module>(
         }
     };
     if needs_contract {
-        if !exclusions.services().is_empty() && !declaration.published_service_ceiling.is_empty() {
+        if !exclusions.services().is_empty()
+            && !declaration.published_service_ceiling.is_empty()
+            && index.any_service_can_reach_excluded(
+                module,
+                exclusions,
+                &declaration.published_service_ceiling,
+            )
+        {
             for service in invoked_services(
                 module,
                 declaration.published_service_ceiling.iter().copied(),
@@ -1146,15 +1382,19 @@ mod boundary_reach_tests {
         excluded: ServiceId,
         providers: &build_providers::selections::SelectedProviderPlanFacts,
     ) -> BehaviorExclusionReport {
+        let exclusions =
+            BehaviorExclusions::from_selections([BehaviorExclusion::Service(excluded)]);
+        let index = ClosureIndex::build(module, &exclusions);
         let mut report = BehaviorExclusionReport::default();
         inspect_boundary(
             module,
+            &index,
             MachineId::new(1).unwrap(),
             MachineId::new(1).unwrap(),
             BlockId::new(1).unwrap(),
             InvocationSite::Operation(OperationId::new(1).unwrap()),
             BoundaryMachineId::new(1).unwrap(),
-            &BehaviorExclusions::from_selections([BehaviorExclusion::Service(excluded)]),
+            &exclusions,
             providers,
             "linux_x86_64",
             &[],
@@ -1162,6 +1402,31 @@ mod boundary_reach_tests {
             &mut VecDeque::new(),
         );
         report
+    }
+
+    #[test]
+    fn visited_machines_and_service_reach_index_handle_dense_overflow_and_parents() {
+        let mut visited = VisitedMachines::new(4);
+        let small = MachineId::new(3).unwrap();
+        let large = MachineId::new(999_999_999).unwrap();
+        assert!(!visited.contains(small));
+        assert!(visited.insert(small));
+        assert!(visited.contains(small));
+        assert!(!visited.insert(small));
+        assert!(!visited.contains(large));
+        assert!(visited.insert(large));
+        assert!(visited.contains(large));
+        assert!(!visited.insert(large));
+
+        let module = module();
+        let owner = ServiceId::new(1).unwrap();
+        let parent = ServiceId::new(2).unwrap();
+        let child = ServiceId::new(3).unwrap();
+        let exclusions = BehaviorExclusions::from_selections([BehaviorExclusion::Service(parent)]);
+        let index = ClosureIndex::build(&module, &exclusions);
+        assert!(!index.service_can_reach_excluded(&module, &exclusions, owner));
+        assert!(index.service_can_reach_excluded(&module, &exclusions, parent));
+        assert!(index.service_can_reach_excluded(&module, &exclusions, child));
     }
 
     #[test]
