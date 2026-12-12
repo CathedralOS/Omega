@@ -365,3 +365,44 @@ public machine test_scc_callers_csr_and_wave_readiness()
     // Only SCC 0 starts ready in wave 0.
     assert_true(|wf|::count_initial_ready_sccs(@remaining[..], 4u64) == 1u64);
 }
+
+public machine test_pack_callee_scalar_spans()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    let callee_descriptors: [|wf|::CalleeScalarDescriptor; 3] = [
+        |wf|::CalleeScalarDescriptor {
+            source_offset: 0u64,
+            scalar_count: 2u64,
+            structural_count: 1u64
+        },
+        |wf|::CalleeScalarDescriptor {
+            source_offset: 2u64,
+            scalar_count: 0u64,
+            structural_count: 3u64
+        },
+        |wf|::CalleeScalarDescriptor {
+            source_offset: 2u64,
+            scalar_count: 3u64,
+            structural_count: 2u64
+        }
+    ];
+    let source_scalar_ids: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let site_callee_indices: [u64; 3] = [2u64, 1u64, 0u64];
+    mutable flat_scalar_ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty_span: |wf|::CalleeScalarSpan = |wf|::CalleeScalarSpan { start_index: 0u64, end_index: 0u64, structural_count: 0u64 };
+    mutable site_spans: [|wf|::CalleeScalarSpan; 3] = [empty_span, empty_span, empty_span];
+    let total_packed: u64 = |wf|::pack_callee_scalar_spans(
+        @callee_descriptors[..],
+        @site_callee_indices[..],
+        @source_scalar_ids[..],
+        @mutable flat_scalar_ids[..],
+        @mutable site_spans[..]
+    );
+    assert_true(total_packed == 5u64);
+    assert_true(site_spans[0u64].start_index == 0u64 && site_spans[0u64].end_index == 3u64 && site_spans[0u64].structural_count == 2u64);
+    assert_true(site_spans[1u64].start_index == 3u64 && site_spans[1u64].end_index == 3u64 && site_spans[1u64].structural_count == 3u64);
+    assert_true(site_spans[2u64].start_index == 3u64 && site_spans[2u64].end_index == 5u64 && site_spans[2u64].structural_count == 1u64);
+    assert_true(flat_scalar_ids[0u64] == 30u64 && flat_scalar_ids[1u64] == 40u64 && flat_scalar_ids[2u64] == 50u64);
+    assert_true(flat_scalar_ids[3u64] == 10u64 && flat_scalar_ids[4u64] == 20u64);
+}
