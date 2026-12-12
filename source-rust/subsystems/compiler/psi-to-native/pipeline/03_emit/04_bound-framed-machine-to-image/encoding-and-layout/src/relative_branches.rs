@@ -63,11 +63,25 @@ pub(super) fn validate_published_relative_branches(
             Ok(())
         },
     )?;
+    // Branches target the framed body. The installed symbol also covers the
+    // alignment bytes that text placement appends after the last instruction.
+    let padding_start = checked_bytes.len();
+    let placed_length = crate::text_placement::padded_function_byte_count(
+        fragments.target.architecture,
+        function.byte_count,
+    )
+    .map_err(|_| RelativeBranchError::ArtifactMismatch)?;
+    let padding = usize::try_from(placed_length - function.byte_count)
+        .map_err(|_| RelativeBranchError::OffsetOverflow)?;
+    if padding != 0 {
+        crate::text_placement::append_x86_64_nop_padding(&mut checked_bytes, padding);
+    }
     Ok(CheckedFunctionBranches::from_placement(
         PLACER,
         bytes.len(),
         rows,
         checked_bytes,
+        padding_start,
     ))
 }
 

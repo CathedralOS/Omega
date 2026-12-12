@@ -33,35 +33,42 @@ pub struct CheckedBranchSpan {
 /// Instruction identities and exact bytes proven to branch within this function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedFunctionBranches {
-    function_length: usize,
+    body_length: usize,
     rows: Vec<CheckedBranchSpan>,
+    // Keep the canonical alignment suffix after the packed branch bytes.
+    padding_start: usize,
     bytes: Vec<u8>,
 }
 
 impl CheckedFunctionBranches {
     pub fn from_placement(
         _issuer: PlacementIssuer,
-        function_length: usize,
+        body_length: usize,
         mut rows: Vec<CheckedBranchSpan>,
         bytes: Vec<u8>,
+        padding_start: usize,
     ) -> Self {
         if !rows.is_sorted_by_key(|row| row.instruction) {
             rows.sort_unstable_by_key(|row| row.instruction);
         }
         Self {
-            function_length,
+            body_length,
             rows,
+            padding_start,
             bytes,
         }
     }
 
     pub fn verify_bytes(&self, actual: &[u8]) -> Result<(), &'static str> {
-        if actual.len() != self.function_length {
-            return Err("installed function length differs from its checked placement");
+        let (body, padding) = actual
+            .split_at_checked(self.body_length)
+            .ok_or("installed function is shorter than its checked body")?;
+        if self.bytes.get(self.padding_start..) != Some(padding) {
+            return Err("installed function padding differs from its checked placement");
         }
         for row in &self.rows {
             let expected = &self.bytes[row.checked_bytes.clone()];
-            if actual
+            if body
                 .get(row.offset..)
                 .and_then(|tail| tail.get(..expected.len()))
                 != Some(expected)
@@ -121,6 +128,7 @@ mod tests {
                 },
             ],
             vec![0xeb, 0x02, 0x74, 0x04],
+            4,
         );
         assert!(dense.contains(i0));
         assert!(dense.contains(i1));
@@ -153,6 +161,7 @@ mod tests {
                 },
             ],
             vec![0xeb, 0x00, 0x75, 0x02],
+            4,
         );
         assert!(sparse.contains(i1));
         assert!(sparse.contains(i5));
