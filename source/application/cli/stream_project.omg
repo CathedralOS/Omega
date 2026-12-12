@@ -648,11 +648,16 @@ machine lower_machine(
                 }
             };
             let ld: |ptab|::Decl = prog.decls[did];
-            let diag_ek: u8 = match ir.err_kind != 0 {
-                true -> ir.err_kind,
-                _ -> ir.err_diag
+            let detail: bool = ir.err_kind == 0 && ir.err_diag != 0;
+            let stage: u8 = match detail {
+                true -> |loader|::STREAM_FAIL_LOWER_DETAIL,
+                _ -> |loader|::STREAM_FAIL_LOWER
             };
-            |lr_pol|::fail_p2_named_ir(stats, src, ld.name_start, ld.name_len, fidx, |loader|::STREAM_FAIL_LOWER, diag_ek, ir.err_pos, ir)
+            let code: u8 = match detail {
+                true -> ir.err_diag,
+                _ -> ir.err_kind
+            };
+            |lr_pol|::fail_p2_named_ir(stats, src, ld.name_start, ld.name_len, fidx, stage, code, ir.err_pos, ir)
         },
         _ -> {
             match round == 0 && stats.pass2_machines < 1000000000 {
