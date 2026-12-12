@@ -69,32 +69,44 @@ impl PolicySource<'_> {
                 _ => {}
             }
         }
-        load_identities.sort_unstable();
-        load_identities.dedup();
-        foreign_identities.sort_unstable();
-        foreign_identities.dedup();
+        if load_identities.len() > 1 {
+            load_identities.sort_unstable();
+            load_identities.dedup();
+        }
+        if foreign_identities.len() > 1 {
+            foreign_identities.sort_unstable();
+            foreign_identities.dedup();
+        }
 
         let mut load_services: Vec<ServiceId> = Vec::new();
         let mut foreign_services: Vec<ServiceId> = Vec::new();
-        for row in &module.interfaces.services {
-            let Some(identity) = module.identities.text(row.identity) else {
-                continue;
-            };
-            if load_identities
-                .binary_search_by(|entry| entry.as_str().cmp(identity))
-                .is_ok()
-            {
-                load_services.push(row.id);
-            }
-            if foreign_identities
-                .binary_search_by(|entry| entry.as_str().cmp(identity))
-                .is_ok()
-            {
-                foreign_services.push(row.id);
+        if !load_identities.is_empty() || !foreign_identities.is_empty() {
+            for row in &module.interfaces.services {
+                let Some(identity) = module.identities.text(row.identity) else {
+                    continue;
+                };
+                if !load_identities.is_empty()
+                    && load_identities
+                        .binary_search_by(|entry| entry.as_str().cmp(identity))
+                        .is_ok()
+                {
+                    load_services.push(row.id);
+                }
+                if !foreign_identities.is_empty()
+                    && foreign_identities
+                        .binary_search_by(|entry| entry.as_str().cmp(identity))
+                        .is_ok()
+                {
+                    foreign_services.push(row.id);
+                }
             }
         }
-        load_services.sort_unstable();
-        foreign_services.sort_unstable();
+        if load_services.len() > 1 {
+            load_services.sort_unstable();
+        }
+        if foreign_services.len() > 1 {
+            foreign_services.sort_unstable();
+        }
 
         if load_services.is_empty() && foreign_services.is_empty() {
             return Ok(NativeExecutionInventory {
@@ -115,11 +127,12 @@ impl PolicySource<'_> {
             let mut loads = false;
             let mut foreign = false;
             for &service in &declaration.published_service_ceiling {
-                if load_services.binary_search(&service).is_ok() {
+                if !load_services.is_empty() && load_services.binary_search(&service).is_ok() {
                     loads = true;
                     cited_services.push(service);
                 }
-                if foreign_services.binary_search(&service).is_ok() {
+                if !foreign_services.is_empty() && foreign_services.binary_search(&service).is_ok()
+                {
                     foreign = true;
                     cited_services.push(service);
                 }
@@ -137,11 +150,10 @@ impl PolicySource<'_> {
 
         let call_paths_by_boundary =
             collect_boundary_call_paths(self, selected, package, &matched)?;
-        let mut operations = Vec::new();
-        for (index, (_, symbol, loads_native_image, executes_foreign_code)) in
-            matched.into_iter().enumerate()
+        let mut operations = Vec::with_capacity(matched.len());
+        for ((_, symbol, loads_native_image, executes_foreign_code), call_paths) in
+            matched.into_iter().zip(call_paths_by_boundary)
         {
-            let call_paths = call_paths_by_boundary[index].clone();
             if !call_paths.is_empty() || self.owns(symbol, package)? {
                 operations.push(ReviewedNativeExecutionOperation {
                     callable: self.nominal(symbol)?,
@@ -151,9 +163,13 @@ impl PolicySource<'_> {
                 });
             }
         }
-        operations.sort_by(|left, right| left.callable.cmp(&right.callable));
-        cited_services.sort_unstable();
-        cited_services.dedup();
+        if operations.len() > 1 {
+            operations.sort_by(|left, right| left.callable.cmp(&right.callable));
+        }
+        if cited_services.len() > 1 {
+            cited_services.sort_unstable();
+            cited_services.dedup();
+        }
         Ok(NativeExecutionInventory {
             report: ReviewedNativeExecution { operations },
             services: cited_services,
@@ -181,8 +197,10 @@ fn collect_boundary_call_paths(
             }
         }
     }
-    implementations.sort_by_key(|row| (row.boundary, row.machine));
-    implementations.dedup_by_key(|row| (row.boundary, row.machine));
+    if implementations.len() > 1 {
+        implementations.sort_by_key(|row| (row.boundary, row.machine));
+        implementations.dedup_by_key(|row| (row.boundary, row.machine));
+    }
 
     let mut public_machine_symbols: Vec<(u32, u32)> = input
         .typed()
@@ -191,21 +209,27 @@ fn collect_boundary_call_paths(
         .filter(|machine| machine.is_public)
         .map(|machine| (machine.symbol.arena_index(), machine.symbol.generation()))
         .collect();
-    public_machine_symbols.sort_unstable();
-    public_machine_symbols.dedup();
+    if public_machine_symbols.len() > 1 {
+        public_machine_symbols.sort_unstable();
+        public_machine_symbols.dedup();
+    }
 
     let mut roots: Vec<MachineId> = Vec::new();
     if let Some(Callable::Machine(entry)) = module.entry {
         roots.push(entry);
     }
-    for (machine, symbol) in elaboration.machines.iter() {
-        let key = (symbol.arena_index(), symbol.generation());
-        if public_machine_symbols.binary_search(&key).is_ok() && input.owns(*symbol, package)? {
-            roots.push(machine);
+    if !public_machine_symbols.is_empty() {
+        for (machine, symbol) in elaboration.machines.iter() {
+            let key = (symbol.arena_index(), symbol.generation());
+            if public_machine_symbols.binary_search(&key).is_ok() && input.owns(*symbol, package)? {
+                roots.push(machine);
+            }
         }
     }
-    roots.sort_unstable();
-    roots.dedup();
+    if roots.len() > 1 {
+        roots.sort_unstable();
+        roots.dedup();
+    }
     if roots.is_empty() {
         return Ok(vec![Vec::new(); targets.len()]);
     }
@@ -249,8 +273,10 @@ fn collect_boundary_call_paths(
     for (boundary, machine) in provider_edges {
         edges.push((Callable::Boundary(boundary), Callable::Machine(machine)));
     }
-    edges.sort_unstable();
-    edges.dedup();
+    if edges.len() > 1 {
+        edges.sort_unstable();
+        edges.dedup();
+    }
 
     let target_ids: Vec<BoundaryMachineId> = targets.iter().map(|&(id, _, _, _)| id).collect();
     let raw_paths_by_target = collect_raw_boundary_call_paths(&roots, &target_ids, &edges);
@@ -277,8 +303,10 @@ fn collect_boundary_call_paths(
             }
             named_paths.push(named);
         }
-        named_paths.sort();
-        named_paths.dedup();
+        if named_paths.len() > 1 {
+            named_paths.sort();
+            named_paths.dedup();
+        }
         result.push(named_paths);
     }
     Ok(result)

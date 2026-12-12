@@ -198,8 +198,10 @@ pub(super) fn query_checked_entry(
         .rev()
         .filter_map(|decl| Some((module.identities.text(decl.identity)?, decl.id)))
         .collect();
-    boundary_by_identity.sort_by_key(|&(name, _)| name);
-    boundary_by_identity.dedup_by_key(|entry| entry.0);
+    if boundary_by_identity.len() > 1 {
+        boundary_by_identity.sort_by_key(|&(name, _)| name);
+        boundary_by_identity.dedup_by_key(|entry| entry.0);
+    }
     let lookup_boundary = |name: &str| -> Option<BoundaryMachineId> {
         boundary_by_identity
             .binary_search_by_key(&name, |&(entry, _)| entry)
@@ -213,8 +215,10 @@ pub(super) fn query_checked_entry(
         .enumerate()
         .map(|(import_index, import)| (import.plan(), import_index))
         .collect();
-    imported_by_digest.sort_by_key(|&(digest, _)| digest);
-    imported_by_digest.dedup_by_key(|entry| entry.0);
+    if imported_by_digest.len() > 1 {
+        imported_by_digest.sort_by_key(|&(digest, _)| digest);
+        imported_by_digest.dedup_by_key(|entry| entry.0);
+    }
 
     let mut plan_rows_by_boundary: BoundaryTable<(&ProviderPlan, &ProviderPlanRow)> =
         BoundaryTable::new(boundary_capacity);
@@ -254,7 +258,24 @@ pub(super) fn query_checked_entry(
         BoundaryTable::new(boundary_capacity);
     let mut replaceable_selections: BoundaryTable<String> = BoundaryTable::new(boundary_capacity);
     let mut implementations: Vec<CallableBoundaryImplementation> = Vec::new();
-    for adapter in proposal.providers().checked_adapters.rows() {
+    let checked_adapters = proposal.providers().checked_adapters.rows();
+    let candidates_by_boundary =
+        if checked_adapters.is_empty() || module.interfaces.provider_candidates.is_empty() {
+            Vec::new()
+        } else {
+            let mut by_boundary: Vec<(BoundaryMachineId, usize)> = module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .enumerate()
+                .map(|(candidate_index, candidate)| (candidate.boundary, candidate_index))
+                .collect();
+            if by_boundary.len() > 1 {
+                by_boundary.sort_by_key(|&(boundary, _)| boundary);
+            }
+            by_boundary
+        };
+    for adapter in checked_adapters {
         if imported_by_digest
             .binary_search_by_key(&adapter.provider_plan_digest, |&(digest, _)| digest)
             .is_ok()
@@ -266,6 +287,7 @@ pub(super) fn query_checked_entry(
         };
         if let Some(machine_id) = resolve_adapter_machine(
             module,
+            &candidates_by_boundary,
             boundary_id,
             &adapter.provider_identity,
             &adapter.machine_identity,
@@ -301,7 +323,9 @@ pub(super) fn query_checked_entry(
             .enumerate()
             .map(|(candidate_index, candidate)| (candidate.provider_identity, candidate_index))
             .collect();
-        candidates_by_provider.sort_by_key(|&(provider_identity, _)| provider_identity);
+        if candidates_by_provider.len() > 1 {
+            candidates_by_provider.sort_by_key(|&(provider_identity, _)| provider_identity);
+        }
         for selection in &module.interfaces.provider_selections {
             if selection.target != target_name {
                 continue;
@@ -342,8 +366,10 @@ pub(super) fn query_checked_entry(
             }
         }
     }
-    implementations.sort_unstable_by_key(|row| (row.boundary, row.machine));
-    implementations.dedup_by_key(|row| (row.boundary, row.machine));
+    if implementations.len() > 1 {
+        implementations.sort_unstable_by_key(|row| (row.boundary, row.machine));
+        implementations.dedup_by_key(|row| (row.boundary, row.machine));
+    }
 
     let analyses = terminal_semantics::synchronous_calls::call_analyses(module).map_err(|err| {
         OutgoingAnalysisError::AnalyzeOutgoing {
@@ -392,8 +418,10 @@ pub(super) fn query_checked_entry(
             }
         }
     }
-    roots.sort_unstable();
-    roots.dedup();
+    if roots.len() > 1 {
+        roots.sort_unstable();
+        roots.dedup();
+    }
 
     let values = analyses
         .bound_callable_values(&implementations)
@@ -773,18 +801,30 @@ pub(super) fn query_checked_entry(
         .iter()
         .map(|&id| machine_label(module, id))
         .collect();
-    reached_machines.sort();
-    reached_machines.dedup();
-    all_services.sort_unstable();
-    all_services.dedup();
-    port_writes.sort_unstable();
-    port_writes.dedup();
-    register_accesses.sort_unstable();
-    register_accesses.dedup();
-    assumptions.sort();
-    assumptions.dedup();
-    gaps.sort();
-    gaps.dedup();
+    if reached_machines.len() > 1 {
+        reached_machines.sort();
+        reached_machines.dedup();
+    }
+    if all_services.len() > 1 {
+        all_services.sort_unstable();
+        all_services.dedup();
+    }
+    if port_writes.len() > 1 {
+        port_writes.sort_unstable();
+        port_writes.dedup();
+    }
+    if register_accesses.len() > 1 {
+        register_accesses.sort_unstable();
+        register_accesses.dedup();
+    }
+    if assumptions.len() > 1 {
+        assumptions.sort();
+        assumptions.dedup();
+    }
+    if gaps.len() > 1 {
+        gaps.sort();
+        gaps.dedup();
+    }
 
     let coverage = if gaps.is_empty() {
         OutgoingCoverage::Complete
@@ -967,17 +1007,23 @@ fn machine_label(module: &TerminalModule, id: MachineId) -> String {
 
 fn resolve_adapter_machine(
     module: &TerminalModule,
+    candidates_by_boundary: &[(BoundaryMachineId, usize)],
     boundary_id: BoundaryMachineId,
     provider_identity: &str,
     machine_identity: &str,
 ) -> Option<MachineId> {
-    if let Some(candidate) = module.interfaces.provider_candidates.iter().find(|row| {
-        row.boundary == boundary_id
-            && module.identities.text(row.provider_identity) == Some(provider_identity)
+    let start = candidates_by_boundary.partition_point(|&(boundary, _)| boundary < boundary_id);
+    for &(_, candidate_index) in candidates_by_boundary[start..]
+        .iter()
+        .take_while(|&&(boundary, _)| boundary == boundary_id)
+    {
+        let row = &module.interfaces.provider_candidates[candidate_index];
+        if module.identities.text(row.provider_identity) == Some(provider_identity)
             && (module.identities.text(row.candidate_identity) == Some(machine_identity)
                 || module.identities.text(row.source_candidate_identity) == Some(machine_identity))
-    }) {
-        return Some(candidate.candidate);
+        {
+            return Some(row.candidate);
+        }
     }
     module
         .machines
@@ -1000,8 +1046,10 @@ fn collect_declared_boundary_services(
     if let Some(owning) = boundary.owning_service {
         collect_service_with_parents(module, owning, &mut services);
     }
-    services.sort_unstable();
-    services.dedup();
+    if services.len() > 1 {
+        services.sort_unstable();
+        services.dedup();
+    }
     services
 }
 
@@ -1022,8 +1070,10 @@ fn collect_replacement_ceiling(
             }
         }
     }
-    ceiling.sort_unstable();
-    ceiling.dedup();
+    if ceiling.len() > 1 {
+        ceiling.sort_unstable();
+        ceiling.dedup();
+    }
     ceiling
 }
 
@@ -1036,8 +1086,17 @@ fn service_direct_name(module: &TerminalModule, id: ServiceId) -> String {
 }
 
 fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mut Vec<String>) {
-    let mut stack = vec![id];
-    let mut visited: Vec<ServiceId> = Vec::new();
+    let Some(root_decl) = module.service(id) else {
+        return;
+    };
+    if let Some(name) = module.identities.text(root_decl.identity) {
+        out.push(name.to_owned());
+    }
+    if root_decl.parents.is_empty() {
+        return;
+    }
+    let mut stack: Vec<ServiceId> = root_decl.parents.clone();
+    let mut visited: Vec<ServiceId> = vec![id];
     while let Some(current) = stack.pop() {
         if visited.contains(&current) {
             continue;

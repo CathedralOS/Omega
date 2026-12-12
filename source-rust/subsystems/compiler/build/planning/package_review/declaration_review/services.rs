@@ -42,7 +42,9 @@ pub(in crate::planning::package_review) fn identities(
             declarations.push((id, slot));
         }
     }
-    declarations.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    if declarations.len() > 1 {
+        declarations.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    }
     // Terminal schemas use the pair (physical declaration, receiver
     // application). A Build nomination can retain the same receiver through
     // its own declaration. Join the Product source before selecting its schema.
@@ -52,27 +54,30 @@ pub(in crate::planning::package_review) fn identities(
             .identities
             .text(schema.declaration)
             .ok_or_else(|| unavailable("the checked schema's physical declaration"))?;
-        if declarations
-            .binary_search_by(|entry| entry.0.as_str().cmp(key))
-            .is_ok()
-        {
-            surfaces.push((schema.application, schema));
+        match lookup_declaration_by_key(&declarations, key) {
+            DeclarationLookup::Missing => {}
+            DeclarationLookup::Unique(owner) => {
+                surfaces.push((schema.application, schema, Some(owner)))
+            }
+            DeclarationLookup::Duplicate => surfaces.push((schema.application, schema, None)),
         }
     }
-    surfaces.sort_unstable_by_key(|&(app, _)| app);
-    if surfaces.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(unavailable(
-            "one Product declaration per service application",
-        ));
+    if surfaces.len() > 1 {
+        surfaces.sort_unstable_by_key(|&(app, _, _)| app);
+        if surfaces.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(unavailable(
+                "one Product declaration per service application",
+            ));
+        }
     }
     module
         .interfaces
         .services
         .iter()
         .map(|service| {
-            let schema = surfaces
-                .binary_search_by_key(&service.identity, |&(app, _)| app)
-                .map(|slot| surfaces[slot].1)
+            let (_, schema, owner) = surfaces
+                .binary_search_by_key(&service.identity, |&(app, _, _)| app)
+                .map(|slot| surfaces[slot])
                 .map_err(|_| unavailable("the exported service's complete receiver schema"))?;
             let application = module
                 .identities
@@ -83,11 +88,7 @@ pub(in crate::planning::package_review) fn identities(
                     "the same receiver on the service and its checked schema",
                 ));
             }
-            let key = module
-                .identities
-                .text(schema.declaration)
-                .ok_or_else(|| unavailable("the exported service's physical declaration"))?;
-            let owner = unique_entry_by_key(&declarations, key).ok_or_else(|| {
+            let owner = owner.ok_or_else(|| {
                 unavailable("a unique original declaration of the exported service")
             })?;
             let applied =
@@ -106,21 +107,38 @@ pub(in crate::planning::package_review) fn identities(
         .collect()
 }
 
-/// Finds the unique value matching `key` in a key-sorted slice using a single
-/// binary search plus an O(1) adjacent uniqueness check.
-fn unique_entry_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Option<T> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeclarationLookup<T> {
+    Missing,
+    Unique(T),
+    Duplicate,
+}
+
+/// Looks up `key` in a key-sorted slice using a single binary search plus an
+/// O(1) adjacent uniqueness check.
+fn lookup_declaration_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> DeclarationLookup<T> {
     let start = entries.partition_point(|entry| entry.0.as_str() < key);
-    let (found_key, value) = entries.get(start)?;
+    let Some((found_key, value)) = entries.get(start) else {
+        return DeclarationLookup::Missing;
+    };
     if found_key != key {
-        return None;
+        return DeclarationLookup::Missing;
     }
     if entries
         .get(start + 1)
         .is_some_and(|(next_key, _)| next_key == key)
     {
-        return None;
+        return DeclarationLookup::Duplicate;
     }
-    Some(*value)
+    DeclarationLookup::Unique(*value)
+}
+
+#[cfg(test)]
+fn unique_entry_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Option<T> {
+    match lookup_declaration_by_key(entries, key) {
+        DeclarationLookup::Unique(value) => Some(value),
+        DeclarationLookup::Missing | DeclarationLookup::Duplicate => None,
+    }
 }
 
 pub(in crate::planning::package_review) fn reviewed_services(
@@ -131,8 +149,10 @@ pub(in crate::planning::package_review) fn reviewed_services(
         .iter()
         .map(|service| reviewed_service(identities, *service))
         .collect::<Result<Vec<_>, _>>()?;
-    projected.sort();
-    projected.dedup();
+    if projected.len() > 1 {
+        projected.sort();
+        projected.dedup();
+    }
     Ok(projected)
 }
 
@@ -173,8 +193,10 @@ impl<'a> PolicySource<'a> {
                 reach.push(self.effect_identity(&member)?);
             }
         }
-        reach.sort_unstable();
-        reach.dedup();
+        if reach.len() > 1 {
+            reach.sort_unstable();
+            reach.dedup();
+        }
         Ok(reach)
     }
 
@@ -202,8 +224,10 @@ impl<'a> PolicySource<'a> {
                     .map(PackageReviewSynchronousInvocation::Service),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        synchronous.sort_unstable();
-        synchronous.dedup();
+        if synchronous.len() > 1 {
+            synchronous.sort_unstable();
+            synchronous.dedup();
+        }
         Ok(synchronous)
     }
 
@@ -322,5 +346,18 @@ mod tests {
         assert_eq!(unique_entry_by_key(&entries, "beta"), None);
         assert_eq!(unique_entry_by_key(&entries, "delta"), None);
         assert_eq!(unique_entry_by_key(&entries, "aaa"), None);
+
+        assert_eq!(
+            lookup_declaration_by_key(&entries, "alpha"),
+            DeclarationLookup::Unique(10)
+        );
+        assert_eq!(
+            lookup_declaration_by_key(&entries, "beta"),
+            DeclarationLookup::Duplicate
+        );
+        assert_eq!(
+            lookup_declaration_by_key(&entries, "delta"),
+            DeclarationLookup::Missing
+        );
     }
 }
