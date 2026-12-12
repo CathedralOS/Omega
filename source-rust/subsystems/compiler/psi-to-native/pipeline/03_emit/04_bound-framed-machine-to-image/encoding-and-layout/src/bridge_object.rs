@@ -11,11 +11,11 @@ use encoded_body::entries::{
 };
 use machine_code::layout::AdapterCallField;
 use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
+use published_object::issuer::OBJECT_PUBLISHER;
 use published_object::{
     BridgeCallRelocation, CallableEntryTransport, ForeignAdapterObject, ForeignAdapterObjectParts,
     NativeBridgeObject, PrivateEntryObject,
 };
-use published_object::issuer::OBJECT_PUBLISHER;
 
 pub(crate) fn bridge_from_call_field<Code>(
     code: Code,
@@ -84,11 +84,17 @@ fn build_foreign_adapter_object(
     identity.raw(&locator.identity_digest().as_bytes());
     identity.bytes(bridge.bytes());
     let export_commitment = identity.finish();
-    use std::fmt::Write;
-    let mut export = String::from("__omega_foreign_frame_");
-    for byte in export_commitment {
-        write!(&mut export, "{byte:02x}").expect("writing into String");
+    const EXPORT_PREFIX: &str = "__omega_foreign_frame_";
+    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut hex_buffer = [0u8; 64];
+    for (byte_index, &byte) in export_commitment.iter().enumerate() {
+        hex_buffer[byte_index * 2] = HEX_DIGITS[(byte >> 4) as usize];
+        hex_buffer[byte_index * 2 + 1] = HEX_DIGITS[(byte & 0x0f) as usize];
     }
+    let hex_text = std::str::from_utf8(&hex_buffer).expect("lowercase ASCII hex is valid UTF-8");
+    let mut export = String::with_capacity(EXPORT_PREFIX.len() + hex_buffer.len());
+    export.push_str(EXPORT_PREFIX);
+    export.push_str(hex_text);
 
     let mut object = crate::ObjectPlan::with_capacity(target, 1, 2);
     object.layout.sections.insert(crate::SectionPlan {
@@ -97,12 +103,16 @@ fn build_foreign_adapter_object(
         alignment: usize::try_from(policy.text_section_alignment)
             .map_err(|_| "foreign adapter text alignment exceeds the host size")?,
     });
+    let symbol_name = if target.object_format == target::ObjectFormat::MachO {
+        let mut prefixed = String::with_capacity(1 + export.len());
+        prefixed.push('_');
+        prefixed.push_str(&export);
+        prefixed
+    } else {
+        export.clone()
+    };
     let entry = object.layout.symbols.insert(crate::SymbolPlan {
-        name: if target.object_format == target::ObjectFormat::MachO {
-            format!("_{export}")
-        } else {
-            export.clone()
-        },
+        name: symbol_name,
         section: crate::SymbolSection::Section(crate::SectionKind::Text),
         offset: 0,
         size: bridge.bytes().len(),

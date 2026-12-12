@@ -1,0 +1,681 @@
+/*
+publication_and_control_encoding.omg:
+1:1 Omega port of the remaining stage-11/12 encoding and publication policies in
+`encoding-and-layout`:
+- `bridge_object.rs`: adapter call relocation mapping and domain-separated BLAKE3
+  foreign-adapter export commitment + Mach-O/ELF symbol formatting
+- `fragment_container.rs`: function-object target/retention custody checks and
+  error mapping
+- `function_realization.rs`: frame-geometry and whole-function exit-contract
+  root-custody validation
+- `settled.rs`: function-relative layout pass sequencing, replay retention, and
+  elision consumption policy
+- `encoding/body/control_encoding.rs`: control-flow family mapping and baseline /
+  shortened / widened branch alternative geometry
+- `encoding/entries/windows_internet.rs`: short-branch label table and i8
+  displacement patching
+
+Zero `terminates?`: every loop carries a proved `terminates by` bound.
+*/
+
+use {wire}/digest_encoder.omg as de;
+use {backend_target}/target_profile.omg as tp;
+
+// ---------------------------------------------------------------------------
+// 1. Bridge object call relocation & foreign adapter export commitment
+// ---------------------------------------------------------------------------
+
+public const ADAPTER_CALL_X86_REL32: u8 = 0u8;
+public const ADAPTER_CALL_AARCH64_BRANCH26: u8 = 1u8;
+
+public const RELOC_X86_64_RELATIVE32: u8 = 0u8;
+public const RELOC_AARCH64_BRANCH26: u8 = 1u8;
+
+public const FOREIGN_ADAPTER_EXPORT_PREFIX_LEN: u64 = 22u64;
+public const FOREIGN_ADAPTER_EXPORT_LEN: u64 = 86u64;
+
+public data BridgeCallRelocation [copy] {
+    offset: u64;
+    relocation_kind: u8;
+}
+
+public data ForeignAdapterExportResult [copy] {
+    ok: bool;
+    export_length: u64;
+    symbol_length: u64;
+}
+
+public machine bridge_call_relocation_from_field(
+    field_kind: u8,
+    field_offset: u64
+) -> BridgeCallRelocation {
+    let relocation_kind: u8 = match field_kind == ADAPTER_CALL_AARCH64_BRANCH26 {
+        true -> RELOC_AARCH64_BRANCH26,
+        _ -> RELOC_X86_64_RELATIVE32
+    };
+    BridgeCallRelocation { offset: field_offset, relocation_kind: relocation_kind }
+}
+
+machine copy_byte_slice(
+    source: @[u8],
+    destination: @mutable [u8],
+    byte_index: u64
+)
+    requires source.length <= destination.length
+    requires byte_index <= source.length
+    terminates by source.length - byte_index
+{
+    transition byte_index < source.length {
+        false -> {
+        },
+        true -> {
+            destination[byte_index] = source[byte_index];
+            copy_byte_slice(source, destination, byte_index + 1u64)
+        }
+    }
+}
+
+public machine build_foreign_adapter_export(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    application_digest: @[u8],
+    locator_identity_digest: @[u8],
+    bridge_bytes: @[u8],
+    object_format: u8,
+    out_commitment: @mutable [u8],
+    out_export_name: @mutable [u8],
+    out_symbol_name: @mutable [u8]
+) -> ForeignAdapterExportResult {
+    let domain: [u8; 36] = "omega.native-foreign-frame-export.v1";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_raw(encoder, application_digest);
+    |de|::dde_raw(encoder, locator_identity_digest);
+    |de|::dde_bytes(encoder, bridge_bytes);
+    let commitment: [u8; 32] = |de|::dde_finish(encoder);
+
+    let is_macho: bool = object_format == |tp|::FMT_MACHO;
+    let required_symbol_len: u64 = match is_macho {
+        true -> FOREIGN_ADAPTER_EXPORT_LEN + 1u64,
+        _ -> FOREIGN_ADAPTER_EXPORT_LEN
+    };
+    transition out_commitment.length >= 32u64 && out_export_name.length >= FOREIGN_ADAPTER_EXPORT_LEN && out_symbol_name.length >= required_symbol_len {
+        false -> ForeignAdapterExportResult { ok: false, export_length: 0u64, symbol_length: 0u64 },
+        true -> {
+            copy_byte_slice(@commitment[..], @mutable out_commitment[0u64..32u64], 0u64);
+            let prefix: [u8; 22] = "__omega_foreign_frame_";
+            copy_byte_slice(@prefix[..], @mutable out_export_name[0u64..22u64], 0u64);
+            let hex_result: |de|::HexEncodeResult = |de|::hex_encode(@commitment[..], @mutable out_export_name[22u64..86u64]);
+            match hex_result.ok && hex_result.out_len == 64u64 {
+                false -> ForeignAdapterExportResult { ok: false, export_length: 0u64, symbol_length: 0u64 },
+                true -> {
+                    match is_macho {
+                        true -> {
+                            out_symbol_name[0u64] = 95u8;
+                            copy_byte_slice(@out_export_name[0u64..86u64], @mutable out_symbol_name[1u64..87u64], 0u64);
+                            ForeignAdapterExportResult {
+                                ok: true,
+                                export_length: FOREIGN_ADAPTER_EXPORT_LEN,
+                                symbol_length: FOREIGN_ADAPTER_EXPORT_LEN + 1u64
+                            }
+                        },
+                        false -> {
+                            copy_byte_slice(@out_export_name[0u64..86u64], @mutable out_symbol_name[0u64..86u64], 0u64);
+                            ForeignAdapterExportResult {
+                                ok: true,
+                                export_length: FOREIGN_ADAPTER_EXPORT_LEN,
+                                symbol_length: FOREIGN_ADAPTER_EXPORT_LEN
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Fragment container custody checks and error mapping
+// ---------------------------------------------------------------------------
+
+public const CONTAINER_OK: u8 = 0u8;
+public const CONTAINER_ERR_ARTIFACT_MISMATCH: u8 = 1u8;
+public const CONTAINER_ERR_PUBLICATION_MISMATCH: u8 = 2u8;
+public const CONTAINER_ERR_INVALID_OBJECT: u8 = 3u8;
+public const CONTAINER_ERR_LENGTH_OVERFLOW: u8 = 4u8;
+public const CONTAINER_ERR_MISSING_SEMANTIC_ENTRY: u8 = 5u8;
+
+public const TEXT_OBJ_ERR_INVALID_OBJECT: u8 = 0u8;
+public const TEXT_OBJ_ERR_LENGTH_OVERFLOW: u8 = 1u8;
+public const TEXT_OBJ_ERR_MISSING_SEMANTIC_ENTRY: u8 = 2u8;
+public const TEXT_OBJ_ERR_SOURCE_MISMATCH: u8 = 3u8;
+
+public data FunctionObjectPublicationInput [copy] {
+    imports_target_arch: u8;
+    imports_target_os: u8;
+    text_section_target_arch: u8;
+    text_section_target_os: u8;
+    has_windows_internet: bool;
+    retains_stage_inputs: bool;
+    has_frame_application: bool;
+    has_original_encoding: bool;
+}
+
+public machine validate_function_object_publication(
+    input: FunctionObjectPublicationInput
+) -> u8 {
+    let target_matches: bool = input.imports_target_arch == input.text_section_target_arch && input.imports_target_os == input.text_section_target_os;
+    let windows_x64_ok: bool = !input.has_windows_internet || (input.imports_target_arch == |tp|::ARCH_X86_64 && input.imports_target_os == |tp|::FAMILY_WINDOWS);
+    match target_matches && windows_x64_ok {
+        false -> CONTAINER_ERR_ARTIFACT_MISMATCH,
+        true ->
+            match input.retains_stage_inputs == input.has_frame_application && input.retains_stage_inputs == input.has_original_encoding {
+                false -> CONTAINER_ERR_PUBLICATION_MISMATCH,
+                true -> CONTAINER_OK
+            }
+    }
+}
+
+public machine map_object_from_text_error(
+    text_error: u8
+) -> u8 {
+    match text_error == TEXT_OBJ_ERR_INVALID_OBJECT {
+        true -> CONTAINER_ERR_INVALID_OBJECT,
+        _ ->
+            match text_error == TEXT_OBJ_ERR_LENGTH_OVERFLOW {
+                true -> CONTAINER_ERR_LENGTH_OVERFLOW,
+                _ ->
+                    match text_error == TEXT_OBJ_ERR_MISSING_SEMANTIC_ENTRY {
+                        true -> CONTAINER_ERR_MISSING_SEMANTIC_ENTRY,
+                        _ -> CONTAINER_ERR_ARTIFACT_MISMATCH
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Function realization frame-geometry and exit-contract custody checks
+// ---------------------------------------------------------------------------
+
+public const FRAME_POLICY_CANONICAL_ORDINARY_V1: u8 = 1u8;
+public const FRAME_DISPOSITION_CANONICAL_FIXED_V1: u8 = 1u8;
+
+public const REALIZATION_OK: u8 = 0u8;
+public const REALIZATION_ERR_ROOT_MISMATCH: u8 = 1u8;
+
+public data FrameGeometryCustody [copy] {
+    frame_policy: u8;
+    frame_matches_plan: bool;
+    protocol_frame_layout_id: u64;
+    program_frame_layout_id: u64;
+    protocol_target_id: u64;
+    environment_target_id: u64;
+    protocol_register_env_id: u64;
+    environment_identity_id: u64;
+    protocol_physical_model_id: u64;
+    environment_physical_model_id: u64;
+}
+
+public machine validate_frame_geometry_contract(
+    custody: FrameGeometryCustody
+) -> u8 {
+    let valid: bool = custody.frame_policy == FRAME_POLICY_CANONICAL_ORDINARY_V1 && custody.frame_matches_plan && custody.protocol_frame_layout_id == custody.program_frame_layout_id
+        && custody.protocol_target_id == custody.environment_target_id && custody.protocol_register_env_id == custody.environment_identity_id
+        && custody.protocol_physical_model_id == custody.environment_physical_model_id;
+    match valid {
+        true -> REALIZATION_OK,
+        _ -> REALIZATION_ERR_ROOT_MISMATCH
+    }
+}
+
+public data CheckedExitsCustody [copy] {
+    receipts_valid: bool;
+    run_complete_selection_id: u64;
+    selections_identity_id: u64;
+    run_phase_selections_id: u64;
+    post_allocation_selections_id: u64;
+    post_selected_id: u64;
+    machine_selected_id: u64;
+    machine_manifest_id: u64;
+    post_record_id: u64;
+    encoding_machine_id: u64;
+    machine_plan_id: u64;
+    baseline_machine_id: u64;
+    baseline_pre_layout_id: u64;
+    encoding_pre_layout_id: u64;
+    layout_machine_id: u64;
+    layout_pre_layout_id: u64;
+    frame_machine_id: u64;
+    protocol_frame_id: u64;
+    frame_id: u64;
+    exit_machine_id: u64;
+    exit_pre_layout_id: u64;
+    exit_resolved_layout_matches: bool;
+    exit_layout_custody_id: u64;
+    expected_layout_custody_id: u64;
+    exit_frame_disposition: u8;
+    exit_frame_layout_id: u64;
+    exit_frame_protocol_id: u64;
+    program_protocol_id: u64;
+}
+
+public machine validate_checked_exits_custody(
+    custody: CheckedExitsCustody
+) -> u8 {
+    let selections_ok: bool = custody.receipts_valid && custody.run_complete_selection_id == custody.selections_identity_id && custody.run_phase_selections_id == custody.post_allocation_selections_id
+        && custody.post_selected_id == custody.machine_selected_id && custody.machine_manifest_id == custody.post_record_id;
+    let roots_ok: bool = custody.encoding_machine_id == custody.machine_plan_id && custody.baseline_machine_id == custody.machine_plan_id && custody.baseline_pre_layout_id == custody.encoding_pre_layout_id
+        && custody.layout_machine_id == custody.machine_plan_id && custody.layout_pre_layout_id == custody.encoding_pre_layout_id && custody.frame_machine_id == custody.machine_plan_id
+        && custody.protocol_frame_id == custody.frame_id;
+    let exit_ok: bool = custody.exit_machine_id == custody.machine_plan_id && custody.exit_pre_layout_id == custody.encoding_pre_layout_id && custody.exit_resolved_layout_matches
+        && custody.exit_layout_custody_id == custody.expected_layout_custody_id && custody.exit_frame_disposition == FRAME_DISPOSITION_CANONICAL_FIXED_V1
+        && custody.exit_frame_layout_id == custody.frame_id && custody.exit_frame_protocol_id == custody.program_protocol_id;
+    match selections_ok && roots_ok && exit_ok {
+        true -> REALIZATION_OK,
+        _ -> REALIZATION_ERR_ROOT_MISMATCH
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Settled function-relative layout pass sequencing
+// ---------------------------------------------------------------------------
+
+public const RELAXATION_DISPOSITION_NONE: u8 = 0u8;
+public const RELAXATION_DISPOSITION_RETAINED: u8 = 1u8;
+public const RELAXATION_DISPOSITION_CONSUMED_BY_ELISION: u8 = 2u8;
+
+public data SettlementPlan [copy] {
+    run_jump_threading: bool;
+    retain_threaded_for_replay: bool;
+    run_branch_relaxation: bool;
+    relaxation_disposition: u8;
+    run_fallthrough_elision: bool;
+    run_audit_validation: bool;
+}
+
+public machine plan_function_relative_settlement(
+    thread_direct_branches: bool,
+    relax_conditional_branches: bool,
+    elide_fallthrough_jumps: bool,
+    audit_requested: bool
+) -> SettlementPlan {
+    let retain_threaded: bool = audit_requested && thread_direct_branches && (relax_conditional_branches || elide_fallthrough_jumps);
+    let relaxation_disposition: u8 = match relax_conditional_branches {
+        false -> RELAXATION_DISPOSITION_NONE,
+        true ->
+            match elide_fallthrough_jumps && !audit_requested {
+                true -> RELAXATION_DISPOSITION_CONSUMED_BY_ELISION,
+                _ -> RELAXATION_DISPOSITION_RETAINED
+            }
+    };
+    SettlementPlan {
+        run_jump_threading: thread_direct_branches,
+        retain_threaded_for_replay: retain_threaded,
+        run_branch_relaxation: relax_conditional_branches,
+        relaxation_disposition: relaxation_disposition,
+        run_fallthrough_elision: elide_fallthrough_jumps,
+        run_audit_validation: audit_requested
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Control-flow alternative planning (`encoding/body/control_encoding.rs`)
+// ---------------------------------------------------------------------------
+
+public const CTRL_KIND_JUMP: u8 = 0u8;
+public const CTRL_KIND_COND_NONZERO: u8 = 1u8;
+public const CTRL_KIND_COND_ZERO: u8 = 2u8;
+public const CTRL_KIND_BRANCH_IF_NONZERO_I64: u8 = 3u8;
+public const CTRL_KIND_BRANCH_IF_ZERO_I64: u8 = 4u8;
+public const CTRL_KIND_COND_U64_LT: u8 = 5u8;
+public const CTRL_KIND_COND_I64_LT: u8 = 6u8;
+public const CTRL_KIND_COND_U64_GE: u8 = 7u8;
+public const CTRL_KIND_COND_I64_GE: u8 = 8u8;
+public const CTRL_KIND_COND_U64_LE: u8 = 9u8;
+public const CTRL_KIND_COND_U64_GT: u8 = 10u8;
+
+public const DISP_FIELD_NONE: u8 = 0u8;
+public const DISP_FIELD_REL32: u8 = 1u8;
+public const DISP_FIELD_REL8: u8 = 2u8;
+public const DISP_FIELD_AARCH64_BRANCH26: u8 = 3u8;
+public const DISP_FIELD_AARCH64_COND19: u8 = 4u8;
+
+public data ControlAlternativeGeometry [copy] {
+    ok: bool;
+    baseline_field: u8;
+    baseline_field_offset: u64;
+    baseline_reference_offset: u64;
+    has_shortened: bool;
+    shortened_field: u8;
+    shortened_field_offset: u64;
+    shortened_reference_offset: u64;
+    shortened_variant: u8;
+    has_widened: bool;
+    widened_field: u8;
+    widened_field_offset: u64;
+    widened_reference_offset: u64;
+}
+
+public machine plan_control_alternatives(
+    architecture: u8,
+    control_kind: u8,
+    key_family: u8,
+    key_variant: u8,
+    operand_count: u64
+) -> ControlAlternativeGeometry {
+    let invalid: ControlAlternativeGeometry = ControlAlternativeGeometry {
+        ok: false,
+        baseline_field: DISP_FIELD_NONE,
+        baseline_field_offset: 0u64,
+        baseline_reference_offset: 0u64,
+        has_shortened: false,
+        shortened_field: DISP_FIELD_NONE,
+        shortened_field_offset: 0u64,
+        shortened_reference_offset: 0u64,
+        shortened_variant: 0u8,
+        has_widened: false,
+        widened_field: DISP_FIELD_NONE,
+        widened_field_offset: 0u64,
+        widened_reference_offset: 0u64
+    };
+    let kind_valid: bool = control_kind <= CTRL_KIND_COND_U64_GT && key_family == control_kind;
+    match kind_valid {
+        false -> invalid,
+        true ->
+            match architecture == |tp|::ARCH_X86_64 {
+                true -> {
+                    let is_cbz: bool = control_kind == CTRL_KIND_BRANCH_IF_NONZERO_I64 || control_kind == CTRL_KIND_BRANCH_IF_ZERO_I64;
+                    match is_cbz {
+                        true -> invalid,
+                        false ->
+                            match control_kind == CTRL_KIND_JUMP {
+                                true ->
+                                    ControlAlternativeGeometry {
+                                        ok: true,
+                                        baseline_field: DISP_FIELD_REL32,
+                                        baseline_field_offset: 1u64,
+                                        baseline_reference_offset: 5u64,
+                                        has_shortened: false,
+                                        shortened_field: DISP_FIELD_NONE,
+                                        shortened_field_offset: 0u64,
+                                        shortened_reference_offset: 0u64,
+                                        shortened_variant: 0u8,
+                                        has_widened: false,
+                                        widened_field: DISP_FIELD_NONE,
+                                        widened_field_offset: 0u64,
+                                        widened_reference_offset: 0u64
+                                    },
+                                false -> {
+                                    let preserve_variant: bool = control_kind == CTRL_KIND_COND_NONZERO || control_kind == CTRL_KIND_COND_ZERO;
+                                    let short_variant: u8 = match preserve_variant {
+                                        true -> key_variant,
+                                        _ -> 1u8
+                                    };
+                                    ControlAlternativeGeometry {
+                                        ok: true,
+                                        baseline_field: DISP_FIELD_REL32,
+                                        baseline_field_offset: 2u64,
+                                        baseline_reference_offset: 6u64,
+                                        has_shortened: true,
+                                        shortened_field: DISP_FIELD_REL8,
+                                        shortened_field_offset: 1u64,
+                                        shortened_reference_offset: 2u64,
+                                        shortened_variant: short_variant,
+                                        has_widened: false,
+                                        widened_field: DISP_FIELD_NONE,
+                                        widened_field_offset: 0u64,
+                                        widened_reference_offset: 0u64
+                                    }
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match architecture == |tp|::ARCH_AARCH64 {
+                        false -> invalid,
+                        true ->
+                            match control_kind == CTRL_KIND_JUMP {
+                                true ->
+                                    ControlAlternativeGeometry {
+                                        ok: true,
+                                        baseline_field: DISP_FIELD_AARCH64_BRANCH26,
+                                        baseline_field_offset: 0u64,
+                                        baseline_reference_offset: 0u64,
+                                        has_shortened: false,
+                                        shortened_field: DISP_FIELD_NONE,
+                                        shortened_field_offset: 0u64,
+                                        shortened_reference_offset: 0u64,
+                                        shortened_variant: 0u8,
+                                        has_widened: false,
+                                        widened_field: DISP_FIELD_NONE,
+                                        widened_field_offset: 0u64,
+                                        widened_reference_offset: 0u64
+                                    },
+                                false -> {
+                                    let is_cbz: bool = control_kind == CTRL_KIND_BRANCH_IF_NONZERO_I64 || control_kind == CTRL_KIND_BRANCH_IF_ZERO_I64;
+                                    match is_cbz && operand_count != 1u64 {
+                                        true -> invalid,
+                                        false ->
+                                            ControlAlternativeGeometry {
+                                                ok: true,
+                                                baseline_field: DISP_FIELD_AARCH64_COND19,
+                                                baseline_field_offset: 0u64,
+                                                baseline_reference_offset: 0u64,
+                                                has_shortened: false,
+                                                shortened_field: DISP_FIELD_NONE,
+                                                shortened_field_offset: 0u64,
+                                                shortened_reference_offset: 0u64,
+                                                shortened_variant: 0u8,
+                                                has_widened: true,
+                                                widened_field: DISP_FIELD_AARCH64_BRANCH26,
+                                                widened_field_offset: 4u64,
+                                                widened_reference_offset: 4u64
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Windows internet auxiliary export short-branch assembly
+//    (`encoding/entries/windows_internet.rs`)
+// ---------------------------------------------------------------------------
+
+public const WIN_STEP_EMIT_BYTES: u8 = 0u8;
+public const WIN_STEP_LABEL: u8 = 1u8;
+public const WIN_STEP_BRANCH_JMP: u8 = 2u8;
+public const WIN_STEP_BRANCH_JAE: u8 = 3u8;
+public const WIN_STEP_BRANCH_JNE: u8 = 4u8;
+
+public const WIN_ENC_OK: u8 = 0u8;
+public const WIN_ENC_ERR_LABEL_RANGE: u8 = 1u8;
+public const WIN_ENC_ERR_DUPLICATE_LABEL: u8 = 2u8;
+public const WIN_ENC_ERR_MISSING_LABEL: u8 = 3u8;
+public const WIN_ENC_ERR_BRANCH_RANGE: u8 = 4u8;
+public const WIN_ENC_ERR_CAPACITY: u8 = 5u8;
+
+public data WindowsExportStep [copy] {
+    step_kind: u8;
+    // For EMIT_BYTES: payload start & length; for LABEL/BRANCH: label_index.
+    payload_start_or_label: u64;
+    payload_length: u64;
+}
+
+public data WindowsBranchFixup [copy] {
+    field_offset: u64;
+    target_label: u64;
+}
+
+public data WindowsExportEncodeResult [copy] {
+    status: u8;
+    byte_length: u64;
+}
+
+machine patch_windows_fixups(
+    label_set: @[bool],
+    label_offsets: @[u64],
+    fixups: @[WindowsBranchFixup],
+    fixup_count: u64,
+    fixup_index: u64,
+    out_bytes: @mutable [u8]
+) -> u8
+    requires label_set.length == 4u64
+    requires label_offsets.length == 4u64
+    requires fixup_count <= fixups.length
+    requires fixup_index <= fixup_count
+    terminates by fixup_count - fixup_index
+{
+    transition fixup_index < fixup_count {
+        false -> WIN_ENC_OK,
+        true -> {
+            let fixup: WindowsBranchFixup = fixups[fixup_index];
+            transition fixup.target_label < 4u64 && label_set[fixup.target_label] && fixup.field_offset < out_bytes.length {
+                false ->
+                    match fixup.target_label < 4u64 && label_set[fixup.target_label] {
+                        false -> WIN_ENC_ERR_MISSING_LABEL,
+                        true -> WIN_ENC_ERR_BRANCH_RANGE
+                    },
+                true -> {
+                    let target_offset: u64 = label_offsets[fixup.target_label];
+                    let next_instruction_offset: u64 = fixup.field_offset + 1u64;
+                    transition target_offset >= next_instruction_offset {
+                        true -> {
+                            let forward_delta: u64 = target_offset - next_instruction_offset;
+                            transition forward_delta <= 127u64 {
+                                false -> WIN_ENC_ERR_BRANCH_RANGE,
+                                true -> {
+                                    out_bytes[fixup.field_offset] = forward_delta as u8;
+                                    patch_windows_fixups(label_set, label_offsets, fixups, fixup_count, fixup_index + 1u64, out_bytes)
+                                }
+                            }
+                        },
+                        false -> {
+                            let backward_delta: u64 = next_instruction_offset - target_offset;
+                            transition backward_delta >= 1u64 && backward_delta <= 128u64 {
+                                false -> WIN_ENC_ERR_BRANCH_RANGE,
+                                true -> {
+                                    out_bytes[fixup.field_offset] = (256u64 - backward_delta) as u8;
+                                    patch_windows_fixups(label_set, label_offsets, fixups, fixup_count, fixup_index + 1u64, out_bytes)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_windows_internet_steps(
+    steps: @[WindowsExportStep],
+    payload_pool: @[u8],
+    out_bytes: @mutable [u8],
+    fixups: @mutable [WindowsBranchFixup]
+) -> WindowsExportEncodeResult {
+    mutable label_set: [bool; 4] = [false, false, false, false];
+    mutable label_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    run_steps(steps, payload_pool, 0u64, 0u64, 0u64, @mutable label_set[..], @mutable label_offsets[..], out_bytes, fixups)
+
+    machine run_steps(
+        steps: @[WindowsExportStep],
+        payload_pool: @[u8],
+        step_index: u64,
+        byte_pos: u64,
+        fixup_count: u64,
+        label_set: @mutable [bool],
+        label_offsets: @mutable [u64],
+        out_bytes: @mutable [u8],
+        fixups: @mutable [WindowsBranchFixup]
+    ) -> WindowsExportEncodeResult
+        requires label_set.length == 4u64
+        requires label_offsets.length == 4u64
+        requires step_index <= steps.length
+        requires byte_pos <= out_bytes.length
+        requires fixup_count <= fixups.length
+        terminates by steps.length - step_index
+    {
+        transition step_index < steps.length {
+            false -> {
+                let patch_status: u8 = patch_windows_fixups(@label_set[..], @label_offsets[..], @fixups[..], fixup_count, 0u64, out_bytes);
+                WindowsExportEncodeResult { status: patch_status, byte_length: byte_pos }
+            },
+            true -> {
+                let step: WindowsExportStep = steps[step_index];
+                match step.step_kind == WIN_STEP_EMIT_BYTES {
+                    true -> {
+                        let start: u64 = step.payload_start_or_label;
+                        let count: u64 = step.payload_length;
+                        transition start <= payload_pool.length && count <= payload_pool.length - start && count <= out_bytes.length - byte_pos {
+                            false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_CAPACITY, byte_length: byte_pos },
+                            true -> {
+                                copy_byte_slice(@payload_pool[start..start + count], @mutable out_bytes[byte_pos..byte_pos + count], 0u64);
+                                run_steps(steps, payload_pool, step_index + 1u64, byte_pos + count, fixup_count, label_set, label_offsets, out_bytes, fixups)
+                            }
+                        }
+                    },
+                    false ->
+                        match step.step_kind == WIN_STEP_LABEL {
+                            true -> {
+                                let label_index: u64 = step.payload_start_or_label;
+                                transition label_index < 4u64 {
+                                    false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_LABEL_RANGE, byte_length: byte_pos },
+                                    true ->
+                                        match label_set[label_index] {
+                                            true -> WindowsExportEncodeResult { status: WIN_ENC_ERR_DUPLICATE_LABEL, byte_length: byte_pos },
+                                            false -> {
+                                                label_set[label_index] = true;
+                                                label_offsets[label_index] = byte_pos;
+                                                run_steps(
+                                                    steps,
+                                                    payload_pool,
+                                                    step_index + 1u64,
+                                                    byte_pos,
+                                                    fixup_count,
+                                                    label_set,
+                                                    label_offsets,
+                                                    out_bytes,
+                                                    fixups
+                                                )
+                                            }
+                                        }
+                                }
+                            },
+                            false -> {
+                                let opcode: u8 = match step.step_kind == WIN_STEP_BRANCH_JAE {
+                                    true -> 0x73u8,
+                                    _ ->
+                                        match step.step_kind == WIN_STEP_BRANCH_JNE {
+                                            true -> 0x75u8,
+                                            _ -> 0xebu8
+                                        }
+                                };
+                                transition out_bytes.length >= 2u64 && byte_pos <= out_bytes.length - 2u64 && fixup_count < fixups.length {
+                                    false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_CAPACITY, byte_length: byte_pos },
+                                    true -> {
+                                        out_bytes[byte_pos] = opcode;
+                                        out_bytes[byte_pos + 1u64] = 0u8;
+                                        fixups[fixup_count] = WindowsBranchFixup {
+                                            field_offset: byte_pos + 1u64,
+                                            target_label: step.payload_start_or_label
+                                        };
+                                        run_steps(
+                                            steps,
+                                            payload_pool,
+                                            step_index + 1u64,
+                                            byte_pos + 2u64,
+                                            fixup_count + 1u64,
+                                            label_set,
+                                            label_offsets,
+                                            out_bytes,
+                                            fixups
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
