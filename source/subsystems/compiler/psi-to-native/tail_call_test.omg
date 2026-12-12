@@ -1,0 +1,105 @@
+// Check the selection decision and the call site left for relocation.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
+use {compiler_foundation}/check_state.omg as cst;
+use driver/driver.omg as native;
+use representations/target_program.omg as tp;
+use representations/regalloc_plan.omg as ra;
+use representations/output_buffer.omg as obuf;
+
+public trait TailCallTests {
+    machine run(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        out: @mutable |obuf|::OutputBuffer
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sibling_call_results(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies TailCallTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decl_count = 2;
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    prog.decls[2].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    // Reuse the same selection storage when changing from a jump to a call.
+    require_true(check_pair(prog, ir, cs, @mutable plan, out, |tp|::TARGET_LINUX_X86_64, |psi|::TY_U32, true, 0xE9u8));
+    require_true(check_pair(prog, ir, cs, @mutable plan, out, |tp|::TARGET_LINUX_X86_64, |psi|::TY_U32, false, 0xE8u8));
+    require_true(check_pair(prog, ir, cs, @mutable plan, out, |tp|::TARGET_LINUX_X86_64, |psi|::TY_UNIT, true, 0xE9u8));
+    require_true(check_pair(prog, ir, cs, @mutable plan, out, |tp|::TARGET_LINUX_ARM64, |psi|::TY_U32, true, 0x14u8));
+    require_true(check_pair(prog, ir, cs, @mutable plan, out, |tp|::TARGET_LINUX_ARM64, |psi|::TY_U32, false, 0x94u8));
+    require_true(check_pair(prog, ir, cs, @mutable plan, out, |tp|::TARGET_LINUX_ARM64, |psi|::TY_UNIT, true, 0x14u8));
+
+    machine check_pair(
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        plan: @mutable |ra|::RegAllocPlan,
+        out: @mutable |obuf|::OutputBuffer,
+        target: u8,
+        result_type: u16,
+        forward: bool,
+        opcode: u8
+    ) -> bool {
+        |psi|::reset_terminal_machine(ir);
+        |psi|::set_machine_address_bytes(ir, 8);
+        |obuf|::reset_output(out);
+        ir.decl_id = 1;
+        ir.ret_type = match forward {
+            true -> result_type,
+            _ -> |psi|::TY_UNIT
+        };
+        ir.ok = true;
+        let result: u64 = match result_type == |psi|::TY_UNIT {
+            true -> 0,
+            _ -> |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: result_type, def_inst: 1, src_tok: 0 }, 0)
+        };
+        let returned: u64 = match forward {
+            true -> result,
+            _ -> 0
+        };
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: result_type, dst: result, arg0: 2, arg1: 1,.. }, 0);
+        let ret: u16 = ir.ret_type;
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: ret, arg0: returned,.. }, 0);
+        _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+        let emitted: bool = |evidence|::bind_local(prog, ir, @mutable cs.local_progress) && |native|::emit_body_with_plan(target, prog, ir, cs, plan, out);
+        let patch: u64 = out.fixups[0].patch_pos as u64;
+        emitted && plan.selected.sibling_tail[1] == forward && out.fixup_count == 1 && out.fixups[0].target_id == 2 && patch < 65533 && patch + 3 < out.len
+            && match target == |tp|::TARGET_LINUX_X86_64 {
+            true -> patch > 0 && out.bytes[patch - 1] == opcode,
+            _ -> out.bytes[patch + 3] == opcode
+        }
+    }
+}

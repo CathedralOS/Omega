@@ -100,6 +100,9 @@ public data SelectedShift [copy] {
 
 public data SelectedOperations {
     shifts: [SelectedShift; 1024];
+    // Indexed by call instruction. The target ABI still has to admit
+    // frame teardown and argument transport for this candidate.
+    sibling_tail: [bool; 1024];
 }
 
 // Output of 01_select/01 (and 01_select/02 X->X target opt):

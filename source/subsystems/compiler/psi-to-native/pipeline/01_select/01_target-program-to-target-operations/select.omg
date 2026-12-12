@@ -79,6 +79,33 @@ machine select_shift(
     }
 }
 
+// Rust's scalar-graph selection distinguishes ReturnUnit after CallUnit
+// from ReturnScalar forwarding a particular call result. Discarding a
+// result needs the caller's return sequence, even in the last statement.
+machine sibling_tail_candidate(
+    program: @|programs|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    call: |psi|::Inst,
+    index: u64
+) -> bool
+    requires index < |psi|::MAX_INSTS
+{
+    let next: u64 = index + 1;
+    transition call.op == |psi|::OP_CALL && call.arg0 > 0 && call.arg0 != body.decl_id && next <= body.inst_count && next < |psi|::MAX_INSTS && body.insts[next].op == |psi|::OP_RETURN
+            && (body.inst_flags[next] & |psi|::INST_ERASED) == 0 {
+        true -> {
+            let returned: u64 = body.insts[next].arg0;
+            let caller: u16 = |psi|::strip_domains(program, body.ret_type);
+            let callee: u16 = |psi|::strip_domains(program, call.type_id);
+            match caller == |psi|::TY_UNIT || caller == |psi|::TY_NONE {
+                true -> returned == 0 && (callee == |psi|::TY_UNIT || callee == |psi|::TY_NONE),
+                _ -> caller == callee && returned != 0 && returned == call.dst
+            }
+        },
+        _ -> false
+    }
+}
+
 public machine select_target_operations(
     hdr: |tp|::TargetProgramHeader,
     program: @|programs|::ProgramArena,
@@ -109,6 +136,7 @@ public machine select_target_operations(
             true -> {
                 let ins: |psi|::Inst = ir.insts[i];
                 let is_erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                selected.sibling_tail[i] = !is_erased && sibling_tail_candidate(program, ir, ins, i);
                 let op_ok: bool = match {
                     is_erased -> true,
                     hdr.arch == |tp|::ARCH_X86_64 && (ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && ins.imm != |psi|::ARITH_EXACT ->
