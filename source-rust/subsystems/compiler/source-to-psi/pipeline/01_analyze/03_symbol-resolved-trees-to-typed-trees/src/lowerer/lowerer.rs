@@ -187,7 +187,7 @@ fn lower_symbol_resolved_trees_with_tables(
         .typed_trees
         .retain_authored_declaration_selections(authored_declaration_selections);
     let cohort = TypingCohort::default();
-    type_resolved_cohort(&mut lowerer, &cohort)?;
+    type_resolved_cohort(&mut lowerer, &cohort, &[])?;
     lowerer.finish(&cohort)
 }
 
@@ -477,9 +477,10 @@ pub(crate) fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
-pub(crate) fn type_resolved_cohort(
+fn type_resolved_cohort(
     lowerer: &mut Lowerer<'_>,
     cohort: &TypingCohort<'_>,
+    completions: &[SymbolHandle],
 ) -> Result<(), Diagnostic> {
     let source = lowerer.source_trees;
     crate::expressions::runtime_callables::lower_contracts(lowerer)?;
@@ -566,34 +567,13 @@ pub(crate) fn type_resolved_cohort(
         lowerer.typed_trees.begin_declaration_output();
         crate::declarations::items::conformance::lower_conformance(lowerer, conformance)?;
     }
-    if cohort.completed_machines.is_empty() || cohort.machines == 0 {
-        for machine in source.machines.iter().skip(cohort.machines) {
-            lowerer.typed_trees.begin_declaration_output();
-            lowerer.lower_machine_declaration(machine)?;
-        }
-    } else {
-        let completed_positions = source
-            .machines
-            .iter()
-            .take(cohort.machines)
-            .map(|machine| {
-                cohort.completes(machine.symbol).then(|| {
-                    lowerer
-                        .typed_trees
-                        .machine_position_by_symbol(machine.symbol)
-                })
-            })
-            .collect::<Vec<_>>();
-        for (ordinal, machine) in source.machines.iter().enumerate() {
-            if ordinal < cohort.machines {
-                if let Some(position) = completed_positions[ordinal] {
-                    complete_retained_machine_body(lowerer, machine.symbol, position)?;
-                }
-                continue;
-            }
-            lowerer.typed_trees.begin_declaration_output();
-            lowerer.lower_machine_declaration(machine)?;
-        }
+    for &symbol in completions {
+        let position = lowerer.typed_trees.machine_position_by_symbol(symbol);
+        complete_retained_machine_body(lowerer, symbol, position)?;
+    }
+    for machine in source.machines.iter().skip(cohort.machines) {
+        lowerer.typed_trees.begin_declaration_output();
+        lowerer.lower_machine_declaration(machine)?;
     }
     for measure in source.measures.iter().skip(cohort.measures) {
         lowerer.typed_trees.begin_declaration_output();
