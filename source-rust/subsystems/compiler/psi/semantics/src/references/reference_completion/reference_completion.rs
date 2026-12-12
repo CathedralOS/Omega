@@ -175,15 +175,34 @@ fn lookup_occurrence<Identity: Ord>(
     id_index: &[(&Identity, usize)],
     target: &Identity,
 ) -> Option<usize> {
-    id_index
+    let &(first_id, first_pos) = id_index.first()?;
+    match target.cmp(first_id) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(first_pos),
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = id_index.len() - 1;
+    let (last_id, last_pos) = id_index[last_index];
+    match target.cmp(last_id) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last_pos),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    id_index[1..last_index]
         .binary_search_by(|&(identity, _)| identity.cmp(target))
         .ok()
-        .map(|slot| id_index[slot].1)
+        .map(|slot| id_index[1 + slot].1)
 }
 
 pub fn validate_reference_result_completion<Identity: Ord>(
     occurrences: &[ReferenceCompletionOccurrence<'_, Identity>],
 ) -> Result<(), ReferenceCompletionError> {
+    if occurrences.is_empty() {
+        return Ok(());
+    }
     let mut id_index: Vec<(&Identity, usize)> = occurrences
         .iter()
         .enumerate()

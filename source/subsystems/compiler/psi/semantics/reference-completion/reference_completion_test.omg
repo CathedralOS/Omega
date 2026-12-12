@@ -279,9 +279,26 @@ public machine test_flat_occurrence_index_and_surviving_child()
     let b_fast: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@sorted_occs[..], @mutable idx_buf[..]);
     require_true(b_fast.ok && b_fast.fast_path);
 
+    let hit10: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 3u64, 10u64);
     let hit20: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 3u64, 20u64);
+    let hit30: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 3u64, 30u64);
+    let miss0: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 0u64, 10u64);
+    let miss5: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 3u64, 5u64);
+    let miss15: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 2u64, 15u64);
     let miss99: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 3u64, 99u64);
-    require_true(hit20.found && hit20.position == 1u64 && !miss99.found);
+    require_true(hit10.found && hit10.position == 0u64);
+    require_true(hit20.found && hit20.position == 1u64);
+    require_true(hit30.found && hit30.position == 2u64);
+    require_true(!miss0.found && !miss5.found && !miss15.found && !miss99.found);
+
+    // Dense shifted base-offset lookup fast path.
+    let shifted_idx: [|fci|::OccurrenceIndexRow; 3] = [
+        |fci|::OccurrenceIndexRow { identity: 50u64, position: 7u64 },
+        |fci|::OccurrenceIndexRow { identity: 51u64, position: 8u64 },
+        |fci|::OccurrenceIndexRow { identity: 52u64, position: 9u64 }
+    ];
+    let hit51: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@shifted_idx[..], 3u64, 51u64);
+    require_true(hit51.found && hit51.position == 8u64);
 
     // Out-of-order occurrences fall back to sorting and resolve original positions accurately.
     let unsorted_occs: [|rc|::OccurrenceRow; 4] = [

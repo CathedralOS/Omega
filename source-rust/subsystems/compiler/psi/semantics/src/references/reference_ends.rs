@@ -59,8 +59,26 @@ impl Candidates {
     }
 
     fn find_position(&self, position: DescriptorPosition) -> Result<usize, usize> {
-        let index = self.entries.partition_point(|(key, _)| *key < position);
-        if index < self.entries.len() && self.entries[index].0 == position {
+        let Some(&(first_key, _)) = self.entries.first() else {
+            return Err(0);
+        };
+        match position.cmp(&first_key) {
+            std::cmp::Ordering::Less => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Greater => {}
+        }
+        let last_index = self.entries.len() - 1;
+        let last_key = self.entries[last_index].0;
+        match position.cmp(&last_key) {
+            std::cmp::Ordering::Greater => return Err(self.entries.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            return Err(1);
+        }
+        let index = 1 + self.entries[1..last_index].partition_point(|(key, _)| *key < position);
+        if self.entries[index].0 == position {
             Ok(index)
         } else {
             Err(index)
@@ -277,6 +295,75 @@ fn operation_at(
         .map(|operation| operation.id)
 }
 
+fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
+    let Some(&first) = sorted_ids.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
+    }
+    let last_index = sorted_ids.len() - 1;
+    let last = sorted_ids[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    sorted_ids[1..last_index].binary_search(&target).is_ok()
+}
+
+fn insert_unique_sorted<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    let Some(last) = sorted.last() else {
+        sorted.push(value);
+        return true;
+    };
+    match last.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            sorted.push(value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    match value.cmp(&sorted[0]) {
+        std::cmp::Ordering::Less => {
+            sorted.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index <= 1 {
+        sorted.insert(1, value);
+        return true;
+    }
+    match sorted[1..last_index].binary_search(&value) {
+        Ok(_) => false,
+        Err(pos) => {
+            sorted.insert(1 + pos, value);
+            true
+        }
+    }
+}
+
 /// Identifies an operation that formed a retained-loan ancestry edge involving
 /// the remaining cyclic descriptors in `selected`, falling back to any
 /// retained-loan formation in the machine when ancestry passed through block
@@ -287,10 +374,28 @@ fn cyclic_birth_operation(
     selected: &[(DescriptorLocation, Option<Candidate>)],
 ) -> Option<OperationId> {
     let is_selected = |target: &DescriptorLocation| {
-        selected
+        let Some((first_loc, first_cand)) = selected.first() else {
+            return false;
+        };
+        match target.cmp(first_loc) {
+            std::cmp::Ordering::Less => return false,
+            std::cmp::Ordering::Equal => return first_cand.is_some(),
+            std::cmp::Ordering::Greater => {}
+        }
+        let last_index = selected.len() - 1;
+        let (last_loc, last_cand) = &selected[last_index];
+        match target.cmp(last_loc) {
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Equal => return last_cand.is_some(),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        selected[1..last_index]
             .binary_search_by(|(loc, _)| loc.cmp(target))
             .ok()
-            .is_some_and(|idx| selected[idx].1.is_some())
+            .is_some_and(|idx| selected[1 + idx].1.is_some())
     };
     retained_inputs
         .iter()
@@ -390,7 +495,7 @@ fn candidates_with(
         .map(|machine| {
             selected_filter
                 .as_ref()
-                .is_none_or(|allowed| allowed.binary_search(&machine.id).is_ok())
+                .is_none_or(|allowed| contains_machine_id(allowed, machine.id))
                 && !machine.blocks.is_empty()
                 && has_borrowed_storage(machine)
         })
@@ -842,13 +947,8 @@ fn validate_call_owners(
             Vec::new()
         };
         for call in calls {
-            if calls.len() > 1 {
-                match owners.binary_search(&call.owner) {
-                    Ok(_) => {
-                        return Err("reference call mapping repeats one executable owner".into());
-                    }
-                    Err(pos) => owners.insert(pos, call.owner),
-                }
+            if calls.len() > 1 && !insert_unique_sorted(&mut owners, call.owner) {
+                return Err("reference call mapping repeats one executable owner".into());
             }
             match call.owner {
                 DescriptorInvocationOwner::Operation(operation) => {
@@ -1027,7 +1127,30 @@ impl BlockGraphCycles {
             let slot = usize::try_from(id.get().checked_sub(1)?).ok()?;
             (slot < self.in_cycle.len()).then_some(slot)
         } else {
-            self.ids.binary_search(&id).ok()
+            let &first = self.ids.first()?;
+            if id <= first {
+                return (id == first).then_some(0);
+            }
+            let last_index = self.ids.len() - 1;
+            let last = self.ids[last_index];
+            if id >= last {
+                return (id == last).then_some(last_index);
+            }
+            if last_index <= 1 {
+                return None;
+            }
+            if let Some(offset) = id
+                .get()
+                .checked_sub(first.get())
+                .and_then(|slot| usize::try_from(slot).ok())
+                && self.ids.get(offset) == Some(&id)
+            {
+                return Some(offset);
+            }
+            self.ids[1..last_index]
+                .binary_search(&id)
+                .ok()
+                .map(|slot| 1 + slot)
         }
     }
 }
@@ -1476,8 +1599,26 @@ fn machine_candidates(
     // Compiler-inserted cleanup must leave the original descriptors available
     // at each indexed replacement or call that can observe their contents.
     let contents = required_contents(module, type_index, machine, prepared, analysis)?;
-    let needs_contents = |at, name: &DescriptorLocation| {
-        contents[contents.partition_point(|(position, _)| *position < at)..]
+    let needs_contents = |at: DescriptorPosition, name: &DescriptorLocation| {
+        let Some((first_pos, _)) = contents.first() else {
+            return false;
+        };
+        if at < *first_pos {
+            return false;
+        }
+        let last_index = contents.len() - 1;
+        let last_pos = contents[last_index].0;
+        if at > last_pos {
+            return false;
+        }
+        let start = if at == *first_pos {
+            0
+        } else if last_index <= 1 {
+            if at == last_pos { 1 } else { return false }
+        } else {
+            1 + contents[1..last_index].partition_point(|(position, _)| *position < at)
+        };
+        contents[start..]
             .iter()
             .take_while(|(position, _)| *position == at)
             .any(|(_, required)| required.contains(name))

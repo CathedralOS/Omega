@@ -158,7 +158,8 @@ public machine build_occurrence_index(
     }
 }
 
-/// O(log N) binary-search lookup over a sorted `OccurrenceIndexRow` slice.
+/// O(1) empty/range/endpoint/dense (1-based and base-offset) probes with
+/// O(log N) interior binary-search fallback over a sorted `OccurrenceIndexRow` slice.
 /// Mirrors `reference_completion::lookup_occurrence`.
 public machine lookup_occurrence_indexed(
     index: @[OccurrenceIndexRow],
@@ -167,7 +168,67 @@ public machine lookup_occurrence_indexed(
 ) -> IndexLookupResult
     requires len <= index.length
 {
-    search(index, target, 0u64, len)
+    match len == 0u64 {
+        true -> IndexLookupResult { found: false, position: 0u64 },
+        false -> {
+            let first: OccurrenceIndexRow = index[0u64];
+            match target <= first.identity {
+                true ->
+                    match target == first.identity {
+                        true -> IndexLookupResult { found: true, position: first.position },
+                        false -> IndexLookupResult { found: false, position: 0u64 }
+                    },
+                false -> {
+                    let last_index: u64 = len - 1u64;
+                    let last: OccurrenceIndexRow = index[last_index];
+                    match target >= last.identity {
+                        true ->
+                            match target == last.identity {
+                                true -> IndexLookupResult { found: true, position: last.position },
+                                false -> IndexLookupResult { found: false, position: 0u64 }
+                            },
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> IndexLookupResult { found: false, position: 0u64 },
+                                false -> {
+                                    let probe: u64 = target -1u64;
+                                    match probe < len {
+                                        true ->
+                                            match index[probe].identity == target {
+                                                true -> IndexLookupResult { found: true, position: index[probe].position },
+                                                false -> probe_base(index, len, last_index, first.identity, target)
+                                            },
+                                        false -> probe_base(index, len, last_index, first.identity, target)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine probe_base(
+        xs: @[OccurrenceIndexRow],
+        len: u64,
+        last_index: u64,
+        first_id: u64,
+        target: u64
+    ) -> IndexLookupResult
+        requires len <= xs.length
+        requires last_index >= 2u64 && last_index < len
+        requires target > first_id
+    {
+        let offset: u64 = target -first_id;
+        match offset < last_index && offset < xs.length {
+            true ->
+                match xs[offset].identity == target {
+                    true -> IndexLookupResult { found: true, position: xs[offset].position },
+                    false -> search(xs, target, 1u64, last_index - 1u64)
+                },
+            false -> search(xs, target, 1u64, last_index - 1u64)
+        }
+    }
 
     machine search(
         xs: @[OccurrenceIndexRow],
