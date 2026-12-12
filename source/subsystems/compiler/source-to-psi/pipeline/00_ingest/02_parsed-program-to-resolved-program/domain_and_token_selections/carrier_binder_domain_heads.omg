@@ -1,0 +1,158 @@
+/*
+    Stage 02 carrier-binder domain-head prechecks and hoisted hidden-binder
+    stack (`declarations/generic_data/domain_heads.rs`).
+*/
+
+public const ALIAS_HEAD_SKIP: u32 = 0u32;
+public const ALIAS_HEAD_ERR_MULTI_SEGMENT: u32 = 1u32;
+public const ALIAS_HEAD_ERR_CARRIER_MISMATCH: u32 = 2u32;
+public const ALIAS_HEAD_RECORD: u32 = 3u32;
+
+public const CONSTRAINED_HEAD_SKIP: u32 = 0u32;
+public const CONSTRAINED_HEAD_ERR_BASE_MISMATCH: u32 = 1u32;
+public const CONSTRAINED_HEAD_RECORD: u32 = 2u32;
+
+machine any_type_param_step(
+    param_is_type: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= param_is_type.length
+    terminates by param_is_type.length - idx
+{
+    match idx >= param_is_type.length {
+        true -> false,
+        false ->
+            match param_is_type[idx] {
+                true -> true,
+                false -> any_type_param_step(param_is_type, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Data declarations without any `TypeParameterKind::Type` parameter (including
+    non-generic or const/lifetime-only templates) skip member scanning entirely.
+*/
+public machine data_needs_carrier_binder_scan(
+    param_is_type: @[bool]
+) -> bool {
+    any_type_param_step(param_is_type, 0u64)
+}
+
+machine contains_hash_step(
+    items: @[u64],
+    limit: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires limit <= items.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_hash_step(items, limit, needle, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Classifies a domain alias constituent `Carrier::Leaf` against the alias's
+    type parameters and declared base target type.
+*/
+public machine classify_alias_constituent_head(
+    member_count: u64,
+    carrier_hash: u64,
+    type_param_hashes: @[u64],
+    target_carrier_hash: u64
+) -> u32 {
+    match member_count < 2u64 {
+        true -> ALIAS_HEAD_SKIP,
+        false ->
+            match contains_hash_step(type_param_hashes, type_param_hashes.length, carrier_hash, 0u64) {
+                false -> ALIAS_HEAD_SKIP,
+                true ->
+                    match member_count == 2u64 {
+                        false -> ALIAS_HEAD_ERR_MULTI_SEGMENT,
+                        true ->
+                            match target_carrier_hash == carrier_hash {
+                                false -> ALIAS_HEAD_ERR_CARRIER_MISMATCH,
+                                true -> ALIAS_HEAD_RECORD
+                            }
+                    }
+            }
+    }
+}
+
+/*
+    Classifies a constrained domain reference `Base in Carrier::Leaf` using the
+    hoisted hidden-binder stack slice `hidden_stack[0..hidden_len]`, avoiding
+    per-node vector cloning across nested type references and callable scopes.
+*/
+public machine classify_constrained_domain_head(
+    has_qualifier: bool,
+    carrier_hash: u64,
+    type_param_hashes: @[u64],
+    hidden_stack: @[u64],
+    hidden_len: u64,
+    base_carrier_hash: u64
+) -> u32
+    requires hidden_len <= hidden_stack.length
+{
+    match has_qualifier {
+        false -> CONSTRAINED_HEAD_SKIP,
+        true ->
+            match contains_hash_step(type_param_hashes, type_param_hashes.length, carrier_hash, 0u64) {
+                false -> CONSTRAINED_HEAD_SKIP,
+                true ->
+                    match contains_hash_step(hidden_stack, hidden_len, carrier_hash, 0u64) {
+                        true -> CONSTRAINED_HEAD_SKIP,
+                        false ->
+                            match base_carrier_hash == carrier_hash {
+                                false -> CONSTRAINED_HEAD_ERR_BASE_MISMATCH,
+                                true -> CONSTRAINED_HEAD_RECORD
+                            }
+                    }
+            }
+    }
+}
+
+machine push_hidden_step(
+    hidden_stack: @mutable [u64],
+    additions: @[u64],
+    base_len: u64,
+    idx: u64
+) -> u64
+    requires base_len <= hidden_stack.length
+    requires additions.length <= hidden_stack.length - base_len
+    requires idx <= additions.length
+    ensures result == base_len + additions.length
+    terminates by additions.length - idx
+{
+    match idx >= additions.length {
+        true -> base_len + additions.length,
+        false -> {
+            hidden_stack[base_len + idx] = additions[idx];
+            push_hidden_step(hidden_stack, additions, base_len, idx + 1u64)
+        }
+    }
+}
+
+/*
+    Appends inner-scope bound type hashes onto the hoisted hidden stack and
+    returns the new active length; callers restore the previous mark on exit.
+*/
+public machine push_hidden_scope(
+    hidden_stack: @mutable [u64],
+    hidden_len: u64,
+    additions: @[u64]
+) -> u64
+    requires hidden_len <= hidden_stack.length
+    requires additions.length <= hidden_stack.length - hidden_len
+    ensures result == hidden_len + additions.length
+{
+    push_hidden_step(hidden_stack, additions, hidden_len, 0u64)
+}
