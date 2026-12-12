@@ -1,0 +1,8 @@
+use source_entry_and_canonical_fs_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_source_entry_and_canonical_fs" };
+    _ = builder.tests.group::<|test|::SourceEntryAndCanonicalFsTests::run>();
+}
