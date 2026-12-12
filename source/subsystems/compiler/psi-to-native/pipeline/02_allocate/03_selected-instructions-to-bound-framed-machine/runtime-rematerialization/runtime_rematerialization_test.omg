@@ -916,3 +916,182 @@ machine test_incoming_frame_load_rematerialization_admission()
     );
     assert_true(r_mem_access.status == |adm|::ERR_UNSUPPORTED_VALUE);
 }
+
+// 6. Incoming frame-address and byte-literal image-address rematerialization (#13608).
+machine test_incoming_frame_and_byte_literal_address_rematerialization()
+    satisfies Stage03RuntimeRematerializationTests::run
+    crashes? Trap
+{
+    let address_register: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+        id: 0u64,
+        origin_kind: |adm|::ORIGIN_INST_RESULT,
+        def_inst: 0u64,
+        def_operand: 0u64,
+        source_value: 43u64,
+        place: 0u64,
+        byte_offset: 0u64,
+        reg_class: 1u64,
+        scalar_kind: |adm|::SCALAR_INT_64,
+        has_def_site: false,
+        def_site_valid_for_value: true,
+        has_entry_fixed_view: false
+    };
+    let narrow_register: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+        id: 0u64,
+        origin_kind: |adm|::ORIGIN_INST_RESULT,
+        def_inst: 0u64,
+        def_operand: 0u64,
+        source_value: 43u64,
+        place: 0u64,
+        byte_offset: 0u64,
+        reg_class: 1u64,
+        scalar_kind: |adm|::SCALAR_INT_LE64,
+        has_def_site: false,
+        def_site_valid_for_value: true,
+        has_entry_fixed_view: false
+    };
+    let incoming_addr_instructions: [|adm|::SelectedInstInfo; 2] = [
+        mk_plain_inst(0u64, 0u64, |adm|::CLASS_INCOMING_FRAME_ADDRESS, false, 0u64, 20u64, 0u64, 1u64),
+        mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 1u64)
+    ];
+    let byte_literal_instructions: [|adm|::SelectedInstInfo; 2] = [
+        mk_plain_inst(0u64, 0u64, |adm|::CLASS_BYTE_LITERAL_IMAGE_ADDRESS, false, 0u64, 10u64, 0u64, 1u64),
+        mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 1u64)
+    ];
+    let operands: [|adm|::SelectedOperandInfo; 2] = [
+        mk_op(0u64, 0u64, |adm|::ACCESS_DEF, false, 0u64, false, 0u64),
+        mk_op(0u64, 0u64, |adm|::ACCESS_USE, false, 0u64, false, 0u64)
+    ];
+    let term_starts: [u64; 1] = [0u64];
+    let term_lens: [u64; 1] = [0u64];
+    let empty_accesses: [|adm|::MemoryAccessInfo; 1] = [|adm|::MemoryAccessInfo { inst_id: 0u64, role: 0u64, origin_kind: 0u64, origin_id: 0u64, place: 0u64, slot_id: 0u64, byte_offset: 0u64, byte_count: 0u64 }];
+    let empty_successors: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 0u64, kind: 0u64, argument_vreg: 0u64, parameter_vreg: 0u64, semantic_value: 0u64, scalar_kind: 0u64 }];
+    let empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    let nonempty_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let empty_u64: [u64; 1] = [0u64];
+    let meta: |adm|::BatchAdmitMeta = |adm|::BatchAdmitMeta {
+        base_scan: 2u64,
+        budget_limit: 50u64,
+        first_instruction: 10u64,
+        first_register: 10u64,
+        max_inst: 2u64,
+        op_write_count: 0u64
+    };
+    let dominance: [bool; 1] = [true];
+    mutable use_blocks: [u64; 1] = [0u64];
+
+    // IncomingFrameAddress admitted on x86-64 with condition flags preserved.
+    let incoming_addr_ok: |adm|::AdmissionResult = |adm|::admit_candidate(
+        address_register,
+        @incoming_addr_instructions[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_successors[0u64..0u64],
+        @empty_accesses[0u64..0u64],
+        @empty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dominance[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(incoming_addr_ok.status == |adm|::REMAT_OK && incoming_addr_ok.remat_class == |adm|::CLASS_INCOMING_FRAME_ADDRESS && !incoming_addr_ok.clobbers_live_units
+        && incoming_addr_ok.use_count == 1u64);
+
+    // IncomingFrameAddress rejected for non-64-bit scalar or local_batch.
+    let incoming_addr_narrow: |adm|::AdmissionResult = |adm|::admit_candidate(
+        narrow_register,
+        @incoming_addr_instructions[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_successors[0u64..0u64],
+        @empty_accesses[0u64..0u64],
+        @empty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dominance[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(incoming_addr_narrow.status == |adm|::ERR_UNSUPPORTED_VALUE);
+
+    let incoming_addr_local_batch: |adm|::AdmissionResult = |adm|::admit_candidate(
+        address_register,
+        @incoming_addr_instructions[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_successors[0u64..0u64],
+        @empty_accesses[0u64..0u64],
+        @empty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dominance[..],
+        true,
+        @mutable use_blocks[..]
+    );
+    assert_true(incoming_addr_local_batch.status == |adm|::ERR_UNSUPPORTED_VALUE);
+
+    // ByteLiteralImageAddress admitted with pure-const row and rejected on local_batch or CSR access.
+    let byte_literal_ok: |adm|::AdmissionResult = |adm|::admit_candidate(
+        address_register,
+        @byte_literal_instructions[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_successors[0u64..0u64],
+        @empty_accesses[0u64..0u64],
+        @empty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        pure_const_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dominance[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(byte_literal_ok.status == |adm|::REMAT_OK && byte_literal_ok.remat_class == |adm|::CLASS_BYTE_LITERAL_IMAGE_ADDRESS && !byte_literal_ok.clobbers_live_units
+        && byte_literal_ok.use_count == 1u64);
+
+    let byte_literal_mem_access: |adm|::AdmissionResult = |adm|::admit_candidate(
+        address_register,
+        @byte_literal_instructions[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_successors[0u64..0u64],
+        @empty_accesses[..],
+        @nonempty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        pure_const_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dominance[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(byte_literal_mem_access.status == |adm|::ERR_UNSUPPORTED_VALUE);
+}
