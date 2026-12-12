@@ -20,7 +20,8 @@ machine borrowed_leaf_loop(
     top: @mutable u64,
     steps: u64
 ) -> bool
-    terminates?
+    requires steps <= 24u64
+    terminates by 24u64 - steps
 {
     match $top == 0u64 {
         true -> false,
@@ -67,9 +68,7 @@ public machine record_has_borrowed_leaf(
     records: @[RecordShapeRow; 8],
     rec_count: u64,
     rec_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable stack: [u64; 8];
     mutable top: u64 = 1u64;
     stack[0u64] = rec_id;
@@ -83,7 +82,8 @@ machine shared_byte_only_loop(
     top: @mutable u64,
     steps: u64
 ) -> bool
-    terminates?
+    requires steps <= 24u64
+    terminates by 24u64 - steps
 {
     match $top == 0u64 {
         true -> true,
@@ -134,9 +134,7 @@ public machine record_borrowed_leaves_are_shared_byte_views(
     records: @[RecordShapeRow; 8],
     rec_count: u64,
     rec_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable stack: [u64; 8];
     mutable top: u64 = 1u64;
     stack[0u64] = rec_id;
@@ -179,9 +177,7 @@ public machine evaluate_stub_witness_callee(
     cand: StubCandidate,
     records: @[RecordShapeRow; 8],
     rec_count: u64
-) -> StubOutcome
-    terminates?
-{
+) -> StubOutcome {
     let nope: StubOutcome = StubOutcome {
         stubbed: false,
         cloned_signature: false,

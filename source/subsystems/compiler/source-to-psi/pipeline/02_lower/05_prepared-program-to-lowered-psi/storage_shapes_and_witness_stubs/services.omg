@@ -21,7 +21,8 @@ machine active_contains(
     row: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < len) && (idx < 8u64) {
         false -> false,
@@ -41,7 +42,8 @@ machine finite_reach_loop(
     active_len: @mutable u64,
     steps: u64
 ) -> FiniteReachResult
-    terminates?
+    requires steps <= 16u64
+    terminates by 16u64 - steps
 {
     match steps < 16u64 {
         false -> FiniteReachResult {
@@ -105,9 +107,7 @@ public machine finite_reach(
     rows: @[ServiceReachRowSpec; 8],
     row_count: u64,
     start_row: u64
-) -> FiniteReachResult
-    terminates?
-{
+) -> FiniteReachResult {
     mutable active: [u64; 8];
     mutable active_len: u64 = 0u64;
     finite_reach_loop(rows, row_count, start_row, @mutable active, @mutable active_len, 0u64)
@@ -141,7 +141,8 @@ machine count_relevant_before(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < limit) && (idx < 8u64) {
         false -> acc,
@@ -160,7 +161,7 @@ machine insert_target_down(
     key: u64,
     pos: u64
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match (pos > 0u64) && (pos < 8u64) {
         false -> {
@@ -189,7 +190,8 @@ machine sort_targets_8(
     len: u64,
     i: u64
 ) -> bool
-    terminates?
+    requires i <= 8u64
+    terminates by 8u64 - i
 {
     match (i < len) && (i < 8u64) {
         false -> true,
@@ -207,7 +209,8 @@ machine dedup_targets_8(
     r: u64,
     w: u64
 ) -> u64
-    terminates?
+    requires r <= 8u64
+    terminates by 8u64 - r
 {
     match (r < len) && (r < 8u64) && (w > 0u64) && (w <= 8u64) {
         false -> w,
@@ -233,7 +236,8 @@ machine lower_invocations_loop(
     out_len: @mutable u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < authored_len) && (idx < 8u64) {
         false -> 0u64,
@@ -297,9 +301,7 @@ public machine lower_invocations(
     authored_len: u64,
     params: @[StateParamSpec; 8],
     param_len: u64
-) -> InvocationsResult
-    terminates?
-{
+) -> InvocationsResult {
     mutable targets: [u64; 8];
     match authored_len == 0u64 {
         true -> InvocationsResult {
@@ -359,7 +361,8 @@ machine scan_crash_causes_loop(
     scanned: u64,
     terminates: bool
 ) -> CallbackBoundsResult
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     // Early break once both Trap and Abort are already witnessed.
     match (idx < len) && (idx < 8u64) && (!(trap && abort)) {
@@ -387,9 +390,7 @@ public machine static_callback_boolean_bounds(
     causes: @[u64; 8],
     cause_len: u64,
     terminates: bool
-) -> CallbackBoundsResult
-    terminates?
-{
+) -> CallbackBoundsResult {
     match crash_axis {
         0u64 -> CallbackBoundsResult {
                 allows_trap: true,

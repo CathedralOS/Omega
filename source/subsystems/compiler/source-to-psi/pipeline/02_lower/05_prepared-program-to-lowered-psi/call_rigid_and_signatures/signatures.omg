@@ -211,7 +211,8 @@ public machine u64_list_contains_loop(
     index: u64,
     needle: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> false,
@@ -229,7 +230,8 @@ public machine find_bound_region_loop(
     index: u64,
     formal: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     // Returns index, or 8 if absent.
     match index >= count || index >= 8u64 {
@@ -255,9 +257,7 @@ public machine record_fixed_region(
     region: Region,
     fixed: @mutable [u64; 8],
     fixed_count: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match region.kind == region_param() {
         false -> true,
         true -> {
@@ -288,7 +288,8 @@ public machine seed_fixed_from_bound_loop(
     fixed: @mutable [u64; 8],
     fixed_count: @mutable u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= bound_count || index >= 8u64 {
         true -> true,
@@ -319,9 +320,7 @@ public machine step_invariant_formal(
     free_count: u64,
     fixed: @mutable [u64; 8],
     fixed_count: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let non_shared_borrow: bool = (formal.borrow_access == access_mutable()) || (formal.borrow_access == access_write());
     let _a: bool = match non_shared_borrow {
         true -> {
@@ -349,7 +348,8 @@ public machine collect_invariant_formals_loop(
     fixed: @mutable [u64; 8],
     fixed_count: @mutable u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= formal_count || index >= 8u64 {
         true -> true,
@@ -365,9 +365,7 @@ public machine substitute_region(
     bound: @[RegionBinding; 8],
     bound_count: u64,
     sub_calls: @mutable u64
-) -> Region
-    terminates?
-{
+) -> Region {
     // Fast path: skip substitution entirely when `bound_count == 0` or `region_none`.
     match bound_count == 0u64 || region.kind != region_param() {
         true -> region,
@@ -399,9 +397,7 @@ public machine unify_single_region(
     bound: @mutable [RegionBinding; 8],
     bound_count: @mutable u64,
     unify_calls: @mutable u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     // Returns 0 = ok, call_reject_two_regions() on conflicting fixed binding.
     match free_count == 0u64 || declared.kind != region_param() || actual.kind == region_none() {
         true -> call_ok(),
@@ -466,7 +462,8 @@ public machine apply_record_lifetimes_loop(
     bound: @mutable [RegionBinding; 8],
     bound_count: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= record_lifetime_count || index >= 8u64 {
         true -> call_ok(),
@@ -514,9 +511,7 @@ public machine step_read_call_argument(
     runtime_actual_count: @mutable u64,
     lender_count: @mutable u64,
     unify_calls: @mutable u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     // Track runtime actual ordinal incrementally instead of rescanning formals[..i].
     let _track: bool = match formal.is_erased {
         true -> true,
@@ -577,7 +572,8 @@ public machine read_call_arguments_loop(
     lender_count: @mutable u64,
     unify_calls: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= arg_count || index >= 8u64 {
         true -> call_ok(),
@@ -627,7 +623,8 @@ public machine verify_arguments_loop(
     bound_count: u64,
     sub_calls: @mutable u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= arg_count || index >= 8u64 {
         true -> call_ok(),
@@ -658,7 +655,8 @@ public machine formal_mentions_lifetime_loop(
     index: u64,
     lifetime_id: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= formal_count || index >= 8u64 {
         true -> false,
@@ -686,7 +684,8 @@ public machine assign_caller_chosen_lifetimes_loop(
     bound_count: @mutable u64,
     next_fresh_var: @mutable u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= free_count || index >= 8u64 {
         true -> true,
@@ -747,9 +746,7 @@ public machine call_with_signature_values(
     declared_result_region: Region,
     has_expected_result: bool,
     expected_result_region: Region
-) -> CallCheckResult
-    terminates?
-{
+) -> CallCheckResult {
     mutable bound: [RegionBinding; 8];
     mutable bound_count: u64 = 0u64;
     mutable fixed: [u64; 8];
@@ -953,7 +950,8 @@ public machine copy_bindings_loop(
     dst: @mutable [RegionBinding; 8],
     dst_count: @mutable u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> true,
@@ -977,7 +975,8 @@ public machine find_const_formal_pos_loop(
     index: u64,
     value_id: u64
 ) -> u64
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> 8u64,
@@ -997,7 +996,8 @@ public machine const_scope_matches_loop(
     value_id: u64,
     slot_symbol: u64
 ) -> bool
-    terminates?
+    requires index <= 8u64
+    terminates by 8u64 - index
 {
     match index >= count || index >= 8u64 {
         true -> false,
@@ -1021,9 +1021,7 @@ public machine const_array_extent_agrees(
     const_count: u64,
     const_scope: @[ConstScopeInput; 8],
     const_scope_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match (expected.kind == extent_param()) && (expected.owner == callee) && (const_count > 0u64) {
         false -> false,
         true -> {

@@ -3,14 +3,12 @@ use signatures.omg as s;
 
 public trait Stage05CallRigidAndSignaturesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_rigid_invocation_and_callable_params()
     satisfies Stage05CallRigidAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     let raw: |r|::RawCallSite = |r|::RawCallSite {
         form: |r|::call_form_expression(),
@@ -164,7 +162,6 @@ public machine test_rigid_invocation_and_callable_params()
 public machine test_visibility_rules()
     satisfies Stage05CallRigidAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     // Public declaration succeeds even without files.
     let v_pub: u64 = |s|::check_visible_declaration(|s|::VisibilityInput {
@@ -241,7 +238,6 @@ public machine test_visibility_rules()
 public machine test_signature_fast_path_and_lifetime_unification()
     satisfies Stage05CallRigidAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Non-lifetime-generic fast path: zero substitutions and zero unifications.
     mutable formals: [|s|::CallFormal; 8];
@@ -409,7 +405,6 @@ public machine test_signature_fast_path_and_lifetime_unification()
 public machine test_const_array_extent_agreement()
     satisfies Stage05CallRigidAndSignaturesTests::run
     crashes? Trap
-    terminates?
 {
     mutable const_formals: [u64; 8];
     const_formals[0u64] = 50u64;

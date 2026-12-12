@@ -234,7 +234,8 @@ public machine can_wave_schedule(
     workers: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
     match (count >= 2u64) && (workers > 1u64) {
         false -> false,
@@ -259,7 +260,8 @@ machine reads_all_ready(
     pos: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires pos <= 64u64
+    terminates by 64u64 - pos
 {
     match (pos < end) && (pos < 64u64) {
         false -> true,
@@ -287,7 +289,8 @@ machine reads_any_mutated(
     pos: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires pos <= 64u64
+    terminates by 64u64 - pos
 {
     match (pos < end) && (pos < 64u64) {
         false -> false,
@@ -322,7 +325,8 @@ machine partition_wave_loop(
     next: @mutable [u64; 16],
     next_len: u64
 ) -> PartitionCounts
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < rem_len) && (pos < 16u64) {
         false -> PartitionCounts { wave_len: wave_len, next_len: next_len },
@@ -369,7 +373,8 @@ machine shift_left_u64(
     len: u64,
     pos: u64
 ) -> u64
-    terminates?
+    requires pos <= 15u64
+    terminates by 15u64 - pos
 {
     match (pos < 15u64) && ((pos + 1u64) < len) {
         false ->
@@ -390,7 +395,8 @@ machine copy_u64_slice(
     len: u64,
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < len) && (pos < 16u64) {
         false -> true,
@@ -410,7 +416,8 @@ machine count_stale_in_wave(
     pos: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < wave_len) && (pos < 16u64) && (acc < 1000u64) {
         false -> acc,
@@ -458,7 +465,8 @@ machine apply_wave_loop(
     dirty: u64,
     mutated_added: u64
 ) -> WaveApplyDelta
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < wave_len) && (pos < 16u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
         false -> WaveApplyDelta {
@@ -502,7 +510,8 @@ machine init_wave_state(
     remaining: @mutable [u64; 16],
     unapplied: @mutable [bool; 16]
 ) -> bool
-    terminates?
+    requires pos <= 16u64
+    terminates by 16u64 - pos
 {
     match (pos < count) && (pos < 16u64) {
         false -> true,
@@ -533,7 +542,7 @@ machine run_wave_schedule_loop(
     round_builds: u64,
     fuel: u64
 ) -> ScheduleSummary
-    terminates?
+    terminates by fuel
 {
     match (rem_len > 0u64) && (fuel > 0u64) && (wave_count < 1000u64) && (replan_count < 1000u64) && (stale_scans < 1000u64) && (applied_count < 1000u64)
             && (committed_edits < 1000u64) && (dirty_count < 1000u64) && (round_builds < 1000u64) && (mutated_total < 1000u64) {
@@ -631,9 +640,7 @@ machine advance_entry_usable(
     changed: @[bool; 16],
     changed_count: u64,
     slot: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match spec.has_advance {
         false -> false,
         true ->
@@ -677,11 +684,13 @@ machine seq_in_place_prefix(
     applied: u64,
     committed: u64,
     dirty: u64,
-    mutated_added: u64
+    mutated_added: u64,
+    remaining_steps: u64
 ) -> SeqEpochResult
-    terminates?
+    terminates by remaining_steps
 {
-    match (ordinal < count) && (ordinal < 16u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
+    match (ordinal < count) && (ordinal < 16u64) && (remaining_steps > 0u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64)
+            && (mutated_added < 1000u64) {
         false ->
             SeqEpochResult {
                 next_ordinal: ordinal,
@@ -736,7 +745,8 @@ machine seq_in_place_prefix(
                         applied + 1u64,
                         next_committed,
                         next_dirty,
-                        next_mutated
+                        next_mutated,
+                        remaining_steps - 1u64
                     )
                 }
             }
@@ -754,11 +764,13 @@ machine seq_borrowed_round(
     replans: u64,
     applied: u64,
     committed: u64,
-    dirty: u64
+    dirty: u64,
+    remaining_steps: u64
 ) -> SeqEpochResult
-    terminates?
+    terminates by remaining_steps
 {
-    match (ordinal < count) && (ordinal < 16u64) && (replans < 1000u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) {
+    match (ordinal < count) && (ordinal < 16u64) && (remaining_steps > 0u64) && (replans < 1000u64) && (applied < 1000u64) && (committed < 1000u64)
+            && (dirty < 1000u64) {
         false ->
             SeqEpochResult {
                 next_ordinal: ordinal,
@@ -799,7 +811,19 @@ machine seq_borrowed_round(
                         true -> dirty + 1u64,
                         false -> dirty
                     };
-                    seq_borrowed_round(specs, deps, count, ordinal + 1u64, changed, changed_count, next_replans, applied + 1u64, next_committed, next_dirty)
+                    seq_borrowed_round(
+                        specs,
+                        deps,
+                        count,
+                        ordinal + 1u64,
+                        changed,
+                        changed_count,
+                        next_replans,
+                        applied + 1u64,
+                        next_committed,
+                        next_dirty,
+                        remaining_steps - 1u64
+                    )
                 }
             }
         }
@@ -820,7 +844,7 @@ machine run_sequential_loop(
     round_builds: u64,
     fuel: u64
 ) -> ScheduleSummary
-    terminates?
+    terminates by fuel
 {
     match (ordinal < count) && (fuel > 0u64) && (replan_count < 1000u64) && (applied_count < 1000u64) && (committed_edits < 1000u64) && (dirty_count < 1000u64)
             && (round_builds < 1000u64) && (changed_count < 1000u64) {
@@ -837,7 +861,7 @@ machine run_sequential_loop(
                 round_builds: round_builds
             },
         true -> {
-            let prefix: SeqEpochResult = seq_in_place_prefix(specs, deps, count, ordinal, changed, changed_count, 0u64, 0u64, 0u64, 0u64);
+            let prefix: SeqEpochResult = seq_in_place_prefix(specs, deps, count, ordinal, changed, changed_count, 0u64, 0u64, 0u64, 0u64, 16u64);
             let mid_applied: u64 = match prefix.applied <= (1000u64 - applied_count) {
                 true -> applied_count + prefix.applied,
                 false -> 1000u64
@@ -868,7 +892,7 @@ machine run_sequential_loop(
                         round_builds: round_builds
                     },
                 false -> {
-                    let round: SeqEpochResult = seq_borrowed_round(specs, deps, count, prefix.next_ordinal, changed, mid_changed, 0u64, 0u64, 0u64, 0u64);
+                    let round: SeqEpochResult = seq_borrowed_round(specs, deps, count, prefix.next_ordinal, changed, mid_changed, 0u64, 0u64, 0u64, 0u64, 16u64);
                     let next_replans: u64 = match round.replans <= (1000u64 - replan_count) {
                         true -> replan_count + round.replans,
                         false -> 1000u64
@@ -910,9 +934,7 @@ public machine plan_then_apply_from_advance_outcomes(
     deps: @[u64; 64],
     count: u64,
     workers: u64
-) -> ScheduleSummary
-    terminates?
-{
+) -> ScheduleSummary {
     match can_wave_schedule(specs, count, workers, 0u64) {
         true -> {
             mutable remaining: [u64; 16];
