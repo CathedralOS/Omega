@@ -30,6 +30,10 @@ fn intern(class: EClassId, pending: &mut Vec<EClassId>, ids: &mut [Option<usize>
 }
 
 impl Capture {
+    pub(super) fn empty(&mut self) {
+        self.graph = Some("empty/ empty".into());
+    }
+
     pub(super) fn record(
         &mut self,
         graph: &AeGraph,

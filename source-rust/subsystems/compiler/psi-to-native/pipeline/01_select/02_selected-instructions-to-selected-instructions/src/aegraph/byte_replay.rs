@@ -9,6 +9,12 @@ fn bytes(field: &str) -> Option<u32> {
 }
 
 fn graph(key: &str) -> Graph {
+    if key == "empty" {
+        return Graph {
+            roots: Vec::new(),
+            classes: Vec::new(),
+        };
+    }
     let (outputs, table) = key.split_once(' ').expect("missing choices");
     let roots = outputs
         .split(',')
@@ -119,17 +125,28 @@ fn compare_retained(
         for same in group.chunk_by(|left, right| left == right) {
             let visit = &same[0];
             let actual = visit.after.map(u64::from).ok_or("unknown_bytes");
+            // Never charge a scratch copy to the original fallback.
+            let certified_minimum = minimum.map(|limit| {
+                if actual == Ok(limit) {
+                    return limit;
+                }
+                let copies =
+                    super::byte_placement::required_copies(graph, &visit.cutoffs).unwrap_or(0);
+                (limit + copies * u64::from(copy)).min(u64::from(visit.before.unwrap()))
+            });
             // If both observed sequences miss the bound, independently
             // try to schedule the oracle plan under the captured hazards.
-            let placement = match (minimum, actual, &best) {
+            let placement = match (certified_minimum, actual, &best) {
                 (Ok(limit), Ok(bytes), Ok(answer))
-                    if bytes > limit && visit.before.map(u64::from) != Some(limit) =>
+                    if bytes > limit
+                        && answer.bytes == limit
+                        && visit.before.map(u64::from) != Some(limit) =>
                 {
                     super::byte_placement::witness(graph, answer, &visit.cutoffs)
                 }
                 _ => None,
             };
-            let result = match (minimum, actual) {
+            let result = match (certified_minimum, actual) {
                 (Ok(limit), Ok(bytes))
                     if bytes > limit
                         && visit.before.map(u64::from) != Some(limit)
@@ -139,8 +156,8 @@ fn compare_retained(
                 }
                 _ => actual,
             };
-            witnessed.extend(std::iter::repeat_n(result, same.len()));
-            if let (Ok(limit), Ok(bytes), Ok(answer)) = (minimum, actual, &best)
+            witnessed.extend(std::iter::repeat_n((certified_minimum, result), same.len()));
+            if let (Ok(limit), Ok(bytes), Ok(answer)) = (certified_minimum, actual, &best)
                 && bytes > limit
             {
                 let kind = if !visit.rewritten {
@@ -163,7 +180,7 @@ fn compare_retained(
             costs.extend(std::iter::repeat_n(actual, same.len()));
         }
         report.graph(minimum, &costs);
-        certified.graph(minimum, &witnessed);
+        certified.observations(witnessed.into_iter());
     }
 }
 
@@ -246,6 +263,7 @@ impl Corpus {
                 }
                 let plan: Vec<_> = encoded
                     .split(',')
+                    .filter(|_| encoded != "empty" || !graph.classes.is_empty())
                     .map(|index| (index != "-").then(|| index.parse().unwrap()))
                     .collect();
                 let proposed = verify(&graph, &plan);

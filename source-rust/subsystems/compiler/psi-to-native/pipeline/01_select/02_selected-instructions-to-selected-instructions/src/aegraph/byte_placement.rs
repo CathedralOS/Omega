@@ -2,6 +2,48 @@
 //! solely on captured alternative data. No production scheduler calls.
 use super::byte_oracle::{Graph, Solution};
 
+/// A direct output can overwrite any input with cutoff zero. Pick a
+/// distinct mandatory input per root. At most one of these roots can
+/// write directly. Every other read must already have been saved, or
+/// computed into a temporary, costing at least one copy per root.
+/// Only count single-choice roots and leaves to rule out alternatives.
+pub(super) fn required_copies(graph: &Graph, cutoffs: &str) -> Option<u64> {
+    let mut limits = cutoffs.strip_prefix(',')?.split(',');
+    let mut exposed = vec![false; graph.classes.len()];
+    for (class, choices) in graph.classes.iter().enumerate() {
+        for choice in choices {
+            if choice.name.starts_with("input~") || choice.name.starts_with("vector~") {
+                let cutoff = limits.next()?.parse::<usize>().ok()?;
+                if cutoff > graph.roots.len() {
+                    return None;
+                }
+                exposed[class] = choices.len() == 1 && cutoff == 0;
+            }
+        }
+    }
+    if limits.next().is_some() {
+        return None;
+    }
+    let mut counted = vec![false; graph.classes.len()];
+    let mut independent = 0u64;
+    for &root in &graph.roots {
+        if std::mem::replace(&mut counted[root], true) {
+            continue;
+        }
+        let [choice] = graph.classes[root].as_slice() else {
+            continue;
+        };
+        if let Some(input) = std::iter::once(root)
+            .chain(choice.children.iter().copied())
+            .find(|&class| exposed[class])
+        {
+            exposed[input] = false;
+            independent += 1;
+        }
+    }
+    Some(independent.saturating_sub(1))
+}
+
 /// An external input records the first output whose destination could reuse
 /// its home. Later destinations could reuse it too. A witness must finish
 /// all reads of that input before writing any such destination. The action
@@ -95,4 +137,15 @@ fn an_input_must_be_read_before_an_overlapping_result() {
     assert_eq!(witness(&graph, &best, ""), None);
     graph.classes[0][0].name = "input~0".into();
     assert_eq!(witness(&graph, &best, ",0,0"), None);
+    assert_eq!(required_copies(&graph, ",0,0"), Some(1));
+    assert_eq!(required_copies(&graph, ",0,1"), Some(0));
+    assert_eq!(required_copies(&graph, ",0"), None);
+    graph.roots.push(0);
+    assert_eq!(required_copies(&graph, ",0,0"), Some(1));
+    graph.classes[0].push(Choice {
+        name: "Const(7)~1".into(),
+        bytes: Some(4),
+        children: Vec::new(),
+    });
+    assert_eq!(required_copies(&graph, ",0,0"), Some(0));
 }

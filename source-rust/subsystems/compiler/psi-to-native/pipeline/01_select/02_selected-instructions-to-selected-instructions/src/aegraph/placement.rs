@@ -5,8 +5,14 @@ use super::{AeGraph, DpExtraction, EClassId, ENode, VirtualRegisterId};
 #[derive(Clone, Copy, Default)]
 struct Action {
     predecessors: u64,
+    dependencies: u64,
     destination_position: Option<usize>,
     input_last_use: Option<usize>,
+}
+
+pub(super) struct Placement {
+    pub(super) order: Vec<EClassId>,
+    pub(super) deferred: Vec<bool>,
 }
 
 /// The caller makes all external inputs available before issuing any action.
@@ -14,7 +20,7 @@ struct Action {
 /// may precede that action. Unrooted inputs appear first and emit no code.
 ///
 /// Use one machine word per predecessor set to bound the pairwise hazard
-/// checks. Larger regions and precedence cycles use the scratch fallback.
+/// checks. Larger regions use the scratch fallback.
 pub(super) fn schedule(
     graph: &AeGraph,
     dp: &DpExtraction,
@@ -22,7 +28,7 @@ pub(super) fn schedule(
     outputs: &[(VirtualRegisterId, usize)],
     roots: &[EClassId],
     last_use: &[Option<usize>],
-) -> Option<Vec<EClassId>> {
+) -> Option<Placement> {
     if order.len() > u64::BITS as usize || outputs.len() != roots.len() {
         return None;
     }
@@ -65,7 +71,7 @@ pub(super) fn schedule(
             if let Some(position) = actions[dependency].input_last_use {
                 earliest = Some(earliest.map_or(position, |prior| prior.min(position)));
             } else {
-                actions[index].predecessors |= 1 << dependency;
+                actions[index].dependencies |= 1 << dependency;
             }
         }
         // A destination can overlap an input that died at or before its
@@ -80,15 +86,36 @@ pub(super) fn schedule(
         }
     }
 
-    // Preserve the extractor's order among ready instructions.
+    // Break a write hazard by issuing a ready computation into a fresh
+    // temporary. Never break a true data dependency. Prefer a reader
+    // that unblocks other writes over a constant that cannot help.
+    let mut deferred = vec![false; graph.class_count()];
     while pending != 0 {
-        let index = actions.iter().enumerate().position(|(index, action)| {
-            pending & (1 << index) != 0 && pending & action.predecessors == 0
-        })?;
+        let ready = |index: usize| {
+            pending & (1 << index) != 0 && pending & actions[index].dependencies == 0
+        };
+        let index = if let Some(index) = (0..actions.len())
+            .find(|&index| ready(index) && pending & actions[index].predecessors == 0)
+        {
+            index
+        } else {
+            let blockers = actions
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| pending & (1 << index) != 0)
+                .fold(0u64, |mask, (_, action)| mask | action.predecessors);
+            let index =
+                (0..actions.len()).find(|&index| ready(index) && blockers & (1 << index) != 0)?;
+            deferred[graph.find_const(order[index]).0 as usize] = true;
+            index
+        };
         pending &= !(1 << index);
         result.push(order[index]);
     }
-    Some(result)
+    Some(Placement {
+        order: result,
+        deferred,
+    })
 }
 
 #[cfg(test)]
@@ -113,6 +140,8 @@ mod tests {
         let dp = DpExtraction::solve_roots(graph, &model, roots);
         let order = dp.schedule_roots(graph, roots);
         schedule(graph, &dp, &order, &outputs, roots, last_use)
+            .filter(|plan| !plan.deferred.contains(&true))
+            .map(|plan| plan.order)
     }
 
     #[test]
@@ -152,6 +181,14 @@ mod tests {
         let second = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
         let roots = [first, second];
         assert_eq!(placed(&graph, &roots, &[Some(0), Some(0)]), None);
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let dp = DpExtraction::solve_roots(&graph, &model, &roots);
+        let outputs = [(VirtualRegisterId(2), 0), (VirtualRegisterId(3), 1)];
+        let plan = schedule(&graph, &dp, &roots, &outputs, &roots, &[Some(0), Some(0)]).unwrap();
+        assert_eq!(
+            plan.deferred.iter().filter(|&&deferred| deferred).count(),
+            1
+        );
         assert_eq!(
             placed(&graph, &roots, &[Some(2), Some(0)]),
             Some(vec![second, first])

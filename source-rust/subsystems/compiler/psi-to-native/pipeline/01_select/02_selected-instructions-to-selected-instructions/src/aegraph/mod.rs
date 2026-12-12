@@ -1339,6 +1339,16 @@ fn optimize_pure_region(
         }
     }
     if scratch.live_out_vregs.is_empty() {
+        // Only a pure, unclobbering region with no demanded result can
+        // be replaced by the empty sequence. Edge and memory operations
+        // have already been excluded by the region boundary.
+        if region.iter().all(|row| row.clobbers.is_empty()) {
+            #[cfg(feature = "dag-bytes")]
+            if let Some(capture) = capture {
+                capture.empty();
+            }
+            return Some((Vec::new(), 0));
+        }
         return None;
     }
 
@@ -1965,7 +1975,7 @@ fn optimize_pure_region(
     }
     // Only search for a new order if the current one needs a temporary.
     // Materialize each class in its first output and fan out from there.
-    // Cycles and oversized regions keep the preservation plan above.
+    // Defer cyclic writes. Oversized regions keep the plan above.
     let direct = if !preserved.is_empty()
         || internal_outputs
             .iter()
@@ -1983,7 +1993,7 @@ fn optimize_pure_region(
         None
     };
     let mut direct_copies = 0;
-    if direct.is_some() {
+    if let Some(placement) = &direct {
         external_copies.clear();
         internal_outputs.clear();
         preserved.clear();
@@ -1992,7 +2002,16 @@ fn optimize_pure_region(
             scratch.root_classes.iter().zip(&scratch.live_out_vregs)
         {
             let primary = &mut primary_root_for_class[class.0 as usize];
-            if primary.is_some() {
+            if placement.deferred[class.0 as usize] {
+                if matches!(
+                    eg.node(dp.class_cost(&eg, class)?.best_node),
+                    ENode::External(_) | ENode::ExternalVec(_)
+                ) && !internal_outputs.iter().any(|&(prior, _, _)| prior == class)
+                {
+                    direct_copies += 1;
+                }
+                internal_outputs.push((class, destination, position));
+            } else if primary.is_some() {
                 internal_outputs.push((class, destination, position));
             } else {
                 *primary = Some((destination, position));
@@ -2042,12 +2061,14 @@ fn optimize_pure_region(
                 }
                 let (destination, position) = primary_root_for_class[class.0 as usize]?;
                 let original = &region[position];
-                if matches!(original.kind, SelectedInstructionKind::WrappingSubtractI64)
-                    && matches!(
-                        node,
-                        ENode::SubImm(_, 1..=128) | ENode::AddImm(_, -128..=127)
-                    )
-                {
+                if matches!(
+                    original.kind,
+                    SelectedInstructionKind::WrappingSubtractI64
+                        | SelectedInstructionKind::ExactSubtractI64 { .. }
+                ) && matches!(
+                    node,
+                    ENode::SubImm(_, 1..=128) | ENode::AddImm(_, -128..=127)
+                ) {
                     changed = true;
                 } else if emit_rows
                     .build_instruction(
@@ -2100,13 +2121,36 @@ fn optimize_pure_region(
             }
         }
     }
-    for &c in direct.as_ref().unwrap_or(&schedule) {
+    for &c in direct
+        .as_ref()
+        .map_or(&schedule, |placement| &placement.order)
+    {
         let root = eg.find_const(c);
         let cost = dp.class_cost(&eg, root)?;
         let node = eg.node(cost.best_node);
         if let ENode::External(v) | ENode::ExternalVec(v) = node {
             class_vreg[root.0 as usize] = Some(v);
-            if let Some((destination, position)) = primary_root_for_class[root.0 as usize] {
+            if direct
+                .as_ref()
+                .is_some_and(|placement| placement.deferred[root.0 as usize])
+            {
+                let id = alloc_inst_id(next_inst_id);
+                let vector = is_vec128[v.0 as usize];
+                let register_class = if vector {
+                    emit_rows.vec128_class?
+                } else {
+                    gpr64_class
+                };
+                let temporary =
+                    alloc_scratch_vreg(next_vreg_id, register_class, vector, id, new_scratch_vregs);
+                let provenance = SelectedInstructionProvenance::default();
+                emitted.push(if vector {
+                    emit_rows.build_vec_copy(v, temporary, id, provenance)?
+                } else {
+                    emit_rows.build_copy(v, temporary, id, provenance)
+                });
+                class_vreg[root.0 as usize] = Some(temporary);
+            } else if let Some((destination, position)) = primary_root_for_class[root.0 as usize] {
                 let original = &region[position];
                 let mut provenance = original.provenance.clone();
                 if !attached_merged_prov {
