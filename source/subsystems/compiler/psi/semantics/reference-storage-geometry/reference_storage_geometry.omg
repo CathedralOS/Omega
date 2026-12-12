@@ -108,43 +108,38 @@ machine checked_add_u64(
     }
 }
 
-// Linear-proof checked multiplication via binary doubling (64 steps max).
+// Linear-proof checked multiplication via binary doubling.
 machine checked_mul_loop(
     a: u64,
     b: u64,
-    acc: u64,
-    fuel: u64
+    acc: u64
 ) -> U64Option
-    terminates by fuel
+    terminates by b
 {
     match b == 0u64 {
         true -> U64Option { valid: true, value: acc },
-        false ->
-            match fuel == 0u64 {
-                true -> U64Option { valid: false, value: 0u64 },
-                false -> {
-                    let next_acc: U64Option = match (b & 1u64) != 0u64 {
-                        true -> checked_add_u64(acc, a),
-                        false -> U64Option { valid: true, value: acc }
-                    };
-                    match next_acc.valid {
-                        false -> U64Option { valid: false, value: 0u64 },
-                        true -> {
-                            let half_b: u64 = b / 2u64;
-                            match half_b == 0u64 {
-                                true -> next_acc,
-                                false -> {
-                                    let doubled: U64Option = checked_add_u64(a, a);
-                                    match doubled.valid {
-                                        false -> U64Option { valid: false, value: 0u64 },
-                                        true -> checked_mul_loop(doubled.value, half_b, next_acc.value, fuel - 1u64)
-                                    }
-                                }
+        false -> {
+            let next_acc: U64Option = match (b & 1u64) != 0u64 {
+                true -> checked_add_u64(acc, a),
+                false -> U64Option { valid: true, value: acc }
+            };
+            match next_acc.valid {
+                false -> U64Option { valid: false, value: 0u64 },
+                true -> {
+                    let half_b: u64 = b / 2u64;
+                    match half_b == 0u64 {
+                        true -> next_acc,
+                        false -> {
+                            let doubled: U64Option = checked_add_u64(a, a);
+                            match doubled.valid && half_b < b {
+                                false -> U64Option { valid: false, value: 0u64 },
+                                true -> checked_mul_loop(doubled.value, half_b, next_acc.value)
                             }
                         }
                     }
                 }
             }
+        }
     }
 }
 
@@ -152,7 +147,7 @@ machine checked_mul_u64(
     a: u64,
     b: u64
 ) -> U64Option {
-    checked_mul_loop(a, b, 0u64, 65u64)
+    checked_mul_loop(a, b, 0u64)
 }
 
 public machine align_up(
@@ -178,17 +173,22 @@ public machine align_up(
 // Mirrors ReferenceStorageRegion::alignment_at: largest power-of-two <= base_alignment dividing byte_offset.
 machine align_at_loop(
     byte_offset: u64,
-    candidate: u64,
-    fuel: u64
+    candidate: u64
 ) -> u64
-    terminates by fuel
+    terminates by candidate
 {
-    match fuel == 0u64 || candidate <= 1u64 {
+    match candidate <= 1u64 {
         true -> 1u64,
         false ->
             match byte_offset % candidate == 0u64 {
                 true -> candidate,
-                false -> align_at_loop(byte_offset, candidate / 2u64, fuel - 1u64)
+                false -> {
+                    let half: u64 = candidate / 2u64;
+                    match half < candidate {
+                        true -> align_at_loop(byte_offset, half),
+                        false -> 1u64
+                    }
+                }
             }
     }
 }
@@ -201,7 +201,7 @@ public machine region_alignment_at(
         false -> U64Option { valid: false, value: 0u64 },
         true -> U64Option {
                 valid: true,
-                value: align_at_loop(byte_offset, base_alignment, 64u64)
+                value: align_at_loop(byte_offset, base_alignment)
             }
     }
 }
@@ -468,15 +468,20 @@ machine symbolic_dfs_loop(
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64],
     stack_len: u64,
-    fuel: u64
+    unvisited: u64,
+    stack_rem: u64
 ) -> bool
-    requires stack_node.length == stack_cursor.length && stack_len <= stack_node.length
-    terminates by fuel
+    requires stack_node.length == stack_cursor.length
+        && stack_len <= stack_node.length
+        && edges.length <= 1000000u64
+        && unvisited <= 1000000u64
+        && stack_rem <= 1000000000000u64
+    terminates by 1000002u64 * unvisited + stack_rem
 {
     match stack_len == 0u64 {
         true -> false,
         false ->
-            match fuel == 0u64 {
+            match stack_rem == 0u64 {
                 true -> true,
                 false -> {
                     let top: u64 = stack_len - 1u64;
@@ -489,12 +494,12 @@ machine symbolic_dfs_loop(
                             match node.kind {
                                 0u64 -> {
                                     state [cur] = 2u64;
-                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
                                 },
                                 1u64 -> true,
                                 2u64 -> {
                                     state [cur] = 2u64;
-                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
                                 },
                                 3u64 ->
                                     match node.symbolic_length {
@@ -503,7 +508,7 @@ machine symbolic_dfs_loop(
                                             match cursor > 0u64 {
                                                 true -> {
                                                     state [cur] = 2u64;
-                                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
                                                 },
                                                 false -> {
                                                     stack_cursor[top] = 1u64;
@@ -513,23 +518,40 @@ machine symbolic_dfs_loop(
                                                         true ->
                                                             match state [child] == 0u64 {
                                                                 false ->
-                                                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, stack_len, fuel - 1u64),
+                                                                    symbolic_dfs_loop(
+                                                                        nodes,
+                                                                        edges,
+                                                                        state,
+                                                                        stack_node,
+                                                                        stack_cursor,
+                                                                        stack_len,
+                                                                        unvisited,
+                                                                        stack_rem - 1u64
+                                                                    ),
                                                                 true ->
-                                                                    match stack_len < stack_node.length {
+                                                                    match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
                                                                         false -> true,
                                                                         true -> {
-                                                                            state [child] = 1u64;
-                                                                            stack_node[stack_len] = child;
-                                                                            stack_cursor[stack_len] = 0u64;
-                                                                            symbolic_dfs_loop(
-                                                                                nodes,
-                                                                                edges,
-                                                                                state,
-                                                                                stack_node,
-                                                                                stack_cursor,
-                                                                                stack_len + 1u64,
-                                                                                fuel - 1u64
-                                                                            )
+                                                                            let next_u: u64 = unvisited - 1u64;
+                                                                            let next_s: u64 = stack_rem + edges.length + 1u64;
+                                                                            match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
+                                                                                false -> true,
+                                                                                true -> {
+                                                                                    state [child] = 1u64;
+                                                                                    stack_node[stack_len] = child;
+                                                                                    stack_cursor[stack_len] = 0u64;
+                                                                                    symbolic_dfs_loop(
+                                                                                        nodes,
+                                                                                        edges,
+                                                                                        state,
+                                                                                        stack_node,
+                                                                                        stack_cursor,
+                                                                                        stack_len + 1u64,
+                                                                                        next_u,
+                                                                                        next_s
+                                                                                    )
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                             }
@@ -541,7 +563,7 @@ machine symbolic_dfs_loop(
                                     match cursor >= node.edge_len {
                                         true -> {
                                             state [cur] = 2u64;
-                                            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
                                         },
                                         false ->
                                             match node.edge_start <= edges.length && cursor < edges.length - node.edge_start {
@@ -550,7 +572,17 @@ machine symbolic_dfs_loop(
                                                     let edge: TypeEdgeRow = edges[node.edge_start + cursor];
                                                     stack_cursor[top] = cursor + 1u64;
                                                     match edge.is_erased {
-                                                        true -> symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, stack_len, fuel - 1u64),
+                                                        true ->
+                                                            symbolic_dfs_loop(
+                                                                nodes,
+                                                                edges,
+                                                                state,
+                                                                stack_node,
+                                                                stack_cursor,
+                                                                stack_len,
+                                                                unvisited,
+                                                                stack_rem - 1u64
+                                                            ),
                                                         false ->
                                                             match edge.is_symbolic_scalar {
                                                                 true -> true,
@@ -568,24 +600,33 @@ machine symbolic_dfs_loop(
                                                                                         stack_node,
                                                                                         stack_cursor,
                                                                                         stack_len,
-                                                                                        fuel - 1u64
+                                                                                        unvisited,
+                                                                                        stack_rem - 1u64
                                                                                     ),
                                                                                 true ->
-                                                                                    match stack_len < stack_node.length {
+                                                                                    match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
                                                                                         false -> true,
                                                                                         true -> {
-                                                                                            state [child] = 1u64;
-                                                                                            stack_node[stack_len] = child;
-                                                                                            stack_cursor[stack_len] = 0u64;
-                                                                                            symbolic_dfs_loop(
-                                                                                                nodes,
-                                                                                                edges,
-                                                                                                state,
-                                                                                                stack_node,
-                                                                                                stack_cursor,
-                                                                                                stack_len + 1u64,
-                                                                                                fuel - 1u64
-                                                                                            )
+                                                                                            let next_u: u64 = unvisited - 1u64;
+                                                                                            let next_s: u64 = stack_rem + edges.length + 1u64;
+                                                                                            match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
+                                                                                                false -> true,
+                                                                                                true -> {
+                                                                                                    state [child] = 1u64;
+                                                                                                    stack_node[stack_len] = child;
+                                                                                                    stack_cursor[stack_len] = 0u64;
+                                                                                                    symbolic_dfs_loop(
+                                                                                                        nodes,
+                                                                                                        edges,
+                                                                                                        state,
+                                                                                                        stack_node,
+                                                                                                        stack_cursor,
+                                                                                                        stack_len + 1u64,
+                                                                                                        next_u,
+                                                                                                        next_s
+                                                                                                    )
+                                                                                                }
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                             }
@@ -610,19 +651,18 @@ public machine layout_is_symbolic(
     root: u64,
     state: @mutable [u64],
     stack_node: @mutable [u64],
-    stack_cursor: @mutable [u64],
-    fuel: u64
+    stack_cursor: @mutable [u64]
 ) -> bool
     requires stack_node.length == stack_cursor.length
 {
-    match root < nodes.length && root < state.length && stack_node.length > 0u64 {
+    match root < nodes.length && root < state.length && stack_node.length > 0u64 && nodes.length <= 1000000u64 && edges.length <= 1000000u64 {
         false -> true,
         true -> {
             clear_u64_loop(state, 0u64);
             state [root] = 1u64;
             stack_node[0u64] = root;
             stack_cursor[0u64] = 0u64;
-            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, 1u64, fuel)
+            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, 1u64, nodes.length, edges.length + 2u64)
         }
     }
 }
@@ -715,15 +755,22 @@ machine geom_dfs_loop(
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64],
     stack_len: u64,
-    fuel: u64
+    unvisited: u64,
+    stack_rem: u64
 ) -> u64
-    requires state.length == node_size.length && state.length == node_align.length && stack_node.length == stack_cursor.length && stack_len <= stack_node.length
-    terminates by fuel
+    requires state.length == node_size.length
+        && state.length == node_align.length
+        && stack_node.length == stack_cursor.length
+        && stack_len <= stack_node.length
+        && edges.length <= 1000000u64
+        && unvisited <= 1000000u64
+        && stack_rem <= 1000000000000u64
+    terminates by 1000002u64 * unvisited + stack_rem
 {
     match stack_len == 0u64 {
         true -> GEOM_OK,
         false ->
-            match fuel == 0u64 {
+            match stack_rem == 0u64 {
                 true -> GEOM_ERR_UNRESOLVED,
                 false -> {
                     let top: u64 = stack_len - 1u64;
@@ -738,13 +785,13 @@ machine geom_dfs_loop(
                                     node_size[cur] = node.leaf_size;
                                     node_align[cur] = node.leaf_align;
                                     state [cur] = 2u64;
-                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, fuel - 1u64)
+                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
                                 },
                                 2u64 -> {
                                     node_size[cur] = node.leaf_size;
                                     node_align[cur] = node.leaf_align;
                                     state [cur] = 2u64;
-                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, fuel - 1u64)
+                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
                                 },
                                 3u64 ->
                                     match node.symbolic_length {
@@ -772,26 +819,35 @@ machine geom_dfs_loop(
                                                                                 stack_node,
                                                                                 stack_cursor,
                                                                                 stack_len,
-                                                                                fuel - 1u64
+                                                                                unvisited,
+                                                                                stack_rem - 1u64
                                                                             ),
                                                                         false ->
-                                                                            match stack_len < stack_node.length {
+                                                                            match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
                                                                                 false -> GEOM_ERR_UNRESOLVED,
                                                                                 true -> {
-                                                                                    state [child] = 1u64;
-                                                                                    stack_node[stack_len] = child;
-                                                                                    stack_cursor[stack_len] = 0u64;
-                                                                                    geom_dfs_loop(
-                                                                                        nodes,
-                                                                                        edges,
-                                                                                        state,
-                                                                                        node_size,
-                                                                                        node_align,
-                                                                                        stack_node,
-                                                                                        stack_cursor,
-                                                                                        stack_len + 1u64,
-                                                                                        fuel - 1u64
-                                                                                    )
+                                                                                    let next_u: u64 = unvisited - 1u64;
+                                                                                    let next_s: u64 = stack_rem + edges.length + 1u64;
+                                                                                    match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
+                                                                                        false -> GEOM_ERR_UNRESOLVED,
+                                                                                        true -> {
+                                                                                            state [child] = 1u64;
+                                                                                            stack_node[stack_len] = child;
+                                                                                            stack_cursor[stack_len] = 0u64;
+                                                                                            geom_dfs_loop(
+                                                                                                nodes,
+                                                                                                edges,
+                                                                                                state,
+                                                                                                node_size,
+                                                                                                node_align,
+                                                                                                stack_node,
+                                                                                                stack_cursor,
+                                                                                                stack_len + 1u64,
+                                                                                                next_u,
+                                                                                                next_s
+                                                                                            )
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                     }
@@ -818,7 +874,8 @@ machine geom_dfs_loop(
                                                                                 stack_node,
                                                                                 stack_cursor,
                                                                                 top,
-                                                                                fuel - 1u64
+                                                                                unvisited,
+                                                                                stack_rem - 1u64
                                                                             )
                                                                         }
                                                                     }
@@ -859,7 +916,8 @@ machine geom_dfs_loop(
                                                                 stack_node,
                                                                 stack_cursor,
                                                                 top,
-                                                                fuel - 1u64
+                                                                unvisited,
+                                                                stack_rem - 1u64
                                                             )
                                                         }
                                                     }
@@ -878,7 +936,8 @@ machine geom_dfs_loop(
                                                                 stack_node,
                                                                 stack_cursor,
                                                                 stack_len,
-                                                                fuel - 1u64
+                                                                unvisited,
+                                                                stack_rem - 1u64
                                                             ),
                                                         false -> {
                                                             let child: u64 = edge.child_node;
@@ -900,26 +959,35 @@ machine geom_dfs_loop(
                                                                                         stack_node,
                                                                                         stack_cursor,
                                                                                         stack_len,
-                                                                                        fuel - 1u64
+                                                                                        unvisited,
+                                                                                        stack_rem - 1u64
                                                                                     ),
                                                                                 false ->
-                                                                                    match stack_len < stack_node.length {
+                                                                                    match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
                                                                                         false -> GEOM_ERR_UNRESOLVED,
                                                                                         true -> {
-                                                                                            state [child] = 1u64;
-                                                                                            stack_node[stack_len] = child;
-                                                                                            stack_cursor[stack_len] = 0u64;
-                                                                                            geom_dfs_loop(
-                                                                                                nodes,
-                                                                                                edges,
-                                                                                                state,
-                                                                                                node_size,
-                                                                                                node_align,
-                                                                                                stack_node,
-                                                                                                stack_cursor,
-                                                                                                stack_len + 1u64,
-                                                                                                fuel - 1u64
-                                                                                            )
+                                                                                            let next_u: u64 = unvisited - 1u64;
+                                                                                            let next_s: u64 = stack_rem + edges.length + 1u64;
+                                                                                            match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
+                                                                                                false -> GEOM_ERR_UNRESOLVED,
+                                                                                                true -> {
+                                                                                                    state [child] = 1u64;
+                                                                                                    stack_node[stack_len] = child;
+                                                                                                    stack_cursor[stack_len] = 0u64;
+                                                                                                    geom_dfs_loop(
+                                                                                                        nodes,
+                                                                                                        edges,
+                                                                                                        state,
+                                                                                                        node_size,
+                                                                                                        node_align,
+                                                                                                        stack_node,
+                                                                                                        stack_cursor,
+                                                                                                        stack_len + 1u64,
+                                                                                                        next_u,
+                                                                                                        next_s
+                                                                                                    )
+                                                                                                }
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                             }
@@ -948,12 +1016,11 @@ public machine compute_type_geometry(
     node_size: @mutable [u64],
     node_align: @mutable [u64],
     stack_node: @mutable [u64],
-    stack_cursor: @mutable [u64],
-    fuel: u64
+    stack_cursor: @mutable [u64]
 ) -> GeometryResult
     requires state.length == node_size.length && state.length == node_align.length && stack_node.length == stack_cursor.length
 {
-    match root < nodes.length && root < state.length && stack_node.length > 0u64 {
+    match root < nodes.length && root < state.length && stack_node.length > 0u64 && nodes.length <= 1000000u64 && edges.length <= 1000000u64 {
         false -> GeometryResult {
                 status: GEOM_ERR_MISSING,
                 byte_size: 0u64,
@@ -966,7 +1033,7 @@ public machine compute_type_geometry(
             state [root] = 1u64;
             stack_node[0u64] = root;
             stack_cursor[0u64] = 0u64;
-            let status: u64 = geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, 1u64, fuel);
+            let status: u64 = geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, 1u64, nodes.length, edges.length + 2u64);
             match status == GEOM_OK {
                 true -> GeometryResult {
                         status: GEOM_OK,

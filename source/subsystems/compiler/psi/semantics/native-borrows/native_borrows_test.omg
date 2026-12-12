@@ -228,8 +228,7 @@ public machine test_trace_local_opaque_offset_separation()
         @mutable v1[..],
         @mutable deps[..],
         @mutable op_stack[..],
-        @mutable i1[..],
-        32u64
+        @mutable i1[..]
     );
     require_true(!r_adj.opaque && !r_adj.exact && r_adj.param_count == 1u64);
 
@@ -244,8 +243,7 @@ public machine test_trace_local_opaque_offset_separation()
         @mutable v2[..],
         @mutable deps[..],
         @mutable op_stack[..],
-        @mutable i2[..],
-        32u64
+        @mutable i2[..]
     );
     require_true(r_cyc.opaque && r_cyc.param_count == 1u64);
 }
@@ -279,7 +277,7 @@ public machine test_returned_storage_necessary_block_and_authority()
             path_is_inline: true
         }
     ];
-    let cs: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @segs[..], 0u64, 0u64, 1u64, 8u64);
+    let cs: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @segs[..], 0u64, 0u64, 1u64);
     require_true(cs.kind == |nb|::RET_BORROWED && cs.ordinal == 3u64 && cs.portable_len == 1u64 && !cs.exact);
     require_true(|nb|::common_storage_prefix_len(@segs[..], 1u64, 2u64, 3u64, 1u64) == 1u64);
 
@@ -294,7 +292,7 @@ public machine test_returned_storage_necessary_block_and_authority()
     mutable rem1: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable proc1: [bool; 5] = [false, false, false, false, false];
     mutable req1: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable rem1[..], @mutable proc1[..], @mutable req1[..], 16u64));
+    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable rem1[..], @mutable proc1[..], @mutable req1[..]));
 
     let escaping: [|nb|::CfgEdgeRow; 5] = [
         |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
@@ -306,7 +304,7 @@ public machine test_returned_storage_necessary_block_and_authority()
     mutable rem2: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable proc2: [bool; 5] = [false, false, false, false, false];
     mutable req2: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(!|nb|::necessary_block(0u64, 3u64, @escaping[..], @mutable rem2[..], @mutable proc2[..], @mutable req2[..], 16u64));
+    require_true(!|nb|::necessary_block(0u64, 3u64, @escaping[..], @mutable rem2[..], @mutable proc2[..], @mutable req2[..]));
 
     // required_authority_kind.
     require_true(|nb|::required_authority_kind(|nb|::OP_UPGRADE_MUT, false, 0u64) == |nb|::AUTH_UPGRADE_MUT);

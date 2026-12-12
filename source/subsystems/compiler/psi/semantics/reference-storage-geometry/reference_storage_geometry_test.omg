@@ -277,9 +277,9 @@ public machine test_sum_init_symbolic_and_geometry()
         0u64
     ];
 
-    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 3u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..], 64u64));
-    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 5u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..], 64u64));
-    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 6u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..], 64u64));
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 3u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..]));
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 5u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..]));
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 6u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..]));
 
     let g3: |rsg|::GeometryResult = |rsg|::compute_type_geometry(
         @nodes[..],
@@ -289,8 +289,7 @@ public machine test_sum_init_symbolic_and_geometry()
         @mutable node_size[..],
         @mutable node_align[..],
         @mutable stack_node[..],
-        @mutable stack_cursor[..],
-        64u64
+        @mutable stack_cursor[..]
     );
     require_true(g3.status == |rsg|::GEOM_OK && g3.byte_size == 48u64 && g3.byte_alignment == 8u64);
 
@@ -302,8 +301,7 @@ public machine test_sum_init_symbolic_and_geometry()
         @mutable node_size[..],
         @mutable node_align[..],
         @mutable stack_node[..],
-        @mutable stack_cursor[..],
-        64u64
+        @mutable stack_cursor[..]
     );
     require_true(g7.status == |rsg|::GEOM_ERR_RECURSIVE);
 }
