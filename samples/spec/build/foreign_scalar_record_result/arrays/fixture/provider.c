@@ -20,7 +20,8 @@ _Static_assert(sizeof(((struct word *)0)->guard) == 4, "Word.guard has four byte
 _Static_assert(_Alignof(struct word) == _Alignof(int64_t), "Word retains scalar alignment");
 _Static_assert(sizeof(struct division) == 32, "Division contains two complete Words");
 _Static_assert(offsetof(struct division, parts) == 0, "parts starts at zero");
-_Static_assert(offsetof(struct division, parts[1]) == 16, "the second Word retains its element stride");
+_Static_assert(offsetof(struct division, parts) + sizeof(((struct division *)0)->parts[0]) == 16,
+               "the second Word retains its element stride");
 _Static_assert(sizeof(((struct division *)0)->parts) == 32, "parts has two Word elements");
 _Static_assert(_Alignof(struct division) == _Alignof(int64_t), "Division retains ordinary record alignment");
 
