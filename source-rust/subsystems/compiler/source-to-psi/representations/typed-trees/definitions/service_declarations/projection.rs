@@ -97,9 +97,13 @@ pub(crate) mod applied_receivers {
                     }
                 }
             });
-            if requirement_identities.len() > 1 {
-                requirement_identities
-                    .sort_by(|left, right| identities.text(*left).cmp(identities.text(*right)));
+            if requirement_identities.len() > 1
+                && !requirement_identities
+                    .is_sorted_by(|left, right| identities.text(*left) <= identities.text(*right))
+            {
+                requirement_identities.sort_unstable_by(|left, right| {
+                    identities.text(*left).cmp(identities.text(*right))
+                });
             }
             let application = scope
                 .portable_application_identity(program)
@@ -118,6 +122,16 @@ pub(crate) mod applied_receivers {
         }
         if let Some(ancestors) = applications.get_mut(1..)
             && ancestors.len() > 1
+            && !ancestors.is_sorted_by(|left, right| {
+                identities
+                    .text(left.trait_name)
+                    .cmp(identities.text(right.trait_name))
+                    .then_with(|| {
+                        left.trait_package_identity
+                            .cmp(&right.trait_package_identity)
+                    })
+                    .is_le()
+            })
         {
             ancestors.sort_by(|left, right| {
                 identities
@@ -192,10 +206,16 @@ pub(crate) mod correspondence {
             let mut by_source = (0..rows.len()).collect::<Vec<_>>();
             let mut by_identity = (0..rows.len()).collect::<Vec<_>>();
             if rows.len() > 1 {
-                by_source.sort_unstable_by_key(|position| {
-                    (source_key(rows[*position].source), *position)
-                });
-                by_identity.sort_unstable_by_key(|position| rows[*position].identity);
+                if !by_source
+                    .is_sorted_by_key(|position| (source_key(rows[*position].source), *position))
+                {
+                    by_source.sort_unstable_by_key(|position| {
+                        (source_key(rows[*position].source), *position)
+                    });
+                }
+                if !by_identity.is_sorted_by_key(|position| rows[*position].identity) {
+                    by_identity.sort_unstable_by_key(|position| rows[*position].identity);
+                }
             }
             Self {
                 rows,
@@ -209,14 +229,25 @@ pub(crate) mod correspondence {
             source: super::ServiceRequirementSource,
         ) -> Option<crate::source_state::type_identity::CallableIdentityId> {
             let key = (source.declaring_trait, source.symbol);
-            let first = self.by_source.partition_point(|position| {
-                source_key(self.rows[*position].source) < source_key(key)
-            });
+            if self.by_source.len() <= 1 {
+                let row = self.rows.first()?;
+                return (row.source == key).then_some(row.identity.1);
+            }
+            let target = source_key(key);
+            let first = self
+                .by_source
+                .partition_point(|position| source_key(self.rows[*position].source) < target);
             let row = &self.rows[*self.by_source.get(first)?];
             (row.source == key).then_some(row.identity.1)
         }
 
         fn has_unique_source(&self, key: RequirementKey, symbol: symbols::SymbolHandle) -> bool {
+            if self.by_identity.len() <= 1 {
+                return self
+                    .rows
+                    .first()
+                    .is_some_and(|row| row.identity == key && row.source.1 == symbol);
+            }
             let first = self
                 .by_identity
                 .partition_point(|position| self.rows[*position].identity < key);
@@ -1034,7 +1065,19 @@ fn service_progress_establishment_routes(
             }
         })
         .collect::<Vec<_>>();
-    if routes.len() > 1 {
+    if routes.len() > 1
+        && !routes.windows(2).all(|pair| {
+            pair[0]
+                .kind
+                .cmp(&pair[1].kind)
+                .then_with(|| {
+                    identities
+                        .text(pair[0].requirement_identity)
+                        .cmp(identities.text(pair[1].requirement_identity))
+                })
+                .is_lt()
+        })
+    {
         routes.sort_by(|left, right| {
             left.kind.cmp(&right.kind).then_with(|| {
                 identities
@@ -1073,7 +1116,20 @@ fn service_entry_claims(
             &mut claims,
         );
     }
-    if claims.len() > 1 {
+    if claims.len() > 1
+        && !claims.windows(2).all(|pair| {
+            pair[0]
+                .parameter_index
+                .cmp(&pair[1].parameter_index)
+                .then_with(|| {
+                    identities
+                        .text(pair[0].carrier_identity)
+                        .cmp(identities.text(pair[1].carrier_identity))
+                })
+                .then_with(|| pair[0].domain.cmp(&pair[1].domain))
+                .is_lt()
+        })
+    {
         claims.sort_by(|left, right| {
             left.parameter_index
                 .cmp(&right.parameter_index)
@@ -1112,7 +1168,11 @@ fn service_result_claims(
         signature.symbol,
         &mut claims,
     );
-    if claims.len() > 1 {
+    if claims.len() > 1
+        && !claims
+            .windows(2)
+            .all(|pair| pair[0].domain < pair[1].domain)
+    {
         claims.sort_by(|left, right| left.domain.cmp(&right.domain));
         claims.dedup_by(|left, right| left.domain == right.domain);
     }
@@ -1350,7 +1410,7 @@ fn service_reach_names<'program>(
                 Ok(())
             })?;
     }
-    if names.len() > 1 {
+    if names.len() > 1 && !names.windows(2).all(|pair| pair[0] < pair[1]) {
         names.sort_unstable();
         names.dedup();
     }
@@ -1436,7 +1496,7 @@ fn invocation_entries<'program>(
             }
         }
     }
-    if entries.len() > 1 {
+    if entries.len() > 1 && !entries.windows(2).all(|pair| pair[0] < pair[1]) {
         entries.sort_unstable();
         entries.dedup();
     }
