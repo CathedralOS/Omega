@@ -384,16 +384,17 @@ public machine test_full_case_count_and_exclusion_queue()
     crashes? Trap
 {
     // Type 64 has 128 cases, all requiring type 1. Types 2 through 63
-    // depend on type 64, so its last case fills the rest of the queue.
+    // depend on type 64 and themselves. The seed needs no queue slot,
+    // so all 63 remaining types can have waiting dependents.
     mutable types: [|inh|::TypeContractDesc; 64];
-    mutable edges: [|inh|::OwnedFieldEdge; 190];
+    mutable edges: [|inh|::OwnedFieldEdge; 252];
     fill_types(@mutable types[..], 0u64);
     types[0].requires_false = true;
     types[63].is_sum = true;
     types[63].case_count = 128u64;
     fill_dependencies(@mutable edges[..], 0u64);
     mutable case_empty: [bool; 128];
-    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 64u64, @edges[..], 190u64, @mutable case_empty[..]);
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 64u64, @edges[..], 252u64, @mutable case_empty[..]);
     require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 18446744073709551615u64);
     require_true(case_empty[0] && case_empty[127]);
 
@@ -423,14 +424,18 @@ public machine test_full_case_count_and_exclusion_queue()
     {
         transition index < edges.length {
             true -> {
-                match index < 62u64 {
-                    true -> {
+                match {
+                    index < 62u64 -> {
                         edges[index].owner_idx = index + 1u64;
                         edges[index].child_id = 64u64;
                     },
-                    false -> {
+                    index < 124u64 -> {
+                        edges[index].owner_idx = index - 61u64;
+                        edges[index].child_id = index - 60u64;
+                    },
+                    _ -> {
                         edges[index].is_case = true;
-                        edges[index].case_idx = index - 62u64;
+                        edges[index].case_idx = index - 124u64;
                         edges[index].owner_idx = 63u64;
                         edges[index].child_id = 1u64;
                     }

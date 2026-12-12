@@ -177,10 +177,12 @@ machine find_in_contracts(
 machine exclude_type(
     type_index: u64,
     type_empty: @mutable [bool],
+    type_first_link: @[u32],
     queue: @mutable [u32],
     queue_length: u64
 ) -> u64
     requires type_index < type_empty.length
+    requires type_empty.length == type_first_link.length
     requires queue_length <= queue.length
     ensures queue_length <= result && result <= queue.length
 {
@@ -188,9 +190,11 @@ machine exclude_type(
         true -> queue_length,
         false -> {
             type_empty[type_index] = true;
-            match queue_length < queue.length && type_index <= 4294967295u64 {
+            // Later fields see this proof immediately. Only existing links need a visit.
+            let first_link: u32 = type_first_link[type_index];
+            match first_link != NO_LINK && queue_length < queue.length {
                 true -> {
-                    queue[queue_length] = type_index as u32;
+                    queue[queue_length] = first_link;
                     queue_length + 1u64
                 },
                 false -> queue_length
@@ -205,15 +209,17 @@ machine notify_dependent(
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     pending_case_owner: @mutable [u32],
+    type_first_link: @[u32],
     queue: @mutable [u32],
     queue_length: u64
 ) -> u64
     requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_link.length
     requires queue_length <= queue.length
     ensures queue_length <= result && result <= queue.length
 {
     transition {
-        !is_case && dependent_index < type_empty.length -> exclude_type(dependent_index, type_empty, queue, queue_length),
+        !is_case && dependent_index < type_empty.length -> exclude_type(dependent_index, type_empty, type_first_link, queue, queue_length),
         !is_case || dependent_index >= pending_case_owner.length -> queue_length,
         pending_case_owner[dependent_index] == 0u32 -> queue_length,
         _ -> {
@@ -226,7 +232,7 @@ machine notify_dependent(
                     let remaining: u32 = type_cases_left[owner] - 1u32;
                     type_cases_left[owner] = remaining;
                     match remaining == 0u32 {
-                        true -> exclude_type(owner, type_empty, queue, queue_length),
+                        true -> exclude_type(owner, type_empty, type_first_link, queue, queue_length),
                         false -> queue_length
                     }
                 }
@@ -437,9 +443,11 @@ machine seed_cases_step(
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     pending_case_owner: @mutable [u32],
+    type_first_link: @[u32],
     queue: @mutable [u32]
 ) -> u64
     requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_link.length
     requires queue_length <= queue.length
     requires count <= 64u64
     requires case_index <= count
@@ -451,10 +459,10 @@ machine seed_cases_step(
         false -> {
             let excluded: bool = ((mask >> case_index) & 1u64) != 0u64;
             let next_length: u64 = match excluded && case_index <= pending_case_owner.length && base <= pending_case_owner.length - case_index {
-                true -> notify_dependent(true, base + case_index, type_empty, type_cases_left, pending_case_owner, queue, queue_length),
+                true -> notify_dependent(true, base + case_index, type_empty, type_cases_left, pending_case_owner, type_first_link, queue, queue_length),
                 false -> queue_length
             };
-            seed_cases_step(mask, base, case_index + 1u64, count, next_length, type_empty, type_cases_left, pending_case_owner, queue)
+            seed_cases_step(mask, base, case_index + 1u64, count, next_length, type_empty, type_cases_left, pending_case_owner, type_first_link, queue)
         }
     }
 }
@@ -483,16 +491,18 @@ machine seed_type(
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     pending_case_owner: @mutable [u32],
+    type_first_link: @[u32],
     queue: @mutable [u32]
 ) -> u64
     requires type_empty.length == type_cases_left.length
     requires index < type_empty.length
+    requires type_empty.length == type_first_link.length
     requires queue_length <= queue.length
     ensures result <= queue.length
 {
     let case_count: u64 = row.case_count as u64;
     match row.requires_false {
-        true -> exclude_type(index, type_empty, queue, queue_length),
+        true -> exclude_type(index, type_empty, type_first_link, queue, queue_length),
         false ->
             match row.shape_kind == SHAPE_SUM && row.excluded_case_mask != 0u64 {
                 false -> queue_length,
@@ -501,7 +511,18 @@ machine seed_type(
                         true -> case_count,
                         false -> 64u64
                     };
-                    seed_cases_step(row.excluded_case_mask, first_case, 0u64, mask_count, queue_length, type_empty, type_cases_left, pending_case_owner, queue)
+                    seed_cases_step(
+                        row.excluded_case_mask,
+                        first_case,
+                        0u64,
+                        mask_count,
+                        queue_length,
+                        type_empty,
+                        type_cases_left,
+                        pending_case_owner,
+                        type_first_link,
+                        queue
+                    )
                 }
             }
     }
@@ -563,7 +584,7 @@ machine init_types_step(
             type_first_link[index] = NO_LINK;
             let case_count: u64 = declared_cases as u64;
             let next_cases: u64 = initialize_cases(index, first_case, case_count, pending_case_owner);
-            let next_length: u64 = seed_type(row, index, first_case, queue_length, type_empty, type_cases_left, pending_case_owner, queue);
+            let next_length: u64 = seed_type(row, index, first_case, queue_length, type_empty, type_cases_left, pending_case_owner, type_first_link, queue);
             init_types_step(
                 contracts,
                 total_len,
@@ -620,7 +641,16 @@ machine wire_dependency(
     transition {
         child >= type_count -> progress,
         type_empty[child] -> {
-            let length: u64 = notify_dependent(is_case, dependent, type_empty, type_cases_left, pending_case_owner, queue, progress.queue_length);
+            let length: u64 = notify_dependent(
+                is_case,
+                dependent,
+                type_empty,
+                type_cases_left,
+                pending_case_owner,
+                type_first_link,
+                queue,
+                progress.queue_length
+            );
             PropagationState { link_count: progress.link_count, queue_length: length }
         },
         child < start -> progress,
@@ -891,11 +921,13 @@ machine walk_links_step(
     link_is_case: @[bool],
     link_dependent: @[u32],
     link_next: @[u32],
+    type_first_link: @[u32],
     queue: @mutable [u32]
 ) -> u64
     requires type_empty.length == type_cases_left.length
     requires link_is_case.length == link_dependent.length
     requires link_is_case.length == link_next.length
+    requires type_empty.length == type_first_link.length
     requires queue_length <= queue.length
     ensures result <= queue.length
     terminates by budget
@@ -910,7 +942,16 @@ machine walk_links_step(
                     let is_case: bool = link_is_case[link_index];
                     let dependent: u64 = link_dependent[link_index] as u64;
                     let next_link: u32 = link_next[link_index];
-                    let next_length: u64 = notify_dependent(is_case, dependent, type_empty, type_cases_left, pending_case_owner, queue, queue_length);
+                    let next_length: u64 = notify_dependent(
+                        is_case,
+                        dependent,
+                        type_empty,
+                        type_cases_left,
+                        pending_case_owner,
+                        type_first_link,
+                        queue,
+                        queue_length
+                    );
                     walk_links_step(
                         next_link,
                         budget - 1u64,
@@ -921,6 +962,7 @@ machine walk_links_step(
                         link_is_case,
                         link_dependent,
                         link_next,
+                        type_first_link,
                         queue
                     )
                 }
@@ -955,23 +997,19 @@ machine propagate_exclusions(
     transition max_links == 0u64 || cursor >= queue_length {
         true -> queue_length,
         false -> {
-            let node: u64 = queue[cursor] as u64;
-            let next_length: u64 = match node < type_first_link.length {
-                false -> queue_length,
-                true ->
-                    walk_links_step(
-                        type_first_link[node],
-                        max_links,
-                        queue_length,
-                        type_empty,
-                        type_cases_left,
-                        pending_case_owner,
-                        link_is_case,
-                        link_dependent,
-                        link_next,
-                        queue
-                    )
-            };
+            let next_length: u64 = walk_links_step(
+                queue[cursor],
+                max_links,
+                queue_length,
+                type_empty,
+                type_cases_left,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                type_first_link,
+                queue
+            );
             propagate_exclusions(
                 cursor + 1u64,
                 next_length,

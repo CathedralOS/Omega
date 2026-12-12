@@ -371,7 +371,7 @@ struct Type {
 struct Propagation {
     heads: Vec<LinkId>,
     links: Vec<Link>,
-    queue: Vec<usize>,
+    queue: Vec<LinkId>,
 }
 
 impl Propagation {
@@ -487,14 +487,14 @@ impl Inhabitation {
             let requires = contracts.requires(index);
             if !requires.is_empty() {
                 if predicates_are_false(requires) {
-                    self.exclude(index);
+                    self.exclude(index, start);
                 } else if count != 0 {
                     let subject_root = crate::theorems::data_subjects::invariant_self();
                     for case in 0..count {
                         if let Some(case_id) = contracts.case_id(index, case)
                             && predicates_exclude_case(requires, subject_root, case_id)
                         {
-                            self.notify(Dependent::Case(first_case + case));
+                            self.notify(Dependent::Case(first_case + case), start);
                         }
                     }
                 }
@@ -526,7 +526,7 @@ impl Inhabitation {
                     return;
                 }
                 if self.types[child].empty {
-                    self.notify(dependent);
+                    self.notify(dependent, start);
                 } else if child >= start {
                     self.propagation
                         .attach(child - start, total - start, dependent);
@@ -537,18 +537,14 @@ impl Inhabitation {
             }
         }
 
-        if self.propagation.links.is_empty() {
-            return Ok(());
-        }
         let mut cursor = 0;
         while cursor < self.propagation.queue.len() {
-            let child = self.propagation.queue[cursor] - start;
+            let mut link = self.propagation.queue[cursor];
             cursor += 1;
-            let mut link = self.propagation.heads[child];
             while let Some(index) = link.index() {
                 let edge = &self.propagation.links[index];
                 link = edge.next;
-                self.notify(edge.dependent());
+                self.notify(edge.dependent(), start);
             }
         }
         Ok(())
@@ -699,23 +695,28 @@ impl Inhabitation {
         }
     }
 
-    fn exclude(&mut self, index: usize) {
+    fn exclude(&mut self, index: usize, start: usize) {
         if !self.types[index].empty {
             self.types[index].empty = true;
-            self.propagation.queue.push(index);
+            // Later fields see the proof directly, so this chain is complete.
+            if let Some(&head) = self.propagation.heads.get(index - start)
+                && head.index().is_some()
+            {
+                self.propagation.queue.push(head);
+            }
         }
     }
 
-    fn notify(&mut self, dependent: Dependent) {
+    fn notify(&mut self, dependent: Dependent, start: usize) {
         match dependent {
-            Dependent::Type(owner) => self.exclude(owner),
+            Dependent::Type(owner) => self.exclude(owner, start),
             Dependent::Case(index) => {
                 let Some(owner) = self.cases[index].take() else {
                     return;
                 };
                 self.types[owner].cases_left -= 1;
                 if self.types[owner].cases_left == 0 {
-                    self.exclude(owner);
+                    self.exclude(owner, start);
                 }
             }
         }
@@ -1237,6 +1238,33 @@ mod tests {
         for raw in [2, 5, 6] {
             assert_eq!(query.status(id(raw)), Status::Unknown);
         }
+    }
+
+    #[test]
+    fn only_waiting_dependents_need_a_queue_entry() {
+        let declarations = [
+            empty(1),
+            declaration(2, record(&[1])),
+            declaration(3, sum(&[&[2]])),
+            declaration(4, record(&[4])),
+            declaration(5, record(&[3])),
+            declaration(6, record(&[7])),
+            declaration(7, record(&[5])),
+        ];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::from_slice(&declarations[..5]))
+            .unwrap();
+        assert_eq!(query.status(id(4)), Status::Unknown);
+        assert_eq!(query.status(id(5)), Status::ProvedEmpty);
+        assert_eq!(query.propagation.queue.capacity(), 0);
+
+        // Type 6 already waits on type 7 when the latter becomes empty.
+        query
+            .extend(&TerminalContracts::from_slice(&declarations))
+            .unwrap();
+        assert_eq!(query.status(id(6)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(7)), Status::ProvedEmpty);
     }
 
     #[test]
