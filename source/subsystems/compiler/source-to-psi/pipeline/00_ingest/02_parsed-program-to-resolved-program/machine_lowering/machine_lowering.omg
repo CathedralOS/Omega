@@ -1,0 +1,264 @@
+// Stage 02 machine lowering: interface exposure, nested-machine validation,
+// supply-mode classification, compiler-derived selection partition assignment,
+// termination plan summary, assembly target intersection, and body status.
+
+public const EXPOSURE_PRIVATE: u8 = 0u8;
+public const EXPOSURE_PUBLIC: u8 = 1u8;
+
+public const SUPPLY_COMPILER_PROVIDED: u8 = 0u8;
+public const SUPPLY_TOP_LEVEL_REQUIREMENT: u8 = 1u8;
+public const SUPPLY_EXTERNAL_REALIZATION: u8 = 2u8;
+public const SUPPLY_ADMISSION_CLAIM: u8 = 3u8;
+public const SUPPLY_BOUNDARY: u8 = 4u8;
+public const SUPPLY_CHECKED_BODY: u8 = 5u8;
+
+public const TERM_PUBLISHED_TERMINATES: u8 = 0u8;
+public const TERM_PUBLISHED_NO_GUARANTEE: u8 = 1u8;
+public const TERM_INTERNAL_DERIVED: u8 = 2u8;
+
+public const BODY_STATUS_COMPLETE: u8 = 0u8;
+public const BODY_STATUS_DEFERRED: u8 = 1u8;
+
+public const ASM_TARGET_ANY: u8 = 0u8;
+public const ASM_TARGET_X86_64: u8 = 1u8;
+public const ASM_TARGET_AARCH64: u8 = 2u8;
+public const ASM_TARGET_CONFLICT: u8 = 255u8;
+
+public data MachineHeaderFlags [copy] {
+    is_public: bool;
+    is_boundary: bool;
+    is_bodyless: bool;
+    has_spelling: bool;
+    has_attached_data: bool;
+    has_satisfies: bool;
+    has_lexical_parent: bool;
+}
+
+public data SupplyClassificationInput [copy] {
+    header: MachineHeaderFlags;
+    is_float_operation_requirement: bool;
+    has_via_binding: bool;
+    has_via_expression: bool;
+    is_compiler_owned_boundary: bool;
+    authors_ensures_fact: bool;
+}
+
+public data PartitionClassificationInput [copy] {
+    parent_has_partition: bool;
+    parent_partition_ordinal: u64;
+    machine_ordinal: u64;
+    has_default_body_trait: bool;
+    name_is_source_backed: bool;
+    satisfies_count: u32;
+    single_has_requirement: bool;
+    single_trait_source_backed: bool;
+    single_req_source_backed: bool;
+    single_has_alias: bool;
+    single_has_via: bool;
+    single_has_via_expression: bool;
+    has_attached_data: bool;
+}
+
+public data PartitionResult [copy] {
+    has_partition: bool;
+    ordinal: u64;
+}
+
+public data TerminationPlanSummary [copy] {
+    interface_kind: u8;
+    has_implementation_witness: bool;
+    has_rank_range: bool;
+}
+
+public machine is_token_bearing_boundary_signature(
+    header: MachineHeaderFlags
+) -> bool {
+    header.is_boundary && header.is_bodyless && header.has_spelling
+}
+
+public machine is_bare_bodyless_signature(
+    header: MachineHeaderFlags
+) -> bool {
+    header.is_bodyless && !header.is_boundary && !header.has_satisfies
+}
+
+public machine machine_interface_exposure(
+    header: MachineHeaderFlags
+) -> u8 {
+    match header.is_public || (header.is_boundary && !is_token_bearing_boundary_signature(header)) {
+        true -> EXPOSURE_PUBLIC,
+        false -> EXPOSURE_PRIVATE
+    }
+}
+
+public machine nested_machine_header_is_valid(
+    header: MachineHeaderFlags
+) -> bool {
+    match header.has_lexical_parent {
+        false -> true,
+        true -> !(header.is_public || header.has_attached_data || header.is_boundary || header.has_spelling)
+    }
+}
+
+public machine classify_machine_supply_mode(
+    input: SupplyClassificationInput
+) -> u8 {
+    let header: MachineHeaderFlags = input.header;
+    let compiler_provided: bool = is_bare_bodyless_signature(header);
+    match compiler_provided {
+        true -> SUPPLY_COMPILER_PROVIDED,
+        false -> {
+            let top_level_req: bool = is_token_bearing_boundary_signature(header) || (header.is_bodyless && header.is_boundary && input.is_float_operation_requirement);
+            match top_level_req {
+                true -> SUPPLY_TOP_LEVEL_REQUIREMENT,
+                false ->
+                    match header.is_bodyless {
+                        true ->
+                            match input.has_via_binding || input.has_via_expression {
+                                true -> SUPPLY_EXTERNAL_REALIZATION,
+                                false ->
+                                    match header.is_boundary {
+                                        false -> SUPPLY_CHECKED_BODY,
+                                        true ->
+                                            match input.is_compiler_owned_boundary {
+                                                true -> SUPPLY_BOUNDARY,
+                                                false ->
+                                                    match input.authors_ensures_fact {
+                                                        true -> SUPPLY_ADMISSION_CLAIM,
+                                                        false -> SUPPLY_BOUNDARY
+                                                    }
+                                            }
+                                    }
+                            },
+                        false ->
+                            match header.is_boundary {
+                                true -> SUPPLY_BOUNDARY,
+                                false -> SUPPLY_CHECKED_BODY
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_compiler_selection_partition(
+    input: PartitionClassificationInput
+) -> PartitionResult {
+    match input.parent_has_partition {
+        true -> PartitionResult { has_partition: true, ordinal: input.parent_partition_ordinal },
+        false ->
+            match input.has_default_body_trait {
+                true -> PartitionResult { has_partition: true, ordinal: input.machine_ordinal },
+                false ->
+                    match input.name_is_source_backed {
+                        true -> PartitionResult { has_partition: false, ordinal: 0u64 },
+                        false ->
+                            match input.satisfies_count == 1u32 {
+                                false ->
+                                    match input.has_attached_data {
+                                        true -> PartitionResult { has_partition: true, ordinal: input.machine_ordinal },
+                                        false -> PartitionResult { has_partition: false, ordinal: 0u64 }
+                                    },
+                                true ->
+                                    match !input.single_has_requirement || input.single_trait_source_backed || input.single_req_source_backed
+                                            || input.single_has_alias || input.single_has_via || input.single_has_via_expression {
+                                        true -> PartitionResult { has_partition: false, ordinal: 0u64 },
+                                        false -> PartitionResult { has_partition: true, ordinal: input.machine_ordinal }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_termination_interface(
+    terminates_guarantee: bool,
+    is_boundary: bool,
+    is_bodyless: bool
+) -> u8 {
+    match terminates_guarantee {
+        true -> TERM_PUBLISHED_TERMINATES,
+        false ->
+            match is_boundary || is_bodyless {
+                true -> TERM_PUBLISHED_NO_GUARANTEE,
+                false -> TERM_INTERNAL_DERIVED
+            }
+    }
+}
+
+public machine build_termination_plan_summary(
+    terminates_guarantee: bool,
+    is_boundary: bool,
+    is_bodyless: bool,
+    ranking_subject_count: u32,
+    ranking_range_valid: bool
+) -> TerminationPlanSummary {
+    let has_witness: bool = ranking_subject_count > 0u32;
+    TerminationPlanSummary {
+        interface_kind: classify_termination_interface(terminates_guarantee, is_boundary, is_bodyless),
+        has_implementation_witness: has_witness,
+        has_rank_range: has_witness && ranking_range_valid
+    }
+}
+
+public machine classify_machine_body_status(
+    defer_machine_bodies: bool,
+    is_bodyless: bool
+) -> u8 {
+    match defer_machine_bodies && !is_bodyless {
+        true -> BODY_STATUS_DEFERRED,
+        false -> BODY_STATUS_COMPLETE
+    }
+}
+
+public machine structural_type_equations_pending(
+    declares_equations: bool,
+    lowerer_pending: bool,
+    requires_argument_recovery: bool
+) -> bool {
+    declares_equations && (lowerer_pending || !requires_argument_recovery)
+}
+
+public machine intersect_asm_target_applicability(
+    left: u8,
+    right: u8
+) -> u8 {
+    match left == ASM_TARGET_CONFLICT || right == ASM_TARGET_CONFLICT {
+        true -> ASM_TARGET_CONFLICT,
+        false ->
+            match left == ASM_TARGET_ANY {
+                true -> right,
+                false ->
+                    match right == ASM_TARGET_ANY || left == right {
+                        true -> left,
+                        false -> ASM_TARGET_CONFLICT
+                    }
+            }
+    }
+}
+
+machine fold_asm_targets_loop(
+    state_targets: @[u8],
+    index: u64,
+    accum: u8
+) -> u8
+    requires index <= state_targets.length
+    terminates by state_targets.length - index
+{
+    match index < state_targets.length {
+        false -> accum,
+        true -> {
+            let next: u8 = intersect_asm_target_applicability(accum, state_targets[index]);
+            match next == ASM_TARGET_CONFLICT {
+                true -> ASM_TARGET_CONFLICT,
+                false -> fold_asm_targets_loop(state_targets, index + 1u64, next)
+            }
+        }
+    }
+}
+
+public machine fold_state_asm_target_requirements(
+    state_targets: @[u8]
+) -> u8 {
+    fold_asm_targets_loop(state_targets, 0u64, ASM_TARGET_ANY)
+}

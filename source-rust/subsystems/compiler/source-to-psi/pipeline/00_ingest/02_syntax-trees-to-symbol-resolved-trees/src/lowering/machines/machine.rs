@@ -42,10 +42,16 @@ mod type_equations {
         syntax: &SyntaxTrees,
         machine: &Machine,
     ) -> Result<MachineTypeEquations, Diagnostic> {
-        let parameters = syntax.items.type_parameters(machine.type_parameters);
         let equations =
             crate::declarations::machine_equations::machine_type_equations(syntax, machine);
-        let declares_equations = !equations.is_empty();
+        if equations.is_empty() {
+            return Ok(MachineTypeEquations {
+                definitions: HandleSpan::empty(),
+                requires_argument_recovery: false,
+                declares_equations: false,
+            });
+        }
+        let parameters = syntax.items.type_parameters(machine.type_parameters);
         let requires_argument_recovery = equations
             .iter()
             .any(crate::declarations::type_equations::TypeEquation::requires_argument_recovery);
@@ -59,6 +65,13 @@ mod type_equations {
         for equation in equations {
             equation.validate_kind("machine")?;
             equation.structural_definitions(syntax, &binders, &mut definitions);
+        }
+        if definitions.is_empty() {
+            return Ok(MachineTypeEquations {
+                definitions: HandleSpan::empty(),
+                requires_argument_recovery,
+                declares_equations: true,
+            });
         }
         let mut lowered = Vec::with_capacity(definitions.len());
         for (parameter, definition) in definitions {
@@ -79,7 +92,7 @@ mod type_equations {
                 .declared_type_equations
                 .insert_many(lowered),
             requires_argument_recovery,
-            declares_equations,
+            declares_equations: true,
         })
     }
 
@@ -392,32 +405,40 @@ fn lower_lexical_machine_parts(
         .map(|name| lower_name(syntax_trees, name));
     let termination_plan = build_termination_plan(syntax_trees, machine);
 
-    let supply_mode = {
-        let via_binding = syntax_items(syntax_trees)
-            .satisfies_clauses(machine.satisfies)
-            .iter()
-            .find_map(|clause| clause.via.as_ref())
-            .map(|value| external_binding_identity(syntax_trees, value));
-        let has_via_expression = syntax_items(syntax_trees)
-            .satisfies_clauses(machine.satisfies)
-            .iter()
-            .any(|clause| clause.via_expression.is_valid());
-        if compiler_provided {
-            source_declarations::MachineSupplyMode::CompilerProvided
-        } else if crate::lowering::machine_supply::is_token_bearing_boundary_signature(machine) || (machine.bodyless
+    let supply_mode = if compiler_provided {
+        source_declarations::MachineSupplyMode::CompilerProvided
+    } else if crate::lowering::machine_supply::is_token_bearing_boundary_signature(machine)
+        || (machine.bodyless
             && machine.boundary
             && sealed_intrinsic(lowerer, syntax_trees, machine)
                 == Some(
                     language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement,
                 ))
-        {
-            // Named and token-bound catalog declarations have the same supply
-            // meaning. Exact sealed source custody nominates the declaration;
-            // typing and receiving still authenticate its full numeric contract.
-            source_declarations::MachineSupplyMode::TopLevelRequirement
-        } else if machine.bodyless && (via_binding.is_some() || has_via_expression) {
+    {
+        // Named and token-bound catalog declarations have the same supply
+        // meaning. Exact sealed source custody nominates the declaration;
+        // typing and receiving still authenticate its full numeric contract.
+        source_declarations::MachineSupplyMode::TopLevelRequirement
+    } else if machine.bodyless {
+        let mut via_binding = None;
+        let mut has_via_expression = false;
+        for clause in syntax_items(syntax_trees).satisfies_clauses(machine.satisfies) {
+            if via_binding.is_none()
+                && let Some(binding) = &clause.via
+            {
+                via_binding = Some(binding);
+            }
+            if clause.via_expression.is_valid() {
+                has_via_expression = true;
+            }
+            if via_binding.is_some() && has_via_expression {
+                break;
+            }
+        }
+        if via_binding.is_some() || has_via_expression {
             let (binding, mechanism) = via_binding
-                .map(|identity| {
+                .map(|value| {
+                    let identity = external_binding_identity(syntax_trees, value);
                     let mechanism = identity.mechanism();
                     let binding = lowerer
                         .symbol_resolved_trees
@@ -427,26 +448,30 @@ fn lower_lexical_machine_parts(
                 })
                 .unwrap_or((None, None));
             source_declarations::MachineSupplyMode::ExternalRealization { binding, mechanism }
-        } else if machine.bodyless && machine.boundary {
-            let authors_fact = syntax_items(syntax_trees)
-                .capability_contracts(machine.contracts)
-                .iter()
-                .any(|contract| {
-                    matches!(contract.kind, CapabilityContractKind::Ensures)
-                        && !contract.facts.is_empty()
-                });
+        } else if machine.boundary {
             if compiler_owned_boundary(lowerer, syntax_trees, machine) {
                 source_declarations::MachineSupplyMode::Boundary
-            } else if authors_fact {
-                source_declarations::MachineSupplyMode::AdmissionClaim
             } else {
-                source_declarations::MachineSupplyMode::Boundary
+                let authors_fact = syntax_items(syntax_trees)
+                    .capability_contracts(machine.contracts)
+                    .iter()
+                    .any(|contract| {
+                        matches!(contract.kind, CapabilityContractKind::Ensures)
+                            && !contract.facts.is_empty()
+                    });
+                if authors_fact {
+                    source_declarations::MachineSupplyMode::AdmissionClaim
+                } else {
+                    source_declarations::MachineSupplyMode::Boundary
+                }
             }
-        } else if machine.boundary {
-            source_declarations::MachineSupplyMode::Boundary
         } else {
             source_declarations::MachineSupplyMode::CheckedBody
         }
+    } else if machine.boundary {
+        source_declarations::MachineSupplyMode::Boundary
+    } else {
+        source_declarations::MachineSupplyMode::CheckedBody
     };
     lowerer.pending_machine_service_reaches.push(
         crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {
@@ -678,23 +703,25 @@ pub(crate) fn lower_generic_conformance_bounds(
     syntax_trees: &SyntaxTrees,
     bounds: &[syntax::item::GenericConformanceBound],
 ) -> Result<Vec<GenericConformanceBound>, Diagnostic> {
-    bounds
-        .iter()
-        .map(|bound| {
-            Ok(GenericConformanceBound {
-                binder: SymbolHandle::invalid(),
-                binder_name: lower_name(syntax_trees, &bound.binder),
-                trait_symbol: SymbolHandle::invalid(),
-                trait_name: lower_name(syntax_trees, &bound.trait_name),
-                lifetime_arguments: bound
-                    .lifetime_arguments
-                    .iter()
-                    .map(|name| lower_name(syntax_trees, name))
-                    .collect(),
-                arguments: lower_child_type_references(lowerer, syntax_trees, bound.arguments)?,
-            })
-        })
-        .collect()
+    if bounds.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut lowered = Vec::with_capacity(bounds.len());
+    for bound in bounds {
+        lowered.push(GenericConformanceBound {
+            binder: SymbolHandle::invalid(),
+            binder_name: lower_name(syntax_trees, &bound.binder),
+            trait_symbol: SymbolHandle::invalid(),
+            trait_name: lower_name(syntax_trees, &bound.trait_name),
+            lifetime_arguments: bound
+                .lifetime_arguments
+                .iter()
+                .map(|name| lower_name(syntax_trees, name))
+                .collect(),
+            arguments: lower_child_type_references(lowerer, syntax_trees, bound.arguments)?,
+        });
+    }
+    Ok(lowered)
 }
 
 /*
@@ -831,9 +858,13 @@ fn lower_ranking_expressions(
     syntax_trees: &SyntaxTrees,
     source_expressions: HandleSpan<syntax::expression::ExpressionHandle>,
 ) -> Result<HandleSpan<ExpressionHandle>, Diagnostic> {
-    let mut lowered = Vec::new();
+    if source_expressions.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let handles = syntax_expressions(syntax_trees).expression_handles(source_expressions);
+    let mut lowered = Vec::with_capacity(handles.len());
 
-    for expression in syntax_expressions(syntax_trees).expression_handles(source_expressions) {
+    for expression in handles {
         let expression = lower_expression_into_table(lowerer, syntax_trees, *expression)?;
         lowered.push(expression);
     }
@@ -846,6 +877,9 @@ fn lower_machine_trait_conformances(
     syntax_trees: &SyntaxTrees,
     satisfies: HandleSpan<SatisfiesClause>,
 ) -> Result<HandleSpan<TraitConformance>, Diagnostic> {
+    if satisfies.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut span = HandleSpan::empty();
 
     for clause in syntax_trees.items.satisfies_clauses(satisfies) {
@@ -922,11 +956,12 @@ fn lower_machine_states(
     let mut span = HandleSpan::empty();
 
     for (ordinal, state) in syntax_trees.items.state_handles(states).iter().enumerate() {
-        let authored_type = syntax_trees.items.state(*state).return_type;
+        let syntax_state = syntax_trees.items.state(*state);
+        let authored_type = syntax_state.return_type;
         let state = lower_state_node(
             lowerer,
             syntax_trees,
-            syntax_trees.items.state(*state),
+            syntax_state,
             is_public && ordinal == 0,
         )?;
         let state = lowerer
