@@ -63,6 +63,16 @@ impl SeenValueIds {
                     words[word_index] |= mask;
                     true
                 } else {
+                    if let Some(&last_id) = overflow.last() {
+                        match last_id.cmp(&id) {
+                            std::cmp::Ordering::Less => {
+                                overflow.push(id);
+                                return true;
+                            }
+                            std::cmp::Ordering::Equal => return false,
+                            std::cmp::Ordering::Greater => {}
+                        }
+                    }
                     match overflow.binary_search(&id) {
                         Ok(_) => false,
                         Err(pos) => {

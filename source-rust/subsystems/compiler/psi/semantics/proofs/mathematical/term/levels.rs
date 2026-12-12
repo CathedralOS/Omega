@@ -367,6 +367,21 @@ impl NormalLevel {
                 }
             }
         } else {
+            if let Some((last_param, last_offset)) = self.spill.last_mut() {
+                match (*last_param).cmp(&param) {
+                    std::cmp::Ordering::Less => {
+                        self.spill.push((param, offset));
+                        return;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        if offset > *last_offset {
+                            *last_offset = offset;
+                        }
+                        return;
+                    }
+                    std::cmp::Ordering::Greater => {}
+                }
+            }
             match self.spill.binary_search_by_key(&param, |&(p, _)| p) {
                 Ok(idx) => {
                     if offset > self.spill[idx].1 {

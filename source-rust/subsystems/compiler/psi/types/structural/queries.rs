@@ -163,6 +163,16 @@ impl SmallTypeSet {
 
     fn insert(&mut self, id: StructuralTypeId) -> bool {
         if let Some(overflow) = &mut self.overflow {
+            if let Some(&last_id) = overflow.last() {
+                match last_id.cmp(&id) {
+                    std::cmp::Ordering::Less => {
+                        overflow.push(id);
+                        return true;
+                    }
+                    std::cmp::Ordering::Equal => return false,
+                    std::cmp::Ordering::Greater => {}
+                }
+            }
             return match overflow.binary_search(&id) {
                 Ok(_) => false,
                 Err(pos) => {
