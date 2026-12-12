@@ -145,7 +145,7 @@ impl OwnedTextInterner {
         if slot >= self.prefix_len {
             return self.local.text(slot - self.prefix_len);
         }
-        let position = self.prefixes.partition_point(|prefix| prefix.end <= slot);
+        let position = first_prefix_for_slot(&self.prefixes, slot);
         let prefix = self.prefixes.get(position)?;
         prefix.storage.text(slot - prefix.start)
     }
@@ -186,6 +186,27 @@ impl OwnedTextInterner {
             .map(|slot| self.text(slot).expect("a minted slot publishes its text"))
             .collect()
     }
+}
+
+#[inline]
+fn first_prefix_for_slot(prefixes: &[TextPrefix], slot: usize) -> usize {
+    let Some(first) = prefixes.first() else {
+        return 0;
+    };
+    if first.end > slot {
+        return 0;
+    }
+    let last_index = prefixes.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if prefixes[last_index].end <= slot {
+        return prefixes.len();
+    }
+    if last_index == 1 || prefixes[last_index - 1].end <= slot {
+        return last_index;
+    }
+    1 + prefixes[1..last_index].partition_point(|prefix| prefix.end <= slot)
 }
 
 impl TextInternerStorage {
