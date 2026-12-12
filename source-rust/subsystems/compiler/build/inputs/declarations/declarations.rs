@@ -18,3 +18,4 @@ pub use build_declaration::{
 pub use build_request::{BuildDependencySource, BuildEntryPath, BuildRequest};
 pub use dependencies::DependencyPurpose;
 pub use prelude::{BuildPrelude, build_prelude};
+pub(crate) use prelude::{SharedBuildPrelude, shared_build_prelude};
