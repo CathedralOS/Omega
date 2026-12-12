@@ -28,6 +28,9 @@ pub(super) fn substitute_widths(
     type_start: usize,
     operands: &[Operand],
 ) -> Served<()> {
+    if type_start >= program.type_reference_table.type_reference_count() {
+        return Ok(());
+    }
     let integer_operands: Vec<_> = operands
         .iter()
         .filter_map(|operand| {
@@ -129,23 +132,34 @@ pub(super) fn substitute_values(
             .find(|operand| operand.parameter == symbol)
             .and_then(|operand| operand.closed_value.as_ref())
     };
-    let named = program
+    let mut named = Vec::new();
+    let mut has_projection = false;
+    for (handle, node) in program
         .expression_table
         .iter_expressions_from(expression_start)
-        .filter_map(|(handle, node)| match node {
+    {
+        match node {
             ExpressionNode::Name(path)
                 if path.symbol.is_valid()
                     && !path.static_application.is_valid()
                     && path.members.count() == 1 =>
             {
-                value_of(path.symbol).map(|value| (handle, value))
+                if let Some(value) = value_of(path.symbol) {
+                    named.push((handle, value));
+                }
             }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+            ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+                has_projection = true;
+            }
+            _ => {}
+        }
+    }
     for (handle, value) in named {
         let node = value.expression(program)?;
         *program.expression_table.expression_mut(handle) = node;
+    }
+    if !has_projection {
+        return Ok(());
     }
     // Fold field (`Setting.minimum`) and index (`Setting[1]`) projections over
     // materialized literals so contracts and bodies see projected values directly.
@@ -599,21 +613,16 @@ pub(super) fn substituted_const_aggregate(
     };
     match kind {
         AggregateKind::Struct(fields_span) => {
-            let written_fields = program.expression_table.struct_fields(fields_span).to_vec();
-            let mut folded_fields = Vec::with_capacity(written_fields.len());
+            let mut fields = program.expression_table.struct_fields(fields_span).to_vec();
             let mut changed = false;
-            for field in written_fields {
+            for field in &mut fields {
                 let Some((value, field_changed)) =
                     substituted_const_element(program, field.value, operands)?
                 else {
                     return Ok(None);
                 };
                 changed |= field_changed;
-                folded_fields.push(TableStructLiteralField {
-                    name: field.name,
-                    field_symbol: field.field_symbol,
-                    value,
-                });
+                field.value = value;
             }
             if !changed {
                 return Ok(None);
@@ -624,7 +633,7 @@ pub(super) fn substituted_const_aggregate(
                 return Ok(None);
             };
             let mut folded = literal.clone();
-            folded.fields = program.expression_table.insert_struct_fields(folded_fields);
+            folded.fields = program.expression_table.insert_struct_fields(fields);
             Ok(Some(
                 program
                     .expression_table
@@ -632,20 +641,19 @@ pub(super) fn substituted_const_aggregate(
             ))
         }
         AggregateKind::Array(elements) => {
-            let written_elements = program
+            let mut folded_elements = program
                 .expression_table
                 .expression_handles(elements)
                 .to_vec();
-            let mut folded_elements = Vec::with_capacity(written_elements.len());
             let mut changed = false;
-            for element in written_elements {
+            for element in &mut folded_elements {
                 let Some((value, element_changed)) =
-                    substituted_const_element(program, element, operands)?
+                    substituted_const_element(program, *element, operands)?
                 else {
                     return Ok(None);
                 };
                 changed |= element_changed;
-                folded_elements.push(value);
+                *element = value;
             }
             if !changed {
                 return Ok(None);
