@@ -297,6 +297,85 @@ public machine test_live_dep_propagation_and_kahn_ordering()
     assert_true(ord_cyc.status == |re|::ERR_CYCLIC_ANCESTRY);
 }
 
+machine optional_dependency(
+    child: u64,
+    parent: u64,
+    enabled: bool
+) -> |re|::DepPair {
+    // A parent outside the candidate set has no effect on ordering.
+    let target: u64 = match enabled {
+        true -> parent,
+        false -> 3u64
+    };
+    |re|::DepPair { child_idx: child, parent_idx: target }
+}
+
+machine check_release_orders(
+    mask: u64
+) -> bool
+    requires mask <= 512u64
+    terminates by 512u64 - mask
+{
+    transition mask < 512u64 {
+        true -> {
+            // Interleave children to exercise noncontiguous parent chains.
+            let dependencies: [|re|::DepPair; 6] = [
+                optional_dependency(0u64, 1u64, (mask & 1u64) != 0u64),
+                optional_dependency(1u64, 2u64, (mask & 2u64) != 0u64),
+                optional_dependency(2u64, 0u64, (mask & 4u64) != 0u64),
+                optional_dependency(1u64, 0u64, (mask & 8u64) != 0u64),
+                optional_dependency(2u64, 1u64, (mask & 16u64) != 0u64),
+                optional_dependency(0u64, 2u64, (mask & 32u64) != 0u64)
+            ];
+            mutable linear_selected: [bool; 3] = [
+                (mask & 64u64) != 0u64,
+                (mask & 128u64) != 0u64,
+                (mask & 256u64) != 0u64
+            ];
+            mutable heap_selected: [bool; 3] = [linear_selected[0], linear_selected[1], linear_selected[2]];
+            mutable in_degree: [u64; 3];
+            mutable emitted: [bool; 3];
+            mutable linear_order: [u64; 3];
+            mutable slots: [|re|::ReleaseSlot; 3];
+            mutable previous_parent: [u64; 6];
+            mutable ready_heap: [u64; 3];
+            mutable heap_order: [u64; 3];
+            let linear: |re|::OrderResult = |re|::order_reference_ends(
+                3u64,
+                @mutable linear_selected[..],
+                @dependencies[..],
+                @mutable in_degree[..],
+                @mutable emitted[..],
+                @mutable linear_order[..]
+            );
+            let heap: |re|::OrderResult = |re|::order_reference_ends_heap(
+                3u64,
+                @mutable heap_selected[..],
+                @dependencies[..],
+                @mutable slots[..],
+                @mutable previous_parent[..],
+                @mutable ready_heap[..],
+                @mutable heap_order[..]
+            );
+            let same_selection: bool = linear_selected[0] == heap_selected[0] && linear_selected[1] == heap_selected[1] && linear_selected[2] == heap_selected[2];
+            let same_order: bool = (linear.emitted_count < 1u64 || linear_order[0] == heap_order[0]) && (linear.emitted_count < 2u64 || linear_order[1] == heap_order[1])
+                && (linear.emitted_count < 3u64 || linear_order[2] == heap_order[2]);
+            transition linear.status == heap.status && linear.emitted_count == heap.emitted_count && same_selection && same_order {
+                true -> check_release_orders(mask + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_all_three_candidate_release_orders()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    assert_true(check_release_orders(0u64));
+}
+
 public machine test_heap_kahn_ordering_and_candidates_table()
     satisfies ReferenceEndsTests::run
     crashes? Trap
@@ -324,14 +403,16 @@ public machine test_heap_kahn_ordering_and_candidates_table()
     );
 
     mutable selected_heap: [bool; 6] = [true, true, true, true, true, true];
-    mutable in_degree_heap: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable release_slots: [|re|::ReleaseSlot; 6];
+    mutable previous_parent: [u64; 7];
     mutable ready_heap: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable order_heap: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let heap_result: |re|::OrderResult = |re|::order_reference_ends_heap(
         6u64,
         @mutable selected_heap[..],
         @branch_deps[..],
-        @mutable in_degree_heap[..],
+        @mutable release_slots[..],
+        @mutable previous_parent[..],
         @mutable ready_heap[..],
         @mutable order_heap[..]
     );
@@ -353,11 +434,36 @@ public machine test_heap_kahn_ordering_and_candidates_table()
         2u64,
         @mutable selected_cycle[..],
         @cycle_deps[..],
-        @mutable in_degree_heap[..],
+        @mutable release_slots[..],
+        @mutable previous_parent[..],
         @mutable ready_heap[..],
         @mutable order_heap[..]
     );
     assert_true(heap_cycle.status == |re|::ERR_CYCLIC_ANCESTRY);
+
+    // The missing child keeps both branches and the cycle alive. Reuse
+    // scratch from the cyclic case while releasing the independent pair.
+    let retained: [|re|::DepPair; 7] = [
+        |re|::DepPair { child_idx: 0u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 },
+        |re|::DepPair { child_idx: 2u64, parent_idx: 0u64 },
+        |re|::DepPair { child_idx: 3u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 5u64, parent_idx: 4u64 },
+        |re|::DepPair { child_idx: 6u64, parent_idx: 2u64 },
+        |re|::DepPair { child_idx: 6u64, parent_idx: 3u64 }
+    ];
+    mutable selected_retained: [bool; 6] = [true, true, true, true, true, true];
+    let pruned: |re|::OrderResult = |re|::order_reference_ends_heap(
+        6u64,
+        @mutable selected_retained[..],
+        @retained[..],
+        @mutable release_slots[..],
+        @mutable previous_parent[..],
+        @mutable ready_heap[..],
+        @mutable order_heap[..]
+    );
+    assert_true(pruned.status == |re|::ERR_OK && pruned.emitted_count == 2u64);
+    assert_true(order_heap[0] == 5u64 && order_heap[1] == 4u64);
 
     // Candidates flat sorted table parity with Rust's `flat_candidates_preserves_sorted_keys_overwrite_and_group_appends`.
     let empty_entry: |re|::CandidateEntry = |re|::CandidateEntry {

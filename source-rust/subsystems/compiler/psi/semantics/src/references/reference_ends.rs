@@ -3,6 +3,9 @@
 //! available owned regions, then ordinary ReleaseReference operations
 //! carry the result to the checker, interpreter and native lowering.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use super::fixed_index_symmetry::{
     FixedIndexSymmetry, FlatLocationMap, SlotSymmetryExpansion, SlotSymmetryGroup,
     group_symmetric_slots,
@@ -1397,10 +1400,8 @@ fn build_dead_tail_cutoff(
             }
         } else {
             latest_first.extend(0..place_count);
-            if !latest_first.is_sorted_by_key(|&slot| std::cmp::Reverse(touches[slot].last_ordinal))
-            {
-                latest_first
-                    .sort_unstable_by_key(|&slot| std::cmp::Reverse(touches[slot].last_ordinal));
+            if !latest_first.is_sorted_by_key(|&slot| Reverse(touches[slot].last_ordinal)) {
+                latest_first.sort_unstable_by_key(|&slot| Reverse(touches[slot].last_ordinal));
             }
         }
         let mut settled = vec![false; place_count];
@@ -2287,9 +2288,11 @@ fn machine_candidates(
     let mut resolved_paths: Vec<(semantic_vocabulary::StructuralTypeId, ResolvedPathCache)> =
         Vec::new();
     let mut candidates = Candidates::new();
+    let mut selected = Vec::new();
+    let mut release_order = ReleaseOrder::default();
     for (at, locations) in dead_entries {
         let live_at = live.get(at, &predecessors).map(Vec::as_slice);
-        let mut selected: Vec<(DescriptorLocation, Option<Candidate>)> = Vec::new();
+        selected.clear();
         'locations: for location in locations {
             if live_at.is_some_and(|locations| locations.binary_search(&location).is_ok()) {
                 continue;
@@ -2395,96 +2398,134 @@ fn machine_candidates(
         if selected.is_empty() {
             continue;
         }
-        // `locations` is strictly ascending, so `selected` is already sorted by `DescriptorLocation`.
-        let at_deps = dependencies
+        let dependencies_here = dependencies
             .get(at, &predecessors)
             .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        if at_deps.is_empty() {
-            let group: Vec<Candidate> = selected
-                .into_iter()
-                .filter_map(|(_, candidate)| candidate)
-                .collect();
-            candidates.push_group(at, group);
-            continue;
-        }
-        let find_selected = |selected: &[(DescriptorLocation, Option<Candidate>)],
-                             target: &DescriptorLocation|
-         -> Option<usize> {
+            .unwrap_or_default();
+        let ordered = if dependencies_here.is_empty() {
             selected
-                .binary_search_by(|(loc, _)| loc.cmp(target))
-                .ok()
-                .filter(|&idx| selected[idx].1.is_some())
+                .drain(..)
+                .map(|(_, candidate)| candidate.expect("unpruned reference end"))
+                .collect()
+        } else {
+            release_order
+                .order(&mut selected, dependencies_here)
+                .ok_or_else(|| {
+                    let fallback_operation =
+                        cyclic_birth_operation(machine, &retained_inputs, &selected);
+                    Error::at_position(
+                        machine,
+                        at,
+                        fallback_operation,
+                        "reference disposition has cyclic descriptor-storage ancestry",
+                    )
+                })?
         };
-        // Never release a parent descriptor inline at `at` while any dependent
-        // child surviving at `at` is not itself being released here (for
-        // example, a child whose sum case is not established at a join, or a
-        // retained call loan without direct must-authorization).
-        loop {
-            let mut removed = false;
-            for (child, parent) in at_deps {
-                if let Some(parent_idx) = find_selected(&selected, parent)
-                    && find_selected(&selected, child).is_none()
-                {
-                    selected[parent_idx].1 = None;
-                    removed = true;
-                }
-            }
-            if !removed {
-                break;
-            }
-        }
-        // End descriptors that borrow another carrier's storage before
-        // ending that carrier. Arena or block order is not ancestry.
-        let mut dep_edges: Vec<(usize, usize)> = Vec::new();
-        let mut children = vec![0usize; selected.len()];
-        for (child, parent) in at_deps {
-            if let (Some(child_idx), Some(parent_idx)) = (
-                find_selected(&selected, child),
-                find_selected(&selected, parent),
-            ) {
-                dep_edges.push((child_idx, parent_idx));
-                children[parent_idx] += 1;
-            }
-        }
-        debug_assert!(dep_edges.is_sorted());
-        // Maintain `ready` as a flat min-heap (`BinaryHeap<Reverse<usize>>`) so
-        // `.pop()` emits the lexicographically smallest `DescriptorLocation` first
-        // in O(log N) without shifting a sorted `Vec`.
-        let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> = (0..selected.len())
-            .filter(|&slot| selected[slot].1.is_some() && children[slot] == 0)
-            .map(std::cmp::Reverse)
-            .collect();
-        let mut remaining = selected.iter().filter(|(_, c)| c.is_some()).count();
-        let mut ordered = Vec::with_capacity(remaining);
-        while let Some(std::cmp::Reverse(next_slot)) = ready.pop() {
-            let candidate = selected[next_slot]
-                .1
-                .take()
-                .expect("selected reference end");
-            remaining -= 1;
-            ordered.push(candidate);
-            let start = dep_edges.partition_point(|&(child_idx, _)| child_idx < next_slot);
-            let end = dep_edges.partition_point(|&(child_idx, _)| child_idx <= next_slot);
-            for &(_, parent_slot) in &dep_edges[start..end] {
-                children[parent_slot] -= 1;
-                if children[parent_slot] == 0 {
-                    ready.push(std::cmp::Reverse(parent_slot));
-                }
-            }
-        }
         candidates.push_group(at, ordered);
-        if remaining > 0 {
-            let fallback_operation = cyclic_birth_operation(machine, &retained_inputs, &selected);
-            return Err(Error::at_position(
-                machine,
-                at,
-                fallback_operation,
-                "reference disposition has cyclic descriptor-storage ancestry",
-            ));
-        }
     }
     Ok(candidates)
+}
+
+#[derive(Clone, Copy, Default)]
+struct ReleaseSlot {
+    parent_end: usize,
+    remaining_children: usize,
+}
+
+/// Scratch for one machine, reused across all its release positions.
+#[derive(Default)]
+struct ReleaseOrder {
+    slots: Vec<ReleaseSlot>,
+    parents: Vec<usize>,
+    work: Vec<Reverse<usize>>,
+}
+
+impl ReleaseOrder {
+    fn parent_range(&self, child: usize) -> std::ops::Range<usize> {
+        let start = child
+            .checked_sub(1)
+            .map_or(0, |previous| self.slots[previous].parent_end);
+        start..self.slots[child].parent_end
+    }
+
+    /// On a cycle, leave the blocked candidates in place for the diagnostic.
+    fn order(
+        &mut self,
+        selected: &mut [(DescriptorLocation, Option<Candidate>)],
+        dependencies: &[(DescriptorLocation, DescriptorLocation)],
+    ) -> Option<Vec<Candidate>> {
+        self.slots.clear();
+        self.slots.resize(selected.len(), ReleaseSlot::default());
+        self.parents.clear();
+        self.parents.reserve(dependencies.len().min(selected.len()));
+        self.work.clear();
+        self.work.reserve(selected.len());
+
+        // Both tables are sorted by location. Resolve each child once and
+        // pack its parent slots contiguously, in dependency order.
+        debug_assert!(selected.is_sorted_by(|left, right| left.0 < right.0));
+        debug_assert!(dependencies.is_sorted());
+        for group in dependencies.chunk_by(|left, right| left.0 == right.0) {
+            let child = selected.binary_search_by(|(location, _)| location.cmp(&group[0].0));
+            for (_, parent) in group {
+                let Ok(parent_slot) =
+                    selected.binary_search_by(|(location, _)| location.cmp(parent))
+                else {
+                    continue;
+                };
+                if let Ok(child_slot) = child {
+                    self.parents.push(parent_slot);
+                    self.slots[child_slot].parent_end += 1;
+                    self.slots[parent_slot].remaining_children += 1;
+                } else if selected[parent_slot].1.take().is_some() {
+                    self.work.push(Reverse(parent_slot));
+                }
+            }
+        }
+        let mut end = 0;
+        for slot in &mut self.slots {
+            end += slot.parent_end;
+            slot.parent_end = end;
+        }
+
+        // A surviving child keeps its entire ancestry alive. Remove each
+        // ancestor once, including when a retained loan reaches a cycle.
+        while let Some(Reverse(child)) = self.work.pop() {
+            for &parent in &self.parents[self.parent_range(child)] {
+                if selected[parent].1.take().is_some() {
+                    self.work.push(Reverse(parent));
+                }
+            }
+        }
+
+        // Heapify the same work buffer. Always release the lexicographically
+        // first ready location, even when a smaller parent just became ready.
+        let mut remaining = 0;
+        for (slot, (_, candidate)) in selected.iter().enumerate() {
+            if candidate.is_some() {
+                remaining += 1;
+                if self.slots[slot].remaining_children == 0 {
+                    self.work.push(Reverse(slot));
+                }
+            }
+        }
+        let mut ready = BinaryHeap::from(std::mem::take(&mut self.work));
+        let mut ordered = Vec::with_capacity(remaining);
+        while let Some(Reverse(child)) = ready.pop() {
+            ordered.push(selected[child].1.take().expect("selected reference end"));
+            for &parent in &self.parents[self.parent_range(child)] {
+                if selected[parent].1.is_none() {
+                    continue;
+                }
+                self.slots[parent].remaining_children -= 1;
+                if self.slots[parent].remaining_children == 0 {
+                    ready.push(Reverse(parent));
+                }
+            }
+        }
+        self.work = ready.into_vec();
+        (ordered.len() == remaining).then_some(ordered)
+    }
 }
 
 fn grouped_slots_for_type<'a, 't>(
@@ -2855,6 +2896,62 @@ mod tests {
         StructuralTypeDeclaration, StructuralTypeShape, SuccessorEdge, TerminalIdentityIndex,
         TerminalMachine, TerminalMachineResult, ValueDeclaration,
     };
+
+    fn release_location(place: u64) -> DescriptorLocation {
+        DescriptorLocation {
+            root: PlaceId::new(place).unwrap(),
+            path: Vec::new(),
+        }
+    }
+
+    fn release_candidates(count: u64) -> Vec<(DescriptorLocation, Option<Candidate>)> {
+        (1..=count)
+            .map(|place| {
+                let location = release_location(place);
+                let candidate = Candidate {
+                    argument: StructuralArgument {
+                        place: location.root,
+                        path: Vec::new(),
+                        access: StructuralAccess::Owned,
+                    },
+                    unproved_case: None,
+                };
+                (location, Some(candidate))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn release_order_reuses_scratch_for_branches_pruned_ancestors_and_cycles() {
+        let mut order = ReleaseOrder::default();
+        let dependency = |(child, parent)| (release_location(child), release_location(parent));
+        let places = |ordered: Vec<Candidate>| {
+            ordered
+                .into_iter()
+                .map(|candidate| candidate.argument.place.get())
+                .collect::<Vec<_>>()
+        };
+        let branches = [(2, 1), (3, 1), (4, 2), (5, 3), (6, 3)].map(dependency);
+        let ordered = order.order(&mut release_candidates(6), &branches).unwrap();
+        assert_eq!(places(ordered), [4, 2, 5, 6, 3, 1]);
+
+        // Place 7 survives. Its two parents and the cycle above them must
+        // survive too, while the independent pair still ends child first.
+        let retained = [(1, 2), (2, 1), (3, 1), (4, 2), (6, 5), (7, 3), (7, 4)].map(dependency);
+        let ordered = order.order(&mut release_candidates(6), &retained).unwrap();
+        assert_eq!(places(ordered), [6, 5]);
+
+        let mut selected = release_candidates(3);
+        let cycle = [(1, 2), (2, 1)].map(dependency);
+        assert!(order.order(&mut selected, &cycle).is_none());
+        assert!(selected[0].1.is_some() && selected[1].1.is_some() && selected[2].1.is_none());
+
+        let shared_child = [(3, 1), (3, 2)].map(dependency);
+        let ordered = order
+            .order(&mut release_candidates(3), &shared_child)
+            .unwrap();
+        assert_eq!(places(ordered), [3, 1, 2]);
+    }
 
     fn block_edge(
         target: BlockId,
