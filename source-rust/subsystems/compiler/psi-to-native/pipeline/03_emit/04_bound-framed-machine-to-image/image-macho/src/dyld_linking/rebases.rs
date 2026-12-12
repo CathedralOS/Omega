@@ -90,7 +90,8 @@ pub(crate) fn macho_rebase_info_for_segment(
         });
     }
 
-    let mut sites = Vec::new();
+    let mut sites: Vec<MachoRebaseSite> = Vec::new();
+    let mut strictly_increasing = true;
     for (_, relocation) in image.relocation_table.relocations.iter() {
         if relocation.kind != RelocationKind::Absolute64 {
             continue;
@@ -144,6 +145,11 @@ pub(crate) fn macho_rebase_info_for_segment(
                 relocation.offset
             )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
+        if let Some(prev) = sites.last()
+            && relocation.offset <= prev.offset
+        {
+            strictly_increasing = false;
+        }
         sites.push(MachoRebaseSite {
             offset: relocation.offset,
             symbol: relocation.symbol_handle,
@@ -156,17 +162,19 @@ pub(crate) fn macho_rebase_info_for_segment(
             sites,
         });
     }
-    if !sites.is_sorted_by_key(|site| site.offset) {
-        sites.sort_unstable_by_key(|site| site.offset);
-    }
-    if sites
-        .windows(2)
-        .any(|pair| pair[0].offset == pair[1].offset)
-    {
-        return Err(Diagnostic::error(
-            "Mach-O internal pointer relocations contain a duplicate data site",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+    if !strictly_increasing {
+        if !sites.is_sorted_by_key(|site| site.offset) {
+            sites.sort_unstable_by_key(|site| site.offset);
+        }
+        if sites
+            .windows(2)
+            .any(|pair| pair[0].offset == pair[1].offset)
+        {
+            return Err(Diagnostic::error(
+                "Mach-O internal pointer relocations contain a duplicate data site",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        }
     }
 
     let mut bytes = Vec::with_capacity(2 + sites.len() * 4);

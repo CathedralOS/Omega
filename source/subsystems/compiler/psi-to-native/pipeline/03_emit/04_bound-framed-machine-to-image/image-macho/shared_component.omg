@@ -452,11 +452,16 @@ public machine compute_shared_component_identity(
                 true -> "macos_arm64",
                 false -> "macos_x86_64"
             };
-            init_order(order_scratch, exports.length, 0u64);
-            sort_order(pool, exports, order_scratch, exports.length, 1u64);
             |dde|::dde_init(enc, "omega.macho-component-install-name.v1");
             |dde|::dde_bytes(enc, target_name);
-            hash_ordered(enc, pool, exports, order_scratch, exports.length, 0u64);
+            match exports_sorted_by_name(pool, exports, 1u64) {
+                true -> hash_direct(enc, pool, exports, 0u64),
+                false -> {
+                    init_order(order_scratch, exports.length, 0u64);
+                    sort_order(pool, exports, order_scratch, exports.length, 1u64);
+                    hash_ordered(enc, pool, exports, order_scratch, exports.length, 0u64);
+                }
+            };
             let digest: [u8; 32] = |dde|::dde_finish(enc);
             _ = copy_slice_at("omega-component-", out_label, 0u64);
             let hex_res: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable out_label[16..80]);
@@ -472,6 +477,52 @@ public machine compute_shared_component_identity(
                     _ = copy_slice_at(".dylib", out_install_name, 90u64);
                     ComponentIdentityResult { status: SC_OK, label_len: 80u64, install_name_len: 96u64 }
                 }
+            }
+        }
+    }
+
+    machine exports_sorted_by_name(
+        pool: @[u8],
+        exports: @[MachoComponentExportInput],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= exports.length
+        reaches none
+        terminates by exports.length - i
+    {
+        transition i < exports.length {
+            false -> true,
+            true ->
+                match span_lt(pool, exports[i].name, exports[i - 1u64].name) {
+                    true -> false,
+                    false -> exports_sorted_by_name(pool, exports, i + 1u64)
+                }
+        }
+    }
+
+    machine hash_direct(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        exports: @[MachoComponentExportInput],
+        export_index: u64
+    )
+        requires export_index <= exports.length
+        terminates by exports.length - export_index
+    {
+        transition export_index < exports.length {
+            false -> {
+            },
+            true -> {
+                let e: MachoComponentExportInput = exports[export_index];
+                match e.name.len <= pool.length && e.name.start <= pool.length - e.name.len {
+                    true -> {
+                        |dde|::dde_bytes(enc, @pool[e.name.start..e.name.start + e.name.len]);
+                        |dde|::dde_raw(enc, @e.slot_commitment[..]);
+                    },
+                    false -> {
+                    }
+                };
+                hash_direct(enc, pool, exports, export_index + 1u64)
             }
         }
     }
