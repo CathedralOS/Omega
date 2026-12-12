@@ -58,50 +58,108 @@ public machine test_page_addressing_and_chunk_splitting()
     assert_true(l_c2.found_candidate && l_c2.chunk_idx == 2u64);
 }
 
+machine wrote_rows(
+    write: |smr|::PageWrite,
+    expected: u64
+) -> bool {
+    match write {
+        |smr|::PageWrite::Written { count as written } -> written == expected,
+        |smr|::PageWrite::InsufficientSpace -> false
+    }
+}
+
+machine insufficient_space(
+    write: |smr|::PageWrite
+) -> bool {
+    match write {
+        |smr|::PageWrite::InsufficientSpace -> true,
+        _ -> false
+    }
+}
+
 public machine test_sorted_page_merge_and_intersect()
     satisfies DescriptorDataflowLocationMapTests::run
     crashes? Trap
 {
-    let z: |smr|::RowEntry = |smr|::row_entry(0u64, 0u64);
-    let left: |smr|::SortedPage8 = |smr|::SortedPage8 {
-        len: 3u64,
-        rows: [
-            |smr|::row_entry(1u64, 10u64),
-            |smr|::row_entry(3u64, 30u64),
-            |smr|::row_entry(5u64, 50u64),
-            z,
-            z,
-            z,
-            z,
-            z
-        ]
-    };
-    let right: |smr|::SortedPage8 = |smr|::SortedPage8 {
-        len: 3u64,
-        rows: [
-            |smr|::row_entry(2u64, 20u64),
-            |smr|::row_entry(3u64, 99u64),
-            |smr|::row_entry(6u64, 60u64),
-            z,
-            z,
-            z,
-            z,
-            z
-        ]
-    };
+    let left: [|smr|::RowEntry; 3] = [
+        |smr|::row_entry(1u64, 10u64),
+        |smr|::row_entry(3u64, 30u64),
+        |smr|::row_entry(5u64, 50u64)
+    ];
+    let right: [|smr|::RowEntry; 3] = [
+        |smr|::row_entry(2u64, 20u64),
+        |smr|::row_entry(3u64, 99u64),
+        |smr|::row_entry(6u64, 60u64)
+    ];
+    mutable output: [|smr|::RowEntry; 5];
+    assert_true(wrote_rows(|smr|::merge_sorted_pages(@left[..], @right[..], @mutable output[..]), 5u64));
+    assert_true(output[0u64].key == 1u64 && output[0u64].value == 10u64);
+    assert_true(output[1u64].key == 2u64 && output[1u64].value == 20u64);
+    assert_true(output[2u64].key == 3u64 && output[2u64].value == 99u64);
+    assert_true(output[3u64].key == 5u64 && output[3u64].value == 50u64);
+    assert_true(output[4u64].key == 6u64 && output[4u64].value == 60u64);
 
-    // Merge overwrites key 3 with incoming value 99
-    let merged: |smr|::SortedPage8 = |smr|::merge_sorted_pages(left, right);
-    assert_true(merged.len == 5u64);
-    assert_true(merged.rows[0u64].key == 1u64 && merged.rows[0u64].val == 10u64);
-    assert_true(merged.rows[1u64].key == 2u64 && merged.rows[1u64].val == 20u64);
-    assert_true(merged.rows[2u64].key == 3u64 && merged.rows[2u64].val == 99u64);
-    assert_true(merged.rows[3u64].key == 5u64 && merged.rows[3u64].val == 50u64);
-    assert_true(merged.rows[4u64].key == 6u64 && merged.rows[4u64].val == 60u64);
+    assert_true(wrote_rows(|smr|::intersect_sorted_pages(@left[..], @right[..], @mutable output[..1u64]), 1u64));
+    assert_true(output[0u64].key == 3u64 && output[0u64].value == 127u64);
+    assert_true(insufficient_space(|smr|::intersect_sorted_pages(@left[..], @right[..], @mutable output[..0u64])));
+    assert_true(insufficient_space(|smr|::merge_sorted_pages(@left[..], @right[..], @mutable output[..2u64])));
+    assert_true(wrote_rows(|smr|::merge_sorted_pages(@left[..0u64], @right[..0u64], @mutable output[..0u64]), 0u64));
+    assert_true(wrote_rows(|smr|::merge_sorted_pages(@left[..], @right[..0u64], @mutable output[..]), 3u64));
+    assert_true(output[2u64].key == 5u64 && output[2u64].value == 50u64);
+}
 
-    // Intersection keeps only key 3 with bitwise-OR merged values (30 | 99 = 127)
-    let inter: |smr|::SortedPage8 = |smr|::intersect_sorted_pages(left, right);
-    assert_true(inter.len == 1u64 && inter.rows[0u64].key == 3u64 && inter.rows[0u64].val == 127u64);
+public machine test_sixteen_distinct_rows()
+    satisfies DescriptorDataflowLocationMapTests::run
+    crashes? Trap
+{
+    mutable left: [|smr|::RowEntry; 8];
+    mutable right: [|smr|::RowEntry; 8];
+    seed_rows(@mutable left[..], 0u64, 1u64);
+    seed_rows(@mutable right[..], 0u64, 9u64);
+    mutable merged: [|smr|::RowEntry; 16];
+    mutable common: [|smr|::RowEntry; 16];
+    assert_true(insufficient_space(|smr|::merge_sorted_pages(@left[..], @right[..], @mutable merged[..15u64])));
+    assert_true(wrote_rows(|smr|::merge_sorted_pages(@left[..], @right[..], @mutable merged[..]), 16u64));
+    assert_true(wrote_rows(|smr|::intersect_sorted_pages(@left[..], @right[..], @mutable common[..0u64]), 0u64));
+    assert_true(wrote_rows(|smr|::intersect_sorted_pages(@merged[..], @merged[..], @mutable common[..]), 16u64));
+    check_rows(@merged[..], 0u64);
+    check_rows(@common[..], 0u64);
+
+    machine seed_rows(
+        rows: @mutable [|smr|::RowEntry],
+        position: u64,
+        first: u64
+    )
+        requires position <= rows.length && rows.length <= 8u64 && first <= 9u64
+        terminates by rows.length - position
+    {
+        transition position < rows.length {
+            true -> {
+                rows[position] = |smr|::row_entry(first + position, first + position);
+                seed_rows(rows, position + 1u64, first)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine check_rows(
+        rows: @[|smr|::RowEntry],
+        position: u64
+    )
+        requires position <= rows.length
+        crashes? Trap
+        terminates by rows.length - position
+    {
+        transition position < rows.length {
+            true -> {
+                assert_true(rows[position].key == position + 1u64 && rows[position].value == position + 1u64);
+                check_rows(rows, position + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
 }
 
 public machine test_strictly_sorted_roots_fast_path()
