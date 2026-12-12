@@ -477,6 +477,27 @@ impl DpExtraction {
                     score = reuse_score;
                 }
             }
+            // Treat only required results as free. Two users can switch
+            // together and discard their shared intermediate, even when
+            // either user alone would prefer to keep it.
+            if roots.len() > 1 {
+                reachable.fill(false);
+                for &root in roots {
+                    reachable[eg.find_const(root).0 as usize] = true;
+                }
+                if schedule.iter().any(|class| {
+                    let index = class.0 as usize;
+                    shared[index]
+                        && !reachable[index]
+                        && winner.costs[index].is_some_and(|cost| cost.cycle_cost != 0)
+                }) {
+                    let outputs =
+                        Self::solve_ordered(eg, model, &order, &reachable, &can_emit, &prices);
+                    if outputs.forest_score(eg, model, roots, &prices) < score {
+                        return Some(outputs);
+                    }
+                }
+            }
         }
         Some(winner)
     }
