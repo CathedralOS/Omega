@@ -782,6 +782,8 @@ pub(crate) fn verify_proof_evidence(
     proof_evidence: &ProofEvidenceEnvelope,
 ) -> Checked<AcceptedFact> {
     artifacts::compile_timings::counters::record_kernel_verification();
+    #[cfg(feature = "publication-profile")]
+    let _sample = crate::reports::profile::VERIFY.start(assumptions.len() + axioms.len());
     verify_obligation(
         context,
         &Obligation {

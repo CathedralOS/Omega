@@ -831,6 +831,8 @@ fn resolve_eager_bodies(
     let syntax_nodes = timings
         .is_enabled()
         .then(|| request.syntax.syntax_node_count() as u64);
+    #[cfg(feature = "publication-profile")]
+    let index_window = super::profile::start(timings.is_enabled(), "index_declarations");
     let mut frontier = timings
         .record_result_counted(
             stages::RESOLVE,
@@ -857,6 +859,8 @@ fn resolve_eager_bodies(
             },
         )
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
+    #[cfg(feature = "publication-profile")]
+    drop(index_window);
     if matches!(body_demand, BodyDemandRequest::Default) {
         loop {
             let selected = frontier.pending_machines_in(scope)?;
@@ -1382,6 +1386,8 @@ fn extend_declarations(
     let nodes_before = timings
         .is_enabled()
         .then(|| typed_node_count(typing.typed()));
+    #[cfg(feature = "publication-profile")]
+    let index_window = super::profile::start(timings.is_enabled(), "index_extension");
     let extension = timings
         .record_result_counted(
             stages::RESOLVE,
@@ -1393,6 +1399,8 @@ fn extend_declarations(
             },
         )
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
+    #[cfg(feature = "publication-profile")]
+    drop(index_window);
     timings
         .record_result_counted(
             stages::TYPE,

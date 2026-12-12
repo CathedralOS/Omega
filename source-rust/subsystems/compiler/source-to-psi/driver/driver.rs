@@ -59,6 +59,8 @@ pub(crate) mod package_handoff;
 #[path = "parse_source_batch/parse_source_batch.rs"]
 pub(crate) mod parse_source_batch;
 pub(crate) mod prepare_typed_source;
+#[cfg(feature = "publication-profile")]
+mod profile;
 pub mod registered_tests;
 #[path = "resolve_and_type/resolve_and_type.rs"]
 pub(crate) mod resolve_and_type;
@@ -106,12 +108,20 @@ pub(crate) fn publish_stage_with_typing(
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
     let (product, continuation) = match retained {
         Some(checkpoint) => (source.product, checkpoint),
-        None => timings.record_scope(stages::RESOLVE_SOURCE, |timings| source.resolve(timings))?,
+        None => timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
+            #[cfg(feature = "publication-profile")]
+            let _window = profile::start(timings.is_enabled(), "resolve");
+            source.resolve(timings)
+        })?,
     };
     let checked = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+        #[cfg(feature = "publication-profile")]
+        let _window = profile::start(timings.is_enabled(), "judge");
         product.judge(continuation, entry, accounting, timings)
     })?;
     let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
+        #[cfg(feature = "publication-profile")]
+        let _window = profile::start(timings.is_enabled(), "publish");
         product.publish(&checked, timings)
     })?;
     if let Some(declaration_usage) = declaration_usage {

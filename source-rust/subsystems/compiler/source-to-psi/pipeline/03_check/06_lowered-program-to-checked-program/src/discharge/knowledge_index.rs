@@ -239,6 +239,8 @@ impl Drop for KnowledgeIndexGuard<'_> {
 
 impl SharedKnowledgeIndex {
     pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
+        #[cfg(feature = "publication-profile")]
+        let _sample = crate::reports::profile::KNOWLEDGE.start(tables.knowledge.len());
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
         let mut row_ids = Vec::with_capacity(row_count);
@@ -1496,6 +1498,8 @@ pub(crate) fn search_proof_evidence_with_witnesses(
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
 ) -> Checked<ProofEvidenceEnvelope> {
+    #[cfg(feature = "publication-profile")]
+    let _sample = crate::reports::profile::SEARCH.start(assumptions.len() + axioms.len());
     let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
     if !diagnose {
         prover = prover.with_speculative_join_budget();

@@ -558,7 +558,7 @@ fn opt_u64_or_dash(value: Option<u64>) -> impl std::fmt::Display {
     })
 }
 
-fn print_phases(scope: &str, timings: &CompileTimings) {
+pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
     for phase in timings.phases() {
         if has_boundary_summary(phase) {
             eprintln!(

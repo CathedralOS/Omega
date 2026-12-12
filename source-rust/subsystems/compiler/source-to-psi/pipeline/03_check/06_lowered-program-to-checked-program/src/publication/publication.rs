@@ -88,8 +88,12 @@ pub fn judge_publication_with_retry_info<Input: CompilationForPublication>(
             .advisories(),
         );
         drop(accepted);
+        #[cfg(feature = "publication-profile")]
+        let sample = crate::reports::profile::OPTIMIZE.start(1);
         let optimized = optimization::apply(candidate, &selections)
             .map_err(PublicationRejection::non_witness)?;
+        #[cfg(feature = "publication-profile")]
+        drop(sample);
         accepted =
             accept_compilation_judgment(judge_compilation_judgment_with_policy(optimized, policy))
                 .map_err(|rejection| {

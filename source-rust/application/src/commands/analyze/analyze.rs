@@ -39,8 +39,10 @@ fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
     let (report, times) = match request.input {
         Input::Source(path) => {
             trace.begin("build_plan");
-            let source = inspect_source_with_origins(&path, target, || trace.begin("publication"))
-                .unwrap_or_else(|error| refuse(error));
+            let source = inspect_source_with_origins(&path, target, request.timings, || {
+                trace.begin("publication")
+            })
+            .unwrap_or_else(|error| refuse(error));
             inspect(source.module(), &source, &mut trace)?
         }
         Input::Artifact(path, max_input_bytes) => {

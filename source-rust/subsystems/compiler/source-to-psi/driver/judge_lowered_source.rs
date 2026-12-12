@@ -261,6 +261,8 @@ fn judge_selected_source(
     let prepared_bodies = timings
         .is_enabled()
         .then(|| source.trees().machines().len() as u64);
+    #[cfg(feature = "publication-profile")]
+    let window = super::profile::start(timings.is_enabled(), "lower");
     let lowered = timings
         .record_result_counted(
             stages::LOWER,
@@ -285,6 +287,8 @@ fn judge_selected_source(
             },
         )
         .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
+    #[cfg(feature = "publication-profile")]
+    drop(window);
     let lowered_instructions = timings
         .is_enabled()
         .then(|| lowered.program().lowered_instruction_count());
@@ -293,6 +297,8 @@ fn judge_selected_source(
         .record_result_counted(
             stages::CHECK,
             || {
+                #[cfg(feature = "publication-profile")]
+                let _window = super::profile::start(slow_check, "check");
                 with_slow_check_timings(slow_check, || {
                     judge_publication(lowered, optimizations, ProofWorkPolicy::default())
                 })
@@ -398,6 +404,8 @@ impl SourcePublication {
         roster: SourceCompilationRoster,
         timings: &mut CompileTimings,
     ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
+        #[cfg(feature = "publication-profile")]
+        let _window = super::profile::start(timings.is_enabled(), "lower_roster");
         let prepared_bodies = timings
             .is_enabled()
             .then(|| source.trees().machines().len() as u64);
@@ -432,6 +440,8 @@ impl SourcePublication {
         concrete_witnesses: Vec<usize>,
         timings: &mut CompileTimings,
     ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
+        #[cfg(feature = "publication-profile")]
+        let _window = super::profile::start(timings.is_enabled(), "lower_witnesses");
         let prepared_bodies = timings
             .is_enabled()
             .then(|| source.trees().machines().len() as u64);
@@ -468,6 +478,8 @@ impl SourcePublication {
         roster: SourceCompilationRoster,
         timings: &mut CompileTimings,
     ) -> Result<LoweredRosterClosure<'source>, Vec<Diagnostic>> {
+        #[cfg(feature = "publication-profile")]
+        let _window = super::profile::start(timings.is_enabled(), "lower_closure");
         let prepared_bodies = timings
             .is_enabled()
             .then(|| source.trees().machines().len() as u64);
@@ -503,6 +515,8 @@ impl SourcePublication {
         closure: LoweredRosterClosure<'_>,
         timings: &mut CompileTimings,
     ) -> LoweredSourcePublication {
+        #[cfg(feature = "publication-profile")]
+        let _window = super::profile::start(timings.is_enabled(), "lower_remaining");
         let closure_instructions = timings.is_enabled().then(|| {
             closure
                 .closure()
@@ -547,6 +561,8 @@ impl SourcePublication {
             .record_result_counted(
                 stages::CHECK,
                 || {
+                    #[cfg(feature = "publication-profile")]
+                    let _window = super::profile::start(slow_check, "check_only");
                     with_slow_check_timings(slow_check, || {
                         judge_publication(
                             CheckOnlyLowering { program },
@@ -592,6 +608,8 @@ impl SourcePublication {
         let initial = timings.record_result_counted(
             stages::CHECK,
             || {
+                #[cfg(feature = "publication-profile")]
+                let _window = super::profile::start(slow_check, "check");
                 with_slow_check_timings(slow_check, || {
                     judge_publication_with_retry_info(lowered, optimizations, policy)
                 })
@@ -629,6 +647,8 @@ impl SourcePublication {
                     timings.record_result_counted(
                         stages::CHECK,
                         || {
+                            #[cfg(feature = "publication-profile")]
+                            let _window = super::profile::start(slow_check, "check_witnesses");
                             with_slow_check_timings(slow_check, || {
                                 judge_publication(precise, selections, policy)
                             })
