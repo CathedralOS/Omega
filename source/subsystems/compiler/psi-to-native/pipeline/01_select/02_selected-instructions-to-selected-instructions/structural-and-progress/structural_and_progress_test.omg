@@ -169,6 +169,41 @@ public machine test_call_reachability_and_promotion_invariants(
         @mutable bufs.pending[..]
     ));
 
+    // Direct-targets verbatim fast path: fn 0 still calls [1] -> true without touching scratch
+    bufs.after_calls[0u64] = 1u32;
+    bufs.reached[0u64] = false;
+    bufs.reached[1u64] = false;
+    bufs.reached[2u64] = false;
+    bufs.reached[3u64] = false;
+    bufs.expanded[0u64] = false;
+    bufs.expanded[1u64] = false;
+    bufs.expanded[2u64] = false;
+    bufs.expanded[3u64] = false;
+    require_true(|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        0u32,
+        @bufs.after_calls[0u64..1u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
+    require_true(!bufs.expanded[0u64]);
+
+    // Empty start_targets fast reject: fn 2 has no outgoing calls, so calling [1] -> false without DFS
+    require_true(!|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        2u32,
+        @bufs.after_calls[0u64..1u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
+    require_true(!bufs.expanded[2u64]);
+
     // After inlining 1 into 0, 0 calls [2] -> reachable!
     bufs.after_calls[0u64] = 2u32;
     bufs.reached[0u64] = false;
