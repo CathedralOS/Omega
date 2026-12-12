@@ -1,0 +1,631 @@
+// 1:1 port of core pure inventory, scope validation, invariant-policy
+// classification, and indexed-join logic from
+// `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/fixed_layouts.rs`.
+
+public const SCOPE_OK: u8 = 0u8;
+public const SCOPE_ERR_DISAGREE_FACTS: u8 = 1u8;
+public const SCOPE_ERR_INVALID_FACTS: u8 = 2u8;
+public const SCOPE_ERR_PROFILE_MISMATCH: u8 = 3u8;
+
+public const INSTALL_NEW: u8 = 0u8;
+public const INSTALL_EXTEND: u8 = 1u8;
+public const INSTALL_ERR_INVARIANT: u8 = 2u8;
+public const INSTALL_ERR_DUPLICATE_TARGET: u8 = 3u8;
+
+public data ConstrainedTypeNode [copy] {
+    is_constrained: bool;
+    has_access_policy: bool;
+    has_base: bool;
+    base_index: u64;
+}
+
+public data TargetScopeRow [copy] {
+    target_id: u32;
+    has_facts: bool;
+    facts_valid: bool;
+    facts_profile_id: u32;
+    facts_hash: u64;
+    checks_subject: bool;
+    entry_count: u64;
+    provider_count: u64;
+}
+
+public data PolicyParamDesc [copy] {
+    symbol: u32;
+    is_const: bool;
+    is_landed_int: bool;
+}
+
+public data InvariantPolicySummary [copy] {
+    semantic_type_closed: bool;
+    policy_is_generic: bool;
+    has_lifetime_args: bool;
+    base_symbol_valid: bool;
+    conformance_found: bool;
+    conformance_has_lifetimes: bool;
+    arg_count: u64;
+    plan_row_count: u64;
+    plan_machine_found: bool;
+}
+
+public data WrittenHolderRow [copy] {
+    identity: u64;
+    holder: u32;
+}
+
+public data HolderRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data DepNodeEdges [copy] {
+    edge_start: u64;
+    edge_end: u64;
+}
+
+public data ExistingLayoutRow [copy] {
+    identity: u64;
+    is_invariant: bool;
+    target_start: u64;
+    target_end: u64;
+}
+
+public data InstallDecision [copy] {
+    status: u8;
+    layout_index: u64;
+}
+
+// 1:1 port of `has_access_policy_domain`.
+public machine has_access_policy_domain(
+    nodes: @[ConstrainedTypeNode],
+    start: u64
+) -> bool
+    reaches none
+{
+    match start < nodes.length {
+        false -> false,
+        true -> walk(nodes, start, nodes.length)
+    }
+
+    machine walk(
+        table: @[ConstrainedTypeNode],
+        idx: u64,
+        rem_hops: u64
+    ) -> bool
+        requires idx < table.length
+        requires rem_hops <= table.length
+        reaches none
+        terminates by rem_hops
+    {
+        let node: ConstrainedTypeNode = table[idx];
+        match !node.is_constrained {
+            true -> false,
+            false ->
+                match node.has_access_policy {
+                    true -> true,
+                    false ->
+                        match rem_hops == 0u64 || !node.has_base || node.base_index >= table.length {
+                            true -> false,
+                            false -> walk(table, node.base_index, rem_hops - 1u64)
+                        }
+                }
+        }
+    }
+}
+
+machine validate_one_scope_facts(
+    scope: TargetScopeRow
+) -> u8
+    reaches none
+{
+    match !scope.has_facts {
+        true -> SCOPE_OK,
+        false ->
+            match !scope.facts_valid {
+                true -> SCOPE_ERR_INVALID_FACTS,
+                false ->
+                    match scope.facts_profile_id != scope.target_id {
+                        true -> SCOPE_ERR_PROFILE_MISMATCH,
+                        false -> SCOPE_OK
+                    }
+            }
+    }
+}
+
+machine scopes_agree_pair(
+    a: TargetScopeRow,
+    b: TargetScopeRow
+) -> bool
+    reaches none
+{
+    match a.target_id != b.target_id {
+        true -> true,
+        false -> a.has_facts == b.has_facts && (!a.has_facts || a.facts_hash == b.facts_hash)
+    }
+}
+
+// 1:1 port of target-scope validation in `Layouts::inventory`, with an O(1)
+// single-scope fast path (no copy/sort needed for 0 or 1 scope).
+public machine validate_scope_facts(
+    scopes: @[TargetScopeRow]
+) -> u8
+    reaches none
+{
+    match scopes.length == 0u64 {
+        true -> SCOPE_OK,
+        false ->
+            match scopes.length == 1u64 {
+                true -> validate_one_scope_facts(scopes[0u64]),
+                false ->
+                    match check_pairs_outer(scopes, 0u64) {
+                        false -> SCOPE_ERR_DISAGREE_FACTS,
+                        true -> check_each_scope(scopes, 0u64)
+                    }
+            }
+    }
+
+    machine check_pairs_inner(
+        rows: @[TargetScopeRow],
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < rows.length
+        requires j <= rows.length
+        reaches none
+        terminates by rows.length - j
+    {
+        match j == rows.length {
+            true -> true,
+            false ->
+                match scopes_agree_pair(rows[i], rows[j]) {
+                    false -> false,
+                    true -> check_pairs_inner(rows, i, j + 1u64)
+                }
+        }
+    }
+
+    machine check_pairs_outer(
+        rows: @[TargetScopeRow],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        reaches none
+        terminates by rows.length - i
+    {
+        match i == rows.length {
+            true -> true,
+            false ->
+                match check_pairs_inner(rows, i, i + 1u64) {
+                    false -> false,
+                    true -> check_pairs_outer(rows, i + 1u64)
+                }
+        }
+    }
+
+    machine check_each_scope(
+        rows: @[TargetScopeRow],
+        idx: u64
+    ) -> u8
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx == rows.length {
+            true -> SCOPE_OK,
+            false -> {
+                let st: u8 = validate_one_scope_facts(rows[idx]);
+                match st != SCOPE_OK {
+                    true -> st,
+                    false -> check_each_scope(rows, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the early-return geometry demand gate in `Layouts::inventory`.
+public machine any_scope_requests_geometry(
+    scopes: @[TargetScopeRow]
+) -> bool
+    reaches none
+{
+    scan(scopes, 0u64)
+
+    machine scan(
+        rows: @[TargetScopeRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx == rows.length {
+            true -> false,
+            false -> {
+                let row: TargetScopeRow = rows[idx];
+                match row.checks_subject || row.entry_count > 0u64 || row.provider_count > 0u64 {
+                    true -> true,
+                    false -> scan(rows, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_u32(
+    buf: @[u32],
+    needle: u32,
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    reaches none
+    terminates by buf.length - idx
+{
+    match idx == buf.length {
+        true -> false,
+        false ->
+            match buf[idx] == needle {
+                true -> true,
+                false -> contains_u32(buf, needle, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `invariant_const_policy_operand` admissibility: verifies all
+// cheap O(1) const-integer parameter predicates before checking symbol
+// dependency sets.
+public machine is_invariant_const_policy(
+    summary: InvariantPolicySummary,
+    params: @[PolicyParamDesc],
+    plan_refs: @[u32],
+    trait_arg_deps: @[u32]
+) -> bool
+    reaches none
+{
+    let header_ok: bool = summary.semantic_type_closed && summary.policy_is_generic && !summary.has_lifetime_args && summary.base_symbol_valid
+        && summary.conformance_found && !summary.conformance_has_lifetimes && params.length > 0u64 && params.length == summary.arg_count && summary.plan_row_count == 1u64
+        && summary.plan_machine_found;
+    match !header_ok {
+        true -> false,
+        false ->
+            match all_const_landed_int(params, 0u64) {
+                false -> false,
+                true -> none_referenced(params, plan_refs, trait_arg_deps, 0u64)
+            }
+    }
+
+    machine all_const_landed_int(
+        rows: @[PolicyParamDesc],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx == rows.length {
+            true -> true,
+            false -> {
+                let p: PolicyParamDesc = rows[idx];
+                match p.is_const && p.is_landed_int {
+                    false -> false,
+                    true -> all_const_landed_int(rows, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine none_referenced(
+        rows: @[PolicyParamDesc],
+        refs: @[u32],
+        deps: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx == rows.length {
+            true -> true,
+            false -> {
+                let sym: u32 = rows[idx].symbol;
+                match contains_u32(refs, sym, 0u64) || contains_u32(deps, sym, 0u64) {
+                    true -> false,
+                    false -> none_referenced(rows, refs, deps, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// O(log W + k) holder-range lookup on sorted `written` rows in `Layouts::inventory`.
+public machine partition_written_holders(
+    written: @[WrittenHolderRow],
+    count: u64,
+    target_identity: u64
+) -> HolderRange
+    requires count <= written.length
+    ensures result.start <= result.end
+    ensures result.end <= count
+    reaches none
+{
+    let start: u64 = lower_bound(written, 0u64, count, target_identity);
+    let end: u64 = scan_equal(written, count, start, target_identity);
+    HolderRange { start: start, end: end }
+
+    machine lower_bound(
+        rows: @[WrittenHolderRow],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires hi <= rows.length
+        requires lo <= hi
+        ensures result <= hi
+        reaches none
+        terminates by hi - lo
+    {
+        match lo == hi {
+            true -> lo,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    false -> lo,
+                    true ->
+                        match rows[mid].identity < target {
+                            true -> lower_bound(rows, mid + 1u64, hi, target),
+                            false -> lower_bound(rows, lo, mid, target)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_equal(
+        rows: @[WrittenHolderRow],
+        limit: u64,
+        idx: u64,
+        target: u64
+    ) -> u64
+        requires limit <= rows.length
+        requires idx <= limit
+        ensures result >= idx
+        ensures result <= limit
+        reaches none
+        terminates by limit - idx
+    {
+        match idx == limit {
+            true -> idx,
+            false ->
+                match rows[idx].identity == target {
+                    false -> idx,
+                    true -> scan_equal(rows, limit, idx + 1u64, target)
+                }
+        }
+    }
+}
+
+machine bsearch_u32(
+    sorted: @[u32],
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> bool
+    requires hi <= sorted.length
+    requires lo <= hi
+    reaches none
+    terminates by hi - lo
+{
+    match lo == hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let cur: u32 = sorted[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> bsearch_u32(sorted, mid + 1u64, hi, target),
+                                false -> bsearch_u32(sorted, lo, mid, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the non-layout holder dependency check in `Layouts::precompile_plans`.
+// Immediately returns `false` when `sorted_holders.length == 0u64` without touching the graph.
+public machine policy_depends_on_non_layout(
+    roots: @[u32],
+    nodes: @[DepNodeEdges],
+    edges: @[u32],
+    sorted_holders: @[u32]
+) -> bool
+    requires nodes.length <= 64u64
+    reaches none
+{
+    match sorted_holders.length == 0u64 || roots.length == 0u64 {
+        true -> false,
+        false -> {
+            mutable stack: [u32; 64];
+            mutable visited: [u8; 64];
+            zero_u8(@mutable visited, 0u64, nodes.length);
+            let sp0: u64 = push_u32_range(@mutable stack, 0u64, roots, 0u64, roots.length);
+            walk(nodes, edges, sorted_holders, @mutable stack, @mutable visited, sp0, nodes.length)
+        }
+    }
+
+    machine zero_u8(
+        buf: @mutable [u8; 64],
+        idx: u64,
+        len: u64
+    )
+        requires len <= 64u64
+        requires idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        match idx == len {
+            true -> {
+            },
+            false -> {
+                buf[idx] = 0u8;
+                zero_u8(buf, idx + 1u64, len)
+            }
+        }
+    }
+
+    machine push_u32_range(
+        stack: @mutable [u32; 64],
+        sp: u64,
+        src: @[u32],
+        cur: u64,
+        end: u64
+    ) -> u64
+        requires sp <= 64u64
+        requires cur <= end
+        requires end <= src.length
+        ensures result <= 64u64
+        reaches none
+        terminates by end - cur
+    {
+        match cur == end || sp == 64u64 {
+            true -> sp,
+            false -> {
+                stack[sp] = src[cur];
+                push_u32_range(stack, sp + 1u64, src, cur + 1u64, end)
+            }
+        }
+    }
+
+    machine walk(
+        nodes: @[DepNodeEdges],
+        edges: @[u32],
+        holders: @[u32],
+        stack: @mutable [u32; 64],
+        visited: @mutable [u8; 64],
+        sp: u64,
+        rem_unvisited: u64
+    ) -> bool
+        requires nodes.length <= 64u64
+        requires sp <= 64u64
+        requires rem_unvisited <= 64u64
+        reaches none
+        terminates by 65u64 * rem_unvisited + sp
+    {
+        match sp == 0u64 {
+            true -> false,
+            false -> {
+                let next_sp: u64 = sp - 1u64;
+                let sym: u32 = stack[next_sp];
+                match bsearch_u32(holders, 0u64, holders.length, sym) {
+                    true -> true,
+                    false -> {
+                        let slot: u64 = sym as u64;
+                        match slot >= nodes.length {
+                            true -> walk(nodes, edges, holders, stack, visited, next_sp, rem_unvisited),
+                            false ->
+                                match visited[slot] != 0u8 {
+                                    true -> walk(nodes, edges, holders, stack, visited, next_sp, rem_unvisited),
+                                    false ->
+                                        match rem_unvisited == 0u64 {
+                                            true -> false,
+                                            false -> {
+                                                visited[slot] = 1u8;
+                                                let desc: DepNodeEdges = nodes[slot];
+                                                match desc.edge_start <= desc.edge_end && desc.edge_end <= edges.length {
+                                                    false -> walk(nodes, edges, holders, stack, visited, next_sp, rem_unvisited - 1u64),
+                                                    true -> {
+                                                        let pushed_sp: u64 = push_u32_range(stack, next_sp, edges, desc.edge_start, desc.edge_end);
+                                                        match 65u64 * (rem_unvisited - 1u64) + pushed_sp < 65u64 * rem_unvisited + sp {
+                                                            false -> false,
+                                                            true -> walk(nodes, edges, holders, stack, visited, pushed_sp, rem_unvisited - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of target-layout installation lookup & duplicate/invariant refusal
+// in `evaluate_application`.
+public machine select_target_layout_install(
+    existing: @[ExistingLayoutRow],
+    installed_targets: @[u32],
+    target_identity: u64,
+    target_id: u32
+) -> InstallDecision
+    reaches none
+{
+    let pos: u64 = find_layout(existing, target_identity, 0u64);
+    match pos == existing.length {
+        true -> InstallDecision { status: INSTALL_NEW, layout_index: pos },
+        false -> {
+            let row: ExistingLayoutRow = existing[pos];
+            match row.is_invariant {
+                true -> InstallDecision { status: INSTALL_ERR_INVARIANT, layout_index: pos },
+                false ->
+                    match row.target_start <= row.target_end && row.target_end <= installed_targets.length {
+                        false -> InstallDecision { status: INSTALL_EXTEND, layout_index: pos },
+                        true ->
+                            match has_target(installed_targets, row.target_start, row.target_end, target_id) {
+                                true -> InstallDecision { status: INSTALL_ERR_DUPLICATE_TARGET, layout_index: pos },
+                                false -> InstallDecision { status: INSTALL_EXTEND, layout_index: pos }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine find_layout(
+        rows: @[ExistingLayoutRow],
+        identity: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= rows.length
+        ensures result <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx == rows.length {
+            true -> idx,
+            false ->
+                match rows[idx].identity == identity {
+                    true -> idx,
+                    false -> find_layout(rows, identity, idx + 1u64)
+                }
+        }
+    }
+
+    machine has_target(
+        targets: @[u32],
+        cur: u64,
+        end: u64,
+        needle: u32
+    ) -> bool
+        requires cur <= end
+        requires end <= targets.length
+        reaches none
+        terminates by end - cur
+    {
+        match cur == end {
+            true -> false,
+            false ->
+                match targets[cur] == needle {
+                    true -> true,
+                    false -> has_target(targets, cur + 1u64, end, needle)
+                }
+        }
+    }
+}

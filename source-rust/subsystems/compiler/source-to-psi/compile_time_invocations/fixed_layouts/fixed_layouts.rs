@@ -199,6 +199,19 @@ fn invariant_const_policy_operand(
     }
     let plan_machine = plan_row.realization_machine;
     typed.machine_by_symbol(plan_machine)?;
+    // Fail fast on non-const or non-primitive-integer parameters before
+    // collecting full program references and trait argument dependencies.
+    for param in params {
+        let TypeParameterKind::Const { type_reference } = param.kind else {
+            return None;
+        };
+        let TypeReferenceNode::Named { name, .. } =
+            typed.type_reference_table.type_reference(type_reference)
+        else {
+            return None;
+        };
+        let _landed_type = LandedIntegerType::from_name(name.as_str())?;
+    }
     let refs = collect_selected_program_references(
         typed,
         &DeclarationSelection::from_symbols([plan_machine]),
@@ -211,20 +224,9 @@ fn invariant_const_policy_operand(
         .collect();
     let mut representative_args = Vec::with_capacity(params.len());
     for param in params {
-        let TypeParameterKind::Const { type_reference } = param.kind else {
-            return None;
-        };
         if refs.symbols.contains(&param.symbol) || trait_arg_deps.contains(&param.symbol) {
             return None;
         }
-        // Only plain, unconstrained primitive integer parameters are trivially
-        // inhabited by 0 with no domain predicate to satisfy.
-        let TypeReferenceNode::Named { name, .. } =
-            typed.type_reference_table.type_reference(type_reference)
-        else {
-            return None;
-        };
-        let _landed_type = LandedIntegerType::from_name(name.as_str())?;
         representative_args.push(StaticMachineArgument {
             const_literal: Some(IntegerLiteral::zero()),
             ..StaticMachineArgument::default()
@@ -250,11 +252,18 @@ pub(super) fn has_missing_closed_storage(
     typed: &TypedTrees,
     scopes: &[FixedLayoutTargetScope],
 ) -> bool {
-    !scopes.is_empty()
+    if scopes.is_empty() {
+        return false;
+    }
+    let layout_candidates = super::LayoutStorageCandidates::of(typed);
+    !layout_candidates.is_empty()
         && typed
             .type_reference_table
             .type_reference_rows()
-            .any(|(reference, _)| {
+            .any(|(reference, node)| {
+                if !layout_candidates.may_match(typed, reference, node) {
+                    return false;
+                }
                 let Some(storage) = typed.layout_storage_arguments(reference) else {
                     return false;
                 };
@@ -301,30 +310,47 @@ impl<'scope> Layouts<'scope> {
         // A containing schema may consume another application's layout. The
         // profile must therefore name the same immutable facts across every
         // scope, before any policy runs or nested geometry is consulted.
-        let mut targets = scopes.iter().collect::<Vec<_>>();
-        targets.sort_unstable_by(|left, right| left.target.cmp(&right.target));
-        for pair in targets.windows(2) {
-            if pair[0].target == pair[1].target && pair[0].facts != pair[1].facts {
-                return Err(vec![
-                    Diagnostic::error("layout scopes disagree on one target's immutable facts")
-                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                ]);
-            }
-        }
-        for scope in targets {
-            if let Some(facts) = &scope.facts {
-                facts.validate().map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                    ]
-                })?;
-                if facts.profile != scope.target {
+        if scopes.len() > 1 {
+            let mut targets = scopes.iter().collect::<Vec<_>>();
+            targets.sort_unstable_by(|left, right| left.target.cmp(&right.target));
+            for pair in targets.windows(2) {
+                if pair[0].target == pair[1].target && pair[0].facts != pair[1].facts {
                     return Err(vec![
-                        Diagnostic::error("layout scope and immutable target facts disagree")
+                        Diagnostic::error("layout scopes disagree on one target's immutable facts")
                             .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
                     ]);
                 }
+            }
+            for scope in targets {
+                if let Some(facts) = &scope.facts {
+                    facts.validate().map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason)
+                                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                        ]
+                    })?;
+                    if facts.profile != scope.target {
+                        return Err(vec![
+                            Diagnostic::error("layout scope and immutable target facts disagree")
+                                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                        ]);
+                    }
+                }
+            }
+        } else if let Some(scope) = scopes.first()
+            && let Some(facts) = &scope.facts
+        {
+            facts.validate().map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]
+            })?;
+            if facts.profile != scope.target {
+                return Err(vec![
+                    Diagnostic::error("layout scope and immutable target facts disagree")
+                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]);
             }
         }
         let mut demanded = Self {
@@ -413,7 +439,11 @@ impl<'scope> Layouts<'scope> {
         let written_storage = occurrences
             .into_iter()
             .filter_map(|occurrence| {
-                closed_storage(typed, occurrence.reference).map(|storage| (occurrence, storage))
+                closed_storage(typed, occurrence.reference).map(|storage| {
+                    let owner = typed.refusal_declaration(occurrence.lexical_owner);
+                    let identity = typed.normalized_type_identity(storage.application);
+                    (occurrence, owner, identity, storage)
+                })
             })
             .collect::<Vec<_>>();
         if written_storage.is_empty() && recasts.is_empty() {
@@ -435,7 +465,10 @@ impl<'scope> Layouts<'scope> {
                     typed,
                     occurrence.reference,
                     &mut recast_scratch,
-                    |storage| checked_storage.push((occurrence, storage)),
+                    |storage| {
+                        let identity = typed.normalized_type_identity(storage.application);
+                        checked_storage.push((occurrence, owner, identity, storage));
+                    },
                 );
             } else if in_selection {
                 recasts::for_each_storage(
@@ -444,7 +477,8 @@ impl<'scope> Layouts<'scope> {
                     &mut recast_scratch,
                     |storage| {
                         if !storage_is_closed(typed, storage) {
-                            reached_invariant_recasts.push((occurrence, storage));
+                            let identity = typed.normalized_type_identity(storage.application);
+                            reached_invariant_recasts.push((occurrence, owner, identity, storage));
                         }
                     },
                 );
@@ -453,14 +487,13 @@ impl<'scope> Layouts<'scope> {
         // A checked declaration outside all deployment closures that names a
         // placed access view (`LayoutStorage<T, L> in AccessDomain`) also
         // needs its evaluated FixedLayout plan to build that view carrier.
-        for (occurrence, storage) in &written_storage {
-            let owner = typed.refusal_declaration(occurrence.lexical_owner);
+        for &(occurrence, owner, identity, storage) in &written_storage {
             let in_selection = selections.iter().any(|scope| scope.contains(owner));
             if checked.contains(owner)
                 && !in_selection
                 && has_access_policy_domain(typed, occurrence.reference)
             {
-                checked_storage.push((*occurrence, *storage));
+                checked_storage.push((occurrence, owner, identity, storage));
             }
         }
         let mut requests = Vec::new();
@@ -468,17 +501,10 @@ impl<'scope> Layouts<'scope> {
             let reached = written_storage
                 .iter()
                 .chain(&reached_invariant_recasts)
-                .filter(|(occurrence, _)| {
-                    selection.contains(typed.refusal_declaration(occurrence.lexical_owner))
-                });
+                .filter(|(_, owner, _, _)| selection.contains(*owner));
             let subject = checked_storage.iter().filter(|_| scope.checks_subject);
-            for (occurrence, storage) in reached.chain(subject) {
-                requests.push((
-                    scope_index,
-                    typed.normalized_type_identity(storage.application),
-                    occurrence.lexical_owner,
-                    *storage,
-                ));
+            for &(occurrence, _, identity, storage) in reached.chain(subject) {
+                requests.push((scope_index, identity, occurrence.lexical_owner, storage));
             }
         }
         requests.sort_by_key(|(scope, identity, _, _)| (*scope, *identity));
@@ -489,32 +515,35 @@ impl<'scope> Layouts<'scope> {
         // Every declaration that writes a requested application holds its
         // plan, whichever deployment selects it.
         let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
-        let mut written = written_storage
+        let mut written = Vec::with_capacity(
+            written_storage.len() + reached_invariant_recasts.len() + checked_storage.len(),
+        );
+        for &(_, owner, identity, _) in written_storage
             .iter()
             .chain(&reached_invariant_recasts)
             .chain(&checked_storage)
-            .map(|(occurrence, storage)| {
-                (
-                    typed.normalized_type_identity(storage.application),
-                    typed.refusal_declaration(occurrence.lexical_owner),
-                )
-            })
-            .collect::<Vec<_>>();
+        {
+            written.push((identity, owner));
+        }
         written.sort_unstable_by_key(|(identity, holder)| (*identity, key(*holder)));
         written.dedup();
         demanded.demands = requests
             .into_iter()
-            .map(|(scope, identity, requester, storage)| Demand {
-                planned: None,
-                scope,
-                requester,
-                storage,
-                holders: written
+            .map(|(scope, identity, requester, storage)| {
+                let start = written.partition_point(|(written_id, _)| *written_id < identity);
+                let holders = written[start..]
                     .iter()
-                    .filter(|(written, _)| *written == identity)
+                    .take_while(|(written_id, _)| *written_id == identity)
                     .map(|(_, holder)| *holder)
-                    .collect(),
-                roots: collect_type_symbol_dependencies(typed, storage.application),
+                    .collect();
+                Demand {
+                    planned: None,
+                    scope,
+                    requester,
+                    storage,
+                    holders,
+                    roots: collect_type_symbol_dependencies(typed, storage.application),
+                }
             })
             .collect();
         Ok(demanded)
@@ -556,16 +585,22 @@ impl<'scope> Layouts<'scope> {
         let arguments: Arc<[BuildTimeValue]> =
             Arc::new([dummy_schema, BuildTimeValue::LayoutTarget(facts.clone())]);
         let sym_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
-        let mut holders = non_layout_holders.to_vec();
-        holders.sort_unstable_by_key(|&symbol| sym_key(symbol));
-        holders.dedup_by_key(|symbol| sym_key(*symbol));
+        let holders = if non_layout_holders.is_empty() {
+            Vec::new()
+        } else {
+            let mut holders = non_layout_holders.to_vec();
+            if holders.len() > 1 {
+                holders.sort_unstable_by_key(|&symbol| sym_key(symbol));
+                holders.dedup_by_key(|symbol| sym_key(*symbol));
+            }
+            holders
+        };
 
         let mut plans = Vec::new();
         let mut seen: Vec<(u32, u32)> = Vec::new();
         for demand in &self.demands {
-            let policy_roots = collect_type_symbol_dependencies(typed, demand.storage.policy);
             if !holders.is_empty() {
-                let mut pending = policy_roots;
+                let mut pending = collect_type_symbol_dependencies(typed, demand.storage.policy);
                 seen.clear();
                 let mut depends_on_non_layout = false;
                 while let Some(symbol) = pending.pop() {
@@ -898,10 +933,12 @@ fn evaluate_application(
     };
     // A later target extends this same application, retaining each target's
     // schema and geometry separately. No target overwrites another's plan.
-    if let Some(index) = typed.plan_laid_layouts.iter().position(|plan| {
-        typed.normalized_type_identity(plan.application)
-            == typed.normalized_type_identity(storage.application)
-    }) {
+    let application_identity = typed.normalized_type_identity(storage.application);
+    if let Some(index) = typed
+        .plan_laid_layouts
+        .iter()
+        .position(|plan| typed.normalized_type_identity(plan.application) == application_identity)
+    {
         let mut alternatives = match typed.plan_laid_layouts[index].realizations {
             PlanLaidRealizations::TargetInputs(span) => {
                 typed.plan_laid_target_layouts.span_or_empty(span).to_vec()
