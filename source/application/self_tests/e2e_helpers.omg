@@ -23,6 +23,7 @@ use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
@@ -168,7 +169,7 @@ public machine compile_program_to_elf64(
             true -> did,
             _ -> main_id
         };
-        let ok: bool = |lower|::lower_machine(src, prog, did, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append(
+        let ok: bool = |lower|::lower_machine(src, prog, did, ts, ir) && |chk|::check_machine(prog, ir, cs) && |x64_fixture|::append(
             prog,
             ir,
             cs,
@@ -206,7 +207,7 @@ public machine elf64_lifecycle_example(
     mutable img: |elf64|::Elf64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_SYSV64, out) && |elf64|::emit_elf64(out, 1, @mutable img);
+        && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_SYSV64, out) && |elf64|::emit_elf64(out, 1, @mutable img);
     ok && img.ok && out.len > 0 && out.len < 32 && img.len == 134 + out.len && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15
         && img.bytes[133] == 5
 }
@@ -309,7 +310,7 @@ public machine compile_indexed_to_pe64_prov(
         };
         let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
         let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir) && |chk|::check_machine_prov(prog, prov, ir, cs)
-            && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+            && |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out);
         transition ok {
             true -> emit_all(src, prov, ts, prog, mono, did + 1, init_decls, next_main, ir, cs, out, img),
             _ -> false
@@ -362,7 +363,7 @@ public machine compile_indexed_to_pe64_prov(
         let ok: bool = match st == |mono|::MONO_PENDING {
             true ->
                 (|lower|::lower_machine_mono_prov(src, prog, mono, prov, cdid, @sub, dep, ts, ir) && |chk|::check_machine_prov(prog, prov, ir, cs)
-                    && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)),
+                    && |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out)),
             _ -> true
         };
         mono.state [mid] = |mono|::MONO_DONE;

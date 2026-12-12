@@ -13,6 +13,7 @@ use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-ps
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
@@ -1802,7 +1803,7 @@ machine test_macos_x86_64_and_6target_streaming_diag(
     // 2. Standalone `macos_x86_64` Mach-O 64-bit emission + determinism + negative twin:
     let src: [u8; 31] = "machine main() -> u8 { 42 + 7 }";
     let compiled: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_MACOS_X64, out);
+        && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_MACOS_X64, out);
     mutable m1: |macho_c|::MachO64Image;
     mutable m2: |macho_c|::MachO64Image;
     let ok_m1: bool = compiled && |macho64_x64|::emit_macho64_x86_64(out, 1, @mutable m1);

@@ -1,0 +1,57 @@
+// Expected exit: 0
+// Counts are supplied as arguments so the target must lower the variable shifts.
+machine power_of_two(
+    positive: u64,
+    negative: i64
+) -> bool {
+    (1u64 <<% positive) == 8u64 && (1u32 <<% negative) == 2147483648u32
+}
+
+machine unsigned_counts(
+    first: u64,
+    largest: u64,
+    distance: u64
+) -> bool {
+    (1u24 <<% first) == 65536u24 && (1u24 <<% largest) == 32768u24 && (1u48 <<% distance) == 2097152u48 && (1u7 <<% distance) == 2u7
+}
+
+machine signed_counts(
+    first: i64,
+    second: i64,
+    third: i64,
+    smallest: i64
+) -> bool {
+    (1u24 <<% first) == 8388608u24 && (1u24 <<% second) == 8388608u24 && (1u7 <<% first) == 64u7 && (1u7 <<% third) == 32u7 && (1u13 <<% smallest) == 32u13
+}
+
+machine high_count(
+    distance: u64
+) -> bool {
+    (3u13 <<% distance) == 192u13 && (-4096i13 >>% distance) == -64i13
+}
+
+machine saturating(
+    value: i13,
+    distance: u64
+) -> i13
+    requires distance < 13u64
+{
+    (value <<| distance)
+}
+
+machine main()
+    crashes? Trap
+{
+    match power_of_two(67u64, -1i64) && unsigned_counts(1000u64, 18446744073709551615u64, 123456789u64) && signed_counts(
+            -1i64,
+            -25i64,
+            -100i64,
+            -9223372036854775808i64
+        ) && high_count(9223372036854775819u64) && saturating(2048i13, 1u64) == 4095i13 && saturating(-2049i13, 1u64) == -4096i13 {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}

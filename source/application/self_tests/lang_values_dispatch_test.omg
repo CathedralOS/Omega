@@ -39,6 +39,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use app_test_fixtures.omg as fix;
@@ -640,7 +641,7 @@ machine g5_dispatch_and_native(
     let ok_psi: bool = rt_ok && res.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && res.exit_code == 42;
 
     // Positive: x86-64 emits `lea rax, [rip+disp32]` (48 8D 05) + `call r10` (41 FF D2)
-    let ok_x64: bool = |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 72, 141, 5) && has_x64_seq3(out, 65, 255, 210);
+    let ok_x64: bool = |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 72, 141, 5) && has_x64_seq3(out, 65, 255, 210);
 
     // Positive: AArch64 emits `adr x9, #0` (0x10000009) + `blr x9` (0xD63F0120)
     let ok_a64: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out) && has_a64_word(out, 268435465u32) && has_a64_word(out, 3594453280u32);
@@ -904,7 +905,7 @@ machine g10_addresses_align_layout(
     // Positive: `code_layout::<helper>()` compiles & emits native x86-64, but faults in pure Psi!
     let src_cl: [u8; 83] = "machine helper() -> u64 { 1 } machine q() -> CodeLayout { code_layout::<helper>() }";
     let ok_cl_chk: bool = compile_and_check(@src_cl[..], ts, prog, mono, ir, cs, 2);
-    let ok_cl_x64: bool = ok_cl_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let ok_cl_x64: bool = ok_cl_chk && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out);
     |psi_wire|::reset_psi_module(@mutable pm);
     let ok_cl_psi_app: bool = ok_cl_chk && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;

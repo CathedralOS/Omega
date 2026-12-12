@@ -7689,11 +7689,7 @@ public machine pratt_after_atom(
             61 -> |psi|::OP_BIT_AND,
             63 -> |psi|::OP_BIT_XOR,
             51 -> |psi|::OP_BIT_OR,
-            80 -> |psi|::OP_SHL,
-            87 -> |psi|::OP_SHL,
-            94 -> |psi|::OP_SHL,
-            101 -> |psi|::OP_SHL,
-            _ -> |psi|::OP_SHR
+            _ -> |lcor|::shift_operation(k)
         }
     }
 }

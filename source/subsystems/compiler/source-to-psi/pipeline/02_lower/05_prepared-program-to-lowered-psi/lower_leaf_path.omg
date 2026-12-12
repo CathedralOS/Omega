@@ -1906,7 +1906,7 @@ public machine aggregate_projection(
 
 // A contextual qualification belongs to the expression result. Use its
 // integer carrier for the literal, leaving policy checks to the operator.
-// With no context, a named right operand can supply the carrier instead.
+// Only a same-carrier operator allows inference from a named right operand.
 public machine integer_literal_carrier(
     source: @[u8],
     program: @|pops|::ProgramArena,
@@ -1920,7 +1920,7 @@ public machine integer_literal_carrier(
 {
     transition {
         expected > |psi|::TY_QUAL_BASE -> |psi|::strip_domains(program, expected),
-        expected == |psi|::TY_NONE && position < |lex|::TOK_LAST - 2 && |lcor|::infix_bp(|lcor|::tok_kind(tokens, position + 1)) >= 3 && |lcor|::tok_kind(tokens, position + 2) == |lex|::TOK_IDENT -> {
+        expected == |psi|::TY_NONE && position < |lex|::TOK_LAST - 2 && |lcor|::shares_integer_carrier(|lcor|::tok_kind(tokens, position + 1)) && |lcor|::tok_kind(tokens, position + 2) == |lex|::TOK_IDENT -> {
             let start: u64 = |lcor|::tok_abs_start(tokens, position + 2, base);
             let place: u64 = |lcor|::lookup_place(source, ir, start, |lcor|::tok_len(tokens, position + 2));
             let carrier: u16 = match place > 0 && place < |psi|::MAX_PLACES {

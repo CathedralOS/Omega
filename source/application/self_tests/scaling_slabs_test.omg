@@ -25,6 +25,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
@@ -371,14 +372,14 @@ machine test_program_arena_1000(
             prog,
             @mutable ir,
             @mutable cs
-        ) && |emit|::emit_x64_append(prog, @ir, @cs, |emit|::ABI_WIN64, out) && |psi_wire|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm);
+        ) && |x64_fixture|::append(prog, @ir, @cs, |emit|::ABI_WIN64, out) && |psi_wire|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm);
 
         |mono|::reset_mono(@mutable mt);
         let ok_main: bool = ok_addp && |lower|::lower_machine_mono(src, prog, @mutable mt, 963, @es, 0, ts, @mutable ir) && |chk|::check_machine(
             prog,
             @mutable ir,
             @mutable cs
-        ) && |emit|::emit_x64_append(prog, @ir, @cs, |emit|::ABI_WIN64, out) && |psi_wire|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm)
+        ) && |x64_fixture|::append(prog, @ir, @cs, |emit|::ABI_WIN64, out) && |psi_wire|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm)
             && |emit|::patch_call_fixups(out);
 
         pm.entry_machine_id = 963;

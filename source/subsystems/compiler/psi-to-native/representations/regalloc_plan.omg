@@ -5,9 +5,8 @@ This file implements MARK III's stack-local linear-scan register allocator and
 peephole analysis (`psi-to-native/regalloc.omg`) for both x86-64 (Win64 /
 SysV64) and AArch64 (AAPCS64 / Windows ARM64).
 
-`RegAllocPlan` (~4.9 KiB) lives strictly as a stack local inside
-`emit_x64_append` / `emit_arm64_append` — adding zero bytes to `TerminalMachine`,
-`CheckState`, `CfgStates`, `ProgramArena`, or `OutputBuffer`.
+The driver carries selected operations and allocation together in a per-body
+`RegAllocPlan`. Neither target-specific choice is stored on Terminal Psi.
 
 Single-pass O(N) live-interval construction (`val_def[512]`, `val_last_use[512]`),
 CFG & self-tail-call backedge extension (<= 8 backedges), scalar `Place`
@@ -31,6 +30,7 @@ Part of MARK III Tier 4 Milestone M21 (`wiki/drafts/designs/mark3/26_m21_regallo
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use representations/ir_introspect.omg as intr;
+use representations/target_program.omg as targets;
 use representations/regalloc_peephole.omg as peep;
 use representations/regalloc_cold_call.omg as cold;
 use representations/regalloc_next_use.omg as next;
@@ -80,6 +80,7 @@ public data IpraClobberTable {
 
 // Compact stack-local register allocation plan.
 public data RegAllocPlan {
+    selected: |targets|::SelectedOperations;
     val_reg: [u8; 1024]; // physical reg or REG_NONE (spilled)
     val_flags: [u8; 1024]; // VF_* bitflags
     val_def: [u16; 1024]; // defining inst idx (1..1023)

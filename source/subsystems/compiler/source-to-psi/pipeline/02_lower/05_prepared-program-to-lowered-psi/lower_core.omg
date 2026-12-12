@@ -4535,6 +4535,27 @@ public data PrattState [copy] {
     type_id: u16;
 }
 
+public machine shift_operation(
+    token: u16
+) -> u8
+    terminates?
+{
+    transition {
+        token == |lex|::TOK_SHL || token == |lex|::TOK_SHL_PCT || token == |lex|::TOK_SHL_PIPE || token == |lex|::TOK_SHL_BANG -> |psi|::OP_SHL,
+        token == |lex|::TOK_SHR || token == |lex|::TOK_SHR_PCT || token == |lex|::TOK_SHR_PIPE || token == |lex|::TOK_SHR_BANG -> |psi|::OP_SHR,
+        _ -> 0
+    }
+}
+
+// A shift count has its own integer type, independent of the shifted value.
+public machine shares_integer_carrier(
+    token: u16
+) -> bool
+    terminates?
+{
+    infix_bp(token) >= 3 && shift_operation(token) == 0
+}
+
 public machine infix_bp(
     k: u16
 ) -> u8

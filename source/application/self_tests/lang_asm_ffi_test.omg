@@ -35,6 +35,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
@@ -234,7 +235,7 @@ machine g1_asm_cfg_clobbers(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let emit_with_tr: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let emit_with_tr: bool = |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out);
     let len_with_tr: u64 = out.len;
 
     // Verify 0-byte adjacent transition: identical IR without OP_ASM_TRANSITION has exact same emitted byte length!
@@ -257,7 +258,7 @@ machine g1_asm_cfg_clobbers(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let zero_byte_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let emit_no_tr: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len == len_with_tr;
+    let emit_no_tr: bool = |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len == len_with_tr;
 
     // Negative 1: Raw bytes / colon label / deriver-only iretq / inline ret rejected with CHK_ASM_UNKNOWN_OP
     let neg_raw: bool = chk_bad_asm_op(prog, ir, cs, |psi|::ASM_OP_RAW_BYTES);
@@ -378,7 +379,7 @@ machine g2_asm_regs_mxcsr_barriers(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_END, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 240); // mfence (0F AE F0)
+    let x64_ok: bool = |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 240); // mfence (0F AE F0)
 
     // Positive ARM64: DMB SY (0xD5033FBF) & WFI (0xD503207F)
     _ = reset_unit_ir(prog, ir);
@@ -563,7 +564,7 @@ machine g5_uefi_pe64(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_UEFI_IMAGE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: good_imm, src_tok: 0 }, 0);
     let pos_chk: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let code_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let code_ok: bool = |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out);
     out.ok = code_ok;
     let efi_ok: bool = |pe64|::emit_uefi_pe64(out, 131072, @mutable efi_img) && efi_img.ok && efi_img.bytes[0] == 77 && efi_img.bytes[1] == 90
         && rd_u16_pe(@efi_img, 220) == 10 // Subsystem == 10 (EFI Application)
@@ -674,7 +675,7 @@ machine g6_foreign_bindings(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FOREIGN_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: fid_fld, arg1: 5, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = fid_dll > 0 && fid_sys > 0 && fid_fld > 0 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 92) // stmxcsr
+    let x64_ok: bool = |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 15, 174, 92) // stmxcsr
         && has_x64_seq3(out, 15, 174, 84) // ldmxcsr
         && has_x64_seq2(out, 15, 5); // syscall (0F 05)
     |emit|::reset_output(out);
@@ -785,7 +786,7 @@ machine g9_private_callbacks(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALLBACK_THUNK, type_id: |psi|::TY_UNIT, dst: 0, arg0: c1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = c1 == 1 && c2 == 2 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |emit|::reset_output(out);
-    let thunk_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 243, 15, 30); // endbr64 prefix (F3 0F 1E FA)
+    let thunk_ok: bool = |x64_fixture|::append(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 243, 15, 30); // endbr64 prefix (F3 0F 1E FA)
 
     // Negative 1: Uncited callback slot -> CHK_CALLBACK_SLOT_INVALID
     let neg_uncited: bool = |index|::register_callback_slot_checked(prog, 25, 26, 22, 0, 0, 0, 0) == 0 && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID;

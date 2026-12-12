@@ -1,12 +1,10 @@
-// 1:1 port of instruction-selection `selection/scalar_graph/arithmetic/`:
+// Scalar instruction selection policies from `selection/scalar_graph/arithmetic/`:
 //   - `conversion_policy.rs`: IntegerWiden / IntegerExactCast carrier reuse vs
 //     ScalarRepresentationView carrier re-extension classification.
 //   - `float_result_policy.rs`: FloatResultPolicy Trapping/Saturating form
 //     selection and operand type admission.
 //   - `saturation.rs`: branchless clamping of saturated 64-bit machine words
 //     to narrower signed/unsigned integer intervals.
-//   - `shift_count.rs`: power-of-two mask & non-power-of-two signed/unsigned
-//     folding + reciprocal-multiplication wrapping shift-count reduction.
 //   - `ieee_comparison.rs`: exact bitwise IEEE-754 Binary32 / Binary64
 //     comparison lowering (handling NaN, signed zero, infinities).
 
@@ -252,88 +250,7 @@ public machine clamp_saturating_word(
 }
 
 // ============================================================================
-// Part 4: shift_count.rs — Branchless wrapping shift-count reduction
-// ============================================================================
-
-machine is_pow2(
-    n: u64
-) -> bool {
-    n > 0u64 && (n & (n - 1u64)) == 0u64
-}
-
-machine fold_shift_count(
-    input: u64,
-    shift: u64,
-    divisor: u64
-) -> u64
-    requires divisor >= 3u64 && divisor < 64u64 && (shift == 32u64 || shift == 16u64)
-{
-    let radix: u64 = 1u64 << shift;
-    let low: u64 = input & (radix - 1u64);
-    let high: u64 = input >> shift;
-    let weight: u64 = radix % divisor;
-    match high <= 4294967296u64 {
-        true -> high * weight + low,
-        false -> input % divisor
-    }
-}
-
-public machine wrapping_shift_count(
-    count: u64,
-    signed: bool,
-    width: u64
-) -> u64
-    requires width >= 1u64 && width <= 64u64
-{
-    match is_pow2(width) {
-        true -> count & (width - 1u64),
-        false ->
-            match width >= 3u64 && width < 64u64 {
-                false -> count % width,
-                true -> {
-                    let biased: u64 = match signed {
-                        true -> count ^ SIGN_BIT_U64,
-                        false -> count
-                    };
-                    let f1: u64 = fold_shift_count(biased, 32u64, width);
-                    let f2: u64 = fold_shift_count(f1, 16u64, width);
-                    let corrected: u64 = match signed {
-                        true -> {
-                            let rem_bias: u64 = SIGN_BIT_U64 % width;
-                            let correction: u64 = (width - rem_bias) % width;
-                            match f2 <= 1073741824u64 {
-                                true -> f2 + correction,
-                                false -> f2 % width
-                            }
-                        },
-                        false -> f2
-                    };
-                    let scale_num: u64 = (1u64 << 36u64) + (width - 1u64);
-                    let recip: u64 = scale_num / width;
-                    match corrected <= 536870912u64 && recip <= 23000000000u64 {
-                        true -> {
-                            let scaled: u64 = corrected * recip;
-                            let quotient: u64 = scaled >> 36u64;
-                            match quotient <= 536870912u64 {
-                                true -> {
-                                    let multiple: u64 = quotient * width;
-                                    match corrected >= multiple {
-                                        true -> corrected - multiple,
-                                        false -> corrected % width
-                                    }
-                                },
-                                false -> corrected % width
-                            }
-                        },
-                        false -> corrected % width
-                    }
-                }
-            }
-    }
-}
-
-// ============================================================================
-// Part 5: ieee_comparison.rs — Bitwise IEEE-754 Binary32/Binary64 comparison
+// Part 4: ieee_comparison.rs — Bitwise IEEE-754 Binary32/Binary64 comparison
 // ============================================================================
 
 machine float_signed_bits(
