@@ -146,18 +146,23 @@ machine dfs_extent_loop(
     sp: u64,
     apps: @mutable [u64],
     app_count: u64,
-    fuel: u64
+    unvisited_count: u64,
+    steps: u64,
+    max_steps: u64
 ) -> ExtentDepResult
     requires states.length == types.length
+    requires types.length <= 4096u64
+    requires stack.length <= 4096u64
     requires sp <= stack.length
     requires app_count <= apps.length
+    requires unvisited_count <= types.length
     ensures result.count <= apps.length
-    terminates by fuel
+    terminates by 4097u64 * unvisited_count + sp
 {
     transition (sp == 0u64) {
         true -> ExtentDepResult { error: EXT_OK, count: app_count },
         false -> {
-            transition (fuel == 0u64) {
+            transition (steps >= max_steps) {
                 true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
                 false -> {
                     let next_sp: u64 = sp - 1u64;
@@ -168,9 +173,9 @@ machine dfs_extent_loop(
                             transition (tidx < states.length) {
                                 true -> {
                                     states[tidx] = VISIT_COMPLETE;
-                                    dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, fuel - 1u64)
+                                    dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, unvisited_count, steps +% 1u64, max_steps)
                                 },
-                                false -> dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, fuel - 1u64)
+                                false -> dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, unvisited_count, steps +% 1u64, max_steps)
                             }
                         },
                         false -> {
@@ -179,80 +184,108 @@ machine dfs_extent_loop(
                                 false -> {
                                     let st: u8 = states[tidx];
                                     transition (st == VISIT_COMPLETE) {
-                                        true -> dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, fuel - 1u64),
+                                        true ->
+                                            dfs_extent_loop(types, fields, states, stack, next_sp, apps, app_count, unvisited_count, steps +% 1u64, max_steps),
                                         false -> {
                                             transition (st == VISIT_ACTIVE) {
                                                 true -> ExtentDepResult { error: EXT_ERR_CYCLE, count: app_count },
                                                 false -> {
-                                                    let row: ForeignTypeRow = types[tidx];
-                                                    states[tidx] = VISIT_ACTIVE;
-                                                    stack[next_sp] = DfsStepFrame { is_finish: true, type_id: frame.type_id };
-                                                    let children_start: u64 = next_sp + 1u64;
-                                                    transition (row.has_opaque_carrier) {
-                                                        true -> {
-                                                            transition (children_start == stack.length) {
-                                                                true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
-                                                                false -> {
-                                                                    stack[children_start] = DfsStepFrame { is_finish: false, type_id: row.opaque_carrier_id };
-                                                                    dfs_extent_loop(
-                                                                        types,
-                                                                        fields,
-                                                                        states,
-                                                                        stack,
-                                                                        children_start + 1u64,
-                                                                        apps,
-                                                                        app_count,
-                                                                        fuel - 1u64
-                                                                    )
-                                                                }
-                                                            }
-                                                        },
+                                                    transition (unvisited_count == 0u64) {
+                                                        true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
                                                         false -> {
-                                                            transition (row.shape_kind == CALL_SHAPE_TYPE_PARAM) {
-                                                                true -> ExtentDepResult { error: EXT_ERR_TYPE_PARAM, count: app_count },
-                                                                false -> {
-                                                                    transition (row.shape_kind == CALL_SHAPE_OPAQUE) {
-                                                                        true -> ExtentDepResult { error: EXT_ERR_OPAQUE, count: app_count },
+                                                            let next_unvisited: u64 = unvisited_count - 1u64;
+                                                            let row: ForeignTypeRow = types[tidx];
+                                                            states[tidx] = VISIT_ACTIVE;
+                                                            stack[next_sp] = DfsStepFrame { is_finish: true, type_id: frame.type_id };
+                                                            let children_start: u64 = next_sp + 1u64;
+                                                            transition (row.has_opaque_carrier) {
+                                                                true -> {
+                                                                    transition (children_start == stack.length) {
+                                                                        true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
                                                                         false -> {
-                                                                            transition (row.shape_kind == CALL_SHAPE_SUM) {
-                                                                                true -> ExtentDepResult { error: EXT_ERR_SUM, count: app_count },
+                                                                            stack[children_start] = DfsStepFrame {
+                                                                                is_finish: false,
+                                                                                type_id: row.opaque_carrier_id
+                                                                            };
+                                                                            dfs_extent_loop(
+                                                                                types,
+                                                                                fields,
+                                                                                states,
+                                                                                stack,
+                                                                                children_start + 1u64,
+                                                                                apps,
+                                                                                app_count,
+                                                                                next_unvisited,
+                                                                                steps +% 1u64,
+                                                                                max_steps
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition (row.shape_kind == CALL_SHAPE_TYPE_PARAM) {
+                                                                        true -> ExtentDepResult { error: EXT_ERR_TYPE_PARAM, count: app_count },
+                                                                        false -> {
+                                                                            transition (row.shape_kind == CALL_SHAPE_OPAQUE) {
+                                                                                true -> ExtentDepResult { error: EXT_ERR_OPAQUE, count: app_count },
                                                                                 false -> {
-                                                                                    transition (row.shape_kind == CALL_SHAPE_LEAF) {
-                                                                                        true ->
-                                                                                            dfs_extent_loop(
-                                                                                                types,
-                                                                                                fields,
-                                                                                                states,
-                                                                                                stack,
-                                                                                                children_start,
-                                                                                                apps,
-                                                                                                app_count,
-                                                                                                fuel - 1u64
-                                                                                            ),
+                                                                                    transition (row.shape_kind == CALL_SHAPE_SUM) {
+                                                                                        true -> ExtentDepResult { error: EXT_ERR_SUM, count: app_count },
                                                                                         false -> {
-                                                                                            transition (row.shape_kind == CALL_SHAPE_FIXED_ARRAY) {
-                                                                                                true -> {
-                                                                                                    transition (children_start == stack.length) {
-                                                                                                        true ->
-                                                                                                            ExtentDepResult {
-                                                                                                                error: EXT_ERR_CAPACITY,
-                                                                                                                count: app_count
-                                                                                                            },
-                                                                                                        false -> {
-                                                                                                            stack[children_start] = DfsStepFrame {
-                                                                                                                is_finish: false,
-                                                                                                                type_id: row.element_type_id
-                                                                                                            };
-                                                                                                            transition (row.has_extent_app) {
-                                                                                                                true -> {
-                                                                                                                    transition (app_count == apps.length) {
-                                                                                                                        true ->
-                                                                                                                            ExtentDepResult {
-                                                                                                                                error: EXT_ERR_CAPACITY,
-                                                                                                                                count: app_count
-                                                                                                                            },
-                                                                                                                        false -> {
-                                                                                                                            apps[app_count] = row.extent_app_id;
+                                                                                            transition (row.shape_kind == CALL_SHAPE_LEAF) {
+                                                                                                true ->
+                                                                                                    dfs_extent_loop(
+                                                                                                        types,
+                                                                                                        fields,
+                                                                                                        states,
+                                                                                                        stack,
+                                                                                                        children_start,
+                                                                                                        apps,
+                                                                                                        app_count,
+                                                                                                        next_unvisited,
+                                                                                                        steps +% 1u64,
+                                                                                                        max_steps
+                                                                                                    ),
+                                                                                                false -> {
+                                                                                                    transition (row.shape_kind == CALL_SHAPE_FIXED_ARRAY) {
+                                                                                                        true -> {
+                                                                                                            transition (children_start == stack.length) {
+                                                                                                                true ->
+                                                                                                                    ExtentDepResult {
+                                                                                                                        error: EXT_ERR_CAPACITY,
+                                                                                                                        count: app_count
+                                                                                                                    },
+                                                                                                                false -> {
+                                                                                                                    stack[children_start] = DfsStepFrame {
+                                                                                                                        is_finish: false,
+                                                                                                                        type_id: row.element_type_id
+                                                                                                                    };
+                                                                                                                    transition (row.has_extent_app) {
+                                                                                                                        true -> {
+                                                                                                                            transition (app_count == apps.length) {
+                                                                                                                                true ->
+                                                                                                                                    ExtentDepResult {
+                                                                                                                                        error: EXT_ERR_CAPACITY,
+                                                                                                                                        count: app_count
+                                                                                                                                    },
+                                                                                                                                false -> {
+                                                                                                                                    apps[app_count] = row.extent_app_id;
+                                                                                                                                    dfs_extent_loop(
+                                                                                                                                        types,
+                                                                                                                                        fields,
+                                                                                                                                        states,
+                                                                                                                                        stack,
+                                                                                                                                        children_start + 1u64,
+                                                                                                                                        apps,
+                                                                                                                                        app_count + 1u64,
+                                                                                                                                        next_unvisited,
+                                                                                                                                        steps +% 1u64,
+                                                                                                                                        max_steps
+                                                                                                                                    )
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        },
+                                                                                                                        false ->
                                                                                                                             dfs_extent_loop(
                                                                                                                                 types,
                                                                                                                                 fields,
@@ -260,66 +293,68 @@ machine dfs_extent_loop(
                                                                                                                                 stack,
                                                                                                                                 children_start + 1u64,
                                                                                                                                 apps,
-                                                                                                                                app_count + 1u64,
-                                                                                                                                fuel - 1u64
+                                                                                                                                app_count,
+                                                                                                                                next_unvisited,
+                                                                                                                                steps +% 1u64,
+                                                                                                                                max_steps
                                                                                                                             )
-                                                                                                                        }
                                                                                                                     }
-                                                                                                                },
-                                                                                                                false ->
-                                                                                                                    dfs_extent_loop(
-                                                                                                                        types,
-                                                                                                                        fields,
-                                                                                                                        states,
-                                                                                                                        stack,
-                                                                                                                        children_start + 1u64,
-                                                                                                                        apps,
-                                                                                                                        app_count,
-                                                                                                                        fuel - 1u64
-                                                                                                                    )
+                                                                                                                }
                                                                                                             }
-                                                                                                        }
-                                                                                                    }
-                                                                                                },
-                                                                                                false -> {
-                                                                                                    let f_start: u64 = row.field_start;
-                                                                                                    let f_len: u64 = row.field_len;
-                                                                                                    transition (f_start <= fields.length && f_len <= fields.length - f_start) {
-                                                                                                        false ->
-                                                                                                            ExtentDepResult {
-                                                                                                                error: EXT_ERR_CAPACITY,
-                                                                                                                count: app_count
-                                                                                                            },
-                                                                                                        true -> {
-                                                                                                            let pushed: ExtentDepResult = push_record_children_loop(
-                                                                                                                fields,
-                                                                                                                f_start,
-                                                                                                                f_start + f_len,
-                                                                                                                stack,
-                                                                                                                children_start
-                                                                                                            );
-                                                                                                            transition (pushed.error != EXT_OK) {
-                                                                                                                true ->
+                                                                                                        },
+                                                                                                        false -> {
+                                                                                                            let f_start: u64 = row.field_start;
+                                                                                                            let f_len: u64 = row.field_len;
+                                                                                                            transition (f_start <= fields.length
+                                                                                                                    && f_len <= fields.length - f_start) {
+                                                                                                                false ->
                                                                                                                     ExtentDepResult {
-                                                                                                                        error: pushed.error,
+                                                                                                                        error: EXT_ERR_CAPACITY,
                                                                                                                         count: app_count
                                                                                                                     },
-                                                                                                                false -> {
-                                                                                                                    reverse_stack_slice_loop(
-                                                                                                                        stack,
-                                                                                                                        children_start,
-                                                                                                                        pushed.count
-                                                                                                                    );
-                                                                                                                    dfs_extent_loop(
-                                                                                                                        types,
+                                                                                                                true -> {
+                                                                                                                    let pushed: ExtentDepResult = push_record_children_loop(
                                                                                                                         fields,
-                                                                                                                        states,
+                                                                                                                        f_start,
+                                                                                                                        f_start + f_len,
                                                                                                                         stack,
-                                                                                                                        pushed.count,
-                                                                                                                        apps,
-                                                                                                                        app_count,
-                                                                                                                        fuel - 1u64
-                                                                                                                    )
+                                                                                                                        children_start
+                                                                                                                    );
+                                                                                                                    transition (pushed.error != EXT_OK) {
+                                                                                                                        true ->
+                                                                                                                            ExtentDepResult {
+                                                                                                                                error: pushed.error,
+                                                                                                                                count: app_count
+                                                                                                                            },
+                                                                                                                        false -> {
+                                                                                                                            reverse_stack_slice_loop(
+                                                                                                                                stack,
+                                                                                                                                children_start,
+                                                                                                                                pushed.count
+                                                                                                                            );
+                                                                                                                            transition (pushed.count <= stack.length
+                                                                                                                                    && 4097u64 * next_unvisited + pushed.count < 4097u64 * unvisited_count + sp) {
+                                                                                                                                false ->
+                                                                                                                                    ExtentDepResult {
+                                                                                                                                        error: EXT_ERR_CAPACITY,
+                                                                                                                                        count: app_count
+                                                                                                                                    },
+                                                                                                                                true ->
+                                                                                                                                    dfs_extent_loop(
+                                                                                                                                        types,
+                                                                                                                                        fields,
+                                                                                                                                        states,
+                                                                                                                                        stack,
+                                                                                                                                        pushed.count,
+                                                                                                                                        apps,
+                                                                                                                                        app_count,
+                                                                                                                                        next_unvisited,
+                                                                                                                                        steps +% 1u64,
+                                                                                                                                        max_steps
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
                                                                                                                 }
                                                                                                             }
                                                                                                         }
@@ -452,11 +487,11 @@ machine run_roots_loop(
     transition (ridx == roots.length) {
         true -> ExtentDepResult { error: EXT_OK, count: app_count },
         false -> {
-            transition (stack.length == 0u64) {
+            transition (stack.length == 0u64 || types.length > 4096u64 || stack.length > 4096u64) {
                 true -> ExtentDepResult { error: EXT_ERR_CAPACITY, count: app_count },
                 false -> {
                     stack[0u64] = DfsStepFrame { is_finish: false, type_id: roots[ridx] };
-                    let res: ExtentDepResult = dfs_extent_loop(types, fields, states, stack, 1u64, apps, app_count, fuel);
+                    let res: ExtentDepResult = dfs_extent_loop(types, fields, states, stack, 1u64, apps, app_count, types.length, 0u64, fuel);
                     transition (res.error != EXT_OK) {
                         true -> res,
                         false -> run_roots_loop(types, fields, roots, ridx + 1u64, states, stack, apps, res.count, fuel)
@@ -555,16 +590,23 @@ machine callback_slots_dfs_loop(
     depth: u64,
     clear: @mutable [u64],
     clear_count: u64,
-    fuel: u64
+    rem_types: u64,
+    rem_fields: u64,
+    steps: u64,
+    max_steps: u64
 ) -> u8
+    requires fields.length <= 4096u64
+    requires depth <= 128u64
     requires depth <= stack.length
     requires clear_count <= clear.length
-    terminates by fuel
+    requires rem_types <= 4096u64
+    requires rem_fields <= 1048576u64
+    terminates by 4098u64 * rem_types + rem_fields + depth
 {
     transition (depth == 0u64) {
         true -> SLOT_FALSE,
         false -> {
-            transition (fuel == 0u64) {
+            transition (steps >= max_steps) {
                 true -> SLOT_ERR_CYCLE,
                 false -> {
                     let top_idx: u64 = depth - 1u64;
@@ -574,62 +616,125 @@ machine callback_slots_dfs_loop(
                             transition (clear_count < clear.length && !contains_id_loop(clear, clear_count, frame.type_id, 0u64)) {
                                 true -> {
                                     clear[clear_count] = frame.type_id;
-                                    callback_slots_dfs_loop(types, fields, stack, top_idx, clear, clear_count + 1u64, fuel - 1u64)
+                                    callback_slots_dfs_loop(
+                                        types,
+                                        fields,
+                                        stack,
+                                        top_idx,
+                                        clear,
+                                        clear_count + 1u64,
+                                        rem_types,
+                                        rem_fields,
+                                        steps +% 1u64,
+                                        max_steps
+                                    )
                                 },
-                                false -> callback_slots_dfs_loop(types, fields, stack, top_idx, clear, clear_count, fuel - 1u64)
+                                false ->
+                                    callback_slots_dfs_loop(types, fields, stack, top_idx, clear, clear_count, rem_types, rem_fields, steps +% 1u64, max_steps)
                             }
                         },
                         false -> {
-                            let f: RecordFieldEdge = fields[frame.next_field];
-                            stack[top_idx] = SlotFrame {
-                                type_id: frame.type_id,
-                                next_field: frame.next_field + 1u64,
-                                end_field: frame.end_field
-                            };
-                            transition (f.is_erased || !f.is_structural) {
-                                true -> callback_slots_dfs_loop(types, fields, stack, depth, clear, clear_count, fuel - 1u64),
+                            transition (rem_fields == 0u64) {
+                                true -> SLOT_ERR_CYCLE,
                                 false -> {
-                                    let cidx: u64 = find_type_row_loop(types, f.child_type_id, 0u64);
-                                    transition (cidx == types.length) {
-                                        true -> SLOT_ERR_MISSING,
+                                    let f: RecordFieldEdge = fields[frame.next_field];
+                                    let next_rem_fields: u64 = rem_fields - 1u64;
+                                    stack[top_idx] = SlotFrame {
+                                        type_id: frame.type_id,
+                                        next_field: frame.next_field + 1u64,
+                                        end_field: frame.end_field
+                                    };
+                                    transition (f.is_erased || !f.is_structural) {
+                                        true ->
+                                            callback_slots_dfs_loop(
+                                                types,
+                                                fields,
+                                                stack,
+                                                depth,
+                                                clear,
+                                                clear_count,
+                                                rem_types,
+                                                next_rem_fields,
+                                                steps +% 1u64,
+                                                max_steps
+                                            ),
                                         false -> {
-                                            let child: ForeignTypeRow = types[cidx];
-                                            transition (child.shape_kind != CALL_SHAPE_RECORD) {
-                                                true -> callback_slots_dfs_loop(types, fields, stack, depth, clear, clear_count, fuel - 1u64),
+                                            let cidx: u64 = find_type_row_loop(types, f.child_type_id, 0u64);
+                                            transition (cidx == types.length) {
+                                                true -> SLOT_ERR_MISSING,
                                                 false -> {
-                                                    transition (depth >= 128u64 || depth == stack.length || slot_stack_contains_loop(
-                                                            stack,
-                                                            depth,
-                                                            f.child_type_id,
-                                                            0u64
-                                                        )) {
-                                                        true -> SLOT_ERR_CYCLE,
+                                                    let child: ForeignTypeRow = types[cidx];
+                                                    transition (child.shape_kind != CALL_SHAPE_RECORD) {
+                                                        true ->
+                                                            callback_slots_dfs_loop(
+                                                                types,
+                                                                fields,
+                                                                stack,
+                                                                depth,
+                                                                clear,
+                                                                clear_count,
+                                                                rem_types,
+                                                                next_rem_fields,
+                                                                steps +% 1u64,
+                                                                max_steps
+                                                            ),
                                                         false -> {
-                                                            transition (contains_id_loop(clear, clear_count, f.child_type_id, 0u64)) {
-                                                                true -> callback_slots_dfs_loop(types, fields, stack, depth, clear, clear_count, fuel - 1u64),
+                                                            transition (depth >= 128u64 || depth == stack.length || slot_stack_contains_loop(
+                                                                    stack,
+                                                                    depth,
+                                                                    f.child_type_id,
+                                                                    0u64
+                                                                )) {
+                                                                true -> SLOT_ERR_CYCLE,
                                                                 false -> {
-                                                                    transition (child.has_private_callback_demands) {
-                                                                        true -> SLOT_TRUE,
+                                                                    transition (contains_id_loop(clear, clear_count, f.child_type_id, 0u64)) {
+                                                                        true ->
+                                                                            callback_slots_dfs_loop(
+                                                                                types,
+                                                                                fields,
+                                                                                stack,
+                                                                                depth,
+                                                                                clear,
+                                                                                clear_count,
+                                                                                rem_types,
+                                                                                next_rem_fields,
+                                                                                steps +% 1u64,
+                                                                                max_steps
+                                                                            ),
                                                                         false -> {
-                                                                            let c_start: u64 = child.field_start;
-                                                                            let c_len: u64 = child.field_len;
-                                                                            transition (c_start <= fields.length && c_len <= fields.length - c_start) {
-                                                                                false -> SLOT_ERR_MISSING,
-                                                                                true -> {
-                                                                                    stack[depth] = SlotFrame {
-                                                                                        type_id: f.child_type_id,
-                                                                                        next_field: c_start,
-                                                                                        end_field: c_start + c_len
-                                                                                    };
-                                                                                    callback_slots_dfs_loop(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        stack,
-                                                                                        depth + 1u64,
-                                                                                        clear,
-                                                                                        clear_count,
-                                                                                        fuel - 1u64
-                                                                                    )
+                                                                            transition (child.has_private_callback_demands) {
+                                                                                true -> SLOT_TRUE,
+                                                                                false -> {
+                                                                                    let c_start: u64 = child.field_start;
+                                                                                    let c_len: u64 = child.field_len;
+                                                                                    transition (c_start <= fields.length && c_len <= fields.length - c_start) {
+                                                                                        false -> SLOT_ERR_MISSING,
+                                                                                        true -> {
+                                                                                            transition (rem_types > 0u64 && next_rem_fields + c_len <= 1048576u64
+                                                                                                    && 4098u64 * (rem_types - 1u64) + (next_rem_fields + c_len) + (depth + 1u64) < 4098u64 * rem_types + rem_fields + depth) {
+                                                                                                false -> SLOT_ERR_CYCLE,
+                                                                                                true -> {
+                                                                                                    stack[depth] = SlotFrame {
+                                                                                                        type_id: f.child_type_id,
+                                                                                                        next_field: c_start,
+                                                                                                        end_field: c_start + c_len
+                                                                                                    };
+                                                                                                    callback_slots_dfs_loop(
+                                                                                                        types,
+                                                                                                        fields,
+                                                                                                        stack,
+                                                                                                        depth + 1u64,
+                                                                                                        clear,
+                                                                                                        clear_count,
+                                                                                                        rem_types - 1u64,
+                                                                                                        next_rem_fields + c_len,
+                                                                                                        steps +% 1u64,
+                                                                                                        max_steps
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }
@@ -676,7 +781,8 @@ public machine callback_storage_has_slots(
                             transition (r_len == 0u64) {
                                 true -> SLOT_FALSE,
                                 false -> {
-                                    transition (stack.length == 0u64 || r_start > fields.length || r_len > fields.length - r_start) {
+                                    transition (stack.length == 0u64 || fields.length > 4096u64 || types.length > 4096u64 || r_start > fields.length
+                                            || r_len > fields.length - r_start) {
                                         true -> SLOT_ERR_MISSING,
                                         false -> {
                                             stack[0u64] = SlotFrame {
@@ -684,7 +790,7 @@ public machine callback_storage_has_slots(
                                                 next_field: r_start,
                                                 end_field: r_start + r_len
                                             };
-                                            callback_slots_dfs_loop(types, fields, stack, 1u64, clear, 0u64, fuel)
+                                            callback_slots_dfs_loop(types, fields, stack, 1u64, clear, 0u64, types.length, r_len, 0u64, fuel)
                                         }
                                     }
                                 }

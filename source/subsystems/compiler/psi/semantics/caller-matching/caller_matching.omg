@@ -301,11 +301,13 @@ machine closure_bfs_loop(
     out_buf: @mutable [u64],
     scan_idx: u64,
     cur_len: u64,
-    fuel: u64
+    steps: u64,
+    max_steps: u64
 ) -> u64
-    terminates by fuel
+    requires scan_idx <= out_buf.length
+    terminates by out_buf.length - scan_idx
 {
-    match scan_idx >= cur_len || fuel == 0u64 {
+    match scan_idx >= cur_len || steps >= max_steps {
         true -> cur_len,
         false ->
             match scan_idx < out_buf.length {
@@ -320,7 +322,7 @@ machine closure_bfs_loop(
                             expand_required_edges_loop(req_edges, d.req_start, d.req_len, 0u64, out_buf, cur_len)
                         }
                     };
-                    closure_bfs_loop(domains, req_edges, out_buf, scan_idx +% 1u64, next_len, fuel - 1u64)
+                    closure_bfs_loop(domains, req_edges, out_buf, scan_idx + 1u64, next_len, steps +% 1u64, max_steps)
                 }
             }
     }
@@ -334,7 +336,7 @@ public machine domain_closure_collect(
     fuel: u64
 ) -> u64 {
     let seeded: u64 = closure_seed_loop(seeds, 0u64, out_buf, 0u64);
-    closure_bfs_loop(domains, req_edges, out_buf, 0u64, seeded, fuel)
+    closure_bfs_loop(domains, req_edges, out_buf, 0u64, seeded, 0u64, fuel)
 }
 
 machine check_routed_domains_loop(

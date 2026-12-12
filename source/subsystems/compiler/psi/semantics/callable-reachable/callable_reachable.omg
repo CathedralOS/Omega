@@ -195,6 +195,17 @@ public machine solve_reachable_callables(
         false
     ];
     clear_outputs(sites.length, out_selected, out_unresolved, 0u64);
+    let init_rank: u64 = reach_lattice_rank(
+        num_machines,
+        sites.length,
+        initial_roots_mask,
+        initial_roots_mask,
+        @formal_desc[..],
+        @formal_inputs[..],
+        @formal_active[..],
+        @formal_ceiling[..],
+        @out_selected[..]
+    );
     let summary: ReachSummary = fixpoint(
         num_machines,
         sites,
@@ -205,7 +216,7 @@ public machine solve_reachable_callables(
         @mutable formal_active[..],
         @mutable formal_ceiling[..],
         out_selected,
-        64u64
+        init_rank
     );
     finalize_sites(sites, summary.reached_mask, @formal_desc[..], @formal_inputs[..], @formal_ceiling[..], out_unresolved, 0u64);
     summary
@@ -575,6 +586,120 @@ public machine solve_reachable_callables(
         }
     }
 
+    machine popcount_u64_loop(
+        mask: u64,
+        bit: u64,
+        acc: u64
+    ) -> u64
+        requires bit <= 64u64 && acc <= bit
+        ensures result <= 64u64
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 {
+            false -> acc,
+            true -> {
+                let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                popcount_u64_loop(mask, bit + 1u64, acc + inc)
+            }
+        }
+    }
+
+    machine formals_rank_loop(
+        num_machines: u64,
+        formal_desc: @[u64],
+        formal_inputs: @[u64],
+        formal_active: @[bool],
+        formal_ceiling: @[bool],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES
+            && formal_desc.length == MAX_MACHINES
+            && formal_inputs.length == MAX_MACHINES
+            && formal_active.length == MAX_MACHINES
+            && formal_ceiling.length == MAX_MACHINES
+            && idx <= num_machines
+            && acc <= 4160u64
+        ensures result <= 4160u64
+        terminates by num_machines - idx
+    {
+        transition idx < num_machines {
+            false -> acc,
+            true -> {
+                let d_bits: u64 = popcount_u64_loop(formal_desc[idx], 0u64, 0u64);
+                let i_bits: u64 = popcount_u64_loop(formal_inputs[idx], 0u64, 0u64);
+                let a_bit: u64 = match formal_active[idx] {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let c_bit: u64 = match formal_ceiling[idx] {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let next_acc: u64 = acc +% d_bits +% i_bits +% a_bit +% c_bit;
+                let clamped: u64 = match next_acc <= 4160u64 {
+                    true -> next_acc,
+                    _ -> 4160u64
+                };
+                formals_rank_loop(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, idx + 1u64, clamped)
+            }
+        }
+    }
+
+    machine sites_rank_loop(
+        num_sites: u64,
+        out_selected: @[u64],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires num_sites <= MAX_SITES && num_sites <= out_selected.length && idx <= num_sites && acc <= 2048u64
+        ensures result <= 2048u64
+        terminates by num_sites - idx
+    {
+        transition idx < num_sites {
+            false -> acc,
+            true -> {
+                let s_bits: u64 = popcount_u64_loop(out_selected[idx], 0u64, 0u64);
+                let next_acc: u64 = acc +% s_bits;
+                let clamped: u64 = match next_acc <= 2048u64 {
+                    true -> next_acc,
+                    _ -> 2048u64
+                };
+                sites_rank_loop(num_sites, out_selected, idx + 1u64, clamped)
+            }
+        }
+    }
+
+    machine reach_lattice_rank(
+        num_machines: u64,
+        num_sites: u64,
+        reached_mask: u64,
+        roots_mask: u64,
+        formal_desc: @[u64],
+        formal_inputs: @[u64],
+        formal_active: @[bool],
+        formal_ceiling: @[bool],
+        out_selected: @[u64]
+    ) -> u64
+        requires num_machines <= MAX_MACHINES
+            && num_sites <= MAX_SITES
+            && num_sites <= out_selected.length
+            && formal_desc.length == MAX_MACHINES
+            && formal_inputs.length == MAX_MACHINES
+            && formal_active.length == MAX_MACHINES
+            && formal_ceiling.length == MAX_MACHINES
+        ensures result <= 6400u64
+    {
+        let r_bits: u64 = popcount_u64_loop(reached_mask, 0u64, 0u64);
+        let rt_bits: u64 = popcount_u64_loop(roots_mask, 0u64, 0u64);
+        let f_rank: u64 = formals_rank_loop(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, 0u64, 0u64);
+        let s_rank: u64 = sites_rank_loop(num_sites, out_selected, 0u64, 0u64);
+        r_bits + rt_bits + f_rank + s_rank
+    }
+
     machine fixpoint(
         num_machines: u64,
         sites: @[CallSiteDesc],
@@ -585,54 +710,61 @@ public machine solve_reachable_callables(
         formal_active: @mutable [bool],
         formal_ceiling: @mutable [bool],
         out_selected: @mutable [u64],
-        fuel: u64
+        prev_rank: u64
     ) -> ReachSummary
         requires num_machines <= MAX_MACHINES
+            && sites.length <= MAX_SITES
             && sites.length <= out_selected.length
             && formal_desc.length == MAX_MACHINES
             && formal_inputs.length == MAX_MACHINES
             && formal_active.length == MAX_MACHINES
             && formal_ceiling.length == MAX_MACHINES
-        terminates by fuel
+            && prev_rank <= 6400u64
+        terminates by 6400u64 - prev_rank
     {
-        transition fuel > 0u64 {
-            false ->
-                ReachSummary {
-                    reached_mask: reached_mask,
-                    roots_mask: roots_mask,
-                    formal_ceiling_mask: collect_ceiling_mask(num_machines, @formal_ceiling[..], 0u64, 0u64)
-                },
+        let active_before: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
+        let step: ReachSummary = eval_sites(
+            num_machines,
+            sites,
+            reached_mask,
+            roots_mask,
+            @formal_desc[..],
+            formal_active,
+            out_selected,
+            0u64,
+            reached_mask,
+            roots_mask,
+            false
+        );
+        let c_sites: bool = step.formal_ceiling_mask != 0u64;
+        let c_formals: bool = update_all_formals(
+            num_machines,
+            sites,
+            step.reached_mask,
+            step.roots_mask,
+            @out_selected[..],
+            formal_desc,
+            formal_inputs,
+            formal_active,
+            formal_ceiling,
+            0u64,
+            c_sites
+        );
+        let active_after: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
+        match c_formals || active_after != active_before {
             true -> {
-                let active_before: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
-                let step: ReachSummary = eval_sites(
+                let next_rank: u64 = reach_lattice_rank(
                     num_machines,
-                    sites,
-                    reached_mask,
-                    roots_mask,
-                    @formal_desc[..],
-                    formal_active,
-                    out_selected,
-                    0u64,
-                    reached_mask,
-                    roots_mask,
-                    false
-                );
-                let c_sites: bool = step.formal_ceiling_mask != 0u64;
-                let c_formals: bool = update_all_formals(
-                    num_machines,
-                    sites,
+                    sites.length,
                     step.reached_mask,
                     step.roots_mask,
-                    @out_selected[..],
-                    formal_desc,
-                    formal_inputs,
-                    formal_active,
-                    formal_ceiling,
-                    0u64,
-                    c_sites
+                    @formal_desc[..],
+                    @formal_inputs[..],
+                    @formal_active[..],
+                    @formal_ceiling[..],
+                    @out_selected[..]
                 );
-                let active_after: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
-                match c_formals || active_after != active_before {
+                match next_rank > prev_rank && 6400u64 - next_rank < 6400u64 - prev_rank {
                     true ->
                         fixpoint(
                             num_machines,
@@ -644,19 +776,32 @@ public machine solve_reachable_callables(
                             formal_active,
                             formal_ceiling,
                             out_selected,
-                            fuel - 1u64
+                            next_rank
                         ),
-                    _ -> {
-                        let promoted: bool = promote_bottoms(
+                    _ ->
+                        ReachSummary {
+                            reached_mask: step.reached_mask,
+                            roots_mask: step.roots_mask,
+                            formal_ceiling_mask: collect_ceiling_mask(num_machines, @formal_ceiling[..], 0u64, 0u64)
+                        }
+                }
+            },
+            _ -> {
+                let promoted: bool = promote_bottoms(num_machines, @formal_desc[..], @formal_inputs[..], @formal_active[..], formal_ceiling, 0u64, false);
+                match promoted {
+                    true -> {
+                        let next_rank: u64 = reach_lattice_rank(
                             num_machines,
+                            sites.length,
+                            step.reached_mask,
+                            step.roots_mask,
                             @formal_desc[..],
                             @formal_inputs[..],
                             @formal_active[..],
-                            formal_ceiling,
-                            0u64,
-                            false
+                            @formal_ceiling[..],
+                            @out_selected[..]
                         );
-                        match promoted {
+                        match next_rank > prev_rank && 6400u64 - next_rank < 6400u64 - prev_rank {
                             true ->
                                 fixpoint(
                                     num_machines,
@@ -668,7 +813,7 @@ public machine solve_reachable_callables(
                                     formal_active,
                                     formal_ceiling,
                                     out_selected,
-                                    fuel - 1u64
+                                    next_rank
                                 ),
                             _ ->
                                 ReachSummary {
@@ -677,7 +822,13 @@ public machine solve_reachable_callables(
                                     formal_ceiling_mask: collect_ceiling_mask(num_machines, @formal_ceiling[..], 0u64, 0u64)
                                 }
                         }
-                    }
+                    },
+                    _ ->
+                        ReachSummary {
+                            reached_mask: step.reached_mask,
+                            roots_mask: step.roots_mask,
+                            formal_ceiling_mask: collect_ceiling_mask(num_machines, @formal_ceiling[..], 0u64, 0u64)
+                        }
                 }
             }
         }

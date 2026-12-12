@@ -334,22 +334,26 @@ machine lower_bound_flow_loop(
     entries: @[FlowPositionEntry],
     machine_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
-    terminates by fuel
+    requires lo <= entries.length
+    requires span <= entries.length - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < entries.length {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
                 false -> lo,
-                true ->
+                true -> {
+                    let mid: u64 = lo + half;
                     match entries[mid].machine_id < machine_id {
-                        true -> lower_bound_flow_loop(entries, machine_id, mid +% 1u64, hi, fuel - 1u64),
-                        false -> lower_bound_flow_loop(entries, machine_id, lo, mid, fuel - 1u64)
+                        true -> lower_bound_flow_loop(entries, machine_id, mid + 1u64, span_m1 - half),
+                        false -> lower_bound_flow_loop(entries, machine_id, lo, half)
                     }
+                }
             }
         }
     }
@@ -359,7 +363,7 @@ public machine lookup_flow_position(
     sorted_entries: @[FlowPositionEntry],
     machine_id: u64
 ) -> LookupResult {
-    let pos: u64 = lower_bound_flow_loop(sorted_entries, machine_id, 0u64, sorted_entries.length, 64u64);
+    let pos: u64 = lower_bound_flow_loop(sorted_entries, machine_id, 0u64, sorted_entries.length);
     match pos < sorted_entries.length {
         false -> LookupResult { found: false, value: 0u64 },
         true ->
