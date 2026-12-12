@@ -1,0 +1,304 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+
+public machine bundled_relation_import(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    file: u64,
+    alias_start: u64,
+    alias_length: u64
+) -> bool
+    terminates?
+{
+    let import_index: u64 = |arena|::find_file_import(source, program, file, alias_start, alias_length);
+    transition file < |arena|::MAX_FILES && import_index > 0 && import_index < |arena|::MAX_IMPORTS {
+        true ->
+            |ptab|::canon_span_eq_lit(
+                source,
+                program.mods.imp_rel_start[import_index],
+                program.mods.imp_rel_len[import_index],
+                "language/core/proof/relation.omg"
+            ) && |pops|::resolve_pkg_dep(
+                source,
+                program,
+                program.mods.file_pkg_id[file],
+                program.mods.imp_root_start[import_index],
+                program.mods.imp_root_len[import_index]
+            ) == |ptab|::PKG_OMEGA,
+        _ -> false
+    }
+}
+
+// The Rust path normalizes named propositions before checking their
+// obligations. Unfold the exact binary identity body without interpreting
+// other predicates or treating an arbitrary relation as equality.
+public machine relation_identity_type(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    declaration: |ptab|::Decl
+) -> u16
+    terminates?
+{
+    let body_start: u64 = declaration.body_start;
+    let body_length: u64 = declaration.body_len;
+    transition body_length > 0 && body_start <= source.length && body_length <= source.length - body_start {
+        true -> inspect_identity_body(source, program, declaration),
+        _ -> |psi|::TY_NONE
+    }
+}
+machine inspect_identity_body(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    declaration: |ptab|::Decl
+) -> u16
+    requires declaration.body_start <= source.length, declaration.body_len <= source.length - declaration.body_start
+    terminates?
+{
+    mutable body_tokens: |lex|::SmallTokenStream;
+    let start: u64 = declaration.body_start;
+    let tokenized: bool = |lex|::lex_slice_small(@source[start..start + declaration.body_len], @mutable body_tokens);
+    let identity_name: [u8; 8] = "Identity";
+    let exact_shape: bool = tokenized && body_tokens.count == 14 && |lcor|::ctok_kind(@body_tokens, 1) == |lex|::TOK_PIPE && |lcor|::ctok_kind(@body_tokens, 2) == |lex|::TOK_IDENT
+        && |lcor|::ctok_kind(@body_tokens, 3) == |lex|::TOK_PIPE && |lcor|::ctok_kind(@body_tokens, 4) == |lex|::TOK_COLON2 && |lcor|::span_eq(
+        source,
+        |lcor|::ctok_abs_start(@body_tokens, 5, start),
+        |lcor|::ctok_len(@body_tokens, 5),
+        @identity_name[..]
+    ) && |lcor|::ctok_kind(@body_tokens, 6) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(@body_tokens, 7) == |lex|::TOK_LT && |lcor|::ctok_kind(@body_tokens, 8) == |lex|::TOK_IDENT
+        && |lcor|::ctok_kind(@body_tokens, 9) == |lex|::TOK_GT && |lcor|::ctok_kind(@body_tokens, 10) == |lex|::TOK_LPAREN && |lcor|::ctok_kind(
+        @body_tokens,
+        11
+    ) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@body_tokens, 12) == |lex|::TOK_COMMA && |lcor|::ctok_kind(@body_tokens, 13) == |lex|::TOK_IDENT
+        && |lcor|::ctok_kind(@body_tokens, 14) == |lex|::TOK_RPAREN;
+    let import_index: u64 = match exact_shape {
+        true ->
+            |arena|::find_file_import(source, program, declaration.file_id, |lcor|::ctok_abs_start(@body_tokens, 2, start), |lcor|::ctok_len(@body_tokens, 2)),
+        _ -> 0
+    };
+    transition import_index > 0 && import_index < |arena|::MAX_IMPORTS && declaration.first_param > 0 && declaration.first_param < |arena|::MAX_PARAMS - 1 {
+        true -> check_identity_operands(source, program, declaration, @body_tokens, import_index),
+        _ -> |psi|::TY_NONE
+    }
+}
+machine check_identity_operands(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    declaration: |ptab|::Decl,
+    body_tokens: @|lex|::SmallTokenStream,
+    import_index: u64
+) -> u16
+    requires declaration.first_param < |arena|::MAX_PARAMS - 1, import_index < |arena|::MAX_IMPORTS
+    terminates?
+{
+    let root_length: u64 = program.mods.imp_root_len[import_index];
+    let relative_start: u64 = program.mods.imp_rel_start[import_index];
+    let relative_length: u64 = program.mods.imp_rel_len[import_index];
+    let owner_package: u16 = match declaration.file_id < |arena|::MAX_FILES {
+        true -> program.mods.file_pkg_id[declaration.file_id],
+        _ -> 0
+    };
+    let builtin_identity: bool = root_length > 0 && |ptab|::canon_span_eq_lit(source, relative_start, relative_length, "language/core/proof/foundation.omg")
+        && |pops|::resolve_pkg_dep(source, program, owner_package, program.mods.imp_root_start[import_index], root_length) == |ptab|::PKG_OMEGA;
+    let source_base: u64 = declaration.body_start;
+    let left_param: |ptab|::Param = program.params[declaration.first_param];
+    let right_param: |ptab|::Param = program.params[declaration.first_param + 1];
+    let carrier: u16 = |lcor|::resolve_base_type_in_file(
+        source,
+        program,
+        declaration.file_id,
+        |lcor|::ctok_abs_start(body_tokens, 8, source_base),
+        |lcor|::ctok_len(body_tokens, 8)
+    );
+    let left_name: u64 = |lcor|::ctok_abs_start(body_tokens, 11, source_base);
+    let right_name: u64 = |lcor|::ctok_abs_start(body_tokens, 13, source_base);
+    let exact: bool = builtin_identity && |psi|::is_data_type(carrier) && left_param.name_len == |lcor|::ctok_len(body_tokens, 11) && right_param.name_len == |lcor|::ctok_len(
+        body_tokens,
+        13
+    ) && |ptab|::spans_equal_arena(source, left_param.name_start, left_param.name_len, left_name, left_param.name_len) && |ptab|::spans_equal_arena(
+        source,
+        right_param.name_start,
+        right_param.name_len,
+        right_name,
+        right_param.name_len
+    ) && |lcor|::resolve_base_type_in_file(source, program, declaration.file_id, left_param.type_start, left_param.type_len) == carrier && |lcor|::resolve_base_type_in_file(
+        source,
+        program,
+        declaration.file_id,
+        right_param.type_start,
+        right_param.type_len
+    ) == carrier;
+    match exact {
+        true -> carrier,
+        _ -> |psi|::TY_NONE
+    }
+}
+
+// Only an exact identity relation permits using the carrier's equality.
+// Other quotients need their own relation and transport evidence.
+public data IdentityQuotient [copy] {
+    declaration: u64;
+    carrier: u16;
+    relation: u64;
+}
+
+machine named(
+    source: @[u8],
+    tokens: @|lex|::SmallTokenStream,
+    base: u64,
+    token: u64,
+    start: u64,
+    length: u64
+) -> bool
+    terminates?
+{
+    |lcor|::ctok_kind(tokens, token) == |lex|::TOK_IDENT && |lcor|::spans_equal(
+        source,
+        |lcor|::ctok_abs_start(tokens, token, base),
+        |lcor|::ctok_len(tokens, token),
+        start,
+        length
+    )
+}
+
+public machine resolve_identity_quotient(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    file: u64,
+    start: u64,
+    length: u64
+) -> IdentityQuotient
+    terminates?
+{
+    let alias: u64 = |arena|::lookup_decl_scoped(source, program, 0, file, |arena|::DECL_ALIAS, false, start, length);
+    transition alias > 0 && alias < |arena|::MAX_DECLS {
+        true -> {
+            let row: |ptab|::Decl = program.decls[alias];
+            let base: u64 = row.body_start;
+            let size: u64 = row.body_len;
+            transition row.gparam_count == 0 && size > 0 && base <= source.length && size <= source.length - base {
+                true -> read_clause(source, program, alias, row, base, size),
+                _ -> IdentityQuotient { .. }
+            }
+        },
+        _ -> IdentityQuotient { .. }
+    }
+    machine read_clause(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        alias: u64,
+        row: |ptab|::Decl,
+        base: u64,
+        size: u64
+    ) -> IdentityQuotient
+        requires base <= source.length, size <= source.length - base
+        terminates?
+    {
+        mutable tokens: |lex|::SmallTokenStream;
+        let lexed: bool = |lex|::lex_slice_small(@source[base..base + size], @mutable tokens);
+        let relation_start: u64 = |lcor|::ctok_abs_start(@tokens, 2, base);
+        let relation_length: u64 = |lcor|::ctok_len(@tokens, 2);
+        let module_start: u64 = |lcor|::ctok_abs_start(@tokens, 7, base);
+        let module_length: u64 = |lcor|::ctok_len(@tokens, 7);
+        let trait_start: u64 = |lcor|::ctok_abs_start(@tokens, 10, base);
+        let trait_length: u64 = |lcor|::ctok_len(@tokens, 10);
+        let shape: bool = lexed && tokens.count == 17 && |lcor|::ctok_kind(@tokens, 1) == |lex|::TOK_PERCENT && |lcor|::ctok_kind(@tokens, 2) == |lex|::TOK_IDENT
+            && |lcor|::ctok_kind(@tokens, 3) == |lex|::TOK_REQUIRES && named(source, @tokens, base, 4, relation_start, relation_length) && |lcor|::ctok_kind(
+            @tokens,
+            5
+        ) == |lex|::TOK_SATISFIES && |lcor|::ctok_kind(@tokens, 6) == |lex|::TOK_PIPE && |lcor|::ctok_kind(@tokens, 8) == |lex|::TOK_PIPE && |lcor|::ctok_kind(
+            @tokens,
+            9
+        ) == |lex|::TOK_COLON2 && |lcor|::span_eq(source, trait_start, trait_length, "MereEquivalence") && |lcor|::ctok_kind(@tokens, 11) == |lex|::TOK_LT
+            && named(source, @tokens, base, 12, row.alias_type_start, row.alias_type_len) && |lcor|::ctok_kind(@tokens, 13) == |lex|::TOK_COMMA
+            && named(source, @tokens, base, 14, relation_start, relation_length) && |lcor|::ctok_kind(@tokens, 15) == |lex|::TOK_GT && |lcor|::ctok_kind(
+            @tokens,
+            16
+        ) == |lex|::TOK_AS && |lcor|::ctok_kind(@tokens, 17) == |lex|::TOK_IDENT && bundled_relation_import(
+            source,
+            program,
+            row.file_id,
+            module_start,
+            module_length
+        );
+        let relation: u64 = match shape {
+            true -> |arena|::lookup_decl_scoped(source, program, 0, row.file_id, |arena|::DECL_MATH_DEF, false, relation_start, relation_length),
+            _ -> 0
+        };
+        let selection: u64 = match shape {
+            true ->
+                |arena|::lookup_decl_scoped(
+                    source,
+                    program,
+                    0,
+                    row.file_id,
+                    |arena|::DECL_SATISFIES,
+                    false,
+                    |lcor|::ctok_abs_start(@tokens, 17, base),
+                    |lcor|::ctok_len(@tokens, 17)
+                ),
+            _ -> 0
+        };
+        let requirement: u64 = match shape {
+            true ->
+                |arena|::lookup_qualified_decl_in_file(
+                    source,
+                    program,
+                    row.file_id,
+                    module_start,
+                    module_length,
+                    trait_start,
+                    trait_length,
+                    |arena|::DECL_TRAIT
+                ),
+            _ -> 0
+        };
+        transition relation > 0 && relation < |arena|::MAX_DECLS && selection > 0 && selection < |arena|::MAX_DECLS && requirement > 0 && program.decls[selection].const_val == requirement
+                && program.decls[relation].param_count == 2 && program.decls[relation].gparam_count == 0 {
+            true -> {
+                let carrier: u16 = relation_identity_type(source, program, program.decls[relation]);
+                let declared: u16 = |lcor|::resolve_base_type_in_file(source, program, row.file_id, row.alias_type_start, row.alias_type_len);
+                transition carrier != |psi|::TY_NONE && carrier == declared && selection_matches(
+                        source,
+                        row,
+                        program.decls[selection],
+                        relation_start,
+                        relation_length
+                    ) {
+                    true -> IdentityQuotient { declaration: alias, carrier: carrier, relation: relation },
+                    _ -> IdentityQuotient { .. }
+                }
+            },
+            _ -> IdentityQuotient { .. }
+        }
+    }
+    machine selection_matches(
+        source: @[u8],
+        row: |ptab|::Decl,
+        selection: |ptab|::Decl,
+        relation_start: u64,
+        relation_length: u64
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = selection.alias_type_start;
+        let length: u64 = selection.alias_type_len;
+        transition selection.file_id == row.file_id && selection.gparam_count == 0 && length > 0 && start <= source.length && length <= source.length - start {
+            true -> {
+                mutable arguments: |lex|::SmallTokenStream;
+                |lex|::lex_slice_small(@source[start..start + length], @mutable arguments) && arguments.count == 3 && named(
+                    source,
+                    @arguments,
+                    start,
+                    1,
+                    row.alias_type_start,
+                    row.alias_type_len
+                ) && |lcor|::ctok_kind(@arguments, 2) == |lex|::TOK_COMMA && named(source, @arguments, start, 3, relation_start, relation_length)
+            },
+            _ -> false
+        }
+    }
+}
