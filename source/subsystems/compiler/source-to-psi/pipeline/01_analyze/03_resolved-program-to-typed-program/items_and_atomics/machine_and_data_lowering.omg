@@ -174,3 +174,93 @@ public machine partition_data_type_parameters(
 {
     partition_params_loop(is_some_type, 0u64, 0u64, 0u64, has_generic_instance)
 }
+
+public const OWNED_UPDATE_SKIP_COW: u8 = 0u8;
+public const OWNED_UPDATE_LOWER_INIT: u8 = 1u8;
+public const OWNED_UPDATE_MISMATCH: u8 = 2u8;
+
+public const CALL_SEL_NONE: u8 = 0u8;
+public const CALL_SEL_SINGLE: u8 = 1u8;
+public const CALL_SEL_COUNT_ERROR: u8 = 2u8;
+
+public data HeaderLoweringPlan [copy] {
+    needs_enclosing_parameters: bool;
+    needs_conformance_bounds: bool;
+    clones_implementation_witness: bool;
+}
+
+public data ProofOutputCallSelection [copy] {
+    status: u8;
+    selected_occurrence: u32;
+}
+
+// Mirrors `lower_machine_header`: top-level machines skip `enclosing_parameters`,
+// boundless top-level machines skip `lower_conformance_bounds`, and deferred
+// headers leave `implementation_witness` empty without cloning the source witness.
+public machine plan_machine_header_fast_paths(
+    has_lexical_parent: bool,
+    own_bounds_count: u32
+) -> HeaderLoweringPlan {
+    HeaderLoweringPlan {
+        needs_enclosing_parameters: has_lexical_parent,
+        needs_conformance_bounds: has_lexical_parent || own_bounds_count > 0u32,
+        clones_implementation_witness: false
+    }
+}
+
+// Mirrors `lower_machine_implementation` owned-data CoW gate: rejects mismatched
+// or already-initialized rows and skips `get_span_member_mut` when the source
+// owned declaration has no initializer expression.
+public machine decide_owned_data_update(
+    retained_symbol: u32,
+    source_symbol: u32,
+    retained_has_init: bool,
+    source_has_init: bool
+) -> u8 {
+    transition retained_symbol != source_symbol || retained_has_init {
+        true -> OWNED_UPDATE_MISMATCH,
+        false ->
+            match source_has_init {
+                true -> OWNED_UPDATE_LOWER_INIT,
+                false -> OWNED_UPDATE_SKIP_COW
+            }
+    }
+}
+
+// Mirrors `declarations/items/state.rs::proof_output_call_requires_execution`.
+public machine proof_output_call_requires_execution(
+    is_direct_call: bool,
+    target_found: bool,
+    return_type_is_none: bool,
+    is_checked_body: bool,
+    state_count: u32,
+    statement_count: u32
+) -> bool {
+    transition !is_direct_call || !target_found {
+        true -> true,
+        false -> {
+            return_type_is_none && (!is_checked_body || state_count != 1u32 || statement_count != 0u32)
+        }
+    }
+}
+
+// Mirrors `declarations/items/state.rs::proof_output_runtime_call` scalar
+// occurrence tracking (avoids heap-allocating a call-occurrences Vec).
+public machine classify_proof_output_call_selection(
+    is_runtime_call: bool,
+    is_compiler_synthesized: bool,
+    call_occurrence_count: u32,
+    single_occurrence: u32
+) -> ProofOutputCallSelection {
+    transition is_runtime_call || is_compiler_synthesized {
+        true -> ProofOutputCallSelection { status: CALL_SEL_NONE, selected_occurrence: 0u32 },
+        false ->
+            match call_occurrence_count == 1u32 {
+                true -> ProofOutputCallSelection {
+                        status: CALL_SEL_SINGLE,
+                        selected_occurrence: single_occurrence
+                    },
+                false -> ProofOutputCallSelection { status: CALL_SEL_COUNT_ERROR, selected_occurrence: 0u32 }
+            }
+    }
+}

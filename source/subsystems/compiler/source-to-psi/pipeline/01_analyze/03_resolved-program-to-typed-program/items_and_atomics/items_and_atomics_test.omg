@@ -488,3 +488,54 @@ public machine test_data_parameter_partitioning_and_cleanup_subject()
     require_true(p_nullary.public_count == 0u64 && p_nullary.hidden_package_count == 2u64);
     require_true(p_nullary.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_NAMED_NULLARY);
 }
+
+public machine test_machine_header_fast_paths_and_owned_data_cow_gate()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let top_plain: |mdl|::HeaderLoweringPlan = |mdl|::plan_machine_header_fast_paths(false, 0u32);
+    require_true(!top_plain.needs_enclosing_parameters && !top_plain.needs_conformance_bounds && !top_plain.clones_implementation_witness);
+
+    let top_bounded: |mdl|::HeaderLoweringPlan = |mdl|::plan_machine_header_fast_paths(false, 2u32);
+    require_true(!top_bounded.needs_enclosing_parameters && top_bounded.needs_conformance_bounds && !top_bounded.clones_implementation_witness);
+
+    let nested_plain: |mdl|::HeaderLoweringPlan = |mdl|::plan_machine_header_fast_paths(true, 0u32);
+    require_true(nested_plain.needs_enclosing_parameters && nested_plain.needs_conformance_bounds && !nested_plain.clones_implementation_witness);
+
+    require_true(|mdl|::decide_owned_data_update(10u32, 10u32, false, false) == |mdl|::OWNED_UPDATE_SKIP_COW);
+    require_true(|mdl|::decide_owned_data_update(10u32, 10u32, false, true) == |mdl|::OWNED_UPDATE_LOWER_INIT);
+    require_true(|mdl|::decide_owned_data_update(10u32, 11u32, false, false) == |mdl|::OWNED_UPDATE_MISMATCH);
+    require_true(|mdl|::decide_owned_data_update(10u32, 10u32, true, false) == |mdl|::OWNED_UPDATE_MISMATCH);
+}
+
+public machine test_state_proof_output_execution_and_scalar_selection()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    // Non-direct or missing target defaults to executing
+    require_true(|mdl|::proof_output_call_requires_execution(false, false, false, true, 1u32, 0u32));
+    require_true(|mdl|::proof_output_call_requires_execution(true, false, false, true, 1u32, 0u32));
+    // Checked single-state empty body with void return does not require runtime execution
+    require_true(!|mdl|::proof_output_call_requires_execution(true, true, true, true, 1u32, 0u32));
+    // Non-empty statements or non-CheckedBody or multi-state with void return requires execution
+    require_true(|mdl|::proof_output_call_requires_execution(true, true, true, true, 1u32, 2u32));
+    require_true(|mdl|::proof_output_call_requires_execution(true, true, true, false, 1u32, 0u32));
+    require_true(|mdl|::proof_output_call_requires_execution(true, true, true, true, 2u32, 0u32));
+    // Non-void return already has synthesized local, so no separate runtime call needed
+    require_true(!|mdl|::proof_output_call_requires_execution(true, true, false, false, 2u32, 3u32));
+
+    let sel_rt: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(true, false, 0u32, 0u32);
+    require_true(sel_rt.status == |mdl|::CALL_SEL_NONE);
+
+    let sel_synth: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, true, 0u32, 0u32);
+    require_true(sel_synth.status == |mdl|::CALL_SEL_NONE);
+
+    let sel_one: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, false, 1u32, 42u32);
+    require_true(sel_one.status == |mdl|::CALL_SEL_SINGLE && sel_one.selected_occurrence == 42u32);
+
+    let sel_zero: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, false, 0u32, 0u32);
+    require_true(sel_zero.status == |mdl|::CALL_SEL_COUNT_ERROR);
+
+    let sel_two: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, false, 2u32, 42u32);
+    require_true(sel_two.status == |mdl|::CALL_SEL_COUNT_ERROR);
+}

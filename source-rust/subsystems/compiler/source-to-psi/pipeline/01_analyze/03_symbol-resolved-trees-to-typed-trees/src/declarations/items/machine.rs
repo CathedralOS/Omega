@@ -219,7 +219,11 @@ fn lower_machine_contents(
         body_is_present: machine.body_is_present,
         body_status: typed::machine::MachineBodyStatus::Deferred,
         structural_type_equations_pending: machine.structural_type_equations_pending,
-        termination_plan: machine.termination_plan.clone(),
+        termination_plan: source_declarations::MachineTerminationPlan {
+            interface: machine.termination_plan.interface.clone(),
+            checked_summary: machine.termination_plan.checked_summary.clone(),
+            implementation_witness: None,
+        },
         service_reach_row: machine.service_reach_row,
         service_reach_is_installation_bound: machine.service_reach_is_installation_bound,
         admitted_same_stack_bytes: machine.admitted_same_stack_bytes,
@@ -241,54 +245,55 @@ fn lower_machine_contents(
         states: HandleSpan::empty(),
     };
 
-    typed_machine.termination_plan.implementation_witness = None;
     typed_machine.type_parameters = lower_type_parameters(lowerer, machine.type_parameters)?;
-    let inherited =
-        crate::signatures::lexical_context::enclosing_parameters(lowerer.source_trees, machine);
-    if !inherited.is_empty() {
-        // These are occurrences of their enclosing declaration's binders,
-        // not new declarations. Reuse that owner's exact typed row, including
-        // its schema/lifetime payload and original selection exposure.
-        let mut parameters = inherited
-            .into_iter()
-            .map(|parameter| {
-                let trees = &lowerer.typed_trees;
-                let owner = trees
-                    .symbols
-                    .symbols()
-                    .nodes()
-                    .is_valid(parameter.symbol)
-                    .then(|| trees.symbols.get(parameter.symbol).parent);
-                owner
-                    .and_then(|owner| trees.machine_by_symbol(owner))
-                    .and_then(|owner| {
-                        trees
-                            .machine_type_parameters(owner)
-                            .iter()
-                            .find(|declared| declared.symbol == parameter.symbol)
-                    })
-                    .cloned()
-                    .ok_or_else(|| {
-                        Diagnostic::error(
-                            "an inherited static parameter lost its declaring machine's typed binder",
-                        )
-                        .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
-                        .with_source_span(parameter.name.source_span())
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        parameters.extend(
-            lowerer
+    if machine.lexical_parent.is_valid() {
+        let inherited =
+            crate::signatures::lexical_context::enclosing_parameters(lowerer.source_trees, machine);
+        if !inherited.is_empty() {
+            // These are occurrences of their enclosing declaration's binders,
+            // not new declarations. Reuse that owner's exact typed row, including
+            // its schema/lifetime payload and original selection exposure.
+            let mut parameters = inherited
+                .into_iter()
+                .map(|parameter| {
+                    let trees = &lowerer.typed_trees;
+                    let owner = trees
+                        .symbols
+                        .symbols()
+                        .nodes()
+                        .is_valid(parameter.symbol)
+                        .then(|| trees.symbols.get(parameter.symbol).parent);
+                    owner
+                        .and_then(|owner| trees.machine_by_symbol(owner))
+                        .and_then(|owner| {
+                            trees
+                                .machine_type_parameters(owner)
+                                .iter()
+                                .find(|declared| declared.symbol == parameter.symbol)
+                        })
+                        .cloned()
+                        .ok_or_else(|| {
+                            Diagnostic::error(
+                                "an inherited static parameter lost its declaring machine's typed binder",
+                            )
+                            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
+                            .with_source_span(parameter.name.source_span())
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            parameters.extend(
+                lowerer
+                    .typed_trees
+                    .data_type_parameters
+                    .span_or_empty(typed_machine.type_parameters)
+                    .iter()
+                    .cloned(),
+            );
+            typed_machine.type_parameters = lowerer
                 .typed_trees
                 .data_type_parameters
-                .span_or_empty(typed_machine.type_parameters)
-                .iter()
-                .cloned(),
-        );
-        typed_machine.type_parameters = lowerer
-            .typed_trees
-            .data_type_parameters
-            .insert_many(parameters);
+                .insert_many(parameters);
+        }
     }
     if !machine.declared_type_equations.is_empty() {
         let mut equations = Vec::with_capacity(machine.declared_type_equations.len());
@@ -432,12 +437,14 @@ fn lower_machine_contents(
         );
     }
 
-    let source = lowerer.source_trees;
-    typed_machine.conformance_bounds = crate::signatures::evidence::lower_conformance_bounds(
-        lowerer,
-        crate::signatures::lexical_context::enclosing_bounds(source, machine)
-            .chain(&machine.conformance_bounds),
-    )?;
+    if !machine.conformance_bounds.is_empty() || machine.lexical_parent.is_valid() {
+        let source = lowerer.source_trees;
+        typed_machine.conformance_bounds = crate::signatures::evidence::lower_conformance_bounds(
+            lowerer,
+            crate::signatures::lexical_context::enclosing_bounds(source, machine)
+                .chain(&machine.conformance_bounds),
+        )?;
+    }
 
     let machine_invokes = lowerer.source_trees.machine_invokes(machine);
     if !machine_invokes.is_empty() {
@@ -614,17 +621,16 @@ fn lower_machine_implementation(
                     .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
             );
         }
-        let initial_value = source
-            .initial_value
-            .is_valid()
-            .then(|| lower_expression_handle(lowerer, source.initial_value))
-            .transpose()?
-            .unwrap_or_else(typed::expression::ExpressionHandle::invalid);
-        lowerer
-            .typed_trees
-            .machine_owned_data
-            .get_span_member_mut(typed_machine.owned_data, ordinal)
-            .initial_value = initial_value;
+        if source.initial_value.is_valid() {
+            let initial_value = lower_expression_handle(lowerer, source.initial_value)?;
+            if initial_value.is_valid() {
+                lowerer
+                    .typed_trees
+                    .machine_owned_data
+                    .get_span_member_mut(typed_machine.owned_data, ordinal)
+                    .initial_value = initial_value;
+            }
+        }
     }
     let conformances = lowerer
         .source_trees
@@ -673,6 +679,24 @@ fn lower_machine_implementation(
     }
     for (ordinal, source) in source_states.iter().enumerate() {
         let source = lowerer.source_trees.machine_state(*source);
+        if ordinal < retained_count && source.statement_nodes.is_empty() {
+            let retained = &lowerer.typed_trees.machine_states(typed_machine)[ordinal];
+            if lowerer.typed_trees.state_parameters(retained).is_empty() {
+                if retained.symbol != source.symbol || !retained.statement_nodes.is_empty() {
+                    return Err(Diagnostic::error(
+                        "internal compiler error: completed state body does not match its recorded declaration",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
+                }
+                if !lowerer.pending_blocks.is_empty() {
+                    return Err(Diagnostic::error(
+                        "internal compiler error: block expression typed outside its enclosing statement",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::BlockValuePositionInvalid));
+                }
+                continue;
+            }
+        }
         let mut state = if ordinal < retained_count {
             lowerer.typed_trees.machine_states(typed_machine)[ordinal].clone()
         } else {
@@ -697,9 +721,7 @@ fn lower_machine_implementation(
             source_declarations::RankingViewSelection::Builtin(view) => Some(view),
             source_declarations::RankingViewSelection::Declaration(symbol) => lowerer
                 .source_trees
-                .machines
-                .iter()
-                .find(|candidate| candidate.symbol == symbol)
+                .machine(symbol)
                 .filter(|candidate| {
                     lowerer
                         .source_trees
