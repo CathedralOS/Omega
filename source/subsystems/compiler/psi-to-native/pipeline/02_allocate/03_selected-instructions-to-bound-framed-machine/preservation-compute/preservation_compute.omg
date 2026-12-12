@@ -230,30 +230,31 @@ public machine build_callee_saved_filter(
     build_filter_loop(callee_saved, len, 0u64, 0u64, high_out, 0u64)
 }
 
-machine binary_search_u16_loop(
+machine binary_search_u16_span(
     buf: @[u16],
     target: u16,
     lo: u64,
-    hi: u64,
-    budget: u64
+    span: u64
 ) -> bool
-    requires lo <= hi && hi <= buf.length
-    terminates by budget
+    requires lo <= buf.length && span <= buf.length - lo
+    terminates by span
 {
-    transition (lo >= hi || budget == 0u64) {
+    match span == 0u64 {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < buf.length - lo {
                 false -> false,
                 true -> {
+                    let mid: u64 = lo + half;
                     let v: u16 = buf[mid];
                     match v == target {
                         true -> true,
                         false -> {
                             match v < target {
-                                true -> binary_search_u16_loop(buf, target, mid + 1u64, hi, budget - 1u64),
-                                false -> binary_search_u16_loop(buf, target, lo, mid, budget - 1u64)
+                                true -> binary_search_u16_span(buf, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_u16_span(buf, target, lo, half)
                             }
                         }
                     }
@@ -272,7 +273,7 @@ public machine is_callee_saved(
         true -> (filter.low_mask & (1u64 << (unit as u64))) != 0u64,
         false -> {
             match filter.high_count > 0u64 && filter.high_count <= high_units.length {
-                true -> binary_search_u16_loop(high_units, unit, 0u64, filter.high_count, 64u64),
+                true -> binary_search_u16_span(high_units, unit, 0u64, filter.high_count),
                 false -> false
             }
         }
@@ -337,14 +338,7 @@ machine copy_homes_loop(
         false -> {
         },
         true -> {
-            let src_idx: u64 = start + idx;
-            match src_idx < src.length {
-                true -> {
-                    dst[idx] = src[src_idx];
-                },
-                false -> {
-                }
-            };
+            dst[idx] = src[start + idx];
             copy_homes_loop(src, start, count, idx + 1u64, dst)
         }
     }
@@ -369,36 +363,51 @@ machine has_dup_home_loop(
     }
 }
 
-machine find_home_loop(
+machine find_home_span(
     homes: @[HomeRow],
     vreg: u32,
     lo: u64,
-    hi: u64,
-    budget: u64
+    span: u64
 ) -> u64
-    requires lo <= hi && hi <= homes.length
-    terminates by budget
+    requires lo <= homes.length && span <= homes.length - lo
+    terminates by span
 {
-    transition (lo >= hi || budget == 0u64) {
+    match span == 0u64 {
         true -> homes.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < homes.length - lo {
                 false -> homes.length,
                 true -> {
+                    let mid: u64 = lo + half;
                     let cur: u32 = homes[mid].virtual_register;
                     match cur == vreg {
                         true -> mid,
                         false -> {
                             match cur < vreg {
-                                true -> find_home_loop(homes, vreg, mid + 1u64, hi, budget - 1u64),
-                                false -> find_home_loop(homes, vreg, lo, mid, budget - 1u64)
+                                true -> find_home_span(homes, vreg, mid + 1u64, span_m1 - half),
+                                false -> find_home_span(homes, vreg, lo, half)
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+machine lookup_home_index(
+    homes: @[HomeRow],
+    home_count: u64,
+    vreg: u32
+) -> u64
+    requires home_count <= homes.length
+{
+    let direct: u64 = vreg as u64;
+    match direct < home_count && homes[direct].virtual_register == vreg {
+        true -> direct,
+        false -> find_home_span(homes, vreg, 0u64, home_count)
     }
 }
 
@@ -418,6 +427,17 @@ machine find_view_loop(
                 false -> find_view_loop(views, view_id, idx + 1u64)
             }
         }
+    }
+}
+
+machine lookup_view_index(
+    views: @[PhysicalViewRow],
+    view_id: u16
+) -> u64 {
+    let direct: u64 = view_id as u64;
+    match direct < views.length && views[direct].view_id == view_id {
+        true -> direct,
+        false -> find_view_loop(views, view_id, 0u64)
     }
 }
 
@@ -667,7 +687,7 @@ machine scan_operands_loop(
                                 fn_units_out
                             ),
                         false -> {
-                            let h_pos: u64 = find_home_loop(sorted_homes, op.virtual_register, 0u64, home_count, 64u64);
+                            let h_pos: u64 = lookup_home_index(sorted_homes, home_count, op.virtual_register);
                             match h_pos < home_count && h_pos < sorted_homes.length {
                                 false ->
                                     InstCounts {
@@ -690,7 +710,7 @@ machine scan_operands_loop(
                                                 fn_unit_count: counts.fn_unit_count
                                             },
                                         false -> {
-                                            let v_pos: u64 = find_view_loop(views, home.view_id, 0u64);
+                                            let v_pos: u64 = lookup_view_index(views, home.view_id);
                                             match v_pos < views.length {
                                                 false ->
                                                     InstCounts {
@@ -721,39 +741,9 @@ machine scan_operands_loop(
                                                                         witness_count: counts.witness_count,
                                                                         fn_unit_count: counts.fn_unit_count
                                                                     },
-                                                                true -> {
-                                                                    let sc: ScanCounts = scan_unit_slice_loop(
-                                                                        view_write_units,
-                                                                        view.write_end,
-                                                                        view.write_start,
-                                                                        filter,
-                                                                        high_units,
-                                                                        fn_index,
-                                                                        WITNESS_OPERAND_DEF,
-                                                                        op.block_id,
-                                                                        op.instruction_id,
-                                                                        op.operand_ordinal,
-                                                                        op.virtual_register,
-                                                                        home.view_id,
-                                                                        ScanCounts {
-                                                                            status: PRES_OK,
-                                                                            write_count: counts.write_count,
-                                                                            witness_count: counts.witness_count,
-                                                                            fn_unit_count: counts.fn_unit_count
-                                                                        },
-                                                                        witness_out,
-                                                                        fn_units_out
-                                                                    );
-                                                                    match sc.status != PRES_OK || sc.witness_count > witness_out.length || sc.fn_unit_count > fn_units_out.length {
+                                                                true ->
+                                                                    match view.write_start == view.write_end {
                                                                         true ->
-                                                                            InstCounts {
-                                                                                status: sc.status,
-                                                                                operand_count: next_ops,
-                                                                                write_count: sc.write_count,
-                                                                                witness_count: sc.witness_count,
-                                                                                fn_unit_count: sc.fn_unit_count
-                                                                            },
-                                                                        false ->
                                                                             scan_operands_loop(
                                                                                 operands,
                                                                                 op_end,
@@ -768,15 +758,71 @@ machine scan_operands_loop(
                                                                                 InstCounts {
                                                                                     status: PRES_OK,
                                                                                     operand_count: next_ops,
-                                                                                    write_count: sc.write_count,
-                                                                                    witness_count: sc.witness_count,
-                                                                                    fn_unit_count: sc.fn_unit_count
+                                                                                    write_count: counts.write_count,
+                                                                                    witness_count: counts.witness_count,
+                                                                                    fn_unit_count: counts.fn_unit_count
                                                                                 },
                                                                                 witness_out,
                                                                                 fn_units_out
-                                                                            )
+                                                                            ),
+                                                                        false -> {
+                                                                            let sc: ScanCounts = scan_unit_slice_loop(
+                                                                                view_write_units,
+                                                                                view.write_end,
+                                                                                view.write_start,
+                                                                                filter,
+                                                                                high_units,
+                                                                                fn_index,
+                                                                                WITNESS_OPERAND_DEF,
+                                                                                op.block_id,
+                                                                                op.instruction_id,
+                                                                                op.operand_ordinal,
+                                                                                op.virtual_register,
+                                                                                home.view_id,
+                                                                                ScanCounts {
+                                                                                    status: PRES_OK,
+                                                                                    write_count: counts.write_count,
+                                                                                    witness_count: counts.witness_count,
+                                                                                    fn_unit_count: counts.fn_unit_count
+                                                                                },
+                                                                                witness_out,
+                                                                                fn_units_out
+                                                                            );
+                                                                            match sc.status != PRES_OK || sc.witness_count > witness_out.length
+                                                                                    || sc.fn_unit_count > fn_units_out.length {
+                                                                                true ->
+                                                                                    InstCounts {
+                                                                                        status: sc.status,
+                                                                                        operand_count: next_ops,
+                                                                                        write_count: sc.write_count,
+                                                                                        witness_count: sc.witness_count,
+                                                                                        fn_unit_count: sc.fn_unit_count
+                                                                                    },
+                                                                                false ->
+                                                                                    scan_operands_loop(
+                                                                                        operands,
+                                                                                        op_end,
+                                                                                        op_idx + 1u64,
+                                                                                        sorted_homes,
+                                                                                        home_count,
+                                                                                        views,
+                                                                                        view_write_units,
+                                                                                        filter,
+                                                                                        high_units,
+                                                                                        fn_index,
+                                                                                        InstCounts {
+                                                                                            status: PRES_OK,
+                                                                                            operand_count: next_ops,
+                                                                                            write_count: sc.write_count,
+                                                                                            witness_count: sc.witness_count,
+                                                                                            fn_unit_count: sc.fn_unit_count
+                                                                                        },
+                                                                                        witness_out,
+                                                                                        fn_units_out
+                                                                                    )
+                                                                            }
+                                                                        }
                                                                     }
-                                                                }
                                                             }
                                                         }
                                                     }
@@ -855,27 +901,38 @@ machine scan_instructions_loop(
                                 fn_unit_count: state.fn_unit_count
                             },
                         true -> {
-                            let ic: InstCounts = scan_operands_loop(
-                                operands,
-                                inst.operand_end,
-                                inst.operand_start,
-                                sorted_homes,
-                                home_count,
-                                views,
-                                view_write_units,
-                                filter,
-                                high_units,
-                                fn_index,
-                                InstCounts {
-                                    status: PRES_OK,
-                                    operand_count: state.operand_count,
-                                    write_count: state.write_count,
-                                    witness_count: state.witness_count,
-                                    fn_unit_count: state.fn_unit_count
-                                },
-                                witness_out,
-                                fn_units_out
-                            );
+                            let ic: InstCounts = match inst.operand_start == inst.operand_end {
+                                true ->
+                                    InstCounts {
+                                        status: PRES_OK,
+                                        operand_count: state.operand_count,
+                                        write_count: state.write_count,
+                                        witness_count: state.witness_count,
+                                        fn_unit_count: state.fn_unit_count
+                                    },
+                                false ->
+                                    scan_operands_loop(
+                                        operands,
+                                        inst.operand_end,
+                                        inst.operand_start,
+                                        sorted_homes,
+                                        home_count,
+                                        views,
+                                        view_write_units,
+                                        filter,
+                                        high_units,
+                                        fn_index,
+                                        InstCounts {
+                                            status: PRES_OK,
+                                            operand_count: state.operand_count,
+                                            write_count: state.write_count,
+                                            witness_count: state.witness_count,
+                                            fn_unit_count: state.fn_unit_count
+                                        },
+                                        witness_out,
+                                        fn_units_out
+                                    )
+                            };
                             match ic.status != PRES_OK || ic.witness_count > witness_out.length || ic.fn_unit_count > fn_units_out.length {
                                 true ->
                                     FnScanState {
@@ -887,28 +944,38 @@ machine scan_instructions_loop(
                                         fn_unit_count: ic.fn_unit_count
                                     },
                                 false -> {
-                                    let sc1: ScanCounts = scan_unit_slice_loop(
-                                        implicit_units,
-                                        inst.implicit_def_end,
-                                        inst.implicit_def_start,
-                                        filter,
-                                        high_units,
-                                        fn_index,
-                                        WITNESS_IMPLICIT_DEF,
-                                        inst.block_id,
-                                        inst.instruction_id,
-                                        0u16,
-                                        0u32,
-                                        0u16,
-                                        ScanCounts {
-                                            status: PRES_OK,
-                                            write_count: ic.write_count,
-                                            witness_count: ic.witness_count,
-                                            fn_unit_count: ic.fn_unit_count
-                                        },
-                                        witness_out,
-                                        fn_units_out
-                                    );
+                                    let sc1: ScanCounts = match inst.implicit_def_start == inst.implicit_def_end {
+                                        true ->
+                                            ScanCounts {
+                                                status: PRES_OK,
+                                                write_count: ic.write_count,
+                                                witness_count: ic.witness_count,
+                                                fn_unit_count: ic.fn_unit_count
+                                            },
+                                        false ->
+                                            scan_unit_slice_loop(
+                                                implicit_units,
+                                                inst.implicit_def_end,
+                                                inst.implicit_def_start,
+                                                filter,
+                                                high_units,
+                                                fn_index,
+                                                WITNESS_IMPLICIT_DEF,
+                                                inst.block_id,
+                                                inst.instruction_id,
+                                                0u16,
+                                                0u32,
+                                                0u16,
+                                                ScanCounts {
+                                                    status: PRES_OK,
+                                                    write_count: ic.write_count,
+                                                    witness_count: ic.witness_count,
+                                                    fn_unit_count: ic.fn_unit_count
+                                                },
+                                                witness_out,
+                                                fn_units_out
+                                            )
+                                    };
                                     match sc1.status != PRES_OK || sc1.witness_count > witness_out.length || sc1.fn_unit_count > fn_units_out.length {
                                         true ->
                                             FnScanState {
@@ -920,23 +987,27 @@ machine scan_instructions_loop(
                                                 fn_unit_count: sc1.fn_unit_count
                                             },
                                         false -> {
-                                            let sc2: ScanCounts = scan_unit_slice_loop(
-                                                implicit_units,
-                                                inst.clobber_end,
-                                                inst.clobber_start,
-                                                filter,
-                                                high_units,
-                                                fn_index,
-                                                WITNESS_IMPLICIT_CLOBBER,
-                                                inst.block_id,
-                                                inst.instruction_id,
-                                                0u16,
-                                                0u32,
-                                                0u16,
-                                                sc1,
-                                                witness_out,
-                                                fn_units_out
-                                            );
+                                            let sc2: ScanCounts = match inst.clobber_start == inst.clobber_end {
+                                                true -> sc1,
+                                                false ->
+                                                    scan_unit_slice_loop(
+                                                        implicit_units,
+                                                        inst.clobber_end,
+                                                        inst.clobber_start,
+                                                        filter,
+                                                        high_units,
+                                                        fn_index,
+                                                        WITNESS_IMPLICIT_CLOBBER,
+                                                        inst.block_id,
+                                                        inst.instruction_id,
+                                                        0u16,
+                                                        0u32,
+                                                        0u16,
+                                                        sc1,
+                                                        witness_out,
+                                                        fn_units_out
+                                                    )
+                                            };
                                             match sc2.status != PRES_OK || sc2.witness_count > witness_out.length || sc2.fn_unit_count > fn_units_out.length {
                                                 true ->
                                                     FnScanState {
@@ -1106,15 +1177,21 @@ machine walk_functions_loop(
                                         }
                                     },
                                 true -> {
-                                    copy_homes_loop(homes, f.home_start, h_count, 0u64, home_scratch);
-                                    match h_count > 1u64 {
+                                    match h_count > 0u64 {
                                         true -> {
-                                            sort_homes_loop(home_scratch, h_count, 1u64);
+                                            copy_homes_loop(homes, f.home_start, h_count, 0u64, home_scratch);
                                         },
                                         false -> {
                                         }
                                     };
-                                    match has_dup_home_loop(home_scratch, h_count, 0u64) {
+                                    let has_dup: bool = match h_count > 1u64 {
+                                        true -> {
+                                            sort_homes_loop(home_scratch, h_count, 1u64);
+                                            has_dup_home_loop(home_scratch, h_count, 0u64)
+                                        },
+                                        false -> false
+                                    };
+                                    match has_dup {
                                         true ->
                                             PreservationResult {
                                                 status: PRES_ERR_DUPLICATE_HOME,
