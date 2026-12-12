@@ -194,7 +194,7 @@ pub(crate) struct SelectedPolicies<'program, 'artifact, 'analyses> {
     requests: Vec<(TerminalIdentityIndex, &'artifact CallingPolicyInstance)>,
     provider_reach: psi_provider_selections::logical_reach::ProviderReach<'artifact>,
     empty_providers: Option<psi_provider_selections::AdmittedProviderSelections>,
-    evaluated: std::collections::BTreeMap<(usize, CallingSignatureId), BoundaryCallingApplication>,
+    evaluated: Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>,
 }
 
 impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'analyses> {
@@ -230,7 +230,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 artifact.view().identity(),
             ),
             empty_providers: None,
-            evaluated: std::collections::BTreeMap::new(),
+            evaluated: Vec::new(),
         })
     }
 
@@ -240,8 +240,11 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         signature: CallingSignatureId,
     ) -> Result<BoundaryCallingApplication, Vec<Diagnostic>> {
         let evaluation_key = (index, signature);
-        if let Some(existing) = self.evaluated.get(&evaluation_key) {
-            return Ok(existing.clone());
+        if let Ok(slot) = self
+            .evaluated
+            .binary_search_by_key(&evaluation_key, |&(key, _)| key)
+        {
+            return Ok(self.evaluated[slot].1.clone());
         }
         let (declaration, instance) = self.requests[index];
         let artifact = &self.calling.artifact;
@@ -293,7 +296,23 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             .calling
             .evaluate(analysis, instance, self.profile, signature, &[], admission)
             .map_err(refuse_policy)?;
-        self.evaluated.insert(evaluation_key, application.clone());
+        if self
+            .evaluated
+            .last()
+            .is_none_or(|&(last, _)| last < evaluation_key)
+        {
+            self.evaluated.push((evaluation_key, application.clone()));
+        } else {
+            match self
+                .evaluated
+                .binary_search_by_key(&evaluation_key, |&(key, _)| key)
+            {
+                Ok(slot) => self.evaluated[slot].1 = application.clone(),
+                Err(slot) => self
+                    .evaluated
+                    .insert(slot, (evaluation_key, application.clone())),
+            }
+        }
         Ok(application)
     }
 
