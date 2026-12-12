@@ -549,4 +549,21 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
     let supplier_facts: [|prov|::ExternalSupplierFact; 1] = [|prov|::ExternalSupplierFact { supplier: |bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11u64, boundary_id: 7u64 }, machine_exists: true, machine_supplies_domain: true, boundary_supplies_domain: true, provider_candidate_matches: true }];
     require_true(|prov|::admits_external_entry_table_supplier(true, 99u64, false, @empty_exports[..], @supplier_facts[..]));
     require_true(!|prov|::admits_external_entry_table_supplier(false, 99u64, false, @empty_exports[..], @supplier_facts[..]));
+
+    // 6. Diamond DAG + cycle reachability via flat CSR persistent-visited BFS.
+    let diamond_edges: [|prov|::StructuralTypeEdge; 10] = [
+        |prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 1u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 2u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 1u32, child_type_id: 3u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 2u32, child_type_id: 3u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 3u32, child_type_id: 4u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 3u32, child_type_id: 5u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 4u32, child_type_id: 6u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 5u32, child_type_id: 6u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 6u32, child_type_id: 1u32 },
+        |prov|::StructuralTypeEdge { parent_type_id: 7u32, child_type_id: 7u32 }
+    ];
+    require_true(|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 0u32, 6u32));
+    require_true(!|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 0u32, 7u32));
+    require_true(!|prov|::structural_type_contains_in_graph(8u64, @diamond_edges[..], 7u32, 6u32));
 }
