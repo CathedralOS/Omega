@@ -12,6 +12,180 @@ public data CollapsedPath [copy] {
     case Ready(count: u64);
 }
 
+// A projection stores a bound on the borrowed storage. Only a validated
+// descriptor can identify the original lender after a window closes it.
+public data DescriptorPrefix [copy] {
+    case Unknown;
+    case Open;
+    case Closed;
+}
+
+public data ProjectionBound [copy] {
+    descriptor: DescriptorPrefix;
+    exact: bool;
+    indirect: bool;
+    native_enclosing_storage: bool;
+    capture_position: u64;
+}
+
+public data ProjectionPath [copy] {
+    case Invalid;
+    case Ready(count: u64, bound: ProjectionBound);
+}
+
+// Validate the saved descriptor against the current path before composing
+// or closing it. A changed path cannot retarget the original descriptor.
+public machine original_descriptor(
+    bound: ProjectionBound,
+    path: @[PathSegment],
+    saved: @[PathSegment]
+) -> DescriptorPrefix {
+    transition {
+        bound.indirect || path.length != saved.length -> DescriptorPrefix::Unknown,
+        bound.exact && bound.descriptor != DescriptorPrefix::Open -> DescriptorPrefix::Unknown,
+        !bound.exact && bound.descriptor != DescriptorPrefix::Closed -> DescriptorPrefix::Unknown,
+        _ -> compare(bound.descriptor, path, saved, 0u64)
+    }
+
+    machine compare(
+        descriptor: DescriptorPrefix,
+        path: @[PathSegment],
+        saved: @[PathSegment],
+        position: u64
+    ) -> DescriptorPrefix
+        requires position <= path.length && saved.length == path.length
+        terminates by path.length - position
+    {
+        transition {
+            position == path.length -> descriptor,
+            !same_segment(path[position], saved[position]) -> DescriptorPrefix::Unknown,
+            _ -> compare(descriptor, path, saved, position + 1u64)
+        }
+    }
+
+    machine same_segment(
+        left: PathSegment,
+        right: PathSegment
+    ) -> bool {
+        match left {
+            PathSegment::Field { identity } ->
+                match right {
+                    PathSegment::Field { identity as other_identity } -> identity == other_identity,
+                    _ -> false
+                },
+            PathSegment::FixedRange { start, end } ->
+                match right {
+                    PathSegment::FixedRange { start as other_start, end as other_end } -> start == other_start && end == other_end,
+                    _ -> false
+                },
+            PathSegment::FixedIndex { offset } ->
+                match right {
+                    PathSegment::FixedIndex { offset as other_offset } -> offset == other_offset,
+                    _ -> false
+                },
+            PathSegment::RuntimeIndex { selector, obligation } ->
+                match right {
+                    PathSegment::RuntimeIndex { selector as other_selector, obligation as other_obligation } ->
+                        selector == other_selector && obligation == other_obligation,
+                    _ -> false
+                },
+            PathSegment::RepresentationView { presentation } ->
+                match right {
+                    PathSegment::RepresentationView { presentation as other_presentation } -> presentation == other_presentation,
+                    _ -> false
+                }
+        }
+    }
+}
+
+public data ProjectionOperation [copy] {
+    case Select;
+    case RepeatedWindow;
+    case UpgradeAccess;
+}
+
+// A pure access upgrade uses the existing bound unchanged. Ordinary
+// selection writes the final path directly into caller-owned storage.
+// A zero capture position records the absence of an exact capture site.
+public machine compose_projection_path(
+    prefix: ProjectionBound,
+    path: @[PathSegment],
+    saved: @[PathSegment],
+    suffix: ProjectionBound,
+    tail: @[PathSegment],
+    saved_tail: @[PathSegment],
+    operation: ProjectionOperation,
+    output: @mutable [PathSegment]
+) -> ProjectionPath {
+    transition {
+        path.length > output.length -> ProjectionPath::Invalid,
+        operation == ProjectionOperation::UpgradeAccess && tail.length != 0u64 -> ProjectionPath::Invalid,
+        prefix.native_enclosing_storage || operation == ProjectionOperation::UpgradeAccess -> {
+            copy_path(path, output, 0u64);
+            ProjectionPath::Ready { count: path.length, bound: prefix }
+        },
+        prefix.exact && tail.length > output.length - path.length -> ProjectionPath::Invalid,
+        _ -> {
+            let left: DescriptorPrefix = original_descriptor(prefix, path, saved);
+            let right: DescriptorPrefix = original_descriptor(suffix, tail, saved_tail);
+            let descriptor: DescriptorPrefix = compose_descriptor(left, right, tail.length);
+            let owner: ProjectionBound = match prefix.exact {
+                true -> suffix,
+                false -> prefix
+            };
+            let capture: u64 = match operation == ProjectionOperation::RepeatedWindow {
+                true -> 0u64,
+                false -> owner.capture_position
+            };
+            let bound: ProjectionBound = ProjectionBound {
+                descriptor: descriptor,
+                exact: prefix.exact && suffix.exact,
+                indirect: prefix.indirect || suffix.indirect,
+                native_enclosing_storage: suffix.native_enclosing_storage,
+                capture_position: capture
+            };
+            copy_path(path, output, 0u64);
+            transition prefix.exact {
+                false -> ProjectionPath::Ready { count: path.length, bound: bound },
+                true -> {
+                    copy_path(tail, @mutable output[path.length..], 0u64);
+                    ProjectionPath::Ready { count: path.length + tail.length, bound: bound }
+                }
+            }
+        }
+    }
+
+    machine compose_descriptor(
+        left: DescriptorPrefix,
+        right: DescriptorPrefix,
+        tail_length: u64
+    ) -> DescriptorPrefix {
+        transition {
+            left == DescriptorPrefix::Unknown || right == DescriptorPrefix::Unknown -> DescriptorPrefix::Unknown,
+            left == DescriptorPrefix::Open -> right,
+            tail_length == 0u64 -> DescriptorPrefix::Closed,
+            _ -> DescriptorPrefix::Unknown
+        }
+    }
+
+    machine copy_path(
+        path: @[PathSegment],
+        output: @mutable [PathSegment],
+        position: u64
+    )
+        requires position <= path.length && path.length <= output.length
+        terminates by path.length - position
+    {
+        transition position < path.length {
+            false -> {},
+            true -> {
+                output[position] = path[position];
+                copy_path(path, output, position + 1u64)
+            }
+        }
+    }
+}
+
 // The final range selects a window on the backing. Keep earlier ranges.
 public machine view_backing_length(
     path: @[PathSegment]

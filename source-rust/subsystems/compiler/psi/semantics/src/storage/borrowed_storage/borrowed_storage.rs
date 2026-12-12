@@ -1938,12 +1938,7 @@ impl Projection {
         position: Position,
         referent: Option<semantic_vocabulary::StructuralTypeId>,
     ) -> Self {
-        if self.original_descriptor_path().is_none() {
-            self.descriptor = DescriptorPrefix::Unknown;
-        }
-        if let DescriptorPrefix::Open(path) = &self.descriptor {
-            self.descriptor = DescriptorPrefix::Closed(path.clone());
-        }
+        self.close_descriptor();
         if let Some(steps) = &mut self.address {
             steps.push(AddressStep::Window {
                 start,
@@ -2131,13 +2126,16 @@ impl Projection {
         self
     }
 
-    pub fn forget_address(&mut self) {
+    fn close_descriptor(&mut self) {
         if self.original_descriptor_path().is_none() {
             self.descriptor = DescriptorPrefix::Unknown;
+        } else if let DescriptorPrefix::Open(path) = &mut self.descriptor {
+            self.descriptor = DescriptorPrefix::Closed(std::mem::take(path));
         }
-        if let DescriptorPrefix::Open(path) = &self.descriptor {
-            self.descriptor = DescriptorPrefix::Closed(path.clone());
-        }
+    }
+
+    pub fn forget_address(&mut self) {
+        self.close_descriptor();
         self.exact = false;
         self.address = None;
     }
@@ -2349,150 +2347,180 @@ impl Projection {
     }
 
     pub fn then(&self, suffix: &Self) -> Self {
-        let mut composed = self.clone();
         if self.native_enclosing_storage {
             return self.clone();
         }
         if suffix.upgraded_mutability && suffix == &Self::upgraded() {
-            // Upgrading changes the access of this same captured payload.
-            // Preserve its original descriptor, index observations and window.
-            composed.upgraded_mutability = true;
-            return composed;
+            // An access upgrade preserves the captured descriptor and window.
+            return Self {
+                upgraded_mutability: true,
+                ..self.clone()
+            };
         }
-        composed.native_enclosing_storage |= suffix.native_enclosing_storage;
-        composed.within_region_enclosing_storage |= suffix.within_region_enclosing_storage;
-        composed.resident_extent_view |= suffix.resident_extent_view;
-        composed.upgraded_mutability |= suffix.upgraded_mutability;
-        composed.descriptor = match (
-            self.original_descriptor_path(),
-            suffix.original_descriptor_path(),
-        ) {
-            (Some(prefix), Some(tail)) => match (&self.descriptor, &suffix.descriptor) {
-                (DescriptorPrefix::Open(_), DescriptorPrefix::Open(_)) => {
-                    DescriptorPrefix::Open(prefix.iter().chain(tail).cloned().collect())
-                }
-                (DescriptorPrefix::Open(_), DescriptorPrefix::Closed(_)) => {
-                    DescriptorPrefix::Closed(prefix.iter().chain(tail).cloned().collect())
-                }
-                (DescriptorPrefix::Closed(_), _) if tail.is_empty() => {
-                    DescriptorPrefix::Closed(prefix.to_vec())
-                }
-                _ => DescriptorPrefix::Unknown,
-            },
-            _ => DescriptorPrefix::Unknown,
+
+        // Once a selection is inexact, later steps still affect the address
+        // but cannot extend the storage path or replace its window.
+        let (path, window_owner) = if self.exact {
+            (
+                [self.path.as_slice(), suffix.path.as_slice()].concat(),
+                suffix,
+            )
+        } else {
+            (self.path.clone(), self)
         };
-        composed.address =
-            self.address
-                .as_ref()
-                .zip(suffix.address.as_ref())
-                .and_then(|(prefix, suffix)| {
-                    let work = prefix.iter().chain(suffix).try_fold(0usize, |used, step| {
-                        used.checked_add(match step {
-                            AddressStep::Path(path, _) => path.len(),
-                            AddressStep::Window { .. }
-                            | AddressStep::ErasedElement { .. }
-                            | AddressStep::ErasedWindow { .. } => 1,
-                        })
-                    })?;
-                    if work > 4096 {
-                        return None;
-                    }
-                    let mut steps = prefix.to_vec();
-                    for step in suffix {
-                        if let AddressStep::Window { start, end, at, .. } = step {
-                            if let Some(AddressStep::Window {
-                                start: previous_start,
-                                end: previous_end,
-                                at: previous_at,
-                                repeated,
-                                ..
-                            }) = steps.last_mut()
-                                && (*previous_start, *previous_end, *previous_at) == (*start, *end, *at)
-                            {
-                                *repeated = true;
-                                continue;
-                            }
-                            if let Some(prior_index) = steps.iter().position(|prior| {
-                                matches!(prior, AddressStep::Window { at: previous, .. } if previous == at)
-                            }) {
-                                if matches!(
-                                    steps[prior_index],
-                                    AddressStep::Window {
-                                        start: previous_start,
-                                        end: previous_end,
-                                        ..
-                                    } if (previous_start, previous_end) == (*start, *end)
-                                ) && steps[prior_index..].iter().all(|prior| {
-                                    matches!(
-                                        prior,
-                                        AddressStep::Window { .. }
-                                            | AddressStep::ErasedWindow { .. }
-                                    )
-                                }) {
-                                    // Mutual recursion across multiple slice sites visits windows
-                                    // in alternating order. Keep each site once and mark the whole
-                                    // cyclic window run repeated so bounds stay unknown.
-                                    for prior in &mut steps[prior_index..] {
-                                        if let AddressStep::Window { repeated, .. } = prior {
-                                            *repeated = true;
-                                        }
-                                    }
-                                    continue;
-                                }
-                                return None;
-                            }
-                        }
-                        if let AddressStep::Path(path, Some(at)) = step
-                            && steps.iter().any(|prior| {
-                                let AddressStep::Path(previous, Some(before)) = prior else {
-                                    return false;
-                                };
-                                at == before && path.iter()
-                                    .filter_map(StructuralPathSegment::runtime_index)
-                                    .any(|selector| previous.iter().any(|segment| {
-                                        segment.runtime_index() == Some(selector)
-                                    }))
-                            })
-                        {
-                            return None;
-                        }
-                        if let AddressStep::Path(path, at) = step
-                            && let Some(AddressStep::Path(previous, captured)) =
-                                steps.last_mut()
-                            && (captured == at
-                                || captured.is_none()
-                                    && !previous
-                                        .iter()
-                                        .any(|segment| segment.runtime_index().is_some())
-                                || at.is_none()
-                                    && !path
-                                        .iter()
-                                        .any(|segment| segment.runtime_index().is_some()))
-                        {
-                            previous.extend_from_slice(path);
-                            *captured = (*captured).or(*at);
-                        } else {
-                            steps.push(step.clone());
-                        }
-                    }
-                    Some(steps)
-                });
-        composed.indirect |= suffix.indirect;
-        if composed.exact {
-            composed.path.extend_from_slice(&suffix.path);
-            composed.exact = suffix.exact;
-            composed.window = suffix.window;
-            composed.captured_at = suffix.captured_at;
-        }
-        if composed.address.as_ref().is_some_and(|steps| {
+        let descriptor = self.composed_descriptor(suffix, &path);
+        let address = self.composed_address(suffix);
+        let repeated_window = address.as_ref().is_some_and(|steps| {
             steps
                 .iter()
                 .any(|step| matches!(step, AddressStep::Window { repeated: true, .. }))
-        }) {
+        });
+        Self {
+            address,
+            descriptor,
+            upgraded_mutability: self.upgraded_mutability || suffix.upgraded_mutability,
+            native_enclosing_storage: suffix.native_enclosing_storage,
+            within_region_enclosing_storage: self.within_region_enclosing_storage
+                || suffix.within_region_enclosing_storage,
+            resident_extent_view: self.resident_extent_view || suffix.resident_extent_view,
+            path,
+            exact: self.exact && suffix.exact,
+            indirect: self.indirect || suffix.indirect,
+            window: window_owner.window,
             // A later pass can give the same instruction different bounds.
-            composed.captured_at = None;
+            captured_at: if repeated_window {
+                None
+            } else {
+                window_owner.captured_at
+            },
         }
-        composed
+    }
+
+    fn composed_descriptor(
+        &self,
+        suffix: &Self,
+        path: &[StructuralPathSegment],
+    ) -> DescriptorPrefix {
+        // Both original paths must still agree with their storage bounds.
+        // Keep a separate snapshot so later edits cannot retarget the descriptor.
+        if self.original_descriptor_path().is_none() || suffix.original_descriptor_path().is_none()
+        {
+            return DescriptorPrefix::Unknown;
+        }
+        if self.exact && suffix.exact {
+            DescriptorPrefix::Open(path.to_vec())
+        } else if self.exact || suffix.path.is_empty() {
+            DescriptorPrefix::Closed(path.to_vec())
+        } else {
+            DescriptorPrefix::Unknown
+        }
+    }
+
+    fn composed_address(&self, suffix: &Self) -> Option<Vec<AddressStep>> {
+        let prefix = self.address.as_deref()?;
+        let suffix = suffix.address.as_deref()?;
+        let work = prefix.iter().chain(suffix).try_fold(0usize, |used, step| {
+            used.checked_add(match step {
+                AddressStep::Path(path, _) => path.len(),
+                AddressStep::Window { .. }
+                | AddressStep::ErasedElement { .. }
+                | AddressStep::ErasedWindow { .. } => 1,
+            })
+        })?;
+        if work > 4096 {
+            return None;
+        }
+        // Two uncaptured paths always coalesce. Allocate the joined path
+        // once instead of cloning the prefix and growing it for the suffix.
+        if let ([AddressStep::Path(left, None)], [AddressStep::Path(right, None)]) =
+            (prefix, suffix)
+        {
+            return Some(vec![AddressStep::Path(
+                [left.as_slice(), right.as_slice()].concat(),
+                None,
+            )]);
+        }
+        let mut steps = Vec::with_capacity(prefix.len() + suffix.len());
+        steps.extend_from_slice(prefix);
+        for step in suffix {
+            if let AddressStep::Window { start, end, at, .. } = step {
+                if let Some(AddressStep::Window {
+                    start: previous_start,
+                    end: previous_end,
+                    at: previous_at,
+                    repeated,
+                    ..
+                }) = steps.last_mut()
+                    && (*previous_start, *previous_end, *previous_at) == (*start, *end, *at)
+                {
+                    *repeated = true;
+                    continue;
+                }
+                if let Some(prior_index) = steps.iter().position(|prior| {
+                    matches!(prior, AddressStep::Window { at: previous, .. } if previous == at)
+                }) {
+                    if matches!(
+                        steps[prior_index],
+                        AddressStep::Window {
+                            start: previous_start,
+                            end: previous_end,
+                            ..
+                        } if (previous_start, previous_end) == (*start, *end)
+                    ) && steps[prior_index..].iter().all(|prior| {
+                        matches!(
+                            prior,
+                            AddressStep::Window { .. }
+                                | AddressStep::ErasedWindow { .. }
+                        )
+                    }) {
+                        // Mutual recursion across multiple slice sites visits windows
+                        // in alternating order. Keep each site once and mark the whole
+                        // cyclic window run repeated so bounds stay unknown.
+                        for prior in &mut steps[prior_index..] {
+                            if let AddressStep::Window { repeated, .. } = prior {
+                                *repeated = true;
+                            }
+                        }
+                        continue;
+                    }
+                    return None;
+                }
+            }
+            if let AddressStep::Path(path, Some(at)) = step
+                && steps.iter().any(|prior| {
+                    let AddressStep::Path(previous, Some(before)) = prior else {
+                        return false;
+                    };
+                    at == before
+                        && path
+                            .iter()
+                            .filter_map(StructuralPathSegment::runtime_index)
+                            .any(|selector| {
+                                previous
+                                    .iter()
+                                    .any(|segment| segment.runtime_index() == Some(selector))
+                            })
+                })
+            {
+                return None;
+            }
+            if let AddressStep::Path(path, at) = step
+                && let Some(AddressStep::Path(previous, captured)) = steps.last_mut()
+                && (captured == at
+                    || captured.is_none()
+                        && !previous
+                            .iter()
+                            .any(|segment| segment.runtime_index().is_some())
+                    || at.is_none()
+                        && !path.iter().any(|segment| segment.runtime_index().is_some()))
+            {
+                previous.extend_from_slice(path);
+                *captured = (*captured).or(*at);
+            } else {
+                steps.push(step.clone());
+            }
+        }
+        Some(steps)
     }
 }
 
@@ -2507,6 +2535,84 @@ fn upgrading_a_view_preserves_its_captured_window_and_its_original_descriptor() 
     let mut expected = window.clone();
     expected.upgraded_mutability = true;
     assert_eq!(window.then(&Projection::upgraded()), expected);
+}
+
+#[test]
+fn projection_composition_preserves_only_the_original_descriptor() {
+    let first = StructuralPathSegment::FixedIndex(3);
+    let second = StructuralPathSegment::FixedIndex(7);
+    let prefix = Projection::new(std::slice::from_ref(&first));
+    let suffix = Projection::new(std::slice::from_ref(&second));
+    let exact = prefix.then(&suffix);
+    assert_eq!(exact, Projection::new(&[first, second]));
+
+    let mut closed = suffix.clone();
+    closed.forget_address();
+    let combined = prefix.then(&closed);
+    assert_eq!(
+        combined.original_descriptor_path(),
+        Some(exact.path.as_slice())
+    );
+    assert_eq!(
+        combined.declared_reference_path(),
+        Some(exact.path.as_slice())
+    );
+    assert!(combined.address.is_none());
+    assert_eq!(combined.then(&Projection::new(&[])), combined);
+    let nested = combined.then(&suffix);
+    assert_eq!(nested.path, combined.path);
+    assert!(nested.original_descriptor_path().is_none());
+
+    let mut changed = exact.clone();
+    changed.path.pop();
+    assert!(changed.then(&suffix).original_descriptor_path().is_none());
+    changed.forget_address();
+    assert!(changed.declared_reference_path().is_none());
+    let mut indirect = suffix.clone();
+    indirect.indirect = true;
+    assert!(prefix.then(&indirect).original_descriptor_path().is_none());
+    let native = prefix.into_native_enclosing_storage();
+    assert_eq!(native.then(&suffix), native);
+}
+
+#[test]
+fn composed_windows_keep_the_first_bound_and_drop_repeated_captures() {
+    let block = semantic_vocabulary::BlockId::new(1).unwrap();
+    let start = ValueId::new(1).unwrap();
+    let end = ValueId::new(2).unwrap();
+    let first = Projection::window(start, end, (block, 1));
+    let second = Projection::window(start, end, (block, 2));
+    let combined = first.then(&second);
+    assert_eq!(combined.captured_at, first.captured_at);
+    assert_eq!(combined.original_descriptor_path(), Some([].as_slice()));
+    let repeated = combined.then(&first);
+    assert_eq!(repeated.captured_at, None);
+    assert!(matches!(
+        repeated.address.as_deref(),
+        Some([
+            AddressStep::Window { repeated: true, .. },
+            AddressStep::Window { repeated: true, .. }
+        ])
+    ));
+    assert!(
+        first
+            .then(&Projection::window(end, start, (block, 1)))
+            .address
+            .is_none()
+    );
+}
+
+#[test]
+fn joined_address_paths_respect_the_capture_work_limit() {
+    let prefix = Projection::new(&vec![StructuralPathSegment::FixedIndex(1); 4095]);
+    let suffix = Projection::new(&[StructuralPathSegment::FixedIndex(2)]);
+    let full = prefix.then(&suffix);
+    assert!(
+        matches!(full.address.as_deref(), Some([AddressStep::Path(path, None)]) if path.len() == 4096)
+    );
+    let overflow = full.then(&suffix);
+    assert!(overflow.address.is_none());
+    assert_eq!(overflow.path.len(), 4097);
 }
 
 #[cfg(test)]
