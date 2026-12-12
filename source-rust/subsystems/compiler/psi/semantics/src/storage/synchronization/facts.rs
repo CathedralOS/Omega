@@ -17,13 +17,37 @@ impl<K: Ord, V> Facts<K, V> {
         self.0.is_empty()
     }
 
+    fn find(&self, key: &K) -> Result<usize, usize> {
+        let Some((last_key, _)) = self.0.last() else {
+            return Err(0);
+        };
+        let last_index = self.0.len() - 1;
+        match last_key.cmp(key) {
+            std::cmp::Ordering::Less => return Err(self.0.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Greater => {}
+        }
+        match key.cmp(&self.0[0].0) {
+            std::cmp::Ordering::Less => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return Err(1);
+        }
+        match self.0[1..last_index].binary_search_by(|row| row.0.cmp(key)) {
+            Ok(slot) => Ok(1 + slot),
+            Err(slot) => Err(1 + slot),
+        }
+    }
+
     pub fn get(&self, key: &K) -> Option<&V> {
-        let position = self.0.binary_search_by(|row| row.0.cmp(key)).ok()?;
+        let position = self.find(key).ok()?;
         Some(&self.0[position].1)
     }
 
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        let index = self.0.binary_search_by(|row| row.0.cmp(key)).ok()?;
+        let index = self.find(key).ok()?;
         Some(&mut self.0[index].1)
     }
 
@@ -44,12 +68,12 @@ impl<K: Ord, V> Facts<K, V> {
     }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.0.last().is_some_and(|last| last.0 < key) {
-            self.0.push((key, value));
-            return None;
-        }
-        match self.0.binary_search_by(|row| row.0.cmp(&key)) {
+        match self.find(&key) {
             Ok(i) => Some(std::mem::replace(&mut self.0[i].1, value)),
+            Err(i) if i == self.0.len() => {
+                self.0.push((key, value));
+                None
+            }
             Err(i) => {
                 self.0.insert(i, (key, value));
                 None
@@ -58,18 +82,17 @@ impl<K: Ord, V> Facts<K, V> {
     }
 
     pub fn get_or_insert_with(&mut self, key: K, create: impl FnOnce() -> V) -> &mut V {
-        if self.0.last().is_some_and(|last| last.0 < key) {
-            let index = self.0.len();
-            self.0.push((key, create()));
-            return &mut self.0[index].1;
-        }
-        let index = self
-            .0
-            .binary_search_by(|row| row.0.cmp(&key))
-            .unwrap_or_else(|index| {
+        let index = match self.find(&key) {
+            Ok(index) => index,
+            Err(index) if index == self.0.len() => {
+                self.0.push((key, create()));
+                index
+            }
+            Err(index) => {
                 self.0.insert(index, (key, create()));
                 index
-            });
+            }
+        };
         &mut self.0[index].1
     }
 
@@ -78,7 +101,7 @@ impl<K: Ord, V> Facts<K, V> {
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        let i = self.0.binary_search_by(|row| row.0.cmp(key)).ok()?;
+        let i = self.find(key).ok()?;
         Some(self.0.remove(i).1)
     }
 }

@@ -89,20 +89,45 @@ machine binary_search_loop(
     }
 }
 
-/// 1:1 port of `Facts::get`.
+/// 1:1 port of `Facts::get` with O(1) endpoint/range fast paths and interior binary search.
 public machine facts_get(
     page: SortedPage,
     key: u64
 ) -> FactLookup
     requires page.len <= 16u64
 {
-    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key);
-    transition (pos < page.len) {
-        false -> FactLookup { found: false, value: 0u64 },
-        true -> {
-            transition (page.keys[pos] == key) {
-                true -> FactLookup { found: true, value: page.vals[pos] },
-                false -> FactLookup { found: false, value: 0u64 }
+    match page.len == 0u64 {
+        true -> FactLookup { found: false, value: 0u64 },
+        false -> {
+            let last_idx: u64 = page.len - 1u64;
+            let last_key: u64 = page.keys[last_idx];
+            match key >= last_key {
+                true ->
+                    match key == last_key {
+                        true -> FactLookup { found: true, value: page.vals[last_idx] },
+                        false -> FactLookup { found: false, value: 0u64 }
+                    },
+                false -> {
+                    let first_key: u64 = page.keys[0u64];
+                    match key <= first_key {
+                        true ->
+                            match key == first_key {
+                                true -> FactLookup { found: true, value: page.vals[0u64] },
+                                false -> FactLookup { found: false, value: 0u64 }
+                            },
+                        false ->
+                            match last_idx <= 1u64 {
+                                true -> FactLookup { found: false, value: 0u64 },
+                                false -> {
+                                    let pos: u64 = binary_search_loop(page.keys, 1u64, last_idx, key);
+                                    match pos < last_idx && page.keys[pos] == key {
+                                        true -> FactLookup { found: true, value: page.vals[pos] },
+                                        false -> FactLookup { found: false, value: 0u64 }
+                                    }
+                                }
+                            }
+                    }
+                }
             }
         }
     }
@@ -132,7 +157,7 @@ machine shift_right_loop(
     }
 }
 
-/// 1:1 port of `Facts::insert` with O(1) increasing-key append fast path.
+/// 1:1 port of `Facts::insert` with O(1) tail/head/endpoint fast paths and interior binary search.
 public machine facts_insert(
     page: SortedPage,
     key: u64,
@@ -142,7 +167,7 @@ public machine facts_insert(
     ensures result.len <= 16u64
 {
     // O(1) append fast path for increasing IR coordinates.
-    transition (page.len == 0u64) {
+    match page.len == 0u64 {
         true -> {
             mutable nk: [u64; 16] = page.keys;
             mutable nv: [u64; 16] = page.vals;
@@ -152,9 +177,10 @@ public machine facts_insert(
         },
         false -> {
             let last_idx: u64 = page.len - 1u64;
-            transition (page.keys[last_idx] < key) {
-                true -> {
-                    transition (page.len < 16u64) {
+            let last_key: u64 = page.keys[last_idx];
+            match last_key < key {
+                true ->
+                    match page.len < 16u64 {
                         false -> page,
                         true -> {
                             mutable nk: [u64; 16] = page.keys;
@@ -163,31 +189,73 @@ public machine facts_insert(
                             nv[page.len] = value;
                             SortedPage { keys: nk, vals: nv, len: page.len + 1u64 }
                         }
-                    }
-                },
-                false -> {
-                    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key);
-                    transition (pos < page.len && page.keys[pos] == key) {
+                    },
+                false ->
+                    match last_key == key {
                         true -> {
                             mutable nv: [u64; 16] = page.vals;
-                            nv[pos] = value;
+                            nv[last_idx] = value;
                             SortedPage { keys: page.keys, vals: nv, len: page.len }
                         },
                         false -> {
-                            transition (page.len < 16u64 && pos <= page.len) {
-                                false -> page,
+                            let first_key: u64 = page.keys[0u64];
+                            match key == first_key {
                                 true -> {
-                                    let shifted: SortedPage = shift_right_loop(page.keys, page.vals, pos, page.len);
-                                    mutable nk: [u64; 16] = shifted.keys;
-                                    mutable nv: [u64; 16] = shifted.vals;
-                                    nk[pos] = key;
-                                    nv[pos] = value;
-                                    SortedPage { keys: nk, vals: nv, len: page.len + 1u64 }
-                                }
+                                    mutable nv: [u64; 16] = page.vals;
+                                    nv[0u64] = value;
+                                    SortedPage { keys: page.keys, vals: nv, len: page.len }
+                                },
+                                false ->
+                                    match key < first_key {
+                                        true ->
+                                            match page.len < 16u64 {
+                                                false -> page,
+                                                true -> {
+                                                    let shifted: SortedPage = shift_right_loop(page.keys, page.vals, 0u64, page.len);
+                                                    mutable nk: [u64; 16] = shifted.keys;
+                                                    mutable nv: [u64; 16] = shifted.vals;
+                                                    nk[0u64] = key;
+                                                    nv[0u64] = value;
+                                                    SortedPage { keys: nk, vals: nv, len: page.len + 1u64 }
+                                                }
+                                            },
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> {
+                                                    let shifted: SortedPage = shift_right_loop(page.keys, page.vals, 1u64, page.len);
+                                                    mutable nk: [u64; 16] = shifted.keys;
+                                                    mutable nv: [u64; 16] = shifted.vals;
+                                                    nk[1u64] = key;
+                                                    nv[1u64] = value;
+                                                    SortedPage { keys: nk, vals: nv, len: page.len + 1u64 }
+                                                },
+                                                false -> {
+                                                    let pos: u64 = binary_search_loop(page.keys, 1u64, last_idx, key);
+                                                    match pos < last_idx && page.keys[pos] == key {
+                                                        true -> {
+                                                            mutable nv: [u64; 16] = page.vals;
+                                                            nv[pos] = value;
+                                                            SortedPage { keys: page.keys, vals: nv, len: page.len }
+                                                        },
+                                                        false ->
+                                                            match page.len < 16u64 && pos <= page.len {
+                                                                false -> page,
+                                                                true -> {
+                                                                    let shifted: SortedPage = shift_right_loop(page.keys, page.vals, pos, page.len);
+                                                                    mutable nk: [u64; 16] = shifted.keys;
+                                                                    mutable nv: [u64; 16] = shifted.vals;
+                                                                    nk[pos] = key;
+                                                                    nv[pos] = value;
+                                                                    SortedPage { keys: nk, vals: nv, len: page.len + 1u64 }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -216,7 +284,7 @@ machine shift_left_loop(
     }
 }
 
-/// 1:1 port of `Facts::remove`.
+/// 1:1 port of `Facts::remove` with O(1) endpoint/range fast paths and interior binary search.
 public machine facts_remove(
     page: SortedPage,
     key: u64
@@ -224,10 +292,40 @@ public machine facts_remove(
     requires page.len <= 16u64
     ensures result.len <= 16u64
 {
-    let pos: u64 = binary_search_loop(page.keys, 0u64, page.len, key);
-    transition (pos < page.len && page.keys[pos] == key) {
-        false -> page,
-        true -> shift_left_loop(page.keys, page.vals, pos, page.len - 1u64)
+    match page.len == 0u64 {
+        true -> page,
+        false -> {
+            let last_idx: u64 = page.len - 1u64;
+            let last_key: u64 = page.keys[last_idx];
+            match key >= last_key {
+                true ->
+                    match key == last_key {
+                        true -> SortedPage { keys: page.keys, vals: page.vals, len: last_idx },
+                        false -> page
+                    },
+                false -> {
+                    let first_key: u64 = page.keys[0u64];
+                    match key <= first_key {
+                        true ->
+                            match key == first_key {
+                                true -> shift_left_loop(page.keys, page.vals, 0u64, last_idx),
+                                false -> page
+                            },
+                        false ->
+                            match last_idx <= 1u64 {
+                                true -> page,
+                                false -> {
+                                    let pos: u64 = binary_search_loop(page.keys, 1u64, last_idx, key);
+                                    match pos < last_idx && page.keys[pos] == key {
+                                        false -> page,
+                                        true -> shift_left_loop(page.keys, page.vals, pos, last_idx)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
     }
 }
 

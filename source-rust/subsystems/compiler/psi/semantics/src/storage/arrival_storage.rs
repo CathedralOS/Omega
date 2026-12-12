@@ -501,13 +501,50 @@ impl<'a> StoragePredecessors<'a> {
         Self { machine, incoming }
     }
 
+    fn incoming_range(&self, block: BlockId) -> std::ops::Range<usize> {
+        let Some(&(first, _)) = self.incoming.first() else {
+            return 0..0;
+        };
+        if block < first {
+            return 0..0;
+        }
+        let last_index = self.incoming.len() - 1;
+        let last = self.incoming[last_index].0;
+        if block > last {
+            return self.incoming.len()..self.incoming.len();
+        }
+        if block == first {
+            if block == last {
+                return 0..self.incoming.len();
+            }
+            if self.incoming[1].0 != block {
+                return 0..1;
+            }
+            let end =
+                2 + self.incoming[2..last_index].partition_point(|&(target, _)| target == block);
+            return 0..end;
+        }
+        if last_index <= 1 {
+            return if block == last { 1..2 } else { 1..1 };
+        }
+        let start = 1 + self.incoming[1..last_index].partition_point(|&(target, _)| target < block);
+        if block == last {
+            return start..self.incoming.len();
+        }
+        if self.incoming[start].0 != block {
+            return start..start;
+        }
+        if self.incoming[start + 1].0 != block {
+            return start..(start + 1);
+        }
+        let end = start
+            + 2
+            + self.incoming[start + 2..last_index].partition_point(|&(target, _)| target == block);
+        start..end
+    }
+
     pub(crate) fn storage_names(&self, block: BlockId, root: PlaceId) -> StorageNames {
-        let first_edge = self.incoming.partition_point(|&(target, _)| target < block);
-        if self
-            .incoming
-            .get(first_edge)
-            .is_none_or(|&(target, _)| target != block)
-        {
+        if self.incoming_range(block).is_empty() {
             return StorageNames {
                 behind: vec![(block, root)],
             };
@@ -516,19 +553,10 @@ impl<'a> StoragePredecessors<'a> {
         let mut pending = vec![(block, root)];
         while let Some((block, root)) = pending.pop() {
             let entry = (block, root);
-            if behind.last().is_some_and(|&last| last < entry) {
-                behind.push(entry);
-            } else {
-                match behind.binary_search(&entry) {
-                    Ok(_) => continue,
-                    Err(position) => behind.insert(position, entry),
-                }
+            if !insert_sorted_unique(&mut behind, entry) {
+                continue;
             }
-            let first = self.incoming.partition_point(|&(target, _)| target < block);
-            for &(_, source) in self.incoming[first..]
-                .iter()
-                .take_while(|&&(target, _)| target == block)
-            {
+            for &(_, source) in &self.incoming[self.incoming_range(block)] {
                 let predecessor = &self.machine.blocks[source];
                 if let Some(before) = root_before_edge(self.machine, block, predecessor, root) {
                     pending.push((predecessor.id, before));
@@ -536,5 +564,40 @@ impl<'a> StoragePredecessors<'a> {
             }
         }
         StorageNames { behind }
+    }
+}
+
+fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    let Some(last) = sorted.last() else {
+        sorted.push(value);
+        return true;
+    };
+    match last.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            sorted.push(value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    match value.cmp(&sorted[0]) {
+        std::cmp::Ordering::Less => {
+            sorted.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index <= 1 {
+        sorted.insert(1, value);
+        return true;
+    }
+    match sorted[1..last_index].binary_search(&value) {
+        Ok(_) => false,
+        Err(position) => {
+            sorted.insert(1 + position, value);
+            true
+        }
     }
 }
