@@ -274,10 +274,52 @@ fn receiving_rejects_missing_reordered_or_relocated_cleanup_requirements() {
 }
 
 #[test]
+fn malformed_owned_cleanup_targets_are_source_errors() {
+    for consumer in [
+        "",
+        "machine dispose() {}",
+        "machine dispose(n: u64) {}",
+        "machine dispose(g: @G) {}",
+        "machine dispose(g: @mutable G) {}",
+        "machine dispose(g: Other) { let Other {id} = g; }",
+        "machine dispose(g: G, n: u64) { let G {id} = g; }",
+        "machine dispose(g: G) -> u64 { let G {id} = g; id }",
+    ] {
+        let text = format!(
+            "data G [linear] dropped by dispose {{id:u64;}}
+             data Other {{id:u64;}}
+             {consumer}
+             machine caller() {{ let g:G = G {{id:2}}; }}"
+        );
+        match judged(&text) {
+            Err(crate::CompilationRefusal::Elaboration(refusal))
+            | Ok(RouteVerdict::FallBack(refusal)) => {
+                assert_eq!(
+                    refusal.reason,
+                    RefusalReason::Violation,
+                    "{consumer}: {refusal:?}"
+                );
+                assert!(refusal.source_span.is_some(), "{consumer}: {refusal:?}");
+                assert!(
+                    refusal.detail.contains("cleanup"),
+                    "{consumer}: {refusal:?}"
+                );
+            }
+            Ok(RouteVerdict::Rejected { violations, .. }) => assert!(
+                violations
+                    .iter()
+                    .any(|row| row.statement.contains("cleanup")),
+                "{consumer}: {violations:?}"
+            ),
+            other => panic!("{consumer}: expected a cleanup violation, got {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn undecomposed_recursive_or_abnormal_consumers_never_gain_a_disposition() {
     for (receiver, body, effects, expected) in [
         ("Resource", "", "", "recursive generated cleanup"),
-        ("@mutable Resource", "", "", "incompatible value parameter"),
         (
             "Resource",
             "let { dropped, valid, value as _ } = move resource; dropped.value = valid; crash Trap;",
