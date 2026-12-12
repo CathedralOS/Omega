@@ -1495,10 +1495,10 @@ public machine callable_envelope_refines(
     sel_premises: @[TerminationPremise],
     sel_prem_pool: @[PathStep]
 ) -> u32 {
-    match services_subset(req_services, sel_services, 0u64) {
+    match services_subset(req_services, sel_services) {
         false -> REFINE_ERR_SERVICE_CEILING,
         _ ->
-            match invocations_subset(req_invocations, req_inv_pool, sel_invocations, sel_inv_pool, 0u64) {
+            match invocations_subset(req_invocations, req_inv_pool, sel_invocations, sel_inv_pool) {
                 false -> REFINE_ERR_INVOCATION_CEILING,
                 _ ->
                     match sel_flags.suspends && !req_flags.suspends {
@@ -1524,21 +1524,188 @@ public machine callable_envelope_refines(
             }
     }
 
-    machine services_subset(
-        req: @[u32],
-        sel: @[u32],
-        idx: u64
+    machine services_is_sorted_loop(
+        values: @[u32],
+        entry_cursor: u64
     ) -> bool
-        requires idx <= sel.length
-        terminates by sel.length - idx
+        requires entry_cursor >= 1u64 && entry_cursor <= values.length
+        terminates by values.length - entry_cursor
     {
-        transition idx < sel.length {
+        match entry_cursor == values.length {
+            true -> true,
+            false ->
+                match values[entry_cursor - 1u64] <= values[entry_cursor] {
+                    false -> false,
+                    true -> services_is_sorted_loop(values, entry_cursor + 1u64)
+                }
+        }
+    }
+
+    machine services_is_sorted(
+        values: @[u32]
+    ) -> bool {
+        match values.length <= 1u64 {
+            true -> true,
+            false -> services_is_sorted_loop(values, 1u64)
+        }
+    }
+
+    machine advance_required_service(
+        required_services: @[u32],
+        required_cursor: u64,
+        target_service: u32
+    ) -> u64
+        requires required_cursor <= required_services.length
+        ensures result <= required_services.length
+        terminates by required_services.length - required_cursor
+    {
+        match required_cursor == required_services.length {
+            true -> required_cursor,
+            false ->
+                match required_services[required_cursor] < target_service {
+                    true -> advance_required_service(required_services, required_cursor + 1u64, target_service),
+                    false -> required_cursor
+                }
+        }
+    }
+
+    machine services_subset_sorted(
+        required_services: @[u32],
+        required_cursor: u64,
+        selected_services: @[u32],
+        selected_cursor: u64
+    ) -> bool
+        requires required_cursor <= required_services.length && selected_cursor <= selected_services.length
+        terminates by selected_services.length - selected_cursor
+    {
+        match selected_cursor == selected_services.length {
+            true -> true,
+            false -> {
+                let target_service: u32 = selected_services[selected_cursor];
+                let matched_cursor: u64 = advance_required_service(required_services, required_cursor, target_service);
+                match matched_cursor < required_services.length {
+                    false -> false,
+                    true ->
+                        match required_services[matched_cursor] == target_service {
+                            false -> false,
+                            true -> services_subset_sorted(required_services, matched_cursor, selected_services, selected_cursor + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine services_subset_fallback(
+        required_services: @[u32],
+        selected_services: @[u32],
+        selected_cursor: u64
+    ) -> bool
+        requires selected_cursor <= selected_services.length
+        terminates by selected_services.length - selected_cursor
+    {
+        transition selected_cursor < selected_services.length {
             true ->
-                match services_contains(req, sel[idx]) {
-                    true -> services_subset(req, sel, idx + 1u64),
+                match services_contains(required_services, selected_services[selected_cursor]) {
+                    true -> services_subset_fallback(required_services, selected_services, selected_cursor + 1u64),
                     _ -> false
                 },
             _ -> true
+        }
+    }
+
+    machine services_subset(
+        required_services: @[u32],
+        selected_services: @[u32]
+    ) -> bool {
+        match selected_services.length == 0u64 {
+            true -> true,
+            false ->
+                match required_services.length == 0u64 {
+                    true -> false,
+                    false ->
+                        match services_is_sorted(required_services) && services_is_sorted(selected_services) {
+                            true -> services_subset_sorted(required_services, 0u64, selected_services, 0u64),
+                            false -> services_subset_fallback(required_services, selected_services, 0u64)
+                        }
+                }
+        }
+    }
+
+    machine invocations_is_sorted_loop(
+        items: @[EnvelopeInvocation],
+        item_pool: @[PathStep],
+        entry_cursor: u64
+    ) -> bool
+        requires entry_cursor >= 1u64 && entry_cursor <= items.length
+        terminates by items.length - entry_cursor
+    {
+        match entry_cursor == items.length {
+            true -> true,
+            false ->
+                match invocation_cmp(items[entry_cursor - 1u64], items[entry_cursor], item_pool, item_pool) <= 0i32 {
+                    false -> false,
+                    true -> invocations_is_sorted_loop(items, item_pool, entry_cursor + 1u64)
+                }
+        }
+    }
+
+    machine invocations_is_sorted(
+        items: @[EnvelopeInvocation],
+        item_pool: @[PathStep]
+    ) -> bool {
+        match items.length <= 1u64 {
+            true -> true,
+            false -> invocations_is_sorted_loop(items, item_pool, 1u64)
+        }
+    }
+
+    machine advance_required_invocation(
+        required_items: @[EnvelopeInvocation],
+        required_pool: @[PathStep],
+        required_cursor: u64,
+        target_item: EnvelopeInvocation,
+        selected_pool: @[PathStep]
+    ) -> u64
+        requires required_cursor <= required_items.length
+        ensures result <= required_items.length
+        terminates by required_items.length - required_cursor
+    {
+        match required_cursor == required_items.length {
+            true -> required_cursor,
+            false ->
+                match invocation_cmp(required_items[required_cursor], target_item, required_pool, selected_pool) < 0i32 {
+                    true -> advance_required_invocation(required_items, required_pool, required_cursor + 1u64, target_item, selected_pool),
+                    false -> required_cursor
+                }
+        }
+    }
+
+    machine invocations_subset_sorted(
+        required_items: @[EnvelopeInvocation],
+        required_pool: @[PathStep],
+        required_cursor: u64,
+        selected_items: @[EnvelopeInvocation],
+        selected_pool: @[PathStep],
+        selected_cursor: u64
+    ) -> bool
+        requires required_cursor <= required_items.length && selected_cursor <= selected_items.length
+        terminates by selected_items.length - selected_cursor
+    {
+        match selected_cursor == selected_items.length {
+            true -> true,
+            false -> {
+                let target_item: EnvelopeInvocation = selected_items[selected_cursor];
+                let matched_cursor: u64 = advance_required_invocation(required_items, required_pool, required_cursor, target_item, selected_pool);
+                match matched_cursor < required_items.length {
+                    false -> false,
+                    true ->
+                        match invocation_cmp(required_items[matched_cursor], target_item, required_pool, selected_pool) == 0i32 {
+                            false -> false,
+                            true ->
+                                invocations_subset_sorted(required_items, required_pool, matched_cursor, selected_items, selected_pool, selected_cursor + 1u64)
+                        }
+                }
+            }
         }
     }
 
@@ -1562,7 +1729,7 @@ public machine callable_envelope_refines(
         }
     }
 
-    machine invocations_subset(
+    machine invocations_subset_fallback(
         req: @[EnvelopeInvocation],
         req_pool: @[PathStep],
         sel: @[EnvelopeInvocation],
@@ -1575,10 +1742,30 @@ public machine callable_envelope_refines(
         transition idx < sel.length {
             true ->
                 match invocations_contains(req, req_pool, sel[idx], sel_pool, 0u64) {
-                    true -> invocations_subset(req, req_pool, sel, sel_pool, idx + 1u64),
+                    true -> invocations_subset_fallback(req, req_pool, sel, sel_pool, idx + 1u64),
                     _ -> false
                 },
             _ -> true
+        }
+    }
+
+    machine invocations_subset(
+        req: @[EnvelopeInvocation],
+        req_pool: @[PathStep],
+        sel: @[EnvelopeInvocation],
+        sel_pool: @[PathStep]
+    ) -> bool {
+        match sel.length == 0u64 {
+            true -> true,
+            false ->
+                match req.length == 0u64 {
+                    true -> false,
+                    false ->
+                        match invocations_is_sorted(req, req_pool) && invocations_is_sorted(sel, sel_pool) {
+                            true -> invocations_subset_sorted(req, req_pool, 0u64, sel, sel_pool, 0u64),
+                            false -> invocations_subset_fallback(req, req_pool, sel, sel_pool, 0u64)
+                        }
+                }
         }
     }
 

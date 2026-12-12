@@ -90,7 +90,15 @@ impl CallableValueBody {
                 }
             }
         }
-        self.unexposed_inputs.0.sort_unstable();
-        self.unexposed_inputs.0.dedup();
+        if self.unexposed_inputs.0.len() > 1
+            && self
+                .unexposed_inputs
+                .0
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+        {
+            self.unexposed_inputs.0.sort_unstable();
+            self.unexposed_inputs.0.dedup();
+        }
     }
 }

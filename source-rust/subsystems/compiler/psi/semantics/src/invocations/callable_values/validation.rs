@@ -25,7 +25,9 @@ impl<'p> CallableValueView<'p> {
     ) -> CallableValueResult<Vec<CallableBoundaryImplementation>> {
         let mut bindings = implementations.to_vec();
         if bindings.len() > 1 {
-            bindings.sort_unstable_by_key(|binding| binding.boundary);
+            if !bindings.is_sorted_by_key(|binding| binding.boundary) {
+                bindings.sort_unstable_by_key(|binding| binding.boundary);
+            }
             if bindings
                 .windows(2)
                 .any(|pair| pair[0].boundary == pair[1].boundary)

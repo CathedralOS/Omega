@@ -407,3 +407,118 @@ public machine test_validate_envelope_and_refinement()
         @prem_pool[..]
     ) == |ce|::REFINE_ERR_TERMINATION);
 }
+
+public machine test_sorted_and_unsorted_subset_refinement()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let req_services: [u32; 5] = [10u32, 20u32, 30u32, 40u32, 50u32];
+    let sel_services_ok: [u32; 3] = [10u32, 30u32, 50u32];
+    let sel_services_bad: [u32; 2] = [20u32, 35u32];
+    let sel_services_unsorted: [u32; 2] = [50u32, 20u32];
+
+    let empty_pool: [|ce|::PathStep; 0] = [];
+    let empty_prems: [|ce|::TerminationPremise; 0] = [];
+    let req_invs: [|ce|::EnvelopeInvocation; 4] = [
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_SERVICE,
+            target: 10u32,
+            path_start: 0u64,
+            path_len: 0u64
+        },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_SERVICE,
+            target: 30u32,
+            path_start: 0u64,
+            path_len: 0u64
+        },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PARAMETER,
+            target: 1u32,
+            path_start: 0u64,
+            path_len: 0u64
+        },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PARAMETER,
+            target: 4u32,
+            path_start: 0u64,
+            path_len: 0u64
+        }
+    ];
+    let sel_invs_ok: [|ce|::EnvelopeInvocation; 2] = [req_invs[1], req_invs[3]];
+    let sel_invs_bad: [|ce|::EnvelopeInvocation; 2] = [
+        req_invs[0],
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PARAMETER,
+            target: 2u32,
+            path_start: 0u64,
+            path_len: 0u64
+        }
+    ];
+    let sel_invs_unsorted: [|ce|::EnvelopeInvocation; 2] = [req_invs[3], req_invs[0]];
+    let flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: false, blocks: false, terminates: false };
+
+    // Sorted two-pointer fast path: valid subset passes.
+    require_true(|ce|::callable_envelope_refines(
+        @req_services[..],
+        @sel_services_ok[..],
+        @req_invs[..],
+        @empty_pool[..],
+        @sel_invs_ok[..],
+        @empty_pool[..],
+        flags,
+        flags,
+        @empty_prems[..],
+        @empty_pool[..],
+        @empty_prems[..],
+        @empty_pool[..]
+    ) == |ce|::ENV_OK);
+
+    // Sorted two-pointer fast path: missing service rejected.
+    require_true(|ce|::callable_envelope_refines(
+        @req_services[..],
+        @sel_services_bad[..],
+        @req_invs[..],
+        @empty_pool[..],
+        @sel_invs_ok[..],
+        @empty_pool[..],
+        flags,
+        flags,
+        @empty_prems[..],
+        @empty_pool[..],
+        @empty_prems[..],
+        @empty_pool[..]
+    ) == |ce|::REFINE_ERR_SERVICE_CEILING);
+
+    // Sorted two-pointer fast path: missing invocation rejected.
+    require_true(|ce|::callable_envelope_refines(
+        @req_services[..],
+        @sel_services_ok[..],
+        @req_invs[..],
+        @empty_pool[..],
+        @sel_invs_bad[..],
+        @empty_pool[..],
+        flags,
+        flags,
+        @empty_prems[..],
+        @empty_pool[..],
+        @empty_prems[..],
+        @empty_pool[..]
+    ) == |ce|::REFINE_ERR_INVOCATION_CEILING);
+
+    // Unsorted fallback path preserves exact membership semantics.
+    require_true(|ce|::callable_envelope_refines(
+        @req_services[..],
+        @sel_services_unsorted[..],
+        @req_invs[..],
+        @empty_pool[..],
+        @sel_invs_unsorted[..],
+        @empty_pool[..],
+        flags,
+        flags,
+        @empty_prems[..],
+        @empty_pool[..],
+        @empty_prems[..],
+        @empty_pool[..]
+    ) == |ce|::ENV_OK);
+}

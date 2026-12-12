@@ -91,8 +91,14 @@ pub(crate) fn folded_nominal_types_match(
     if folded_edges.is_empty() {
         return false;
     }
-    folded_edges.sort_by_key(|(edge, callee, _)| (*edge, callee.id));
-    folded_edges.dedup_by_key(|(edge, callee, _)| (*edge, callee.id));
+    if folded_edges.len() > 1
+        && folded_edges
+            .windows(2)
+            .any(|pair| (pair[0].0, pair[0].1.id) >= (pair[1].0, pair[1].1.id))
+    {
+        folded_edges.sort_by_key(|(edge, callee, _)| (*edge, callee.id));
+        folded_edges.dedup_by_key(|(edge, callee, _)| (*edge, callee.id));
+    }
     let mut caller_rows = Vec::new();
     for row in nominal_calls {
         if row.caller != machine.id {
