@@ -33,15 +33,31 @@ impl ImportQueue {
         Ok(())
     }
 
+    fn find_slot(&self, path: &Path, scope: DependencyScope) -> Result<usize, usize> {
+        match self.sources.last() {
+            Some(((last_path, last_scope), _)) => match last_path
+                .as_path()
+                .cmp(path)
+                .then_with(|| last_scope.cmp(&scope))
+            {
+                std::cmp::Ordering::Less => Err(self.sources.len()),
+                std::cmp::Ordering::Equal => Ok(self.sources.len() - 1),
+                std::cmp::Ordering::Greater => {
+                    self.sources
+                        .binary_search_by(|((existing_path, existing_scope), _)| {
+                            existing_path
+                                .as_path()
+                                .cmp(path)
+                                .then_with(|| existing_scope.cmp(&scope))
+                        })
+                }
+            },
+            None => Err(0),
+        }
+    }
+
     pub fn mark_loaded(&mut self, path: &Path, scope: DependencyScope) {
-        match self
-            .sources
-            .binary_search_by(|((existing_path, existing_scope), _)| {
-                existing_path
-                    .as_path()
-                    .cmp(path)
-                    .then_with(|| existing_scope.cmp(&scope))
-            }) {
+        match self.find_slot(path, scope) {
             Ok(index) => self.sources[index].1 = ImportSource::AlreadyLoaded,
             Err(index) => self.sources.insert(
                 index,
@@ -62,14 +78,7 @@ impl ImportQueue {
     }
 
     fn push(&mut self, path: PathBuf, scope: DependencyScope) {
-        match self
-            .sources
-            .binary_search_by(|((existing_path, existing_scope), _)| {
-                existing_path
-                    .as_path()
-                    .cmp(path.as_path())
-                    .then_with(|| existing_scope.cmp(&scope))
-            }) {
+        match self.find_slot(path.as_path(), scope) {
             Ok(_) => {}
             Err(index) => {
                 self.pending.push((path.clone(), scope));
@@ -99,6 +108,28 @@ mod tests {
         assert_eq!(
             imports.take_frontier(),
             Some(vec![(authored, Build), (source, Product)])
+        );
+        assert_eq!(imports.take_frontier(), None);
+    }
+
+    #[test]
+    fn ascending_tail_fast_path_and_out_of_order_updates_stay_consistent() {
+        let mut imports = ImportQueue::default();
+        let a = PathBuf::from("a.omg");
+        let b = PathBuf::from("b.omg");
+        let c = PathBuf::from("c.omg");
+        imports.seed(a.clone(), Build);
+        imports.seed(b.clone(), Build);
+        imports.seed(c.clone(), Build);
+        imports.seed(c.clone(), Build);
+        imports.mark_loaded(&c, Build);
+        imports.mark_loaded(&PathBuf::from("d.omg"), Product);
+        imports.seed(PathBuf::from("d.omg"), Product);
+        imports.seed(a.clone(), Product);
+
+        assert_eq!(
+            imports.take_frontier(),
+            Some(vec![(a.clone(), Build), (b, Build), (a, Product)])
         );
         assert_eq!(imports.take_frontier(), None);
     }
