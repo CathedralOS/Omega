@@ -229,6 +229,24 @@ impl ProgramLaunchTable {
 
     pub fn insert(&mut self, grant: ProgramGrant) -> Result<(), String> {
         validate_logical_program_path(grant.logical_path())?;
+        if let Some(last) = self.grants.last() {
+            match last.logical_path().cmp(grant.logical_path()) {
+                std::cmp::Ordering::Less => {
+                    self.grants.push(grant);
+                    return Ok(());
+                }
+                std::cmp::Ordering::Equal => {
+                    return Err(format!(
+                        "duplicate program grant for `{}`",
+                        grant.logical_path()
+                    ));
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.grants.push(grant);
+            return Ok(());
+        }
         match self
             .grants
             .binary_search_by(|existing| existing.logical_path().cmp(grant.logical_path()))
@@ -237,8 +255,8 @@ impl ProgramLaunchTable {
                 "duplicate program grant for `{}`",
                 grant.logical_path()
             )),
-            Err(index) => {
-                self.grants.insert(index, grant);
+            Err(insert_index) => {
+                self.grants.insert(insert_index, grant);
                 Ok(())
             }
         }

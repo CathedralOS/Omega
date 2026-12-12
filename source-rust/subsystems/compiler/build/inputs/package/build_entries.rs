@@ -3,6 +3,8 @@ use build_consent::source_acquisition::capture::CapturedSourceTree;
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use source_admission::{RetainedDeclaration, SourceOrigin};
 use source_text::Span;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -50,7 +52,7 @@ impl PackageBuildEntries {
         tree: &CapturedSourceTree,
         declarations: impl IntoIterator<Item = &'a RetainedDeclaration>,
     ) -> Result<Self, String> {
-        let mut entries = Self::default();
+        let mut files_by_name: BTreeMap<String, ([u8; 32], Span)> = BTreeMap::new();
         for declaration in declarations {
             let source = declaration.source();
             if source.origin == SourceOrigin::Toolchain
@@ -72,20 +74,22 @@ impl PackageBuildEntries {
                 crate::digest_encoder::content_identity(source.source.as_bytes()),
                 declaration.span(),
             );
-            match entries
-                .files
-                .binary_search_by(|(existing, _)| existing.as_str().cmp(file.as_str()))
-            {
-                Ok(index) => {
-                    if entries.files[index].1 != entry {
+            match files_by_name.entry(file) {
+                Entry::Occupied(existing) => {
+                    if *existing.get() != entry {
                         return Err(
                             "Build stages disagree on the selected declaration's source".into()
                         );
                     }
                 }
-                Err(index) => entries.files.insert(index, (file, entry)),
+                Entry::Vacant(slot) => {
+                    slot.insert(entry);
+                }
             }
         }
+        let entries = Self {
+            files: files_by_name.into_iter().collect(),
+        };
         entries.require_capture(tree)?;
         Ok(entries)
     }
