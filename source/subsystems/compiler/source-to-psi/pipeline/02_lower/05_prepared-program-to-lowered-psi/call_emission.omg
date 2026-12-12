@@ -5,7 +5,6 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
-use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as preparation;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
@@ -243,7 +242,7 @@ public machine emit_specialized_call_after_args(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    let selected: |mcor|::TypeSubst = |preparation|::machine_contract_substitution(prog, specializations, callee);
+    let selected: |mcor|::TypeSubst = |lcon|::machine_contract_substitution(prog, specializations, callee);
     emit_call_after_args_sub(src, prog, @selected, next_token, callee, contract, arguments, argument_count, result_type, result_element_type, position, ir)
 }
 
