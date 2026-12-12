@@ -164,19 +164,40 @@ machine insert_sorted_installation_allow_dup(
 
 machine sort_installations_loop(
     src: @[|sel|::ProviderInstallationSelection],
-    i: u64,
+    installation_index: u64,
     dst: @mutable [|sel|::ProviderInstallationSelection],
     dst_count: @mutable u64
 ) -> bool
-    requires i <= src.length
-    terminates by src.length - i
+    requires installation_index <= src.length
+    terminates by src.length - installation_index
 {
-    transition i < src.length {
+    transition installation_index < src.length {
         true -> {
-            let inserted: bool = insert_sorted_installation_allow_dup(dst, dst_count, src[i], 0u64);
+            let item: |sel|::ProviderInstallationSelection = src[installation_index];
+            let current_len: u64 = $dst_count;
+            let inserted: bool = match current_len >= dst.length {
+                true -> false,
+                _ ->
+                    match current_len == 0u64 {
+                        true -> {
+                            dst[0u64] = item;
+                            $dst_count = 1u64;
+                            true
+                        },
+                        _ ->
+                            match !|sel|::installation_lt(item, dst[current_len - 1u64]) {
+                                true -> {
+                                    dst[current_len] = item;
+                                    $dst_count = current_len + 1u64;
+                                    true
+                                },
+                                _ -> insert_sorted_installation_allow_dup(dst, dst_count, item, 0u64)
+                            }
+                    }
+            };
             transition !inserted {
                 true -> false,
-                _ -> sort_installations_loop(src, i + 1u64, dst, dst_count)
+                _ -> sort_installations_loop(src, installation_index + 1u64, dst, dst_count)
             }
         },
         _ -> true

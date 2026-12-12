@@ -65,7 +65,9 @@ fn derive_provider_realization_inventory_with_index(
         service_ids.extend_from_slice(&declaration.published_synchronous_entries);
     }
     if service_ids.len() > 1 {
-        service_ids.sort_unstable();
+        if !service_ids.is_sorted() {
+            service_ids.sort_unstable();
+        }
         service_ids.dedup();
     }
     let mut synchronous_entries = Vec::with_capacity(service_ids.len());
@@ -77,11 +79,15 @@ fn derive_provider_realization_inventory_with_index(
         synchronous_entries.push(entry);
     }
     if provider_slots.len() > 1 {
-        provider_slots.sort();
+        if !provider_slots.is_sorted() {
+            provider_slots.sort_unstable();
+        }
         provider_slots.dedup();
     }
     if synchronous_entries.len() > 1 {
-        synchronous_entries.sort();
+        if !synchronous_entries.is_sorted() {
+            synchronous_entries.sort_unstable();
+        }
         synchronous_entries.dedup();
     }
     Ok(ProviderRealizationInventory {
@@ -155,13 +161,19 @@ impl<'a> ServiceEntryIndex<'a> {
                 ));
             }
         }
-        raw.sort_unstable_by(|left, right| {
-            left.0
-                .cmp(right.0)
-                .then_with(|| left.1.cmp(&right.1))
-                .then_with(|| left.2.cmp(&right.2))
-                .then_with(|| left.3.cmp(&right.3))
-        });
+        if raw.len() > 1
+            && !raw.is_sorted_by(|left, right| {
+                (left.0, left.1, left.2, left.3) <= (right.0, right.1, right.2, right.3)
+            })
+        {
+            raw.sort_unstable_by(|left, right| {
+                left.0
+                    .cmp(right.0)
+                    .then_with(|| left.1.cmp(&right.1))
+                    .then_with(|| left.2.cmp(&right.2))
+                    .then_with(|| left.3.cmp(&right.3))
+            });
+        }
         raw.dedup_by(|right, left| left.0 == right.0);
         let rows = raw
             .into_iter()
@@ -286,7 +298,9 @@ pub fn validate_provider_composition_with_analyses(
                 .enumerate()
                 .map(|(index, entry)| (entry.plan_digest, index))
                 .collect();
-            rows.sort_unstable_by_key(|&(digest, index)| (digest, index));
+            if rows.len() > 1 && !rows.is_sorted_by_key(|&(digest, index)| (digest, index)) {
+                rows.sort_unstable_by_key(|&(digest, index)| (digest, index));
+            }
             rows
         };
     let candidates = if independent.is_empty() {
@@ -348,7 +362,9 @@ pub fn validate_provider_composition_with_analyses(
         }
     }
     if requirement_slots.len() > 1 {
-        requirement_slots.sort_by_key(|(requirement, _)| *requirement);
+        if !requirement_slots.is_sorted_by_key(|(requirement, _)| *requirement) {
+            requirement_slots.sort_by_key(|(requirement, _)| *requirement);
+        }
         requirement_slots
             .dedup_by(|left, right| left.0 == right.0 && std::ptr::eq(left.1, right.1));
     }
@@ -396,7 +412,9 @@ pub fn validate_provider_composition_with_analyses(
                 )
             })
             .collect();
-        index.sort_unstable_by_key(|&(plan_ptr, row_ptr, _)| (plan_ptr, row_ptr));
+        if !index.is_sorted_by_key(|&(plan_ptr, row_ptr, _)| (plan_ptr, row_ptr)) {
+            index.sort_unstable_by_key(|&(plan_ptr, row_ptr, _)| (plan_ptr, row_ptr));
+        }
         Some(index)
     } else {
         None
@@ -555,7 +573,11 @@ pub fn matching_folded_constant_dependencies<'plan>(
             "folded constant target closure is `{required_target}`, not `{target}`"
         ));
     }
-    if closure.dependencies.is_empty() {
+    if !closure
+        .dependencies
+        .iter()
+        .any(|dependency| dependency.target == target)
+    {
         return Ok(Vec::new());
     }
     let mut plans: Vec<_> = plans
@@ -564,7 +586,7 @@ pub fn matching_folded_constant_dependencies<'plan>(
         .map(|plan| (plan.identity_digest(), plan))
         .collect();
     let plans_indexed = plans.len() > 8;
-    if plans_indexed {
+    if plans_indexed && !plans.is_sorted_by_key(|(digest, _)| *digest.as_bytes()) {
         plans.sort_unstable_by_key(|(digest, _)| *digest.as_bytes());
     }
     let candidates_by_site: Option<
@@ -581,7 +603,9 @@ pub fn matching_folded_constant_dependencies<'plan>(
             .enumerate()
             .map(|(i, candidate)| (candidate.boundary, candidate.candidate, i))
             .collect();
-        index.sort_unstable_by_key(|&(boundary, machine, _)| (boundary, machine));
+        if !index.is_sorted_by_key(|&(boundary, machine, _)| (boundary, machine)) {
+            index.sort_unstable_by_key(|&(boundary, machine, _)| (boundary, machine));
+        }
         Some(index)
     } else {
         None
@@ -678,7 +702,9 @@ pub fn matching_folded_constant_dependencies<'plan>(
         matched.push(preimage.expect("one matching normalized plan"));
     }
     if matched.len() > 1 {
-        matched.sort();
+        if !matched.is_sorted() {
+            matched.sort_unstable();
+        }
         matched.dedup();
     }
     Ok(matched)
@@ -703,7 +729,9 @@ pub fn validate_selected_service_schemas(
         .enumerate()
         .map(|(index, choice)| ((choice.target.as_str(), choice.provider_package), index))
         .collect();
-    selection_index.sort_unstable();
+    if selection_index.len() > 1 && !selection_index.is_sorted() {
+        selection_index.sort_unstable();
+    }
     for selected in plans {
         let plan = selected;
         let key = (plan.target.as_str(), plan.provider_type_package_identity);

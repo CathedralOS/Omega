@@ -86,7 +86,9 @@ pub fn selected_checked_invocation_rows<'plan, 'module>(
             .iter()
             .map(|(_, header)| (header.declaration, header))
             .collect::<Vec<_>>();
-        index.sort_unstable_by_key(|(declaration, _)| *declaration);
+        if index.len() > 1 && !index.is_sorted_by_key(|(declaration, _)| *declaration) {
+            index.sort_unstable_by_key(|(declaration, _)| *declaration);
+        }
         Some(index)
     } else {
         None
@@ -184,7 +186,9 @@ pub(crate) fn checked_candidate_roster(
         selections.extend(matched.installations());
     }
     if selections.len() > 1 {
-        selections.sort();
+        if !selections.is_sorted() {
+            selections.sort_unstable();
+        }
         selections.dedup();
     }
     Ok(selections)
