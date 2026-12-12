@@ -190,6 +190,36 @@ machine test_component_scalar_loans_and_addresses()
 
     let miss: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 1u64, 25u64);
     assert_true(!miss.matched);
+
+    // Edge cases: empty, 1-element, 2-element gap, endpoints, interior hit, and tail hit/conflict.
+    let empty_keys: [u64; 0] = [];
+    assert_true(!|csa|::lookup_sorted_destination_leaf(@empty_keys[..], 0u64, 0u64, 10u64).matched);
+
+    let one_key: [u64; 1] = [20u64];
+    let one_hit: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 1u64, 20u64);
+    assert_true(one_hit.matched && one_hit.slot == 0u64 && !one_hit.aligned_fast_hit);
+    assert_true(!|csa|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 0u64, 10u64).matched);
+    assert_true(!|csa|::lookup_sorted_destination_leaf(@one_key[..], 1u64, 0u64, 30u64).matched);
+
+    let two_keys: [u64; 2] = [10u64, 40u64];
+    let two_first: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 1u64, 10u64);
+    let two_last: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 0u64, 40u64);
+    assert_true(two_first.matched && two_first.slot == 0u64 && !two_first.aligned_fast_hit);
+    assert_true(two_last.matched && two_last.slot == 1u64 && !two_last.aligned_fast_hit);
+    assert_true(!|csa|::lookup_sorted_destination_leaf(@two_keys[..], 2u64, 0u64, 25u64).matched);
+
+    let hit_interior: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 20u64);
+    assert_true(hit_interior.matched && hit_interior.slot == 1u64 && !hit_interior.aligned_fast_hit);
+    assert_true(!|csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 5u64).matched);
+    assert_true(!|csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 50u64).matched);
+
+    // Multi-entry tail hit and conflict fast paths.
+    let i3: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i2.map, 20u64, 8192u64);
+    assert_true(i3.status == |csa|::ADDR_OK && i3.cloned_address && i3.map.len == 2u64);
+    let i4: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i3.map, 20u64, 8192u64);
+    assert_true(i4.status == |csa|::ADDR_OK && !i4.cloned_address && i4.map.len == 2u64);
+    let tail_bad: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i4.map, 20u64, 12288u64);
+    assert_true(tail_bad.status == |csa|::ADDR_CONFLICT);
 }
 
 machine test_call_arguments_element_views_and_component_references()

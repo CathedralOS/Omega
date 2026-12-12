@@ -79,17 +79,30 @@ impl TerminalImportPaths {
         } else if boundary == first {
             first_node
         } else {
-            let &(last, last_node) = self.imports.last()?;
+            let last_index = self.imports.len() - 1;
+            if last_index == 0 {
+                return None;
+            }
+            let (last, last_node) = self.imports[last_index];
             if boundary > last {
                 return None;
             } else if boundary == last {
                 last_node
+            } else if last_index <= 1 {
+                return None;
             } else {
-                let import = self
-                    .imports
-                    .binary_search_by_key(&boundary, |&(id, _)| id)
-                    .ok()?;
-                self.imports[import].1
+                let first_raw = first.get();
+                let offset = (boundary.get() - first_raw) as usize;
+                if last.get() - first_raw == last_index as u64
+                    || (offset < last_index && self.imports[offset].0 == boundary)
+                {
+                    self.imports[offset].1
+                } else {
+                    let import = self.imports[1..last_index]
+                        .binary_search_by_key(&boundary, |&(id, _)| id)
+                        .ok()?;
+                    self.imports[import + 1].1
+                }
             }
         };
         let mut current = Some(start_node);
@@ -514,9 +527,14 @@ fn check_reach(
     let mut visited_blocks: Vec<bool> = Vec::new();
     while let Some(machine_id) = pending.pop() {
         let parent = pending_parents.pop();
-        match visited.binary_search(&machine_id) {
-            Ok(_) => continue,
-            Err(slot) => visited.insert(slot, machine_id),
+        match visited.last() {
+            None => visited.push(machine_id),
+            Some(&last) if machine_id > last => visited.push(machine_id),
+            Some(&last) if machine_id == last => continue,
+            Some(_) => match find_sorted_machine(&visited, machine_id) {
+                Ok(_) => continue,
+                Err(slot) => visited.insert(slot, machine_id),
+            },
         }
         let ordinal = paths.as_deref_mut().map(|paths| {
             let index = paths.machines.len();
@@ -583,7 +601,7 @@ fn check_reach(
                         && block_positions[slot].0 == block_id
                         && (slot == 0 || block_positions[slot - 1].0 < block_id)
                 })
-                .unwrap_or_else(|| block_positions.partition_point(|(id, _)| *id < block_id));
+                .unwrap_or_else(|| first_block_position(&block_positions, block_id));
             let position = block_positions
                 .get(first)
                 .filter(|(id, _)| *id == block_id)
@@ -1059,7 +1077,7 @@ fn check_reach(
             let terminal_psi::TargetMachineCallable::Machine(machine) = entry else {
                 continue;
             };
-            if visited.binary_search(machine).is_err() {
+            if find_sorted_machine(&visited, *machine).is_err() {
                 continue;
             }
             let application = u64::try_from(position)
@@ -1094,6 +1112,72 @@ fn check_reach(
         scalar_applications,
         scalar_entry_conditions,
     })
+}
+
+fn find_sorted_machine(visited: &[MachineId], target: MachineId) -> Result<usize, usize> {
+    let Some(&first) = visited.first() else {
+        return Err(0);
+    };
+    if target < first {
+        return Err(0);
+    }
+    if target == first {
+        return Ok(0);
+    }
+    let last_index = visited.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    let last = visited[last_index];
+    if target > last {
+        return Err(visited.len());
+    }
+    if target == last {
+        return Ok(last_index);
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    let first_raw = first.get();
+    let offset = (target.get() - first_raw) as usize;
+    if last.get() - first_raw == last_index as u64 {
+        return Ok(offset);
+    }
+    if offset < last_index && visited[offset] == target {
+        return Ok(offset);
+    }
+    match visited[1..last_index].binary_search(&target) {
+        Ok(interior) => Ok(interior + 1),
+        Err(interior) => Err(interior + 1),
+    }
+}
+
+fn first_block_position(
+    block_positions: &[(semantic_vocabulary::BlockId, usize)],
+    block_id: semantic_vocabulary::BlockId,
+) -> usize {
+    let Some(&(first, _)) = block_positions.first() else {
+        return 0;
+    };
+    if block_id <= first {
+        return 0;
+    }
+    let last_index = block_positions.len() - 1;
+    let last = block_positions[last_index].0;
+    if block_id > last {
+        return block_positions.len();
+    }
+    if block_id == last {
+        let mut start = last_index;
+        while start > 0 && block_positions[start - 1].0 == block_id {
+            start -= 1;
+        }
+        return start;
+    }
+    if last_index <= 1 {
+        return 1;
+    }
+    1 + block_positions[1..last_index].partition_point(|(id, _)| *id < block_id)
 }
 
 #[cfg(test)]
