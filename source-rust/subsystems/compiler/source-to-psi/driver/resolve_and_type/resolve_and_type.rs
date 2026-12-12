@@ -563,9 +563,14 @@ fn initial_demand_roots<'request>(
                     roots.push(symbol);
                 }
             }
-            for symbol in frontier.pending_machines_in_sources(subject_files) {
-                if !roots.contains(&symbol) {
-                    roots.push(symbol);
+            let subject_roots = frontier.pending_machines_in_sources(subject_files);
+            if roots.is_empty() {
+                roots = subject_roots;
+            } else {
+                for symbol in subject_roots {
+                    if !roots.contains(&symbol) {
+                        roots.push(symbol);
+                    }
                 }
             }
             (roots, provider_conformances, subject_files)
@@ -576,9 +581,16 @@ fn initial_demand_roots<'request>(
             provider_conformances,
         } => {
             let mut roots = frontier.pending_machines_in_sources(subject_files);
-            for symbol in frontier.pending_machines_in_sources(extra_files) {
-                if !roots.contains(&symbol) {
-                    roots.push(symbol);
+            if !extra_files.is_empty() {
+                let extra_roots = frontier.pending_machines_in_sources(extra_files);
+                if roots.is_empty() {
+                    roots = extra_roots;
+                } else {
+                    for symbol in extra_roots {
+                        if !roots.contains(&symbol) {
+                            roots.push(symbol);
+                        }
+                    }
                 }
             }
             (roots, provider_conformances, subject_files)
@@ -710,31 +722,37 @@ fn next_demand_batch_for_request(
     if matches!(request, BodyDemandRequest::BuildDemand { .. }) {
         // One authored file may implement several stages, each with different imports.
         require_imports(&batch)?;
-    } else {
+    } else if !batch.is_empty() {
         // Each batch pays for a demand-closure round, and the call graph only
         // reveals one layer per batch. Take the other pending bodies of each
         // demanded body's file with it: files are cohesive, so this turns tens
         // of one-body batches into a few file-sized ones while still leaving
         // the files nothing reaches unread.
         let symbols = &frontier.trees().symbols;
-        let mut files: Vec<source_text::SourceId> = batch
-            .iter()
-            .filter_map(|&symbol| symbols.symbol_provenance_source_span(symbol))
-            .map(|span| span.source_id)
-            .collect();
-        if files.len() > 1 {
-            if !files.is_sorted_by_key(|id| id.0) {
-                files.sort_unstable_by_key(|id| id.0);
-            }
-            files.dedup();
-        }
-        let mut in_batch = CompletedRoots::default();
+        let mut files = Vec::with_capacity(batch.len());
         for &symbol in &batch {
-            in_batch.insert(symbol);
+            if let Some(span) = symbols.symbol_provenance_source_span(symbol) {
+                files.push(span.source_id);
+            }
         }
-        for symbol in frontier.pending_machines_in_sources(&files) {
-            if in_batch.insert(symbol) {
-                batch.push(symbol);
+        if !files.is_empty() {
+            if files.len() > 1 {
+                if !files.is_sorted_by_key(|id| id.0) {
+                    files.sort_unstable_by_key(|id| id.0);
+                }
+                files.dedup();
+            }
+            let pending_in_files = frontier.pending_machines_in_sources(&files);
+            if !pending_in_files.is_empty() {
+                let mut in_batch = CompletedRoots::default();
+                for &symbol in &batch {
+                    in_batch.insert(symbol);
+                }
+                for symbol in pending_in_files {
+                    if in_batch.insert(symbol) {
+                        batch.push(symbol);
+                    }
+                }
             }
         }
     }
@@ -1079,30 +1097,33 @@ impl SourceTypingCheckpoint {
         } = Arc::unwrap_or_clone(input);
         let (admitted, selected_providers) = admit(typing.typed_mut(), timings)?;
         if !selected_providers.is_empty() && pending_bodies.pending_machines().next().is_some() {
-            pending_bodies =
-                pending_bodies.with_prepared_allocations(typing.prepare_allocations()?)?;
-            let symbols = &pending_bodies.trees().symbols;
-            let mut provider_conformances = Vec::new();
+            let mut provider_conformances: Vec<(std::path::PathBuf, source_text::Span)> =
+                Vec::new();
             let mut extra_files = Vec::new();
-            for symbol in selected_providers {
-                if symbols.get(symbol).kind == symbols::SymbolKind::Conformance {
-                    if let Some(span) = symbols.symbol_source_span(symbol)
-                        && let Some(file) = symbols.source_file(span)
-                    {
-                        let entry = (file.path.clone(), span.span);
-                        if !provider_conformances.contains(&entry) {
-                            provider_conformances.push(entry);
+            {
+                let symbols = &pending_bodies.trees().symbols;
+                for symbol in selected_providers {
+                    if symbols.get(symbol).kind == symbols::SymbolKind::Conformance {
+                        if let Some(span) = symbols.symbol_source_span(symbol)
+                            && let Some(file) = symbols.source_file(span)
+                            && !provider_conformances.iter().any(|(path, existing_span)| {
+                                path.as_path() == file.path.as_path() && *existing_span == span.span
+                            })
+                        {
+                            provider_conformances.push((file.path.clone(), span.span));
                         }
+                    } else if let Some(span) = symbols
+                        .symbol_provenance_source_span(symbol)
+                        .or_else(|| symbols.symbol_source_span(symbol))
+                        && !extra_files.contains(&span.source_id)
+                    {
+                        extra_files.push(span.source_id);
                     }
-                } else if let Some(span) = symbols
-                    .symbol_provenance_source_span(symbol)
-                    .or_else(|| symbols.symbol_source_span(symbol))
-                    && !extra_files.contains(&span.source_id)
-                {
-                    extra_files.push(span.source_id);
                 }
             }
             if !provider_conformances.is_empty() || !extra_files.is_empty() {
+                pending_bodies =
+                    pending_bodies.with_prepared_allocations(typing.prepare_allocations()?)?;
                 let request = BodyDemandRequest::ProductDemand {
                     subject_files: Vec::new(),
                     extra_files,
@@ -1258,17 +1279,18 @@ fn try_prepare_via_prechecked_base(
         if rejoined {
             syntax.drop_deferred_matching(|id| activation_sources.source_is_selected(id));
             syntax.materialize_deferred(sources, source_items, timings)?;
-            let mut remaining_syntax = syntax.trees.clone();
+            let typing = loaded.typing.activate_sources(
+                Arc::clone(&activation_sources),
+                Arc::clone(sources),
+                context.bindings.clone(),
+            )?;
+            let empty_syntax = syntax_trees::SyntaxTrees::new(syntax.trees.source_id);
+            let mut remaining_syntax = std::mem::replace(&mut syntax.trees, empty_syntax);
             activation::remove_syntax_for_sources(
                 &mut remaining_syntax,
                 source_items,
                 &activation_sources,
             );
-            let typing = loaded.typing.activate_sources(
-                activation_sources,
-                Arc::clone(sources),
-                context.bindings.clone(),
-            )?;
             *used_base = true;
             return Ok(Some((typing, pre_checks, remaining_syntax)));
         }
@@ -1333,7 +1355,8 @@ fn try_prepare_via_prechecked_base(
         Arc::clone(sources),
         context.bindings.clone(),
     )?;
-    let mut remaining_syntax = syntax.trees.clone();
+    let empty_syntax = syntax_trees::SyntaxTrees::new(syntax.trees.source_id);
+    let mut remaining_syntax = std::mem::replace(&mut syntax.trees, empty_syntax);
     activation::remove_syntax_for_sources(&mut remaining_syntax, source_items, &activation_sources);
     Ok(Some((typing, pre_checks, remaining_syntax)))
 }
@@ -1412,11 +1435,11 @@ fn complete_pending_bodies(
     Vec<Diagnostic>,
 > {
     loop {
-        pending_bodies = pending_bodies.with_prepared_allocations(typing.prepare_allocations()?)?;
         let selected = pending_bodies.pending_machines_in(scope)?;
         if selected.is_empty() {
             break;
         }
+        pending_bodies = pending_bodies.with_prepared_allocations(typing.prepare_allocations()?)?;
         let resolved = {
             timings
                 .record_result(stages::RESOLVE, || {

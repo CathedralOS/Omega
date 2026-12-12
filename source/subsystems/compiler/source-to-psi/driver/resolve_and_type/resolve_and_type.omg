@@ -1,0 +1,437 @@
+/*
+source-to-psi/driver/resolve_and_type/resolve_and_type.omg:
+1:1 Omega port of resolution & typing driver control policies from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type/resolve_and_type.rs`
+
+Covers eager body scope selection, frontier-free finalization gating, loaded
+prechecked core transitions, O(1) slot-indexed `CompletedRootTable` deduplication
+with slot-collision fallback, prechecked base source partitioning, file-cohesive
+demand batch expansion, and saturating typed-node delta accounting.
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const PURPOSE_BUILD: u64 = 0u64;
+public const PURPOSE_PRODUCT: u64 = 1u64;
+
+public const BODY_SCOPE_BUILD_AND_TOOLCHAIN: u64 = 0u64;
+public const BODY_SCOPE_ALL: u64 = 1u64;
+
+public const LOADED_CORE_RETURN_FINALIZED: u64 = 0u64;
+public const LOADED_CORE_RETURN_SEEDED: u64 = 1u64;
+public const LOADED_CORE_RETAIN_AND_RETURN_SEEDED: u64 = 2u64;
+
+public const MAX_COMPLETED_ROOTS: u64 = 32u64;
+public const MAX_ROOT_SLOTS: u64 = 64u64;
+public const MAX_ROOT_PACKAGES: u64 = 16u64;
+
+public data SymbolHandleRecord [copy] {
+    valid: bool;
+    slot_index: u64;
+    generation: u64;
+}
+
+public data CompletedRootTable [copy] {
+    order: [SymbolHandleRecord; 32];
+    order_count: u64;
+    by_slot: [SymbolHandleRecord; 64];
+}
+
+public data SourcePartitionEntry [copy] {
+    is_toolchain: bool;
+    has_package_identity: bool;
+    package_identity: u64;
+    is_root_source: bool;
+}
+
+public data BasePartitionSummary [copy] {
+    has_base: bool;
+    has_user: bool;
+    base_file_count: u64;
+    user_file_count: u64;
+}
+
+public data PendingMachineRow [copy] {
+    handle: SymbolHandleRecord;
+    source_id: u64;
+}
+
+public machine eager_body_scope(
+    purpose_kind: u64
+) -> u64
+    reaches none
+{
+    match purpose_kind == PURPOSE_PRODUCT {
+        true -> BODY_SCOPE_ALL,
+        false -> BODY_SCOPE_BUILD_AND_TOOLCHAIN
+    }
+}
+
+public machine can_finalize_without_frontier(
+    will_retain: bool,
+    should_store_core: bool,
+    is_declaration_entry_files: bool,
+    has_pending_machines: bool
+) -> bool
+    reaches none
+{
+    !will_retain && !should_store_core && (is_declaration_entry_files || !has_pending_machines)
+}
+
+public machine decide_loaded_core_transition(
+    loaded_finalized: bool,
+    will_retain: bool,
+    has_pending_machines: bool
+) -> u64
+    reaches none
+{
+    match loaded_finalized {
+        true -> LOADED_CORE_RETURN_FINALIZED,
+        false ->
+            match !will_retain && !has_pending_machines {
+                true -> LOADED_CORE_RETURN_FINALIZED,
+                false ->
+                    match will_retain {
+                        true -> LOADED_CORE_RETAIN_AND_RETURN_SEEDED,
+                        false -> LOADED_CORE_RETURN_SEEDED
+                    }
+            }
+    }
+}
+
+public machine compute_typed_node_delta(
+    nodes_before: u64,
+    nodes_after: u64
+) -> u64
+    reaches none
+{
+    match nodes_after >= nodes_before {
+        true -> nodes_after - nodes_before,
+        false -> 0u64
+    }
+}
+
+public machine same_symbol_handle(
+    left: SymbolHandleRecord,
+    right: SymbolHandleRecord
+) -> bool
+    reaches none
+{
+    left.valid == right.valid && left.slot_index == right.slot_index && left.generation == right.generation
+}
+
+public machine completed_roots_reset(
+    table: @mutable CompletedRootTable
+)
+    reaches none
+{
+    let invalid_handle: SymbolHandleRecord = SymbolHandleRecord { valid: false, slot_index: 0u64, generation: 0u64 };
+    table.order_count = 0u64;
+    clear_slots(0u64, invalid_handle, table);
+
+    machine clear_slots(
+        slot_cursor: u64,
+        empty_handle: SymbolHandleRecord,
+        target: @mutable CompletedRootTable
+    )
+        reaches none
+        requires slot_cursor <= MAX_ROOT_SLOTS
+        terminates by MAX_ROOT_SLOTS - slot_cursor
+    {
+        match slot_cursor < MAX_ROOT_SLOTS {
+            false -> {
+            },
+            true -> {
+                target.by_slot[slot_cursor] = empty_handle;
+                clear_slots(slot_cursor + 1u64, empty_handle, target)
+            }
+        }
+    }
+}
+
+public machine completed_roots_insert(
+    table: @mutable CompletedRootTable,
+    symbol: SymbolHandleRecord
+) -> bool
+    reaches none
+{
+    match symbol.valid && symbol.slot_index < MAX_ROOT_SLOTS {
+        true -> {
+            let recorded: SymbolHandleRecord = table.by_slot[symbol.slot_index];
+            match same_symbol_handle(recorded, symbol) {
+                true -> false,
+                false ->
+                    match !recorded.valid {
+                        true -> {
+                            table.by_slot[symbol.slot_index] = symbol;
+                            push_order(table, symbol)
+                        },
+                        false -> insert_via_order_scan(table, symbol)
+                    }
+            }
+        },
+        false -> insert_via_order_scan(table, symbol)
+    }
+
+    machine push_order(
+        target: @mutable CompletedRootTable,
+        entry: SymbolHandleRecord
+    ) -> bool
+        reaches none
+    {
+        let current_count: u64 = target.order_count;
+        match current_count < MAX_COMPLETED_ROOTS {
+            true -> {
+                target.order[current_count] = entry;
+                target.order_count = current_count + 1u64;
+                true
+            },
+            false -> false
+        }
+    }
+
+    machine order_contains(
+        target: @CompletedRootTable,
+        bounded_count: u64,
+        candidate: SymbolHandleRecord,
+        order_index: u64
+    ) -> bool
+        reaches none
+        requires bounded_count <= MAX_COMPLETED_ROOTS
+        requires order_index <= bounded_count
+        terminates by bounded_count - order_index
+    {
+        match order_index < bounded_count {
+            false -> false,
+            true ->
+                match same_symbol_handle(target.order[order_index], candidate) {
+                    true -> true,
+                    false -> order_contains(target, bounded_count, candidate, order_index + 1u64)
+                }
+        }
+    }
+
+    machine insert_via_order_scan(
+        target: @mutable CompletedRootTable,
+        entry: SymbolHandleRecord
+    ) -> bool
+        reaches none
+    {
+        let bounded_count: u64 = match target.order_count <= MAX_COMPLETED_ROOTS {
+            true -> target.order_count,
+            false -> MAX_COMPLETED_ROOTS
+        };
+        match order_contains(target, bounded_count, entry, 0u64) {
+            true -> false,
+            false -> push_order(target, entry)
+        }
+    }
+}
+
+public machine classify_base_partition(
+    files: @[SourcePartitionEntry]
+) -> BasePartitionSummary
+    reaches none
+{
+    mutable root_packages: [u64; 16];
+    mutable root_package_count: u64 = 0u64;
+    collect_root_packages(files, 0u64, @mutable root_packages, @mutable root_package_count);
+
+    let bounded_root_count: u64 = match root_package_count <= MAX_ROOT_PACKAGES {
+        true -> root_package_count,
+        false -> MAX_ROOT_PACKAGES
+    };
+    mutable base_count: u64 = 0u64;
+    mutable user_count: u64 = 0u64;
+    count_partitions(files, root_packages[0u64..bounded_root_count], 0u64, @mutable base_count, @mutable user_count);
+
+    BasePartitionSummary {
+        has_base: base_count > 0u64,
+        has_user: user_count > 0u64,
+        base_file_count: base_count,
+        user_file_count: user_count
+    }
+
+    machine contains_package(
+        packages: @[u64],
+        target_package: u64,
+        package_index: u64
+    ) -> bool
+        reaches none
+        requires package_index <= packages.length
+        terminates by packages.length - package_index
+    {
+        match package_index < packages.length {
+            false -> false,
+            true ->
+                match packages[package_index] == target_package {
+                    true -> true,
+                    false -> contains_package(packages, target_package, package_index + 1u64)
+                }
+        }
+    }
+
+    machine collect_root_packages(
+        entries: @[SourcePartitionEntry],
+        entry_index: u64,
+        packages: @mutable [u64; 16],
+        count_ref: @mutable u64
+    )
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {
+            },
+            true -> {
+                let entry: SourcePartitionEntry = entries[entry_index];
+                match entry.is_root_source && entry.has_package_identity {
+                    true -> {
+                        let current_count: u64 = match $count_ref <= MAX_ROOT_PACKAGES {
+                            true -> $count_ref,
+                            false -> MAX_ROOT_PACKAGES
+                        };
+                        let present: bool = contains_package(packages[0u64..current_count], entry.package_identity, 0u64);
+                        match !present && current_count < MAX_ROOT_PACKAGES {
+                            true -> {
+                                packages[current_count] = entry.package_identity;
+                                $count_ref = current_count + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                collect_root_packages(entries, entry_index + 1u64, packages, count_ref)
+            }
+        }
+    }
+
+    machine count_partitions(
+        entries: @[SourcePartitionEntry],
+        packages: @[u64],
+        entry_index: u64,
+        base_count_ref: @mutable u64,
+        user_count_ref: @mutable u64
+    )
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {
+            },
+            true -> {
+                let entry: SourcePartitionEntry = entries[entry_index];
+                let is_base: bool = entry.is_toolchain || (entry.has_package_identity && !contains_package(packages, entry.package_identity, 0u64));
+                match is_base {
+                    true -> {
+                        match $base_count_ref < entries.length {
+                            true -> {
+                                $base_count_ref = $base_count_ref + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                        match $user_count_ref < entries.length {
+                            true -> {
+                                $user_count_ref = $user_count_ref + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    }
+                };
+                count_partitions(entries, packages, entry_index + 1u64, base_count_ref, user_count_ref)
+            }
+        }
+    }
+}
+
+public machine expand_file_cohesive_batch(
+    initial_batch: @[PendingMachineRow],
+    all_pending: @[PendingMachineRow],
+    output: @mutable CompletedRootTable
+)
+    reaches none
+{
+    completed_roots_reset(output);
+    match initial_batch.length == 0u64 {
+        true -> {
+        },
+        false -> {
+            seed_initial(initial_batch, 0u64, output);
+            append_same_file_pending(initial_batch, all_pending, 0u64, output);
+        }
+    };
+
+    machine seed_initial(
+        entries: @[PendingMachineRow],
+        entry_index: u64,
+        table: @mutable CompletedRootTable
+    )
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {
+            },
+            true -> {
+                _ = completed_roots_insert(table, entries[entry_index].handle);
+                seed_initial(entries, entry_index + 1u64, table)
+            }
+        }
+    }
+
+    machine batch_touches_source(
+        entries: @[PendingMachineRow],
+        source_id: u64,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> false,
+            true ->
+                match entries[entry_index].source_id == source_id {
+                    true -> true,
+                    false -> batch_touches_source(entries, source_id, entry_index + 1u64)
+                }
+        }
+    }
+
+    machine append_same_file_pending(
+        batch_rows: @[PendingMachineRow],
+        pending_rows: @[PendingMachineRow],
+        pending_index: u64,
+        table: @mutable CompletedRootTable
+    )
+        reaches none
+        requires pending_index <= pending_rows.length
+        terminates by pending_rows.length - pending_index
+    {
+        match pending_index < pending_rows.length {
+            false -> {
+            },
+            true -> {
+                let row: PendingMachineRow = pending_rows[pending_index];
+                match batch_touches_source(batch_rows, row.source_id, 0u64) {
+                    true -> {
+                        _ = completed_roots_insert(table, row.handle);
+                    },
+                    false -> {
+                    }
+                };
+                append_same_file_pending(batch_rows, pending_rows, pending_index + 1u64, table)
+            }
+        }
+    }
+}
