@@ -7,6 +7,7 @@ use {psi_declaration_encoding}/error.omg as err;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_callable_encoding}/contracts.omg as contract;
 use terminator_wire/terminator_wire.omg as terminator;
+use block_wire/block_wire.omg as blocks;
 
 public const INTEGER_CONSTANT: u8 = 1;
 public const WRAPPING_INTEGER_ADD: u8 = 3;
@@ -179,11 +180,12 @@ machine read_operations(
         op_index == count -> (next_site == sites.length),
         op_index >= rows.length -> false,
         _ -> {
-            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            // Absent static reach and required contract, followed by Scalar(result).
+            let prefix: |blocks|::DecodeOperationPrefix = |blocks|::decode_operation_prefix(bytes, pos.offset);
             transition {
-                id.value == 0 || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) -> false,
+                prefix.code != |blocks|::OK || prefix.value.has_static_reach_binding || prefix.value.has_required_contract || prefix.value.result_tag != |blocks|::TAG_OP_RESULT_SCALAR ->
+                    false,
                 _ -> {
+                    pos.offset = prefix.offset;
                     let result: ScalarValue = value_decl(bytes, pos);
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
                     let site: DirectCallSite = match next_site < sites.length {
@@ -191,7 +193,7 @@ machine read_operations(
                         _ -> DirectCallSite { block: 0, operation: 0, callee: 0 }
                     };
                     mutable op: ScalarOperation = ScalarOperation {
-                        id: id.value,
+                        id: prefix.value.operation_id,
                         result: result,
                         kind: kind.value,
                         constant: 0,
@@ -317,18 +319,16 @@ machine block(
     transition {
         entry.value == 0 || !count_is(bytes, pos, 1) -> false,
         _ -> {
-            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let decoded: |blocks|::DecodeBlockHeader = |blocks|::decode_block_header(bytes, pos.offset);
+            let header: |blocks|::BlockHeader = decoded.value;
+            body.operation_count = header.operation_count as u64;
+            pos.offset = decoded.offset;
             transition {
-                id.value != entry.value || !empty_lists(bytes, pos, 4) -> false,
-                _ -> {
-                    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-                    body.operation_count = count.value as u64;
-                    transition {
-                        !count.ok || body.operation_count > ops.length -> false,
-                        !read_operations(bytes, pos, ops, sites, 0, body, arguments, count.value as u64, 0) -> false,
-                        _ -> read_return(bytes, pos, body)
-                    }
-                }
+                decoded.code != |blocks|::OK || header.block_id != entry.value -> false,
+                header.param_count != 0 || header.erased_scalar_count != 0 || header.erased_proof_count != 0 || header.structural_param_count != 0 -> false,
+                body.operation_count > ops.length -> false,
+                !read_operations(bytes, pos, ops, sites, 0, body, arguments, header.operation_count as u64, 0) -> false,
+                _ -> read_return(bytes, pos, body)
             }
         }
     }
@@ -339,18 +339,17 @@ machine read_return(
     pos: @mutable |cursor|::Cursor,
     body: @mutable ScalarBodyResult
 ) -> bool {
-    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-    body.return_edge = edge.value;
+    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
+    let head: |terminator|::TerminatorHead = decoded.head;
     transition {
-        !tag.ok || !edge.ok || edge.value == 0 -> false,
-        tag.value == |terminator|::TAG_RETURN -> {
-            let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            body.return_value = value.value;
-            value.ok && value.value != 0 && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
-        },
-        tag.value == |terminator|::TAG_RETURN_UNIT -> (count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)),
-        _ -> false
+        decoded.code != |terminator|::OK || head.list_count_a != 0 -> false,
+        head.tag != |terminator|::TAG_RETURN && head.tag != |terminator|::TAG_RETURN_UNIT -> false,
+        _ -> {
+            body.return_edge = head.primary_id;
+            body.return_value = head.secondary_id;
+            pos.offset = decoded.offset;
+            byte_is(bytes, pos, 0)
+        }
     }
 }
 

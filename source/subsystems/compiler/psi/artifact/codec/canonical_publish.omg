@@ -24,6 +24,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/terminator_wire/terminator_wire.omg as terminator;
+use {psi_artifact_wire}/block_wire/block_wire.omg as blocks;
 use envelope.omg;
 
 public const CANONICAL_MAX_MACHINES: u64 = 128u64;
@@ -1175,30 +1176,36 @@ machine encode_semantic_module(
         offset: u64,
         spec: PublishedMachineSpec
     ) -> |codec_bytes|::WriteResult {
-        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, spec.entry_block);
-        let w1: |codec_bytes|::WriteResult = match w0.ok {
-            true -> |codec_bytes|::write_u32(out, w0.next_pos, 1u32),
-            _ -> w0
+        let entry: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, spec.entry_block);
+        let count: |codec_bytes|::WriteResult = match entry.ok {
+            true -> |codec_bytes|::write_u32(out, entry.next_pos, 1),
+            _ -> entry
         };
-        let w2: |codec_bytes|::WriteResult = match w1.ok {
-            true -> |codec_bytes|::write_u64(out, w1.next_pos, spec.entry_block),
-            _ -> w1
-        };
-        let w3: |codec_bytes|::WriteResult = match w2.ok {
-            true -> write_zero_u32s(out, w2.next_pos, 4u64),
-            _ -> w2
-        };
-        let w4: |codec_bytes|::WriteResult = match w3.ok && spec.op_count <= CANONICAL_MAX_OPS {
-            true -> |codec_bytes|::write_u32(out, w3.next_pos, spec.op_count as u32),
-            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
-        };
-        let w5: |codec_bytes|::WriteResult = match w4.ok && spec.first_op <= CANONICAL_MAX_OPS && spec.op_count <= CANONICAL_MAX_OPS - spec.first_op {
-            true -> write_operations(input, out, w4.next_pos, spec.first_op, spec.op_count, 0u64),
-            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
-        };
-        transition !w5.ok {
-            true -> w5,
-            _ -> write_terminator(out, w5.next_pos, spec)
+        transition {
+            !count.ok -> count,
+            spec.first_op > CANONICAL_MAX_OPS || spec.op_count > CANONICAL_MAX_OPS - spec.first_op -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+            _ -> {
+                let header: |blocks|::WireCursor = |blocks|::encode_block_header(
+                    out,
+                    count.next_pos,
+                    |blocks|::BlockHeader {
+                        block_id: spec.entry_block,
+                        param_count: 0,
+                        erased_scalar_count: 0,
+                        erased_proof_count: 0,
+                        structural_param_count: 0,
+                        operation_count: spec.op_count as u32
+                    }
+                );
+                let operations: |codec_bytes|::WriteResult = match header.code == |blocks|::OK {
+                    true -> write_operations(input, out, header.offset, spec.first_op, spec.op_count, 0),
+                    _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                };
+                transition operations.ok {
+                    true -> write_terminator(out, operations.next_pos, spec),
+                    _ -> operations
+                }
+            }
         }
     }
 
@@ -1217,15 +1224,21 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.id);
-                let op_hdr: [u8; 3] = [0u8, 0u8, 1u8];
-                let w1: |codec_bytes|::WriteResult = match w0.ok {
-                    true -> |codec_bytes|::write_bytes(out, w0.next_pos, @op_hdr[..]),
-                    _ -> w0
-                };
-                let w2: |codec_bytes|::WriteResult = match w1.ok {
-                    true -> write_value_decl(out, w1.next_pos, op.result),
-                    _ -> w1
+                let prefix: |blocks|::WireCursor = |blocks|::encode_operation_prefix(
+                    out,
+                    offset,
+                    |blocks|::OperationPrefix {
+                        operation_id: op.id,
+                        has_static_reach_binding: false,
+                        static_reach_binding: 0,
+                        has_required_contract: false,
+                        required_contract: 0,
+                        result_tag: |blocks|::TAG_OP_RESULT_SCALAR
+                    }
+                );
+                let w2: |codec_bytes|::WriteResult = match prefix.code == |blocks|::OK {
+                    true -> write_value_decl(out, prefix.offset, op.result),
+                    _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                 };
                 let w3: |codec_bytes|::WriteResult = match w2.ok {
                     true -> |codec_bytes|::write_byte(out, w2.next_pos, op.kind),
@@ -1332,34 +1345,17 @@ machine encode_semantic_module(
         offset: u64,
         spec: PublishedMachineSpec
     ) -> |codec_bytes|::WriteResult {
-        let term_tail: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
-        transition spec.return_value == 0u64 {
-            true -> {
-                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |terminator|::TAG_RETURN_UNIT);
-                let w1: |codec_bytes|::WriteResult = match w0.ok {
-                    true -> |codec_bytes|::write_u64(out, w0.next_pos, spec.return_edge),
-                    _ -> w0
-                };
-                match w1.ok {
-                    true -> |codec_bytes|::write_bytes(out, w1.next_pos, @term_tail[..]),
-                    _ -> w1
-                }
-            },
-            _ -> {
-                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |terminator|::TAG_RETURN);
-                let w1: |codec_bytes|::WriteResult = match w0.ok {
-                    true -> |codec_bytes|::write_u64(out, w0.next_pos, spec.return_edge),
-                    _ -> w0
-                };
-                let w2: |codec_bytes|::WriteResult = match w1.ok {
-                    true -> |codec_bytes|::write_u64(out, w1.next_pos, spec.return_value),
-                    _ -> w1
-                };
-                match w2.ok {
-                    true -> |codec_bytes|::write_bytes(out, w2.next_pos, @term_tail[..]),
-                    _ -> w2
-                }
-            }
+        mutable head: |terminator|::TerminatorHead = |terminator|::empty_terminator_head();
+        head.tag = match spec.return_value == 0 {
+            true -> |terminator|::TAG_RETURN_UNIT,
+            _ -> |terminator|::TAG_RETURN
+        };
+        head.primary_id = spec.return_edge;
+        head.secondary_id = spec.return_value;
+        let result: |terminator|::WireCursor = |terminator|::encode_terminator_head(out, offset, head);
+        transition result.code == |terminator|::OK {
+            true -> |codec_bytes|::write_byte(out, result.offset, 0), // no assembly exit
+            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
         }
     }
 

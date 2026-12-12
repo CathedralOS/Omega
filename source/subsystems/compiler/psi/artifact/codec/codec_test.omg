@@ -754,4 +754,24 @@ public machine test_canonical_publish_roundtrip(
         @mutable bufs.artifact[0u64..16u64]
     );
     require_ok(!too_small.ok);
+
+    // Both identifiers must survive publication without losing the high bits.
+    bufs.input.machines[0].entry_block = 4294967299u64;
+    bufs.input.machines[0].return_edge = 8589934595u64;
+    let wide: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let used: u64 = wide.written;
+    let roundtrip: bool = match wide.ok && used <= 8192 {
+        true ->
+            match |si|::read(@bufs.artifact[0..used], |cm|::default_load_limits(), @mutable bufs.parameters[..], @mutable bufs.operations[..]) {
+                |si|::Inspection::Program { summary, fingerprint as _ } ->
+                    summary.count == 1 && summary.machines[0].body.entry_block == 4294967299u64 && summary.machines[0].body.return_edge == 8589934595u64,
+                _ -> false
+            },
+        _ -> false
+    };
+    require_ok(roundtrip);
+
+    // A zero edge must be rejected by the writer, before sealing the envelope.
+    bufs.input.machines[0].return_edge = 0;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }

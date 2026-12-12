@@ -1,9 +1,6 @@
-// 1:1 Omega port of
-// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/block_wire.rs
-//
-// Encodes and decodes OperationResult tags, OperationRow prefixes, paired
-// optional-obligation opcodes, TransformContent single-payload framing,
-// BlockRow headers, and OperationKind opcode validity/classification.
+// Block and operation fields shared by publication and inspection.
+use {wire}/codec_bytes.omg;
+use {wire}/cursor.omg;
 
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
@@ -111,18 +108,21 @@ public data DecodeBlockHeader [copy] {
     value: BlockHeader;
 }
 
+machine written(
+    result: |codec_bytes|::WriteResult
+) -> WireCursor {
+    transition result.ok {
+        true -> WireCursor { code: OK, offset: result.next_pos },
+        _ -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: result.next_pos }
+    }
+}
+
 public machine write_u8(
     buf: @mutable [u8],
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buf.length {
-        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        false -> {
-            buf[offset] = value;
-            WireCursor { code: OK, offset: offset + 1u64 }
-        }
-    }
+    written(|codec_bytes|::write_byte(buf, offset, value))
 }
 
 public machine write_u32_le(
@@ -130,20 +130,7 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match buf.length < 4u64 {
-        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        false ->
-            match offset > buf.length - 4u64 {
-                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-                false -> {
-                    buf[offset] = (value & 255u32) as u8;
-                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
-                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
-                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
-                    WireCursor { code: OK, offset: offset + 4u64 }
-                }
-            }
-    }
+    written(|codec_bytes|::write_u32(buf, offset, value))
 }
 
 public machine write_u64_le(
@@ -151,22 +138,18 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    let lo: u32 = (value & 4294967295u64) as u32;
-    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
-    let r0: WireCursor = write_u32_le(buf, offset, lo);
-    match r0.code == OK {
-        false -> r0,
-        true -> write_u32_le(buf, r0.offset, hi)
-    }
+    written(|codec_bytes|::write_u64(buf, offset, value))
 }
 
 public machine read_u8(
     buf: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buf.length {
-        true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
-        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU8Result = |cursor|::cursor_byte(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU8 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
 }
 
@@ -174,19 +157,11 @@ public machine read_u32_le(
     buf: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match buf.length < 4u64 {
-        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-        false ->
-            match offset > buf.length - 4u64 {
-                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-                false -> {
-                    let b0: u32 = buf[offset] as u32;
-                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
-                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
-                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
-                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
-                }
-            }
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU32Result = |cursor|::cursor_u32(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU32 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
 }
 
@@ -194,26 +169,14 @@ public machine read_u64_le(
     buf: @[u8],
     offset: u64
 ) -> ReadU64 {
-    let r0: ReadU32 = read_u32_le(buf, offset);
-    match r0.code == OK {
-        false -> ReadU64 { code: r0.code, offset: offset, value: 0u64 },
-        true -> {
-            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-            match r1.code == OK {
-                false -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
-                true -> {
-                    let lo: u64 = r0.value as u64;
-                    let hi: u64 = (r1.value as u64) << 32u64;
-                    ReadU64 { code: OK, offset: r1.offset, value: lo | hi }
-                }
-            }
-        }
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+    let result: |cursor|::ReadU64Result = |cursor|::cursor_u64(buf, @mutable position);
+    transition result.ok {
+        true -> ReadU64 { code: OK, offset: position.offset, value: result.value },
+        _ -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
 }
 
-// Exact assigned OperationKind opcode check matching `operation_wire!` in
-// `block_wire.rs` (unassigned tags including 0, 48..=49, 51..=57, 61, 63, 67,
-// 71..=74, 76, 80, 82, 87..=88, 109..=110, >158 are rejected).
 public machine is_assigned_operation_tag(
     tag: u8
 ) -> bool {
