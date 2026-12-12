@@ -35,8 +35,11 @@ public data WriteEffect [copy] {
     value: u64;
 }
 
-public machine negate_predicate(pred: ValuePredicate) -> ValuePredicate
-reaches none {
+public machine negate_predicate(
+    pred: ValuePredicate
+) -> ValuePredicate
+    reaches none
+{
     match pred.kind {
         1 -> ValuePredicate { kind: PRED_NE, mask: 0, value: pred.value },
         2 -> ValuePredicate { kind: PRED_EQ, mask: 0, value: pred.value },
@@ -48,15 +51,24 @@ reaches none {
 
 // Returns `true` only when executing `eff` on any prior 64-bit value `v`
 // guarantees that the post-write value `v'` satisfies `pred`.
-public machine write_effect_implies(eff: WriteEffect, pred: ValuePredicate) -> bool
-reaches none {
+public machine write_effect_implies(
+    eff: WriteEffect,
+    pred: ValuePredicate
+) -> bool
+    reaches none
+{
     match eff.kind {
         1 -> store_implies(eff.value, pred),
         2 -> fetch_or_implies(eff.value, pred),
         3 -> fetch_and_implies(eff.value, pred),
         _ -> false
     }
-    machine store_implies(c: u64, pred: ValuePredicate) -> bool reaches none {
+    machine store_implies(
+        c: u64,
+        pred: ValuePredicate
+    ) -> bool
+        reaches none
+    {
         match pred.kind {
             1 -> c == pred.value,
             2 -> c != pred.value,
@@ -65,7 +77,12 @@ reaches none {
             _ -> false
         }
     }
-    machine fetch_or_implies(m: u64, pred: ValuePredicate) -> bool reaches none {
+    machine fetch_or_implies(
+        m: u64,
+        pred: ValuePredicate
+    ) -> bool
+        reaches none
+    {
         match pred.kind {
             1 -> m == 18446744073709551615u64 && pred.value == 18446744073709551615u64,
             2 -> (m & (pred.value ^ 18446744073709551615u64)) != 0,
@@ -74,7 +91,12 @@ reaches none {
             _ -> false
         }
     }
-    machine fetch_and_implies(m: u64, pred: ValuePredicate) -> bool reaches none {
+    machine fetch_and_implies(
+        m: u64,
+        pred: ValuePredicate
+    ) -> bool
+        reaches none
+    {
         match pred.kind {
             1 -> m == 0 && pred.value == 0,
             2 -> (pred.value & (m ^ 18446744073709551615u64)) != 0,
@@ -86,8 +108,12 @@ reaches none {
 }
 
 // Greatest lower bound (Must-lattice intersection) across control-flow joins.
-public machine write_effect_meet(a: WriteEffect, b: WriteEffect) -> WriteEffect
-reaches none {
+public machine write_effect_meet(
+    a: WriteEffect,
+    b: WriteEffect
+) -> WriteEffect
+    reaches none
+{
     transition {
         a.kind == EFF_STORE_CONST && b.kind == EFF_STORE_CONST && a.value == b.value -> a,
         a.kind == EFF_FETCH_OR_CONST && b.kind == EFF_FETCH_OR_CONST && (a.value & b.value) != 0 ->
@@ -114,10 +140,12 @@ public data MaskedCfg {
 // Universal (`forall`) masked-subgraph acyclicity check over a finite CFG.
 // Returns `true` iff deleting all `must_unmask` and proved `consumed_wake_edge`
 // edges leaves the reachable subgraph acyclic.
-public machine masked_subgraph_is_acyclic(cfg: @MaskedCfg) -> bool
-requires cfg.node_count <= 256, cfg.edge_count <= 512
-reaches none
-terminates? {
+public machine masked_subgraph_is_acyclic(
+    cfg: @MaskedCfg
+) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512
+    reaches none
+{
     mutable color: [u8; 256];
     mutable stack_node: [u64; 256];
     mutable stack_edge: [u64; 256];
@@ -130,147 +158,92 @@ terminates? {
         stack_edge: @mutable [u64; 256],
         start: u64
     ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, start <= 256
-    reaches none
-    terminates? {
+        requires cfg.node_count <= 256, cfg.edge_count <= 512, start <= 256
+        reaches none
+        terminates by 256u64 - start
+    {
         transition {
             start >= cfg.node_count -> true,
-            !cfg.reachable[start] || color[start] != 0 ->
-                scan_roots(cfg, color, stack_node, stack_edge, start + 1),
-            _ -> run_root(cfg, color, stack_node, stack_edge, start)
+            !cfg.reachable[start] || color[start] != 0 -> scan_roots(cfg, color, stack_node, stack_edge, start + 1),
+            _ -> {
+                color[start] = 1;
+                stack_node[0] = start;
+                stack_edge[0] = 0;
+                match dfs(cfg, color, stack_node, stack_edge, 1, 131584u64) {
+                    true -> scan_roots(cfg, color, stack_node, stack_edge, start + 1),
+                    false -> false
+                }
+            }
         }
     }
 
-    machine run_root(
-        cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        start: u64
-    ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, start < 256
-    reaches none
-    terminates? {
-        color[start] = 1;
-        stack_node[0] = start;
-        stack_edge[0] = 0;
-        transition dfs(cfg, color, stack_node, stack_edge, 1) {
-            true -> scan_roots(cfg, color, stack_node, stack_edge, start + 1),
-            false -> false
-        }
-    }
-
+    // 3-color DFS on <= 256 nodes and <= 512 edges visits each (node, edge) pair
+    // at most once and pops each node once (<= 256 * 513 = 131328 steps).
     machine dfs(
         cfg: @MaskedCfg,
         color: @mutable [u8; 256],
         stack_node: @mutable [u64; 256],
         stack_edge: @mutable [u64; 256],
-        depth: u64
+        depth: u64,
+        fuel: u64
     ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth <= 256
-    reaches none
-    terminates? {
-        transition depth == 0 {
-            true -> true,
-            false -> step_top(cfg, color, stack_node, stack_edge, depth)
-        }
-    }
-
-    machine step_top(
-        cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        depth: u64
-    ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256
-    reaches none
-    terminates? {
-        let top: u64 = depth - 1;
-        let u: u64 = stack_node[top];
-        let ei: u64 = stack_edge[top];
+        requires cfg.node_count <= 256, cfg.edge_count <= 512, depth <= 256
+        reaches none
+        terminates by fuel
+    {
         transition {
-            ei >= cfg.edge_count -> pop_node(cfg, color, stack_node, stack_edge, depth, u),
-            _ -> inspect_edge(cfg, color, stack_node, stack_edge, depth, top, u, ei)
+            depth == 0 -> true,
+            fuel == 0 -> false,
+            _ -> {
+                let top: u64 = depth - 1;
+                let u: u64 = stack_node[top];
+                let ei: u64 = stack_edge[top];
+                match ei >= cfg.edge_count {
+                    true -> {
+                        match u < 256 {
+                            true -> {
+                                color[u] = 2;
+                            },
+                            _ -> {
+                            }
+                        };
+                        dfs(cfg, color, stack_node, stack_edge, depth - 1, fuel - 1)
+                    },
+                    false -> {
+                        stack_edge[top] = ei + 1;
+                        let e: MaskedCfgEdge = cfg.edges[ei];
+                        let active: bool = e.from == u && e.to < cfg.node_count && cfg.reachable[e.to] && !e.must_unmask && !e.consumed_wake_edge;
+                        match active {
+                            false -> dfs(cfg, color, stack_node, stack_edge, depth, fuel - 1),
+                            true -> {
+                                let v: u64 = e.to;
+                                match v >= 256 {
+                                    true -> false,
+                                    false ->
+                                        match color[v] == 1 {
+                                            true -> false,
+                                            false ->
+                                                match color[v] == 2 {
+                                                    true -> dfs(cfg, color, stack_node, stack_edge, depth, fuel - 1),
+                                                    false ->
+                                                        match depth >= 256 {
+                                                            true -> false,
+                                                            false -> {
+                                                                color[v] = 1;
+                                                                stack_node[depth] = v;
+                                                                stack_edge[depth] = 0;
+                                                                dfs(cfg, color, stack_node, stack_edge, depth + 1, fuel - 1)
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-    }
-
-    machine pop_node(
-        cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        depth: u64,
-        u: u64
-    ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256
-    reaches none
-    terminates? {
-        match u < 256 { true -> { color[u] = 2; }, _ -> {} };
-        dfs(cfg, color, stack_node, stack_edge, depth - 1)
-    }
-
-    machine inspect_edge(
-        cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        depth: u64,
-        top: u64,
-        u: u64,
-        ei: u64
-    ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256, top < 256, ei < 512
-    reaches none
-    terminates? {
-        stack_edge[top] = ei + 1;
-        let e: MaskedCfgEdge = cfg.edges[ei];
-        let active: bool = e.from == u
-            && e.to < cfg.node_count
-            && cfg.reachable[e.to]
-            && !e.must_unmask
-            && !e.consumed_wake_edge;
-        transition active {
-            false -> dfs(cfg, color, stack_node, stack_edge, depth),
-            true -> visit_target(cfg, color, stack_node, stack_edge, depth, e.to)
-        }
-    }
-
-    machine visit_target(
-        cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        depth: u64,
-        v: u64
-    ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256
-    reaches none
-    terminates? {
-        transition {
-            v >= 256 -> false,
-            color[v] == 1 -> false,
-            color[v] == 2 -> dfs(cfg, color, stack_node, stack_edge, depth),
-            depth >= 256 -> false,
-            _ -> push_target(cfg, color, stack_node, stack_edge, depth, v)
-        }
-    }
-
-    machine push_target(
-        cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        depth: u64,
-        v: u64
-    ) -> bool
-    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth < 256, v < 256
-    reaches none
-    terminates? {
-        color[v] = 1;
-        stack_node[depth] = v;
-        stack_edge[depth] = 0;
-        dfs(cfg, color, stack_node, stack_edge, depth + 1)
     }
 }
 
@@ -287,10 +260,12 @@ public data LockGraph {
 
 // Universal lock-order and preemption acyclicity check over a finite dense
 // lock-node table. Rejects self-loops (`before == after`) and multi-node cycles.
-public machine lock_order_is_acyclic(g: @LockGraph) -> bool
-requires g.node_count <= 256, g.edge_count <= 512
-reaches none
-terminates? {
+public machine lock_order_is_acyclic(
+    g: @LockGraph
+) -> bool
+    requires g.node_count <= 256, g.edge_count <= 512
+    reaches none
+{
     mutable cfg: MaskedCfg;
     cfg.node_count = g.node_count;
     cfg.edge_count = g.edge_count;
@@ -300,56 +275,51 @@ terminates? {
         true -> masked_subgraph_is_acyclic(@cfg)
     }
 
-    machine mark_reachable(cfg: @mutable MaskedCfg, i: u64)
-    requires cfg.node_count <= 256, i <= 256
-    reaches none
-    terminates? {
+    machine mark_reachable(
+        cfg: @mutable MaskedCfg,
+        i: u64
+    )
+        requires cfg.node_count <= 256, i <= 256
+        reaches none
+        terminates by 256u64 - i
+    {
         transition i >= cfg.node_count {
-            true -> {},
-            false -> mark_one(cfg, i)
+            true -> {
+            },
+            false -> {
+                cfg.reachable[i] = true;
+                mark_reachable(cfg, i + 1)
+            }
         }
     }
 
-    machine mark_one(cfg: @mutable MaskedCfg, i: u64)
-    requires cfg.node_count <= 256, i < 256
-    reaches none
-    terminates? {
-        cfg.reachable[i] = true;
-        mark_reachable(cfg, i + 1)
-    }
-
-    machine copy_edges(g: @LockGraph, cfg: @mutable MaskedCfg, i: u64) -> bool
-    requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i <= 512
-    reaches none
-    terminates? {
+    machine copy_edges(
+        g: @LockGraph,
+        cfg: @mutable MaskedCfg,
+        i: u64
+    ) -> bool
+        requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i <= 512
+        reaches none
+        terminates by 512u64 - i
+    {
         transition i >= g.edge_count {
             true -> true,
-            false -> copy_one(g, cfg, i)
+            false -> {
+                let e: LockEdge = g.edges[i];
+                match e.before == e.after {
+                    true -> false,
+                    false -> {
+                        cfg.edges[i] = MaskedCfgEdge {
+                            from: e.before,
+                            to: e.after,
+                            must_unmask: false,
+                            consumed_wake_edge: false
+                        };
+                        copy_edges(g, cfg, i + 1)
+                    }
+                }
+            }
         }
-    }
-
-    machine copy_one(g: @LockGraph, cfg: @mutable MaskedCfg, i: u64) -> bool
-    requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i < 512
-    reaches none
-    terminates? {
-        let e: LockEdge = g.edges[i];
-        transition e.before == e.after {
-            true -> false,
-            false -> copy_store(g, cfg, i, e)
-        }
-    }
-
-    machine copy_store(g: @LockGraph, cfg: @mutable MaskedCfg, i: u64, e: LockEdge) -> bool
-    requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i < 512
-    reaches none
-    terminates? {
-        cfg.edges[i] = MaskedCfgEdge {
-            from: e.before,
-            to: e.after,
-            must_unmask: false,
-            consumed_wake_edge: false
-        };
-        copy_edges(g, cfg, i + 1)
     }
 }
 
@@ -380,176 +350,165 @@ public data WaitSystem {
 // A wait `(cell, pred)` is discharged only by an active Must-write `(cell, eff)`
 // where `write_effect_implies(eff, pred)` holds. A participant enters `unblocked`
 // only when `!disqualified[p]` and ALL of its waits are discharged.
-public machine wait_system_is_discharged(sys: @WaitSystem) -> bool
-requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256
-reaches none
-terminates? {
+public machine wait_system_is_discharged(
+    sys: @WaitSystem
+) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256
+    reaches none
+{
     mutable unblocked: [bool; 64];
     fixpoint(sys, @mutable unblocked, 0);
     all_waits_satisfied(sys, @unblocked, 0)
 
-    machine wait_is_satisfied(sys: @WaitSystem, unblocked: @[bool; 64], w: WaitObligation) -> bool
-    requires sys.participant_count <= 64, sys.write_count <= 256, sys.initial_write_count <= 256
-    reaches none
-    terminates? {
+    machine wait_is_satisfied(
+        sys: @WaitSystem,
+        unblocked: @[bool; 64],
+        w: WaitObligation
+    ) -> bool
+        requires sys.participant_count <= 64, sys.write_count <= 256, sys.initial_write_count <= 256
+        reaches none
+    {
         transition check_initial(sys, w, 0) {
             true -> true,
             false -> check_participant_writes(sys, unblocked, w, 0)
         }
     }
 
-    machine check_initial(sys: @WaitSystem, w: WaitObligation, i: u64) -> bool
-    requires sys.initial_write_count <= 256, i <= 256
-    reaches none
-    terminates? {
+    machine check_initial(
+        sys: @WaitSystem,
+        w: WaitObligation,
+        i: u64
+    ) -> bool
+        requires sys.initial_write_count <= 256, i <= 256
+        reaches none
+        terminates by 256u64 - i
+    {
         transition i >= sys.initial_write_count {
             true -> false,
-            false -> check_initial_one(sys, w, i)
+            false -> {
+                let mw: MustWrite = sys.initial_writes[i];
+                match mw.cell == w.cell && write_effect_implies(mw.effect, w.predicate) {
+                    true -> true,
+                    false -> check_initial(sys, w, i + 1)
+                }
+            }
         }
     }
 
-    machine check_initial_one(sys: @WaitSystem, w: WaitObligation, i: u64) -> bool
-    requires sys.initial_write_count <= 256, i < 256
-    reaches none
-    terminates? {
-        let mw: MustWrite = sys.initial_writes[i];
-        transition mw.cell == w.cell && write_effect_implies(mw.effect, w.predicate) {
-            true -> true,
-            false -> check_initial(sys, w, i + 1)
-        }
-    }
-
-    machine check_participant_writes(sys: @WaitSystem, unblocked: @[bool; 64], w: WaitObligation, i: u64) -> bool
-    requires sys.participant_count <= 64, sys.write_count <= 256, i <= 256
-    reaches none
-    terminates? {
+    machine check_participant_writes(
+        sys: @WaitSystem,
+        unblocked: @[bool; 64],
+        w: WaitObligation,
+        i: u64
+    ) -> bool
+        requires sys.participant_count <= 64, sys.write_count <= 256, i <= 256
+        reaches none
+        terminates by 256u64 - i
+    {
         transition i >= sys.write_count {
             true -> false,
-            false -> check_participant_write_one(sys, unblocked, w, i)
+            false -> {
+                let mw: MustWrite = sys.writes[i];
+                match mw.participant < 64 && unblocked[mw.participant] && mw.cell == w.cell && write_effect_implies(mw.effect, w.predicate) {
+                    true -> true,
+                    false -> check_participant_writes(sys, unblocked, w, i + 1)
+                }
+            }
         }
     }
 
-    machine check_participant_write_one(sys: @WaitSystem, unblocked: @[bool; 64], w: WaitObligation, i: u64) -> bool
-    requires sys.participant_count <= 64, sys.write_count <= 256, i < 256
-    reaches none
-    terminates? {
-        let mw: MustWrite = sys.writes[i];
-        transition mw.participant < 64
-            && unblocked[mw.participant]
-            && mw.cell == w.cell
-            && write_effect_implies(mw.effect, w.predicate) {
-            true -> true,
-            false -> check_participant_writes(sys, unblocked, w, i + 1)
-        }
-    }
-
-    machine participant_ready(sys: @WaitSystem, unblocked: @[bool; 64], p: u64, i: u64) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i <= 256
-    reaches none
-    terminates? {
+    machine participant_ready(
+        sys: @WaitSystem,
+        unblocked: @[bool; 64],
+        p: u64,
+        i: u64
+    ) -> bool
+        requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i <= 256
+        reaches none
+        terminates by 256u64 - i
+    {
         transition i >= sys.wait_count {
             true -> true,
-            false -> participant_ready_one(sys, unblocked, p, i)
+            false -> {
+                let w: WaitObligation = sys.waits[i];
+                match w.participant != p {
+                    true -> participant_ready(sys, unblocked, p, i + 1),
+                    false ->
+                        match wait_is_satisfied(sys, unblocked, w) {
+                            true -> participant_ready(sys, unblocked, p, i + 1),
+                            false -> false
+                        }
+                }
+            }
         }
     }
 
-    machine participant_ready_one(sys: @WaitSystem, unblocked: @[bool; 64], p: u64, i: u64) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i < 256
-    reaches none
-    terminates? {
-        let w: WaitObligation = sys.waits[i];
-        transition w.participant != p {
-            true -> participant_ready(sys, unblocked, p, i + 1),
-            false -> participant_ready_check(sys, unblocked, p, i, w)
-        }
-    }
-
-    machine participant_ready_check(sys: @WaitSystem, unblocked: @[bool; 64], p: u64, i: u64, w: WaitObligation) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i < 256
-    reaches none
-    terminates? {
-        transition wait_is_satisfied(sys, unblocked, w) {
-            true -> participant_ready(sys, unblocked, p, i + 1),
-            false -> false
-        }
-    }
-
-    machine step_participants(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64, progressed: bool) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p <= 64
-    reaches none
-    terminates? {
+    machine step_participants(
+        sys: @WaitSystem,
+        unblocked: @mutable [bool; 64],
+        p: u64,
+        progressed: bool
+    ) -> bool
+        requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p <= 64
+        reaches none
+        terminates by 64u64 - p
+    {
         transition p >= sys.participant_count {
             true -> progressed,
-            false -> step_one_participant(sys, unblocked, p, progressed)
+            false ->
+                match unblocked[p] || sys.disqualified[p] {
+                    true -> step_participants(sys, unblocked, p + 1, progressed),
+                    false ->
+                        match participant_ready(sys, unblocked, p, 0) {
+                            true -> {
+                                unblocked[p] = true;
+                                step_participants(sys, unblocked, p + 1, true)
+                            },
+                            false -> step_participants(sys, unblocked, p + 1, progressed)
+                        }
+                }
         }
     }
 
-    machine step_one_participant(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64, progressed: bool) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p < 64
-    reaches none
-    terminates? {
-        transition unblocked[p] || sys.disqualified[p] {
-            true -> step_participants(sys, unblocked, p + 1, progressed),
-            false -> try_unblock(sys, unblocked, p, progressed)
-        }
-    }
-
-    machine try_unblock(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64, progressed: bool) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p < 64
-    reaches none
-    terminates? {
-        transition participant_ready(sys, unblocked, p, 0) {
-            true -> mark_unblocked(sys, unblocked, p),
-            false -> step_participants(sys, unblocked, p + 1, progressed)
-        }
-    }
-
-    machine mark_unblocked(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p < 64
-    reaches none
-    terminates? {
-        unblocked[p] = true;
-        step_participants(sys, unblocked, p + 1, true)
-    }
-
-    machine fixpoint(sys: @WaitSystem, unblocked: @mutable [bool; 64], round: u64)
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, round <= 64
-    reaches none
-    terminates? {
+    machine fixpoint(
+        sys: @WaitSystem,
+        unblocked: @mutable [bool; 64],
+        round: u64
+    )
+        requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, round <= 64
+        reaches none
+        terminates by 64u64 - round
+    {
         transition round >= sys.participant_count {
-            true -> {},
-            false -> fixpoint_step(sys, unblocked, round)
+            true -> {
+            },
+            false ->
+                match step_participants(sys, unblocked, 0, false) {
+                    true -> fixpoint(sys, unblocked, round + 1),
+                    false -> {
+                    }
+                }
         }
     }
 
-    machine fixpoint_step(sys: @WaitSystem, unblocked: @mutable [bool; 64], round: u64)
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, round < 64
-    reaches none
-    terminates? {
-        transition step_participants(sys, unblocked, 0, false) {
-            true -> fixpoint(sys, unblocked, round + 1),
-            false -> {}
-        }
-    }
-
-    machine all_waits_satisfied(sys: @WaitSystem, unblocked: @[bool; 64], i: u64) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i <= 256
-    reaches none
-    terminates? {
+    machine all_waits_satisfied(
+        sys: @WaitSystem,
+        unblocked: @[bool; 64],
+        i: u64
+    ) -> bool
+        requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i <= 256
+        reaches none
+        terminates by 256u64 - i
+    {
         transition i >= sys.wait_count {
             true -> true,
-            false -> all_waits_one(sys, unblocked, i)
-        }
-    }
-
-    machine all_waits_one(sys: @WaitSystem, unblocked: @[bool; 64], i: u64) -> bool
-    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i < 256
-    reaches none
-    terminates? {
-        let w: WaitObligation = sys.waits[i];
-        transition wait_is_satisfied(sys, unblocked, w) {
-            true -> all_waits_satisfied(sys, unblocked, i + 1),
-            false -> false
+            false -> {
+                let w: WaitObligation = sys.waits[i];
+                match wait_is_satisfied(sys, unblocked, w) {
+                    true -> all_waits_satisfied(sys, unblocked, i + 1),
+                    false -> false
+                }
+            }
         }
     }
 }
