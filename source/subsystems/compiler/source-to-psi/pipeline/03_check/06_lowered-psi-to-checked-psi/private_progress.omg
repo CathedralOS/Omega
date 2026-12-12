@@ -29,9 +29,7 @@ public machine retain(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     bodies: @mutable Bodies
-) -> bool
-    terminates?
-{
+) -> bool {
     let did: u64 = ir.decl_id;
     transition did > 0 && did < |arena|::MAX_DECLS && ir.block_count > 0 && ir.block_count < 128 && ir.inst_count > 0 && ir.inst_count < 1024
             && bodies.count < 2048 && ir.inst_count < 2048 - bodies.count && bodies.arg_count < 1024 && ir.call_arg_count < 1024 - bodies.arg_count {
@@ -44,8 +42,7 @@ public machine retain(
         b: @mutable Bodies,
         did: u64
     ) -> bool
-        requires did < |arena|::MAX_DECLS, b.count < 2048, ir.inst_count < 2048 - b.count, b.arg_count < 1024, ir.call_arg_count < 1024 - b.arg_count
-        terminates?
+        requires did < |arena|::MAX_DECLS, b.count < 2048 && ir.inst_count < 2048 - b.count, b.arg_count < 1024 && ir.call_arg_count < 1024 - b.arg_count
     {
         let base: u64 = b.count;
         let args: u64 = b.arg_count;
@@ -61,7 +58,8 @@ public machine retain(
         i: u64,
         n: u64
     ) -> bool
-        terminates?
+        requires i <= 128
+        terminates by 128u64 - i
     {
         transition {
             i > n -> true,
@@ -75,34 +73,24 @@ public machine retain(
         base: u64,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= 512
+        terminates by 512u64 - i
     {
         transition {
             i > ir.call_arg_count -> true,
-            i < 512 && base < 1024 && i < 1024 - base -> copy_arg(ir, b, base, i),
+            i < 512 && base < 1024 && i < 1024 - base -> {
+                b.args[base + i] = ir.call_args[i];
+                b.arg_offs[base + i] = ir.call_arg_offs[i];
+                b.arg_types[base + i] = 0;
+                copy_args(ir, b, base, i + 1)
+            },
             _ -> false
         }
-    }
-    machine copy_arg(
-        ir: @|psi|::TerminalMachine,
-        b: @mutable Bodies,
-        base: u64,
-        i: u64
-    ) -> bool
-        requires i < 512, base < 1024, i < 1024 - base
-        terminates?
-    {
-        b.args[base + i] = ir.call_args[i];
-        b.arg_offs[base + i] = ir.call_arg_offs[i];
-        b.arg_types[base + i] = 0;
-        copy_args(ir, b, base, i + 1)
     }
     machine map_member_tid(
         prog: @|pops|::ProgramArena,
         tid: u16
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let idx: u64 = tid as u64;
         let mapped: u16 = match idx > 0 && idx <= prog.type_count && idx < |arena|::MAX_TYPES {
             true -> map_te(prog, tid, idx),
@@ -115,7 +103,6 @@ public machine retain(
             idx: u64
         ) -> u16
             requires idx < |arena|::MAX_TYPES
-            terminates?
         {
             let te: |ptab|::TypeEntry = prog.types[idx];
             match (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id > 0 && te.decl_id < |arena|::MAX_DECLS {
@@ -131,7 +118,6 @@ public machine retain(
         op: |psi|::Inst
     )
         requires op.dst > 0, op.dst < 128
-        terminates?
     {
         let sum_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ir.places[op.dst].type_id));
         transition sum_did > 0 && sum_did < |arena|::MAX_DECLS {
@@ -147,29 +133,19 @@ public machine retain(
             vc: u64,
             k: u64
         )
-            terminates?
+            requires k <= 64
+            terminates by 64u64 - k
         {
             transition fv <= |arena|::MAX_VARIANTS && vc <= 64 && fv + vc <= |arena|::MAX_VARIANTS && k < vc && fv + k < |arena|::MAX_VARIANTS {
-                true -> chk_v(prog, b, op, fv, vc, k, prog.variants[fv + k]),
+                true -> {
+                    let v: |ptab|::Variant = prog.variants[fv + k];
+                    transition v.tag == ((op.imm & 255) as u8) {
+                        true -> fill_f(prog, b, op, v.first_field, v.field_count, 0),
+                        _ -> find_v(prog, b, op, fv, vc, k + 1)
+                    }
+                },
                 _ -> {
                 }
-            }
-        }
-        machine chk_v(
-            prog: @|pops|::ProgramArena,
-            b: @mutable Bodies,
-            op: |psi|::Inst,
-            fv: u64,
-            vc: u64,
-            k: u64,
-            v: |ptab|::Variant
-        )
-            requires k < 64
-            terminates?
-        {
-            transition v.tag == ((op.imm & 255) as u8) {
-                true -> fill_f(prog, b, op, v.first_field, v.field_count, 0),
-                _ -> find_v(prog, b, op, fv, vc, k + 1)
             }
         }
         machine fill_f(
@@ -181,27 +157,16 @@ public machine retain(
             j: u64
         )
             requires j <= 1024
-            terminates?
+            terminates by 1024u64 - j
         {
             transition j < op.arg1 && j < fc && ff < |arena|::MAX_MEMBERS && j < 1024 && j < |arena|::MAX_MEMBERS - ff && op.arg0 < 1024 && j < 1024 - op.arg0 {
-                true -> step_f(prog, b, op, ff, fc, j),
+                true -> {
+                    b.arg_types[op.arg0 + j] = map_member_tid(prog, prog.members[ff + j].type_id);
+                    fill_f(prog, b, op, ff, fc, j + 1)
+                },
                 _ -> {
                 }
             }
-        }
-        machine step_f(
-            prog: @|pops|::ProgramArena,
-            b: @mutable Bodies,
-            op: |psi|::Inst,
-            ff: u64,
-            fc: u64,
-            j: u64
-        )
-            requires j < 1024, op.arg0 < 1024, j < 1024 - op.arg0, ff < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - ff
-            terminates?
-        {
-            b.arg_types[op.arg0 + j] = map_member_tid(prog, prog.members[ff + j].type_id);
-            fill_f(prog, b, op, ff, fc, j + 1)
         }
     }
     machine instructions(
@@ -212,11 +177,15 @@ public machine retain(
         args: u64,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= 1024
+        terminates by 1024u64 - i
     {
         transition {
             i > ir.inst_count -> true,
-            i < 1024 && base < 2048 && i < 2048 - base && args < 1024 -> instruction(prog, ir, b, base, args, i),
+            i < 1024 && base < 2048 && i < 2048 - base && args < 1024 -> {
+                instruction(prog, ir, b, base, args, i);
+                instructions(prog, ir, b, base, args, i + 1)
+            },
             _ -> false
         }
     }
@@ -224,9 +193,7 @@ public machine retain(
         ir: @|psi|::TerminalMachine,
         blk: u64,
         base: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition blk > 0 && blk <= ir.block_count && blk < 128 && base < 2048 && ir.blocks[blk].first_inst > 0 && ir.blocks[blk].first_inst <= ir.inst_count
                 && ir.blocks[blk].first_inst < 1024 {
             true -> (base + ir.blocks[blk].first_inst),
@@ -237,9 +204,7 @@ public machine retain(
         prog: @|pops|::ProgramArena,
         owner_did: u64,
         fidx: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition owner_did > 0 && owner_did < |arena|::MAX_DECLS {
             true -> check_m(prog, owner_did, fidx),
             _ -> fidx
@@ -250,7 +215,6 @@ public machine retain(
             fidx: u64
         ) -> u64
             requires owner_did < |arena|::MAX_DECLS
-            terminates?
         {
             let fm: u64 = prog.decls[owner_did].first_member;
             let mc: u64 = prog.decls[owner_did].member_count;
@@ -265,7 +229,6 @@ public machine retain(
             fidx: u64
         ) -> u64
             requires fm < |arena|::MAX_MEMBERS, fidx < |arena|::MAX_MEMBERS - fm
-            terminates?
         {
             prog.members[fm + fidx].byte_offset
         }
@@ -277,9 +240,8 @@ public machine retain(
         base: u64,
         args: u64,
         i: u64
-    ) -> bool
+    )
         requires i < 1024, base < 2048, i < 2048 - base, args < 1024
-        terminates?
     {
         mutable op: |psi|::Inst = ir.insts[i];
         // Erased proof operations cannot supply a runtime value or release.
@@ -360,7 +322,6 @@ public machine retain(
             }
         };
         b.code[base + i] = op;
-        instructions(prog, ir, b, base, args, i + 1)
     }
 }
 
@@ -450,12 +411,21 @@ machine find_cell(
     width: u64,
     i: u64
 ) -> u64
-    terminates?
+    requires i <= 256
+    terminates by 256u64 - i
 {
     transition {
         addr.kind != 2 || width == 0 || width > 8 || addr.word >= addr.extent || width > addr.extent - addr.word || addr.extent > 1048576 -> 0,
         i > mem.count && i < 256 -> create(mem, addr, width, i),
-        i <= mem.count && i < 256 -> compare(mem, addr, width, i),
+        i <= mem.count && i < 256 -> {
+            let cell: Cell = mem.cells[i];
+            transition {
+                addr.root == cell.root && addr.word == cell.off && width == cell.width -> i,
+                cell.off > 1048576 || cell.width > 8 || addr.word > 1048576 || width > 8 -> 0,
+                addr.root == cell.root && addr.word < cell.off + cell.width && cell.off < addr.word + width -> 0,
+                _ -> find_cell(mem, addr, width, i + 1)
+            }
+        },
         _ -> 0
     }
     machine create(
@@ -465,7 +435,6 @@ machine find_cell(
         i: u64
     ) -> u64
         requires i < 256
-        terminates?
     {
         mem.cells[i] = Cell {
             root: addr.root,
@@ -476,23 +445,6 @@ machine find_cell(
         };
         mem.count = i;
         i
-    }
-    machine compare(
-        mem: @mutable Memory,
-        addr: Value,
-        width: u64,
-        i: u64
-    ) -> u64
-        requires i < 256
-        terminates?
-    {
-        let cell: Cell = mem.cells[i];
-        transition {
-            addr.root == cell.root && addr.word == cell.off && width == cell.width -> i,
-            cell.off > 1048576 || cell.width > 8 || addr.word > 1048576 || width > 8 -> 0,
-            addr.root == cell.root && addr.word < cell.off + cell.width && cell.off < addr.word + width -> 0,
-            _ -> find_cell(mem, addr, width, i + 1)
-        }
     }
 }
 
@@ -509,9 +461,7 @@ machine fail(
 machine wrapping_add64(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let lo: u64 = (a & 4294967295) + (b & 4294967295);
     let hi: u64 = (a >> 32) + (b >> 32) + (lo >> 32);
     ((hi & 4294967295) << 32) | (lo & 4294967295)
@@ -520,9 +470,7 @@ machine wrapping_add64(
 machine mask_to_width(
     v: u64,
     ty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     match |psi|::scalar_byte_size(ty) {
         1 -> v & 255,
         2 -> v & 65535,
@@ -536,9 +484,7 @@ machine rmw_compute(
     rhs: u64,
     op_kind: u64,
     ty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     let raw: u64 = match op_kind {
         0 -> wrapping_add64(prior, rhs),
         1 -> wrapping_add64(prior, wrapping_add64(~rhs, 1)),
@@ -554,9 +500,7 @@ machine step_atom(
     op: |psi|::Inst,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.arg0 < 128 && op.arg1 < 1024 && op.dst < 1024 {
         true -> locate(op, f, mem),
         _ -> false
@@ -567,7 +511,6 @@ machine step_atom(
         mem: @mutable Memory
     ) -> bool
         requires op.arg0 < 128, op.arg1 < 1024, op.dst < 1024
-        terminates?
     {
         let addr: Value = f.places[op.arg0];
         let cell: u64 = find_cell(mem, addr, |psi|::scalar_byte_size(op.type_id), 1);
@@ -580,7 +523,6 @@ machine step_atom(
         i: u64
     ) -> bool
         requires op.arg1 < 1024, op.dst < 1024
-        terminates?
     {
         transition i > 0 && i < 256 {
             true -> update(op, f, mem, i),
@@ -594,7 +536,6 @@ machine step_atom(
         i: u64
     ) -> bool
         requires i < 256, op.arg1 < 1024, op.dst < 1024
-        terminates?
     {
         let prior: u64 = mem.cells[i].word;
         let replacement: Value = f.vals[op.arg1];
@@ -634,9 +575,7 @@ machine step_atom_cas(
     b: @Bodies,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.arg0 < 128 && op.arg1 > 0 && op.arg1 < 1023 && op.dst < 1024 {
         true -> locate_cas(op, b, f, mem),
         _ -> false
@@ -648,7 +587,6 @@ machine step_atom_cas(
         mem: @mutable Memory
     ) -> bool
         requires op.arg0 < 128, op.arg1 < 1023, op.dst < 1024
-        terminates?
     {
         let addr: Value = f.places[op.arg0];
         let cell: u64 = find_cell(mem, addr, |psi|::scalar_byte_size(op.type_id), 1);
@@ -665,7 +603,6 @@ machine step_atom_cas(
         i: u64
     ) -> bool
         requires i < 256, op.arg1 < 1023, op.dst < 1024
-        terminates?
     {
         let exp_vid: u64 = b.args[op.arg1];
         let des_vid: u64 = b.args[op.arg1 + 1];
@@ -683,7 +620,6 @@ machine step_atom_cas(
         des_vid: u64
     ) -> bool
         requires i < 256, exp_vid < 1024, des_vid < 1024, op.dst < 1024
-        terminates?
     {
         let exp_v: Value = f.vals[exp_vid];
         let des_v: Value = f.vals[des_vid];
@@ -718,9 +654,7 @@ machine store(
     op: |psi|::Inst,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.dst > 0 && op.dst < 128 && op.arg0 > 0 && op.arg0 < 1024 {
         true -> write(op, f, mem),
         _ -> false
@@ -731,7 +665,6 @@ machine store(
         mem: @mutable Memory
     ) -> bool
         requires op.dst < 128, op.arg0 < 1024
-        terminates?
     {
         let v: Value = f.vals[op.arg0];
         transition {
@@ -748,7 +681,6 @@ machine store(
         mem: @mutable Memory
     ) -> bool
         requires op.dst < 128, mem.allocations < 65536
-        terminates?
     {
         mem.allocations = mem.allocations + 1;
         f.places[op.dst] = location(3, mem.allocations, 0, op.imm);
@@ -760,7 +692,6 @@ machine store(
         v: Value
     ) -> bool
         requires op.dst < 128
-        terminates?
     {
         f.places[op.dst] = v;
         true
@@ -770,9 +701,7 @@ machine store(
 machine mask_word(
     ty: u16,
     bits: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match |psi|::scalar_byte_size(ty) {
         1 -> bits & 255,
         2 -> bits & 65535,
@@ -784,9 +713,7 @@ machine mask_word(
 machine sext_word(
     ty: u16,
     bits: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match ty {
         |psi|::TY_I8 ->
             match (bits & 128) != 0 {
@@ -811,9 +738,7 @@ machine cast_word(
     src_ty: u16,
     dst_ty: u16,
     bits: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let ext: u64 = match src_ty != 0 {
         true -> sext_word(src_ty, bits),
         _ -> bits
@@ -826,9 +751,7 @@ machine cast_word(
 
 machine constant_word(
     op: |psi|::Inst
-) -> u64
-    terminates?
-{
+) -> u64 {
     let bits: u64 = match op.arg0 != 0 && op.imm > 0 {
         true -> ~(op.imm - 1),
         _ -> op.imm
@@ -839,9 +762,7 @@ machine constant_word(
 machine value_op(
     op: |psi|::Inst,
     f: @mutable Frame
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.dst > 0 && op.dst < 1024 && op.arg0 < 1024 {
         true -> evaluate(op, f),
         _ -> false
@@ -851,7 +772,6 @@ machine value_op(
         f: @mutable Frame
     ) -> bool
         requires op.dst < 1024, op.arg0 < 1024
-        terminates?
     {
         let place: Value = match op.arg0 < 128 {
             true -> f.places[op.arg0],
@@ -885,7 +805,6 @@ machine value_op(
         b: Value
     ) -> bool
         requires op.dst < 1024
-        terminates?
     {
         let obs: bool = a.observed || b.observed;
         let aw: u64 in |numeric_policy|::Wrapping = a.word as + |numeric_policy|::Wrapping;
@@ -912,7 +831,6 @@ machine value_op(
         p: Value
     ) -> bool
         requires op.dst < 1024
-        terminates?
     {
         let off: u64 = match op.op == |psi|::OP_BORROW {
             true -> 0,
@@ -934,7 +852,6 @@ machine value_op(
         b: Value
     ) -> bool
         requires op.dst < 1024
-        terminates?
     {
         let hit: bool = match {
             op.op == |psi|::OP_CMP_EQ -> (a.word == b.word),
@@ -954,7 +871,6 @@ machine value_op(
         v: Value
     ) -> bool
         requires dst < 1024
-        terminates?
     {
         f.vals[dst] = v;
         v.kind != 0
@@ -969,37 +885,28 @@ machine returns_directly(
     pc: u64,
     fuel: u64
 ) -> bool
-    terminates?
+    terminates by fuel
 {
     transition fuel > 0 && did < |arena|::MAX_DECLS && pc > 0 && pc < 2048 && b.entry[did] > 0 && pc >= b.entry[did] && pc <= b.end[did] {
-        true -> next(b, did, pc, fuel, b.code[pc]),
+        true -> {
+            let op: |psi|::Inst = b.code[pc];
+            let ent: u64 = match op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS {
+                true -> b.entry[op.arg0],
+                _ -> 0
+            };
+            transition {
+                op.op == |psi|::OP_RETURN -> true,
+                op.op == |psi|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
+                // Computing a scalar or reading an argument for the success helper
+                // cannot change the flag or prevent that helper from returning.
+                op.op == |psi|::OP_NOP || op.op == |psi|::OP_CONST_INT || op.op == |psi|::OP_READ || op.op == |psi|::OP_MOVE || op.op == |psi|::OP_ADMIT_DOMAIN || op.op == |psi|::OP_STRIP_DOMAIN || op.op == |psi|::OP_CAST ->
+                    returns_directly(b, did, pc + 1, fuel - 1),
+                op.op == |psi|::OP_CALL && op.type_id == |psi|::TY_UNIT && op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS && op.imm == b.params[op.arg0] && ent > 0 && ent < 2048 && b.code[ent].op == |psi|::OP_RETURN && b.code[ent].arg0 == 0 ->
+                    returns_directly(b, did, pc + 1, fuel - 1),
+                _ -> false
+            }
+        },
         _ -> false
-    }
-    machine next(
-        b: @Bodies,
-        did: u64,
-        pc: u64,
-        fuel: u64,
-        op: |psi|::Inst
-    ) -> bool
-        requires fuel > 0, pc < 2048
-        terminates?
-    {
-        let ent: u64 = match op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS {
-            true -> b.entry[op.arg0],
-            _ -> 0
-        };
-        transition {
-            op.op == |psi|::OP_RETURN -> true,
-            op.op == |psi|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
-            // Computing a scalar or reading an argument for the success helper
-            // cannot change the flag or prevent that helper from returning.
-            op.op == |psi|::OP_NOP || op.op == |psi|::OP_CONST_INT || op.op == |psi|::OP_READ || op.op == |psi|::OP_MOVE || op.op == |psi|::OP_ADMIT_DOMAIN || op.op == |psi|::OP_STRIP_DOMAIN || op.op == |psi|::OP_CAST ->
-                returns_directly(b, did, pc + 1, fuel - 1),
-            op.op == |psi|::OP_CALL && op.type_id == |psi|::TY_UNIT && op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS && op.imm == b.params[op.arg0] && ent > 0 && ent < 2048 && b.code[ent].op == |psi|::OP_RETURN && b.code[ent].arg0 == 0 ->
-                returns_directly(b, did, pc + 1, fuel - 1),
-            _ -> false
-        }
     }
 }
 
@@ -1010,47 +917,27 @@ machine bind_args(
     callee: @mutable Frame,
     i: u64
 ) -> bool
-    terminates?
+    requires i <= 127
+    terminates by 127u64 - i
 {
     transition {
         i >= op.imm -> true,
-        i < 127 && op.arg1 < 1024 && i < 1024 - op.arg1 -> argument(b, op, caller, callee, i, b.args[op.arg1 + i]),
+        i < 127 && op.arg1 < 1024 && i < 1024 - op.arg1 -> {
+            let vid: u64 = b.args[op.arg1 + i];
+            transition vid > 0 && vid < 1024 && caller.vals[vid].kind != 0 {
+                true -> {
+                    // A scalar argument is a snapshot. Only a fresh observation in this
+                    // activation can establish that its recursive call waits for a change.
+                    mutable input: Value = caller.vals[vid];
+                    input.observed = false;
+                    callee.places[i + 1] = input;
+                    callee.inputs[i + 1] = input;
+                    bind_args(b, op, caller, callee, i + 1)
+                },
+                _ -> false
+            }
+        },
         _ -> false
-    }
-    machine argument(
-        b: @Bodies,
-        op: |psi|::Inst,
-        caller: @Frame,
-        callee: @mutable Frame,
-        i: u64,
-        vid: u64
-    ) -> bool
-        requires i < 127
-        terminates?
-    {
-        transition vid > 0 && vid < 1024 && caller.vals[vid].kind != 0 {
-            true -> save(b, op, caller, callee, i, caller.vals[vid]),
-            _ -> false
-        }
-    }
-    machine save(
-        b: @Bodies,
-        op: |psi|::Inst,
-        caller: @Frame,
-        callee: @mutable Frame,
-        i: u64,
-        value: Value
-    ) -> bool
-        requires i < 127
-        terminates?
-    {
-        // A scalar argument is a snapshot. Only a fresh observation in this
-        // activation can establish that its recursive call waits for a change.
-        mutable input: Value = value;
-        input.observed = false;
-        callee.places[i + 1] = input;
-        callee.inputs[i + 1] = input;
-        bind_args(b, op, caller, callee, i + 1)
     }
 }
 
@@ -1060,28 +947,20 @@ machine same_args(
     i: u64,
     n: u64
 ) -> bool
-    terminates?
+    requires i <= 128
+    terminates by 128u64 - i
 {
     transition {
         i > n -> true,
-        i < 128 -> compare(a, b, i, n, a.inputs[i], b.inputs[i]),
+        i < 128 -> {
+            let x: Value = a.inputs[i];
+            let y: Value = b.inputs[i];
+            transition x.kind == y.kind && x.word == y.word && x.root == y.root && x.extent == y.extent {
+                true -> same_args(a, b, i + 1, n),
+                _ -> false
+            }
+        },
         _ -> false
-    }
-    machine compare(
-        a: @Frame,
-        b: @Frame,
-        i: u64,
-        n: u64,
-        x: Value,
-        y: Value
-    ) -> bool
-        requires i < 128
-        terminates?
-    {
-        transition x.kind == y.kind && x.word == y.word && x.root == y.root && x.extent == y.extent {
-            true -> same_args(a, b, i + 1, n),
-            _ -> false
-        }
     }
 }
 
@@ -1116,34 +995,26 @@ machine save_slots(
     saved: @mutable SuspendedCalls,
     i: u64
 ) -> bool
-    terminates?
+    requires i <= 1024
+    terminates by 1024u64 - i
 {
     transition {
         i >= src.length -> true,
-        i < 1024 && base <= 256 -> slot(src, base, saved, i, src[i]),
+        i < 1024 && base <= 256 -> {
+            let v: Value = src[i];
+            let end: u64 = saved.count;
+            transition {
+                v.kind == 0 -> save_slots(src, base, saved, i + 1),
+                end < 16384 -> {
+                    saved.values[end] = v;
+                    saved.slots[end] = (base + i) as u16;
+                    saved.count = end + 1;
+                    save_slots(src, base, saved, i + 1)
+                },
+                _ -> false
+            }
+        },
         _ -> false
-    }
-    machine slot(
-        src: @[Value],
-        base: u64,
-        saved: @mutable SuspendedCalls,
-        i: u64,
-        v: Value
-    ) -> bool
-        requires i < 1024, base <= 256
-        terminates?
-    {
-        let end: u64 = saved.count;
-        transition {
-            v.kind == 0 -> save_slots(src, base, saved, i + 1),
-            end < 16384 -> {
-                saved.values[end] = v;
-                saved.slots[end] = (base + i) as u16;
-                saved.count = end + 1;
-                save_slots(src, base, saved, i + 1)
-            },
-            _ -> false
-        }
     }
 }
 
@@ -1156,7 +1027,6 @@ machine suspend_frame(
     ret_dst: u64
 ) -> bool
     requires depth < 8192, did < |arena|::MAX_DECLS, pc < 2048, ret_dst < 1024
-    terminates?
 {
     let first: u64 = saved.count;
     transition first <= 16384 {
@@ -1178,14 +1048,12 @@ machine suspend_frame(
 machine restore(
     stack: @mutable Frames,
     call: SavedCall
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable caller: Frame;
     caller.at_entry = call.at_entry;
     caller.wait_branch = call.wait_branch;
     let first: u64 = call.first as u64;
-    let ok: bool = first <= stack.saved.count && slots(@stack.saved, @mutable caller, first);
+    let ok: bool = first <= 16384 && first <= stack.saved.count && slots(@stack.saved, @mutable caller, first);
     transition ok {
         true -> {
             stack.saved.count = first;
@@ -1199,36 +1067,29 @@ machine restore(
         f: @mutable Frame,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= 16384
+        terminates by 16384u64 - i
     {
         transition {
             i == saved.count -> true,
-            i < saved.count && i < 16384 -> slot(saved, f, i, saved.slots[i] as u64, saved.values[i]),
-            _ -> false
-        }
-    }
-    machine slot(
-        saved: @SuspendedCalls,
-        f: @mutable Frame,
-        i: u64,
-        key: u64,
-        v: Value
-    ) -> bool
-        requires i < 16384
-        terminates?
-    {
-        transition {
-            key < 128 -> {
-                f.places[key] = v;
-                slots(saved, f, i + 1)
-            },
-            key < 256 -> {
-                f.inputs[key - 128] = v;
-                slots(saved, f, i + 1)
-            },
-            key < 1280 -> {
-                f.vals[key - 256] = v;
-                slots(saved, f, i + 1)
+            i < saved.count && i < 16384 -> {
+                let key: u64 = saved.slots[i] as u64;
+                let v: Value = saved.values[i];
+                transition {
+                    key < 128 -> {
+                        f.places[key] = v;
+                        slots(saved, f, i + 1)
+                    },
+                    key < 256 -> {
+                        f.inputs[key - 128] = v;
+                        slots(saved, f, i + 1)
+                    },
+                    key < 1280 -> {
+                        f.vals[key - 256] = v;
+                        slots(saved, f, i + 1)
+                    },
+                    _ -> false
+                }
             },
             _ -> false
         }
@@ -1240,9 +1101,7 @@ machine make_case(
     b: @Bodies,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.dst > 0 && op.dst < 128 {
         true -> ensure_place(op, b, f, mem),
         _ -> false
@@ -1254,7 +1113,6 @@ machine make_case(
         mem: @mutable Memory
     ) -> bool
         requires op.dst < 128
-        terminates?
     {
         let cur: Value = f.places[op.dst];
         transition {
@@ -1274,9 +1132,7 @@ machine make_case(
         f: @mutable Frame,
         mem: @mutable Memory,
         dst_loc: Value
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let tag_cell: u64 = find_cell(mem, location(2, dst_loc.root, dst_loc.word, dst_loc.extent), 1, 1);
         let any_obs: bool = args_obs(op, b, f, 0);
         transition tag_cell > 0 && tag_cell < 256 {
@@ -1294,26 +1150,18 @@ machine make_case(
         f: @Frame,
         k: u64
     ) -> bool
-        terminates?
+        requires k <= 1024
+        terminates by 1024u64 - k
     {
         transition k < op.arg1 && k < 1024 && op.arg0 < 1024 && k < 1024 - op.arg0 {
-            true -> chk_obs(op, b, f, k, b.args[op.arg0 + k]),
+            true -> {
+                let vid: u64 = b.args[op.arg0 + k];
+                transition vid < 1024 && f.vals[vid].observed {
+                    true -> true,
+                    _ -> args_obs(op, b, f, k + 1)
+                }
+            },
             _ -> false
-        }
-        machine chk_obs(
-            op: |psi|::Inst,
-            b: @Bodies,
-            f: @Frame,
-            k: u64,
-            vid: u64
-        ) -> bool
-            requires k < 1024
-            terminates?
-        {
-            transition vid < 1024 && f.vals[vid].observed {
-                true -> true,
-                _ -> args_obs(op, b, f, k + 1)
-            }
         }
     }
     machine write_fields(
@@ -1324,11 +1172,16 @@ machine make_case(
         dst_loc: Value,
         k: u64
     ) -> bool
-        terminates?
+        requires k <= 1024
+        terminates by 1024u64 - k
     {
         transition {
             k == op.arg1 -> true,
-            k < op.arg1 && k < 1024 && op.arg0 < 1024 && k < 1024 - op.arg0 && op.arg0 + k < 1024 -> step_field(op, b, f, mem, dst_loc, k, op.arg0 + k),
+            k < op.arg1 && k < 1024 && op.arg0 < 1024 && k < 1024 - op.arg0 && op.arg0 + k < 1024 ->
+                match step_field(op, b, f, mem, dst_loc, op.arg0 + k) {
+                    true -> write_fields(op, b, f, mem, dst_loc, k + 1),
+                    _ -> false
+                },
             _ -> false
         }
     }
@@ -1338,33 +1191,26 @@ machine make_case(
         f: @Frame,
         mem: @mutable Memory,
         dst_loc: Value,
-        k: u64,
         aidx: u64
     ) -> bool
-        requires k < 1024, aidx < 1024
-        terminates?
+        requires aidx < 1024
     {
         let vid: u64 = b.args[aidx];
         let foff: u64 = b.arg_offs[aidx];
         let fty: u16 = b.arg_types[aidx];
         transition vid > 0 && vid < 1024 && dst_loc.extent <= 1048576 && dst_loc.word < dst_loc.extent && foff < dst_loc.extent - dst_loc.word {
-            true -> store_val(op, b, f, mem, dst_loc, k, f.vals[vid], foff, fty),
+            true -> store_val(mem, dst_loc, f.vals[vid], foff, fty),
             _ -> false
         }
     }
     machine store_val(
-        op: |psi|::Inst,
-        b: @Bodies,
-        f: @Frame,
         mem: @mutable Memory,
         dst_loc: Value,
-        k: u64,
         v: Value,
         foff: u64,
         fty: u16
     ) -> bool
-        requires k < 1024, dst_loc.extent <= 1048576, dst_loc.word < dst_loc.extent, foff < dst_loc.extent - dst_loc.word
-        terminates?
+        requires dst_loc.extent <= 1048576, dst_loc.word < dst_loc.extent, foff < dst_loc.extent - dst_loc.word
     {
         let eff_ty: u16 = match fty != 0 {
             true -> fty,
@@ -1373,34 +1219,25 @@ machine make_case(
         let w: u64 = |psi|::scalar_byte_size(eff_ty);
         let mc: u64 = mem.count;
         transition {
-            v.kind == 3 && copy_agg_cells(mem, v.root, v.word, dst_loc.root, dst_loc.word + foff, dst_loc.extent, 1, mc) ->
-                write_fields(op, b, f, mem, dst_loc, k + 1),
+            v.kind == 3 -> copy_agg_cells(mem, v.root, v.word, dst_loc.root, dst_loc.word + foff, dst_loc.extent, 1, mc),
             v.kind == 1 && w > 0 && w <= 8 -> {
                 let pcell: u64 = find_cell(mem, location(2, dst_loc.root, dst_loc.word + foff, dst_loc.extent), w, 1);
-                write_scalar(op, b, f, mem, dst_loc, k, v, eff_ty, pcell)
+                write_scalar(mem, v, eff_ty, pcell)
             },
             _ -> false
         }
     }
     machine write_scalar(
-        op: |psi|::Inst,
-        b: @Bodies,
-        f: @Frame,
         mem: @mutable Memory,
-        dst_loc: Value,
-        k: u64,
         v: Value,
         eff_ty: u16,
         pcell: u64
-    ) -> bool
-        requires k < 1024
-        terminates?
-    {
+    ) -> bool {
         transition pcell > 0 && pcell < 256 {
             true -> {
                 mem.cells[pcell].word = mask_word(eff_ty, v.word);
                 mem.cells[pcell].observed = v.observed;
-                write_fields(op, b, f, mem, dst_loc, k + 1)
+                true
             },
             _ -> false
         }
@@ -1415,53 +1252,40 @@ machine make_case(
         i: u64,
         lim: u64
     ) -> bool
-        requires dext <= 1048576, doff <= dext
-        terminates?
+        requires i <= 256, dext <= 1048576, doff <= dext
+        terminates by 256u64 - i
     {
         transition i <= lim && i < 256 {
-            true -> chk_cell(mem, sroot, sword, droot, doff, dext, i, lim),
+            true -> {
+                let c: Cell = mem.cells[i];
+                let match_c: bool = c.root == sroot && c.off >= sword && c.off - sword < dext - doff;
+                transition match_c {
+                    true ->
+                        match cp_one(mem, sword, droot, doff, dext, c) {
+                            true -> copy_agg_cells(mem, sroot, sword, droot, doff, dext, i + 1, lim),
+                            _ -> false
+                        },
+                    _ -> copy_agg_cells(mem, sroot, sword, droot, doff, dext, i + 1, lim)
+                }
+            },
             _ -> true
-        }
-        machine chk_cell(
-            mem: @mutable Memory,
-            sroot: u64,
-            sword: u64,
-            droot: u64,
-            doff: u64,
-            dext: u64,
-            i: u64,
-            lim: u64
-        ) -> bool
-            requires i < 256, dext <= 1048576, doff <= dext
-            terminates?
-        {
-            let c: Cell = mem.cells[i];
-            let match_c: bool = c.root == sroot && c.off >= sword && c.off - sword < dext - doff;
-            transition match_c {
-                true -> cp_one(mem, sroot, sword, droot, doff, dext, i, lim, c),
-                _ -> copy_agg_cells(mem, sroot, sword, droot, doff, dext, i + 1, lim)
-            }
         }
         machine cp_one(
             mem: @mutable Memory,
-            sroot: u64,
             sword: u64,
             droot: u64,
             doff: u64,
             dext: u64,
-            i: u64,
-            lim: u64,
             c: Cell
         ) -> bool
-            requires i < 256, dext <= 1048576, doff <= dext, c.off >= sword, c.off - sword < dext - doff
-            terminates?
+            requires dext <= 1048576, doff <= dext, c.off >= sword, c.off - sword < dext - doff
         {
             let dc: u64 = find_cell(mem, location(2, droot, doff + (c.off - sword), dext), c.width, 1);
             transition dc > 0 && dc < 256 {
                 true -> {
                     mem.cells[dc].word = c.word;
                     mem.cells[dc].observed = c.observed;
-                    copy_agg_cells(mem, sroot, sword, droot, doff, dext, i + 1, lim)
+                    true
                 },
                 _ -> false
             }
@@ -1473,9 +1297,7 @@ machine step_get_tag(
     op: |psi|::Inst,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.dst > 0 && op.dst < 1024 && op.arg0 > 0 && op.arg0 < 128 {
         true -> read_tag(op, f, mem),
         _ -> false
@@ -1486,7 +1308,6 @@ machine step_get_tag(
         mem: @mutable Memory
     ) -> bool
         requires op.dst < 1024, op.arg0 < 128
-        terminates?
     {
         let base: Value = f.places[op.arg0];
         let expect_k: u8 = match op.imm != 0 {
@@ -1505,7 +1326,6 @@ machine step_get_tag(
         base: Value
     ) -> bool
         requires op.dst < 1024, base.extent <= 1048576, base.word < base.extent
-        terminates?
     {
         let cell: u64 = find_cell(mem, location(2, base.root, base.word, base.extent), 1, 1);
         transition cell > 0 && cell < 256 {
@@ -1522,9 +1342,7 @@ machine step_case_payload(
     op: |psi|::Inst,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.dst > 0 && op.dst < 1024 && op.arg0 > 0 && op.arg0 < 128 {
         true -> read_pay(op, f, mem),
         _ -> false
@@ -1535,7 +1353,6 @@ machine step_case_payload(
         mem: @mutable Memory
     ) -> bool
         requires op.dst < 1024, op.arg0 < 128
-        terminates?
     {
         let base: Value = f.places[op.arg0];
         let w: u64 = |psi|::scalar_byte_size(op.type_id);
@@ -1554,7 +1371,6 @@ machine step_case_payload(
         w: u64
     ) -> bool
         requires op.dst < 1024, bext <= 1048576, boff < bext, op.imm < bext - boff
-        terminates?
     {
         transition {
             |psi|::is_data_type(op.type_id) -> {
@@ -1575,7 +1391,6 @@ machine step_case_payload(
         cell: u64
     ) -> bool
         requires op.dst < 1024
-        terminates?
     {
         transition cell > 0 && cell < 256 {
             true -> {
@@ -1591,9 +1406,7 @@ machine step_field_read(
     op: |psi|::Inst,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.dst > 0 && op.dst < 1024 && op.arg0 > 0 && op.arg0 < 128 {
         true -> read(op, f, mem),
         _ -> false
@@ -1604,7 +1417,6 @@ machine step_field_read(
         mem: @mutable Memory
     ) -> bool
         requires op.dst < 1024, op.arg0 < 128
-        terminates?
     {
         let base: Value = f.places[op.arg0];
         let expect_k: u8 = match op.op == |psi|::OP_DEREF_FIELD_READ {
@@ -1630,7 +1442,6 @@ machine step_field_read(
         w: u64
     ) -> bool
         requires op.dst < 1024, bext <= 1048576, boff < bext, op.imm < bext - boff
-        terminates?
     {
         transition {
             |psi|::is_data_type(op.type_id) -> {
@@ -1651,7 +1462,6 @@ machine step_field_read(
         cell: u64
     ) -> bool
         requires op.dst < 1024
-        terminates?
     {
         transition cell > 0 && cell < 256 {
             true -> {
@@ -1667,9 +1477,7 @@ machine step_field_write(
     op: |psi|::Inst,
     f: @mutable Frame,
     mem: @mutable Memory
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.dst > 0 && op.dst < 128 && op.arg0 > 0 && op.arg0 < 1024 {
         true -> write(op, f, mem),
         _ -> false
@@ -1680,7 +1488,6 @@ machine step_field_write(
         mem: @mutable Memory
     ) -> bool
         requires op.dst < 128, op.arg0 < 1024
-        terminates?
     {
         let base: Value = f.places[op.dst];
         let v: Value = f.vals[op.arg0];
@@ -1708,7 +1515,6 @@ machine step_field_write(
         w: u64
     ) -> bool
         requires bext <= 1048576, boff < bext, op.imm < bext - boff, w > 0, w <= 8
-        terminates?
     {
         let cell: u64 = find_cell(mem, location(2, broot, boff + op.imm, bext), w, 1);
         write_cell(op, mem, wval, vobs, cell)
@@ -1719,9 +1525,7 @@ machine step_field_write(
         wval: u64,
         vobs: bool,
         cell: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition cell > 0 && cell < 256 {
             true -> {
                 mem.cells[cell].word = mask_word(op.type_id, wval);
@@ -1733,19 +1537,48 @@ machine step_field_write(
     }
 }
 
+data PathStep [copy] {
+    cont: bool;
+    did: u64;
+    pc: u64;
+    depth: u64;
+    result: bool;
+}
+
+machine path_done(
+    result: bool
+) -> PathStep {
+    PathStep { cont: false, did: 0, pc: 0, depth: 0, result: result }
+}
+
+machine path_next(
+    did: u64,
+    pc: u64,
+    depth: u64
+) -> PathStep {
+    PathStep { cont: true, did: did, pc: pc, depth: depth, result: false }
+}
+
 machine path(
     b: @Bodies,
     did: u64,
     pc: u64,
     stack: @mutable Frames,
     mem: @mutable Memory,
-    depth: u64
+    depth: u64,
+    rem: u64
 ) -> bool
-    terminates?
+    terminates by rem
 {
     let pos: u64 = mem.pos;
-    transition did < |arena|::MAX_DECLS && pc > 0 && pc < 2048 && pc >= b.entry[did] && pc <= b.end[did] && mem.steps < 8192 && depth <= 8192 {
-        true -> step(b, did, pc, stack, mem, depth),
+    transition rem > 0 && did < |arena|::MAX_DECLS && pc > 0 && pc < 2048 && pc >= b.entry[did] && pc <= b.end[did] && mem.steps < 8192 && depth <= 8192 {
+        true -> {
+            let next: PathStep = step(b, did, pc, stack, mem, depth);
+            transition next.cont {
+                true -> path(b, next.did, next.pc, stack, mem, next.depth, rem - 1),
+                _ -> next.result
+            }
+        },
         _ -> fail(mem, UNPROVED, pos)
     }
     machine step(
@@ -1755,31 +1588,28 @@ machine path(
         stack: @mutable Frames,
         mem: @mutable Memory,
         depth: u64
-    ) -> bool
+    ) -> PathStep
         requires pc < 2048, depth <= 8192, mem.steps < 8192
-        terminates?
     {
         let op: |psi|::Inst = b.code[pc];
         mem.steps = mem.steps + 1;
         mem.pos = op.src_tok;
         transition {
-            op.op == |psi|::OP_RETURN && depth == 0 -> (op.arg0 == 0 || (op.arg0 < 1024 && stack.current.vals[op.arg0].kind != 0)),
-            op.op == |psi|::OP_RETURN && depth > 0 -> resume(b, stack, mem, depth, op.arg0),
-            op.op == |psi|::OP_JUMP -> path(b, did, op.arg0, stack, mem, depth),
+            op.op == |psi|::OP_RETURN && depth == 0 -> path_done(op.arg0 == 0 || (op.arg0 < 1024 && stack.current.vals[op.arg0].kind != 0)),
+            op.op == |psi|::OP_RETURN && depth > 0 -> resume(stack, mem, depth, op.arg0),
+            op.op == |psi|::OP_JUMP -> path_next(did, op.arg0, depth),
             op.op == |psi|::OP_BRANCH && op.arg0 < 1024 -> branch(b, did, op, stack, mem, depth),
             op.op == |psi|::OP_CALL -> call(b, did, pc, op, stack, mem, depth),
             _ -> ordinary(b, did, pc, op, stack, mem, depth)
         }
     }
     machine resume(
-        b: @Bodies,
         stack: @mutable Frames,
         mem: @mutable Memory,
         depth: u64,
         ret_arg: u64
-    ) -> bool
+    ) -> PathStep
         requires depth > 0, depth <= 8192
-        terminates?
     {
         let caller: SavedCall = stack.saved.calls[depth - 1];
         let pos: u64 = mem.pos;
@@ -1798,9 +1628,9 @@ machine path(
                     _ -> {
                     }
                 };
-                path(b, caller.caller as u64, caller.resume as u64, stack, mem, depth - 1)
+                path_next(caller.caller as u64, caller.resume as u64, depth - 1)
             },
-            _ -> fail(mem, UNPROVED, pos)
+            _ -> path_done(fail(mem, UNPROVED, pos))
         }
     }
     machine ordinary(
@@ -1811,9 +1641,8 @@ machine path(
         stack: @mutable Frames,
         mem: @mutable Memory,
         depth: u64
-    ) -> bool
+    ) -> PathStep
         requires pc < 2048
-        terminates?
     {
         let ok: bool = match {
             op.op == |psi|::OP_NOP -> true,
@@ -1830,8 +1659,8 @@ machine path(
             _ -> value_op(op, @mutable stack.current)
         };
         transition ok {
-            true -> path(b, did, pc + 1, stack, mem, depth),
-            _ -> fail(mem, UNPROVED, op.src_tok)
+            true -> path_next(did, pc + 1, depth),
+            _ -> path_done(fail(mem, UNPROVED, op.src_tok))
         }
     }
     machine branch(
@@ -1841,9 +1670,8 @@ machine path(
         stack: @mutable Frames,
         mem: @mutable Memory,
         depth: u64
-    ) -> bool
+    ) -> PathStep
         requires op.arg0 < 1024
-        terminates?
     {
         let cond: Value = stack.current.vals[op.arg0];
         let yes: bool = cond.word != 0;
@@ -1863,8 +1691,8 @@ machine path(
             }
         };
         transition cond.kind == 1 {
-            true -> path(b, did, taken, stack, mem, depth),
-            _ -> fail(mem, UNPROVED, op.src_tok)
+            true -> path_next(did, taken, depth),
+            _ -> path_done(fail(mem, UNPROVED, op.src_tok))
         }
     }
     machine call(
@@ -1875,9 +1703,8 @@ machine path(
         stack: @mutable Frames,
         mem: @mutable Memory,
         depth: u64
-    ) -> bool
+    ) -> PathStep
         requires pc < 2048
-        terminates?
     {
         // When only a unit return follows, the caller has no more work. Keep its
         // return address and run the callee in the same frame.
@@ -1887,7 +1714,7 @@ machine path(
         transition did < |arena|::MAX_DECLS && depth < 8192 && op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0]
                 && op.imm < 128 {
             true -> invoke(b, did, pc, op, stack, mem, depth, tail),
-            _ -> fail(mem, UNPROVED, op.src_tok)
+            _ -> path_done(fail(mem, UNPROVED, op.src_tok))
         }
     }
     machine invoke(
@@ -1899,9 +1726,8 @@ machine path(
         mem: @mutable Memory,
         depth: u64,
         tail: bool
-    ) -> bool
+    ) -> PathStep
         requires pc < 2048, did < |arena|::MAX_DECLS, op.arg0 < |arena|::MAX_DECLS, depth < 8192
-        terminates?
     {
         let next: u64 = match tail {
             true -> depth,
@@ -1909,8 +1735,8 @@ machine path(
         };
         let entered: bool = enter(b, did, pc, op, stack, mem, depth, tail);
         transition entered {
-            true -> path(b, op.arg0, b.entry[op.arg0], stack, mem, next),
-            _ -> false
+            true -> path_next(op.arg0, b.entry[op.arg0], next),
+            _ -> path_done(false)
         }
     }
     machine enter(
@@ -1924,7 +1750,6 @@ machine path(
         tail: bool
     ) -> bool
         requires pc < 2048, did < |arena|::MAX_DECLS, depth < 8192
-        terminates?
     {
         mutable child: Frame;
         child.at_entry = mem.changed;
@@ -1951,9 +1776,7 @@ machine path(
 public machine verify(
     b: @Bodies,
     entry: u64
-) -> Result
-    terminates?
-{
+) -> Result {
     transition {
         !b.needed -> Result { error: 0, pos: 0 },
         entry > 0 && entry < |arena|::MAX_DECLS && b.entry[entry] > 0 && b.params[entry] == 0 -> run(b, entry),
@@ -1964,11 +1787,10 @@ public machine verify(
         did: u64
     ) -> Result
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         mutable frames: Frames;
         mutable mem: Memory;
-        let ok: bool = path(b, did, b.entry[did], @mutable frames, @mutable mem, 0);
+        let ok: bool = path(b, did, b.entry[did], @mutable frames, @mutable mem, 0, 8192);
         Result {
             error: match ok {
                 true -> 0,
