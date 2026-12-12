@@ -692,3 +692,505 @@ machine kahn_emit_loop(
             }
     }
 }
+
+// 1:1 Omega mirror of Rust's `BinaryHeap<Reverse<usize>>` Kahn topological sort
+// in `references/reference_ends.rs`: maintains a flat binary min-heap of ready
+// dense slot indices so each pop/push runs in O(log N) instead of linear scans.
+
+data HeapPopResult [copy] {
+    next_slot: u64;
+    heap_size: u64;
+}
+
+machine heap_sift_up(
+    ready_heap: @mutable [u64],
+    child_slot: u64
+)
+    requires child_slot < ready_heap.length
+    terminates by child_slot
+{
+    transition child_slot == 0u64 {
+        true -> {
+        },
+        false -> {
+            let parent_slot: u64 = (child_slot - 1u64) / 2u64;
+            let child_value: u64 = ready_heap[child_slot];
+            let parent_value: u64 = ready_heap[parent_slot];
+            transition child_value < parent_value {
+                true -> {
+                    ready_heap[child_slot] = parent_value;
+                    ready_heap[parent_slot] = child_value;
+                    heap_sift_up(ready_heap, parent_slot)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine heap_sift_down(
+    ready_heap: @mutable [u64],
+    heap_size: u64,
+    parent_slot: u64,
+    remaining_steps: u64
+)
+    requires heap_size <= ready_heap.length
+    requires parent_slot < heap_size
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 {
+        true -> {
+        },
+        false -> {
+            let max_parent: u64 = 9223372036854775807u64;
+            transition parent_slot < max_parent {
+                false -> {
+                },
+                true -> {
+                    let left_slot: u64 = parent_slot + parent_slot + 1u64;
+                    transition left_slot < heap_size && left_slot < ready_heap.length {
+                        false -> {
+                        },
+                        true -> {
+                            let parent_value: u64 = ready_heap[parent_slot];
+                            let left_value: u64 = ready_heap[left_slot];
+                            let right_slot: u64 = left_slot + 1u64;
+                            let pick_left: bool = left_value < parent_value;
+                            let best_after_left_slot: u64 = match pick_left {
+                                true -> left_slot,
+                                false -> parent_slot
+                            };
+                            let best_after_left_value: u64 = match pick_left {
+                                true -> left_value,
+                                false -> parent_value
+                            };
+                            let pick_right: bool = match right_slot < heap_size && right_slot < ready_heap.length {
+                                true -> ready_heap[right_slot] < best_after_left_value,
+                                false -> false
+                            };
+                            let smallest_slot: u64 = match pick_right {
+                                true -> right_slot,
+                                false -> best_after_left_slot
+                            };
+                            transition smallest_slot != parent_slot && smallest_slot < heap_size {
+                                true -> {
+                                    let chosen_value: u64 = ready_heap[smallest_slot];
+                                    ready_heap[parent_slot] = chosen_value;
+                                    ready_heap[smallest_slot] = parent_value;
+                                    heap_sift_down(ready_heap, heap_size, smallest_slot, remaining_steps - 1u64)
+                                },
+                                false -> {
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heap_push_slot(
+    ready_heap: @mutable [u64],
+    heap_size: u64,
+    item_slot: u64
+) -> u64
+    requires heap_size < ready_heap.length
+    ensures result == heap_size + 1u64
+    ensures result <= ready_heap.length
+{
+    ready_heap[heap_size] = item_slot;
+    heap_sift_up(ready_heap, heap_size);
+    heap_size + 1u64
+}
+
+machine heap_pop_slot(
+    ready_heap: @mutable [u64],
+    heap_size: u64
+) -> HeapPopResult
+    requires heap_size > 0u64
+    requires heap_size <= ready_heap.length
+    ensures result.heap_size < heap_size
+{
+    let smallest: u64 = ready_heap[0u64];
+    let remaining_size: u64 = heap_size - 1u64;
+    match remaining_size > 0u64 {
+        true -> {
+            ready_heap[0u64] = ready_heap[remaining_size];
+            heap_sift_down(ready_heap, remaining_size, 0u64, remaining_size);
+        },
+        false -> {
+        }
+    };
+    HeapPopResult { next_slot: smallest, heap_size: remaining_size }
+}
+
+machine seed_ready_heap_loop(
+    count: u64,
+    selected: @[bool],
+    in_degree: @[u64],
+    ready_heap: @mutable [u64],
+    slot_cursor: u64,
+    heap_size: u64
+) -> u64
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires count <= ready_heap.length
+    requires slot_cursor <= count
+    requires heap_size <= slot_cursor
+    ensures result <= count
+    terminates by count - slot_cursor
+{
+    transition slot_cursor >= count {
+        true -> heap_size,
+        false -> {
+            let next_heap_size: u64 = match selected[slot_cursor] && in_degree[slot_cursor] == 0u64 {
+                true -> heap_push_slot(ready_heap, heap_size, slot_cursor),
+                false -> heap_size
+            };
+            seed_ready_heap_loop(count, selected, in_degree, ready_heap, slot_cursor + 1u64, next_heap_size)
+        }
+    }
+}
+
+machine decrement_and_enqueue_parents(
+    count: u64,
+    selected: @[bool],
+    deps: @[DepPair],
+    in_degree: @mutable [u64],
+    ready_heap: @mutable [u64],
+    heap_size: u64,
+    child_slot: u64,
+    dep_cursor: u64
+) -> u64
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires count <= ready_heap.length
+    requires heap_size <= ready_heap.length
+    requires dep_cursor <= deps.length
+    ensures result <= ready_heap.length
+    terminates by deps.length - dep_cursor
+{
+    transition dep_cursor >= deps.length {
+        true -> heap_size,
+        false -> {
+            let dep_edge: DepPair = deps[dep_cursor];
+            let next_heap_size: u64 = match dep_edge.child_idx == child_slot && dep_edge.parent_idx < count && selected[dep_edge.parent_idx] {
+                true -> {
+                    let current_degree: u64 = in_degree[dep_edge.parent_idx];
+                    match current_degree > 0u64 {
+                        true -> {
+                            let updated_degree: u64 = current_degree - 1u64;
+                            in_degree[dep_edge.parent_idx] = updated_degree;
+                            match updated_degree == 0u64 && heap_size < ready_heap.length {
+                                true -> heap_push_slot(ready_heap, heap_size, dep_edge.parent_idx),
+                                false -> heap_size
+                            }
+                        },
+                        false -> heap_size
+                    }
+                },
+                false -> heap_size
+            };
+            decrement_and_enqueue_parents(count, selected, deps, in_degree, ready_heap, next_heap_size, child_slot, dep_cursor + 1u64)
+        }
+    }
+}
+
+machine kahn_heap_emit_loop(
+    count: u64,
+    selected: @[bool],
+    deps: @[DepPair],
+    in_degree: @mutable [u64],
+    ready_heap: @mutable [u64],
+    heap_size: u64,
+    out_order: @mutable [u64],
+    emitted_count: u64,
+    total_selected: u64,
+    remaining_steps: u64
+) -> OrderResult
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires count <= ready_heap.length
+    requires count <= out_order.length
+    requires heap_size <= ready_heap.length
+    requires emitted_count <= count
+    terminates by remaining_steps
+{
+    transition emitted_count >= total_selected {
+        true -> OrderResult { status: ERR_OK, emitted_count: emitted_count },
+        false -> {
+            transition remaining_steps == 0u64 || heap_size == 0u64 || emitted_count >= count {
+                true -> OrderResult { status: ERR_CYCLIC_ANCESTRY, emitted_count: emitted_count },
+                false -> {
+                    let popped: HeapPopResult = heap_pop_slot(ready_heap, heap_size);
+                    out_order[emitted_count] = popped.next_slot;
+                    let updated_heap_size: u64 = decrement_and_enqueue_parents(
+                        count,
+                        selected,
+                        deps,
+                        in_degree,
+                        ready_heap,
+                        popped.heap_size,
+                        popped.next_slot,
+                        0u64
+                    );
+                    kahn_heap_emit_loop(
+                        count,
+                        selected,
+                        deps,
+                        in_degree,
+                        ready_heap,
+                        updated_heap_size,
+                        out_order,
+                        emitted_count + 1u64,
+                        total_selected,
+                        remaining_steps - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Flat min-heap Kahn topological ordering mirroring Rust's `BinaryHeap<Reverse<usize>>`.
+public machine order_reference_ends_heap(
+    count: u64,
+    selected: @mutable [bool],
+    deps: @[DepPair],
+    in_degree: @mutable [u64],
+    ready_heap: @mutable [u64],
+    out_order: @mutable [u64]
+) -> OrderResult
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires count <= ready_heap.length
+    requires count <= out_order.length
+{
+    match deps.length == 0u64 {
+        true -> {
+            let emitted_count: u64 = emit_selected_ascending(count, selected, out_order, 0u64, 0u64);
+            OrderResult { status: ERR_OK, emitted_count: emitted_count }
+        },
+        false -> {
+            prune_parents_rounds(count, selected, deps, count);
+            clear_u64s(in_degree, count, 0u64);
+            count_in_degrees_loop(count, selected, deps, in_degree, 0u64);
+            let total_selected: u64 = count_selected_loop(count, selected, 0u64, 0u64);
+            let initial_heap_size: u64 = seed_ready_heap_loop(count, selected, in_degree, ready_heap, 0u64, 0u64);
+            kahn_heap_emit_loop(count, selected, deps, in_degree, ready_heap, initial_heap_size, out_order, 0u64, total_selected, count)
+        }
+    }
+}
+
+// 1:1 Omega port of `Candidates` flat sorted per-position table (`insert` / `push_group`
+// with O(1) ascending-tail fast path and binary-search lookup).
+
+public data PositionKey [copy] {
+    block_id: u64;
+    ordinal: u32;
+}
+
+public data CandidateEntry [copy] {
+    position: PositionKey;
+    candidate_count: u64;
+}
+
+public data PositionLookup [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+public data TableInsertResult [copy] {
+    entry_count: u64;
+    entry_index: u64;
+    replaced: bool;
+}
+
+public machine position_compare(
+    left: PositionKey,
+    right: PositionKey
+) -> i32 {
+    match left.block_id < right.block_id {
+        true -> -1i32,
+        false ->
+            match left.block_id > right.block_id {
+                true -> 1i32,
+                false ->
+                    match left.ordinal < right.ordinal {
+                        true -> -1i32,
+                        false ->
+                            match left.ordinal > right.ordinal {
+                                true -> 1i32,
+                                false -> 0i32
+                            }
+                    }
+            }
+    }
+}
+
+machine candidates_binary_search(
+    entries: @[CandidateEntry],
+    target: PositionKey,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> PositionLookup
+    requires low_index <= high_index
+    requires high_index <= entries.length
+    ensures result.entry_index <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> PositionLookup { found: false, entry_index: low_index },
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> PositionLookup { found: false, entry_index: low_index },
+                true -> {
+                    let ordering: i32 = position_compare(entries[mid_index].position, target);
+                    transition ordering == 0i32 {
+                        true -> PositionLookup { found: true, entry_index: mid_index },
+                        false -> {
+                            transition ordering < 0i32 {
+                                true -> candidates_binary_search(entries, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> candidates_binary_search(entries, target, low_index, mid_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine candidates_find_position(
+    entries: @[CandidateEntry],
+    entry_count: u64,
+    target: PositionKey
+) -> PositionLookup
+    requires entry_count <= entries.length
+    ensures result.entry_index <= entry_count
+{
+    candidates_binary_search(entries, target, 0u64, entry_count, entry_count)
+}
+
+machine shift_candidate_entries_right(
+    entries: @mutable [CandidateEntry],
+    insert_index: u64,
+    cursor: u64
+)
+    requires insert_index <= cursor
+    requires cursor < entries.length
+    terminates by cursor - insert_index
+{
+    transition cursor <= insert_index {
+        true -> {
+        },
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_candidate_entries_right(entries, insert_index, cursor - 1u64)
+        }
+    }
+}
+
+// Mirrors `Candidates::insert` (when `append_counts == false`) and
+// `Candidates::push_group` (when `append_counts == true`) with O(1) ascending-tail
+// fast path before binary search.
+public machine candidates_upsert_position(
+    entries: @mutable [CandidateEntry],
+    entry_count: u64,
+    target: PositionKey,
+    candidate_count: u64,
+    append_counts: bool
+) -> TableInsertResult
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    transition entry_count > 0u64 {
+        true -> {
+            let tail_index: u64 = entry_count - 1u64;
+            let tail_order: i32 = position_compare(entries[tail_index].position, target);
+            transition tail_order < 0i32 {
+                true -> {
+                    transition entry_count < entries.length {
+                        true -> {
+                            entries[entry_count] = CandidateEntry { position: target, candidate_count: candidate_count };
+                            TableInsertResult {
+                                entry_count: entry_count + 1u64,
+                                entry_index: entry_count,
+                                replaced: false
+                            }
+                        },
+                        false -> TableInsertResult {
+                                entry_count: entry_count,
+                                entry_index: tail_index,
+                                replaced: false
+                            }
+                    }
+                },
+                false -> {
+                    transition tail_order == 0i32 {
+                        true -> {
+                            let merged_count: u64 = match append_counts {
+                                true -> entries[tail_index].candidate_count +% candidate_count,
+                                false -> candidate_count
+                            };
+                            entries[tail_index] = CandidateEntry { position: target, candidate_count: merged_count };
+                            TableInsertResult {
+                                entry_count: entry_count,
+                                entry_index: tail_index,
+                                replaced: true
+                            }
+                        },
+                        false -> {
+                            let lookup: PositionLookup = candidates_find_position(@entries[..], entry_count, target);
+                            transition lookup.found && lookup.entry_index < entry_count {
+                                true -> {
+                                    let merged_count: u64 = match append_counts {
+                                        true -> entries[lookup.entry_index].candidate_count +% candidate_count,
+                                        false -> candidate_count
+                                    };
+                                    entries[lookup.entry_index] = CandidateEntry { position: target, candidate_count: merged_count };
+                                    TableInsertResult {
+                                        entry_count: entry_count,
+                                        entry_index: lookup.entry_index,
+                                        replaced: true
+                                    }
+                                },
+                                false -> {
+                                    transition entry_count < entries.length && lookup.entry_index <= entry_count {
+                                        true -> {
+                                            shift_candidate_entries_right(entries, lookup.entry_index, entry_count);
+                                            entries[lookup.entry_index] = CandidateEntry { position: target, candidate_count: candidate_count };
+                                            TableInsertResult {
+                                                entry_count: entry_count + 1u64,
+                                                entry_index: lookup.entry_index,
+                                                replaced: false
+                                            }
+                                        },
+                                        false -> TableInsertResult {
+                                                entry_count: entry_count,
+                                                entry_index: entry_count,
+                                                replaced: false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition entry_count < entries.length {
+                true -> {
+                    entries[0u64] = CandidateEntry { position: target, candidate_count: candidate_count };
+                    TableInsertResult { entry_count: 1u64, entry_index: 0u64, replaced: false }
+                },
+                false -> TableInsertResult { entry_count: 0u64, entry_index: 0u64, replaced: false }
+            }
+        }
+    }
+}

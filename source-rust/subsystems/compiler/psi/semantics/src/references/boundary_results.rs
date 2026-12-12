@@ -454,7 +454,7 @@ pub fn boundary_result_slots(
     let mut inventory = kind
         .owned_slots(types, result.place, result.structural_type)
         .ok_or("boundary result has no complete descriptor inventory")?;
-    if inventory.len() > 1 {
+    if inventory.len() > 1 && !inventory.is_sorted() {
         inventory.sort_unstable();
     }
     let mut slots = Vec::with_capacity(inventory.len());
@@ -497,7 +497,7 @@ pub fn boundary_result_slots(
             });
         }
     }
-    if slots.len() > 1 {
+    if slots.len() > 1 && !slots.is_sorted_by(|left, right| left.path <= right.path) {
         slots.sort_unstable_by(|left, right| left.path.cmp(&right.path));
     }
     Ok(slots)
@@ -788,15 +788,15 @@ pub fn boundary_result_lifetimes_match(
                 };
                 results.push(path(module, types, root.structural_type, result)?);
             }
-            if inputs.len() > 1 {
+            if inputs.len() > 1 && !inputs.is_sorted() {
                 inputs.sort_unstable();
             }
-            if results.len() > 1 {
+            if results.len() > 1 && !results.is_sorted() {
                 results.sort_unstable();
             }
             groups.push((inputs, results));
         }
-        if groups.len() > 1 {
+        if groups.len() > 1 && !groups.is_sorted() {
             groups.sort_unstable();
         }
         Ok(groups)

@@ -139,3 +139,103 @@ public machine test_live_dep_propagation_and_kahn_ordering()
     );
     assert_true(ord_cyc.status == |re|::ERR_CYCLIC_ANCESTRY);
 }
+
+public machine test_heap_kahn_ordering_and_candidates_table()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    // Diamond + branch graph (6 nodes): 5 -> 2, 4 -> 2, 2 -> 0, 3 -> 1, 1 -> 0.
+    // Lexicographically smallest ready first -> [3, 1, 4, 5, 2, 0].
+    let branch_deps: [|re|::DepPair; 5] = [
+        |re|::DepPair { child_idx: 5u64, parent_idx: 2u64 },
+        |re|::DepPair { child_idx: 4u64, parent_idx: 2u64 },
+        |re|::DepPair { child_idx: 2u64, parent_idx: 0u64 },
+        |re|::DepPair { child_idx: 3u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
+    ];
+    mutable selected_linear: [bool; 6] = [true, true, true, true, true, true];
+    mutable in_degree_linear: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable emitted_linear: [bool; 6] = [false, false, false, false, false, false];
+    mutable order_linear: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let linear_result: |re|::OrderResult = |re|::order_reference_ends(
+        6u64,
+        @mutable selected_linear[..],
+        @branch_deps[..],
+        @mutable in_degree_linear[..],
+        @mutable emitted_linear[..],
+        @mutable order_linear[..]
+    );
+
+    mutable selected_heap: [bool; 6] = [true, true, true, true, true, true];
+    mutable in_degree_heap: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable ready_heap: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable order_heap: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let heap_result: |re|::OrderResult = |re|::order_reference_ends_heap(
+        6u64,
+        @mutable selected_heap[..],
+        @branch_deps[..],
+        @mutable in_degree_heap[..],
+        @mutable ready_heap[..],
+        @mutable order_heap[..]
+    );
+    assert_true(linear_result.status == |re|::ERR_OK && heap_result.status == |re|::ERR_OK);
+    assert_true(linear_result.emitted_count == 6u64 && heap_result.emitted_count == 6u64);
+    assert_true(order_heap[0u64] == 3u64 && order_heap[1u64] == 1u64 && order_heap[2u64] == 4u64);
+    assert_true(order_heap[3u64] == 5u64 && order_heap[4u64] == 2u64 && order_heap[5u64] == 0u64);
+    assert_true(order_heap[0u64] == order_linear[0u64] && order_heap[1u64] == order_linear[1u64]);
+    assert_true(order_heap[2u64] == order_linear[2u64] && order_heap[3u64] == order_linear[3u64]);
+    assert_true(order_heap[4u64] == order_linear[4u64] && order_heap[5u64] == order_linear[5u64]);
+
+    // Heap Kahn detects cycles identically.
+    let cycle_deps: [|re|::DepPair; 2] = [
+        |re|::DepPair { child_idx: 0u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
+    ];
+    mutable selected_cycle: [bool; 2] = [true, true];
+    let heap_cycle: |re|::OrderResult = |re|::order_reference_ends_heap(
+        2u64,
+        @mutable selected_cycle[..],
+        @cycle_deps[..],
+        @mutable in_degree_heap[..],
+        @mutable ready_heap[..],
+        @mutable order_heap[..]
+    );
+    assert_true(heap_cycle.status == |re|::ERR_CYCLIC_ANCESTRY);
+
+    // Candidates flat sorted table parity with Rust's `flat_candidates_preserves_sorted_keys_overwrite_and_group_appends`.
+    let empty_entry: |re|::CandidateEntry = |re|::CandidateEntry {
+        position: |re|::PositionKey { block_id: 0u64, ordinal: 0u32 },
+        candidate_count: 0u64
+    };
+    mutable entries: [|re|::CandidateEntry; 6] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let pos_b2_1: |re|::PositionKey = |re|::PositionKey { block_id: 2u64, ordinal: 1u32 };
+    let pos_b1_3: |re|::PositionKey = |re|::PositionKey { block_id: 1u64, ordinal: 3u32 };
+    let pos_b1_0: |re|::PositionKey = |re|::PositionKey { block_id: 1u64, ordinal: 0u32 };
+    let pos_b3_0: |re|::PositionKey = |re|::PositionKey { block_id: 3u64, ordinal: 0u32 };
+
+    let r1: |re|::TableInsertResult = |re|::candidates_upsert_position(@mutable entries[..], 0u64, pos_b2_1, 2u64, false);
+    assert_true(r1.entry_count == 1u64 && !r1.replaced);
+    let r2: |re|::TableInsertResult = |re|::candidates_upsert_position(@mutable entries[..], r1.entry_count, pos_b1_3, 1u64, false);
+    assert_true(r2.entry_count == 2u64 && r2.entry_index == 0u64 && !r2.replaced);
+    let r3: |re|::TableInsertResult = |re|::candidates_upsert_position(@mutable entries[..], r2.entry_count, pos_b2_1, 3u64, false);
+    assert_true(r3.entry_count == 2u64 && r3.entry_index == 1u64 && r3.replaced);
+    assert_true(entries[1u64].candidate_count == 3u64);
+    let r4: |re|::TableInsertResult = |re|::candidates_upsert_position(@mutable entries[..], r3.entry_count, pos_b2_1, 4u64, true);
+    assert_true(r4.entry_count == 2u64 && r4.replaced && entries[1u64].candidate_count == 7u64);
+    let r5: |re|::TableInsertResult = |re|::candidates_upsert_position(@mutable entries[..], r4.entry_count, pos_b1_0, 5u64, true);
+    assert_true(r5.entry_count == 3u64 && r5.entry_index == 0u64 && !r5.replaced);
+    let r6: |re|::TableInsertResult = |re|::candidates_upsert_position(@mutable entries[..], r5.entry_count, pos_b3_0, 9u64, true);
+    assert_true(r6.entry_count == 4u64 && r6.entry_index == 3u64 && !r6.replaced);
+
+    let found_b1_3: |re|::PositionLookup = |re|::candidates_find_position(@entries[..], r6.entry_count, pos_b1_3);
+    assert_true(found_b1_3.found && found_b1_3.entry_index == 1u64 && entries[found_b1_3.entry_index].candidate_count == 1u64);
+    let missing: |re|::PositionLookup = |re|::candidates_find_position(@entries[..], r6.entry_count, |re|::PositionKey { block_id: 2u64, ordinal: 0u32 });
+    assert_true(!missing.found && missing.entry_index == 2u64);
+}

@@ -339,6 +339,16 @@ pub fn candidates_for_machines_in(
     candidates_with(&DescriptorRowSource::of(analyses), only_machines)
 }
 
+fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    if !items.is_sorted() {
+        items.sort_unstable();
+    }
+    items.dedup();
+}
+
 fn candidates_with(
     rows: &DescriptorRowSource<'_, '_>,
     only_machines: Option<&[MachineId]>,
@@ -346,8 +356,7 @@ fn candidates_with(
     let module = rows.module();
     let selected_filter: Option<Vec<MachineId>> = only_machines.map(|machines| {
         let mut sorted = machines.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
+        sort_dedup_if_needed(&mut sorted);
         sorted
     });
     let type_index = rows.type_index();
@@ -412,7 +421,9 @@ fn candidates_with(
     // The analysis reads rows in identity order. Shared rows come in module
     // order, which is identity order in the dense modules this check
     // accepts; rows adapted for this closure alone are sorted here.
-    if let DescriptorRows::Owned(owned) = &mut graph {
+    if let DescriptorRows::Owned(owned) = &mut graph
+        && !owned.is_sorted_by_key(|machine| machine.id)
+    {
         owned.sort_unstable_by_key(|machine| machine.id);
     }
     // The closure above built or read the bundle, so it exists here.
@@ -524,8 +535,7 @@ fn candidates_with(
                     | DescriptorInvocationTarget::PrepareWorker { .. } => {}
                 }
             }
-            row_callees.sort_unstable();
-            row_callees.dedup();
+            sort_dedup_if_needed(row_callees);
         }
 
         let mut index_of = vec![u32::MAX; n];
@@ -577,7 +587,9 @@ fn candidates_with(
                                 break;
                             }
                         }
-                        members.sort_unstable();
+                        if !members.is_sorted() {
+                            members.sort_unstable();
+                        }
                         sccs.push(members);
                     }
                 }
@@ -597,8 +609,7 @@ fn candidates_with(
                     }
                 }
             }
-            deps.sort_unstable();
-            deps.dedup();
+            sort_dedup_if_needed(&mut deps);
             remaining_callees[scc_id] = deps.len();
             for dep_scc in deps {
                 scc_callers[dep_scc].push(scc_id);
@@ -990,8 +1001,7 @@ fn required_contents(
             contents.push(((block.id, ordinal), location));
         }
     }
-    contents.sort_unstable();
-    contents.dedup();
+    sort_dedup_if_needed(&mut contents);
     Ok(contents)
 }
 
@@ -1031,7 +1041,9 @@ fn analyze_block_graph(
         Vec::new()
     } else {
         let mut sorted: Vec<BlockId> = machine.blocks.iter().map(|b| b.id).collect();
-        sorted.sort_unstable();
+        if !sorted.is_sorted() {
+            sorted.sort_unstable();
+        }
         sorted
     };
     let slot_of = |id: BlockId| -> Option<usize> {
@@ -1376,7 +1388,11 @@ fn build_dead_tail_cutoff(
             }
         } else {
             latest_first.extend(0..place_count);
-            latest_first.sort_unstable_by_key(|&i| std::cmp::Reverse(touches[i].last_ordinal));
+            if !latest_first.is_sorted_by_key(|&slot| std::cmp::Reverse(touches[slot].last_ordinal))
+            {
+                latest_first
+                    .sort_unstable_by_key(|&slot| std::cmp::Reverse(touches[slot].last_ordinal));
+            }
         }
         let mut settled = vec![false; place_count];
         for seed in latest_first {
@@ -1490,33 +1506,27 @@ fn machine_candidates(
         .iter()
         .filter(|parameter| parameter.access == StructuralAccess::Owned)
     {
-        let group_idx =
-            match grouped_by_type.binary_search_by_key(&parameter.structural_type, |(ty, _)| *ty) {
-                Ok(idx) => idx,
-                Err(idx) => {
-                    let template = DescriptorSlotKind::BorrowedStorage
-                        .owned_inventory_template_indexed(type_index, parameter.structural_type)
-                        .ok_or_else(|| {
-                            Error::local(
-                                machine.id,
-                                None,
-                                "incoming reference disposition has no finite owned slot inventory",
-                            )
-                        })?;
-                    grouped_by_type.insert(
-                        idx,
-                        (
-                            parameter.structural_type,
-                            group_symmetric_slots(&template.slots, &index_symmetry),
-                        ),
-                    );
-                    idx
-                }
-            };
+        let groups = grouped_slots_for_type(
+            &mut grouped_by_type,
+            parameter.structural_type,
+            &index_symmetry,
+            || {
+                DescriptorSlotKind::BorrowedStorage
+                    .owned_inventory_template_indexed(type_index, parameter.structural_type)
+                    .map(|template| template.slots.as_slice())
+                    .ok_or_else(|| {
+                        Error::local(
+                            machine.id,
+                            None,
+                            "incoming reference disposition has no finite owned slot inventory",
+                        )
+                    })
+            },
+        )?;
         // Only known descriptor leaves can receive an individual release.
         // Unknown contents stay with the whole carrier; its ownership walk
         // still owes every possible claim and contained loan.
-        for group in &grouped_by_type[group_idx].1 {
+        for group in groups {
             let slot = DescriptorLocation {
                 root: parameter.place,
                 path: group.rep_path.to_vec(),
@@ -1547,33 +1557,26 @@ fn machine_candidates(
                 .iter()
                 .filter(|parameter| parameter.access == StructuralAccess::Owned)
             {
-                let group_idx = match grouped_by_type
-                    .binary_search_by_key(&parameter.structural_type, |(ty, _)| *ty)
-                {
-                    Ok(idx) => idx,
-                    Err(idx) => {
-                        let template = DescriptorSlotKind::BorrowedStorage
+                let groups = grouped_slots_for_type(
+                    &mut grouped_by_type,
+                    parameter.structural_type,
+                    &index_symmetry,
+                    || {
+                        DescriptorSlotKind::BorrowedStorage
                             .owned_inventory_template_indexed(type_index, parameter.structural_type)
+                            .map(|template| template.slots.as_slice())
                             .ok_or_else(|| {
                                 Error::local(
                                     machine.id,
                                     None,
                                     "incoming reference disposition has no finite owned slot inventory",
                                 )
-                            })?;
-                        grouped_by_type.insert(
-                            idx,
-                            (
-                                parameter.structural_type,
-                                group_symmetric_slots(&template.slots, &index_symmetry),
-                            ),
-                        );
-                        idx
-                    }
-                };
+                            })
+                    },
+                )?;
                 // A branch-joined reference arrives via a block parameter even
                 // though no individual arm is must-authorized after the join.
-                for group in &grouped_by_type[group_idx].1 {
+                for group in groups {
                     let slot = DescriptorLocation {
                         root: parameter.place,
                         path: group.rep_path.to_vec(),
@@ -1777,22 +1780,13 @@ fn machine_candidates(
                     lifetimes.push(lifetime);
                 }
             } else {
-                let group_idx = match grouped_by_type
-                    .binary_search_by_key(&output.structural_type, |(ty, _)| *ty)
-                {
-                    Ok(idx) => idx,
-                    Err(idx) => {
-                        grouped_by_type.insert(
-                            idx,
-                            (
-                                output.structural_type,
-                                group_symmetric_slots(&template.slots, &index_symmetry),
-                            ),
-                        );
-                        idx
-                    }
-                };
-                for group in &grouped_by_type[group_idx].1 {
+                let groups = grouped_slots_for_type(
+                    &mut grouped_by_type,
+                    output.structural_type,
+                    &index_symmetry,
+                    || Ok(template.slots.as_slice()),
+                )?;
+                for group in groups {
                     let slot = DescriptorLocation {
                         root: output.place,
                         path: group.rep_path.to_vec(),
@@ -1822,7 +1816,9 @@ fn machine_candidates(
     // including across a branch join where the child only survives via a block
     // parameter. Order the child before every surviving home of the parent loan.
     if !retained_inputs.is_empty() {
-        retained_inputs.sort_unstable_by_key(|(at, _)| *at);
+        if !retained_inputs.is_sorted_by_key(|(at, _)| *at) {
+            retained_inputs.sort_unstable_by_key(|(at, _)| *at);
+        }
         let materialize_compact =
             |compact: &CompactLifetime| -> (FlatLocationMap, Option<FlatLocationMap>) {
                 let auth = {
@@ -1835,8 +1831,7 @@ fn machine_candidates(
                             locs.push(compact.authorized.locs[id as usize].clone());
                         });
                         if !locs.is_empty() {
-                            locs.sort_unstable();
-                            locs.dedup();
+                            sort_dedup_if_needed(&mut locs);
                             out.push((positions[pos_idx as usize], locs));
                         }
                     }
@@ -1846,12 +1841,13 @@ fn machine_candidates(
                             locs.push(compact.authorized.locs[id as usize].clone());
                         });
                         if !locs.is_empty() {
-                            locs.sort_unstable();
-                            locs.dedup();
+                            sort_dedup_if_needed(&mut locs);
                             out.push((pos, locs));
                         }
                     }
-                    if !compact.authorized.overflow.is_empty() {
+                    if !compact.authorized.overflow.is_empty()
+                        && !out.is_sorted_by_key(|(pos, _)| *pos)
+                    {
                         out.sort_unstable_by_key(|(pos, _)| *pos);
                     }
                     out
@@ -1863,8 +1859,7 @@ fn machine_candidates(
                         let mut locs = Vec::new();
                         set.for_each_bit(|id| locs.push(s.locs[id as usize].clone()));
                         if !locs.is_empty() {
-                            locs.sort_unstable();
-                            locs.dedup();
+                            sort_dedup_if_needed(&mut locs);
                             out.push((positions[pos_idx as usize], locs));
                         }
                     }
@@ -1872,12 +1867,11 @@ fn machine_candidates(
                         let mut locs = Vec::new();
                         set.for_each_bit(|id| locs.push(s.locs[id as usize].clone()));
                         if !locs.is_empty() {
-                            locs.sort_unstable();
-                            locs.dedup();
+                            sort_dedup_if_needed(&mut locs);
                             out.push((pos, locs));
                         }
                     }
-                    if !s.overflow.is_empty() {
+                    if !s.overflow.is_empty() && !out.is_sorted_by_key(|(pos, _)| *pos) {
                         out.sort_unstable_by_key(|(pos, _)| *pos);
                     }
                     out
@@ -1990,8 +1984,7 @@ fn machine_candidates(
                         auth_set.for_each_bit(|id| {
                             list.push(parent.rep.authorized.locs[id as usize].clone());
                         });
-                        list.sort_unstable();
-                        list.dedup();
+                        sort_dedup_if_needed(&mut list);
                         list
                     });
                     if parent.expansion.matches_input(input, authorities) {
@@ -2090,8 +2083,7 @@ fn machine_candidates(
     }
     let mut overflow_dead_grouped: FlatLocationMap = Vec::new();
     if !overflow_dead.is_empty() {
-        overflow_dead.sort_unstable();
-        overflow_dead.dedup();
+        sort_dedup_if_needed(&mut overflow_dead);
         for (at, loc) in overflow_dead {
             if let Some((last_at, locs)) = overflow_dead_grouped.last_mut()
                 && *last_at == at
@@ -2177,45 +2169,38 @@ fn machine_candidates(
         }
     }
     for bucket in &mut live.by_pos {
-        if bucket.len() > 1 {
-            bucket.sort_unstable();
-            bucket.dedup();
-        }
+        sort_dedup_if_needed(bucket);
     }
     for (_, bucket) in &mut live.overflow {
-        if bucket.len() > 1 {
-            bucket.sort_unstable();
-            bucket.dedup();
-        }
+        sort_dedup_if_needed(bucket);
     }
     // A parent descriptor backs every child, even when the parent has no
     // direct observation left. Closing only its own use interval would erase
     // the resource the child's permission still depends on.
     for (idx, deps) in dependencies.by_pos.iter_mut().enumerate() {
         if !deps.is_empty() {
-            deps.sort_unstable();
-            deps.dedup();
+            sort_dedup_if_needed(deps);
             propagate_live_dependencies(deps, &mut live.by_pos[idx]);
         }
     }
     for (at, deps) in &mut dependencies.overflow {
         if !deps.is_empty() {
-            deps.sort_unstable();
-            deps.dedup();
+            sort_dedup_if_needed(deps);
             propagate_live_dependencies(deps, live.entry_mut(*at, &predecessors));
         }
     }
     let mut dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)> = Vec::new();
     for (idx, mut locs) in dead_by_pos.into_iter().enumerate() {
         if !locs.is_empty() {
-            locs.sort_unstable();
-            locs.dedup();
+            sort_dedup_if_needed(&mut locs);
             dead_entries.push((positions[idx], locs));
         }
     }
     if !overflow_dead_grouped.is_empty() {
         dead_entries.extend(overflow_dead_grouped);
-        dead_entries.sort_unstable_by_key(|(at, _)| *at);
+        if !dead_entries.is_sorted_by_key(|(at, _)| *at) {
+            dead_entries.sort_unstable_by_key(|(at, _)| *at);
+        }
     }
     type ResolvedPathCache = Vec<(
         Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
@@ -2251,9 +2236,11 @@ fn machine_candidates(
                 }
             };
             let cache = &mut resolved_paths[bucket_idx].1;
-            let path = match cache.binary_search_by(|(k, _)| k.as_slice().cmp(&location.path)) {
-                Ok(idx) => cache[idx].1.clone(),
-                Err(insert_idx) => {
+            let cache_entry_index = match cache
+                .binary_search_by(|(k, _)| k.as_slice().cmp(&location.path))
+            {
+                Ok(existing_index) => existing_index,
+                Err(insert_index) => {
                     let (path, _) = type_index
                         .resolved_path(root_type, &location.path, |_, view, _| {
                             match type_index.find(view)?.shape {
@@ -2288,11 +2275,11 @@ fn machine_candidates(
                             };
                             tip.shape.is_borrowed_descriptor().then_some(path)
                         };
-                    cache.insert(insert_idx, (location.path.clone(), resolved.clone()));
-                    resolved
+                    cache.insert(insert_index, (location.path.clone(), resolved));
+                    insert_index
                 }
             };
-            let Some(path) = path else {
+            let Some(resolved_path) = cache[cache_entry_index].1.as_deref() else {
                 continue;
             };
             for (position, segment) in location.path.iter().enumerate() {
@@ -2320,7 +2307,7 @@ fn machine_candidates(
                 Some(Candidate {
                     argument: StructuralArgument {
                         place: root,
-                        path,
+                        path: resolved_path.to_vec(),
                         access: StructuralAccess::Owned,
                     },
                     unproved_case: None,
@@ -2383,25 +2370,28 @@ fn machine_candidates(
             }
         }
         debug_assert!(dep_edges.is_sorted());
-        // Maintain `ready` in descending dense-index order so `.pop()` emits
-        // the lexicographically smallest `DescriptorLocation` first.
-        let mut ready: Vec<usize> = (0..selected.len())
-            .rev()
-            .filter(|&idx| selected[idx].1.is_some() && children[idx] == 0)
+        // Maintain `ready` as a flat min-heap (`BinaryHeap<Reverse<usize>>`) so
+        // `.pop()` emits the lexicographically smallest `DescriptorLocation` first
+        // in O(log N) without shifting a sorted `Vec`.
+        let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> = (0..selected.len())
+            .filter(|&slot| selected[slot].1.is_some() && children[slot] == 0)
+            .map(std::cmp::Reverse)
             .collect();
         let mut remaining = selected.iter().filter(|(_, c)| c.is_some()).count();
         let mut ordered = Vec::with_capacity(remaining);
-        while let Some(next_idx) = ready.pop() {
-            let candidate = selected[next_idx].1.take().expect("selected reference end");
+        while let Some(std::cmp::Reverse(next_slot)) = ready.pop() {
+            let candidate = selected[next_slot]
+                .1
+                .take()
+                .expect("selected reference end");
             remaining -= 1;
             ordered.push(candidate);
-            let start = dep_edges.partition_point(|&(child_idx, _)| child_idx < next_idx);
-            let end = dep_edges.partition_point(|&(child_idx, _)| child_idx <= next_idx);
-            for &(_, parent_idx) in &dep_edges[start..end] {
-                children[parent_idx] -= 1;
-                if children[parent_idx] == 0 {
-                    let pos = ready.partition_point(|&existing| existing > parent_idx);
-                    ready.insert(pos, parent_idx);
+            let start = dep_edges.partition_point(|&(child_idx, _)| child_idx < next_slot);
+            let end = dep_edges.partition_point(|&(child_idx, _)| child_idx <= next_slot);
+            for &(_, parent_slot) in &dep_edges[start..end] {
+                children[parent_slot] -= 1;
+                if children[parent_slot] == 0 {
+                    ready.push(std::cmp::Reverse(parent_slot));
                 }
             }
         }
@@ -2417,6 +2407,57 @@ fn machine_candidates(
         }
     }
     Ok(candidates)
+}
+
+fn grouped_slots_for_type<'a, 't>(
+    grouped_by_type: &'a mut Vec<(
+        semantic_vocabulary::StructuralTypeId,
+        Vec<SlotSymmetryGroup<'t>>,
+    )>,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    index_symmetry: &FixedIndexSymmetry,
+    resolve_slots: impl FnOnce() -> Result<
+        &'t [Vec<crate::descriptor_lifetimes::DescriptorPathSegment>],
+        Error,
+    >,
+) -> Result<&'a [SlotSymmetryGroup<'t>], Error> {
+    let group_index = if let Some((last_type, _)) = grouped_by_type.last() {
+        match (*last_type).cmp(&structural_type) {
+            std::cmp::Ordering::Equal => grouped_by_type.len() - 1,
+            std::cmp::Ordering::Less => {
+                let slots = resolve_slots()?;
+                grouped_by_type.push((
+                    structural_type,
+                    group_symmetric_slots(slots, index_symmetry),
+                ));
+                grouped_by_type.len() - 1
+            }
+            std::cmp::Ordering::Greater => {
+                match grouped_by_type.binary_search_by_key(&structural_type, |(ty, _)| *ty) {
+                    Ok(existing_index) => existing_index,
+                    Err(insert_index) => {
+                        let slots = resolve_slots()?;
+                        grouped_by_type.insert(
+                            insert_index,
+                            (
+                                structural_type,
+                                group_symmetric_slots(slots, index_symmetry),
+                            ),
+                        );
+                        insert_index
+                    }
+                }
+            }
+        }
+    } else {
+        let slots = resolve_slots()?;
+        grouped_by_type.push((
+            structural_type,
+            group_symmetric_slots(slots, index_symmetry),
+        ));
+        0
+    };
+    Ok(&grouped_by_type[group_index].1)
 }
 
 struct PositionMap<T> {
