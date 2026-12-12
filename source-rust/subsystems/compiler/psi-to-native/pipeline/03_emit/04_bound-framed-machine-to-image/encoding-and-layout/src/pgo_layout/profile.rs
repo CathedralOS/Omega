@@ -50,7 +50,9 @@ fn finalize_sorted_last_wins<K: Ord, V>(entries: &mut Vec<(K, V)>) {
     if entries.len() <= 1 {
         return;
     }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if !entries.is_sorted_by_key(|(key, _)| key) {
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+    }
     let mut write = 0usize;
     let len = entries.len();
     for read in 0..len {
@@ -93,6 +95,19 @@ impl PgoBlockProfile {
         count: u64,
     ) {
         let key = (machine.get(), src.0, dst.0);
+        if let Some((last_key, last_count)) = self.edges.last_mut() {
+            if key > *last_key {
+                self.edges.push((key, count));
+                return;
+            }
+            if key == *last_key {
+                *last_count = count;
+                return;
+            }
+        } else {
+            self.edges.push((key, count));
+            return;
+        }
         match self
             .edges
             .binary_search_by_key(&key, |&(entry_key, _)| entry_key)

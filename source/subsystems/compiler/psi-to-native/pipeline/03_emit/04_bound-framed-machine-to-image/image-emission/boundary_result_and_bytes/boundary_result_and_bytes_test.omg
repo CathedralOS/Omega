@@ -1,0 +1,333 @@
+use boundary_result_and_bytes.omg as brb;
+
+public trait BoundaryResultAndBytesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    word: u32
+)
+    requires buf.length >= 4u64 && offset <= buf.length - 4u64
+{
+    buf[offset] = (word & 255u32) as u8;
+    buf[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
+    buf[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
+    buf[offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
+}
+
+machine valid_read_byte_decl(
+) -> |brb|::ReadByteDeclaration {
+    |brb|::ReadByteDeclaration {
+        is_sum: true,
+        case_count: 2u64,
+        declaration_identity: 1u32,
+        empty_case_id: 1u32,
+        empty_case_identity: 2u32,
+        empty_field_count: 0u64,
+        byte_case_id: 2u32,
+        byte_case_identity: 3u32,
+        byte_field_count: 1u64,
+        byte_field_identity: 4u32,
+        byte_field_is_erased: false,
+        byte_field_kind: |brb|::FIELD_KIND_BOUNDED_INTEGER,
+        integer_is_address: false,
+        integer_is_signed: true,
+        integer_has_known_bits: true,
+        integer_bits: 32u32,
+        bound_min: 0i64,
+        bound_max: 255i64
+    }
+}
+
+public machine test_hosted_read_byte_declaration_validation()
+    satisfies BoundaryResultAndBytesTests::run
+    crashes? Trap
+{
+    let valid_bounded: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    require_true(|brb|::hosted_read_byte_declaration_is_valid(@valid_bounded));
+
+    // Scalar i32 is also accepted.
+    mutable valid_scalar: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    valid_scalar.byte_field_kind = |brb|::FIELD_KIND_SCALAR_INTEGER;
+    require_true(|brb|::hosted_read_byte_declaration_is_valid(@valid_scalar));
+
+    // Parameterized integer width (unknown bits) is rejected.
+    mutable param_width: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    param_width.byte_field_kind = |brb|::FIELD_KIND_SCALAR_INTEGER;
+    param_width.integer_has_known_bits = false;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@param_width));
+
+    // All 8 non-canonical mutations from `result_placement/tests.rs` are rejected.
+    mutable m0: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m0.declaration_identity = 0u32;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m0));
+
+    mutable m1: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m1.empty_case_identity = 0u32;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m1));
+
+    mutable m2: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m2.byte_case_identity = 0u32;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m2));
+
+    mutable m3: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m3.byte_field_identity = 0u32;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m3));
+
+    mutable m4: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m4.byte_case_id = m4.empty_case_id;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m4));
+
+    mutable m5: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m5.empty_case_id = 3u32;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m5));
+
+    mutable m6: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m6.byte_case_identity = m6.empty_case_identity;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m6));
+
+    mutable m7: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    m7.byte_field_is_erased = true;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@m7));
+
+    // Narrower bounded integer (0..=127) is rejected.
+    mutable narrow_bounds: |brb|::ReadByteDeclaration = valid_read_byte_decl();
+    narrow_bounds.bound_max = 127i64;
+    require_true(!|brb|::hosted_read_byte_declaration_is_valid(@narrow_bounds));
+}
+
+public machine test_linux_write_line_custody_x86_64_and_aarch64()
+    satisfies BoundaryResultAndBytesTests::run
+    crashes? Trap
+{
+    // Layout boundary checks matching target_x86_64 and target_aarch64 tests.
+    let x86_overflow: |brb|::WriteLineLayoutResult = |brb|::x86_64_write_line_layout(|brb|::I32_MAX_U64 - 2u64);
+    require_true(!x86_overflow.valid);
+
+    let arm_overflow: |brb|::WriteLineLayoutResult = |brb|::aarch64_write_line_layout(|brb|::AARCH64_MAX_PAYLOAD_BYTES - 1u64);
+    require_true(!arm_overflow.valid);
+
+    let arm_wide: |brb|::WriteLineLayoutResult = |brb|::aarch64_write_line_layout(65535u64);
+    require_true(arm_wide.valid && arm_wide.data_start == 52u64 && arm_wide.data_end == 65588u64 && arm_wide.total_bytes == 65588u64);
+
+    // Literal "hi" (2 bytes, payload "hi\n" = 3 bytes).
+    let literal: [u8; 2] = [104u8, 105u8];
+
+    // 1. x86_64 stub: 52 code bytes + 3 payload bytes = 55 bytes total.
+    let x86_layout: |brb|::WriteLineLayoutResult = |brb|::x86_64_write_line_layout(2u64);
+    require_true(x86_layout.valid && x86_layout.data_start == 52u64 && x86_layout.total_bytes == 55u64);
+    mutable x86_stub: [u8; 55] = [
+        191u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        141u8,
+        53u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        186u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        184u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        72u8,
+        133u8,
+        192u8,
+        15u8,
+        142u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        1u8,
+        198u8,
+        72u8,
+        41u8,
+        194u8,
+        15u8,
+        133u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        233u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        11u8,
+        104u8,
+        105u8,
+        10u8
+    ];
+    // target(8) = 12 + 40 = 52
+    write_u32_le(@mutable x86_stub[..], 8u64, 40u32);
+    // payload length = 3
+    write_u32_le(@mutable x86_stub[..], 13u64, 3u32);
+    // target(29) = 33 + 17 = 50
+    write_u32_le(@mutable x86_stub[..], 29u64, 17u32);
+    // target(41) = 45 - 28 = 17 => 0xFFFF_FFE4 = 4294967268
+    write_u32_le(@mutable x86_stub[..], 41u64, 4294967268u32);
+    // target(46) = 50 + 5 = 55
+    write_u32_le(@mutable x86_stub[..], 46u64, 5u32);
+
+    let x86_settlement: |brb|::LinuxWriteLineSettlement = |brb|::LinuxWriteLineSettlement {
+        object_format: |brb|::OBJECT_FORMAT_ELF,
+        architecture: |brb|::ARCH_X86_64,
+        realization_kind: |brb|::REALIZATION_LINUX_WRITE_LINE,
+        byte_sequence_argument_count: 1u64,
+        scalar_argument_count: 0u64,
+        runtime_scalar_argument_count: 0u64,
+        argument_count: 1u64,
+        argument_matches_custody: true,
+        custody_argument_path_is_empty: true,
+        custody_is_borrowed_view_byte_sequence: true,
+        native_result_is_unit: true,
+        settlement_code_offset: 0u64,
+        settlement_byte_count: 55u64,
+        custody_code_offset: 0u64,
+        custody_code_byte_count: 52u64,
+        custody_data_offset: 52u64,
+        custody_data_byte_count: 3u64,
+        custody_literal_byte_count: 2u64
+    };
+    require_true(|brb|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
+
+    // Flipping a bit in the x86_64 retry branch target or trailing newline rejects custody.
+    x86_stub[41u64] = x86_stub[41u64] ^ 1u8;
+    require_true(!|brb|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
+    x86_stub[41u64] = x86_stub[41u64] ^ 1u8;
+    x86_stub[54u64] = 0u8;
+    require_true(!|brb|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
+
+    // 2. aarch64 stub: 48 code bytes + 3 payload bytes + 1 zero pad byte = 52 bytes total.
+    let arm_layout: |brb|::WriteLineLayoutResult = |brb|::aarch64_write_line_layout(2u64);
+    require_true(arm_layout.valid && arm_layout.data_start == 48u64 && arm_layout.data_end == 51u64 && arm_layout.total_bytes == 52u64);
+    mutable arm_stub: [u8; 52] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        104u8,
+        105u8,
+        10u8,
+        0u8
+    ];
+    // word 0: adr x1, #48 => 0x1000_0001 | ((48 >> 2) << 5) = 0x1000_0181 = 268435841
+    write_u32_le(@mutable arm_stub[..], 0u64, 268435841u32);
+    // word 1: movz x2, #3 => 0xd280_0002 | (3 << 5) = 0xd280_0062 = 3531604066
+    write_u32_le(@mutable arm_stub[..], 4u64, 3531604066u32);
+    // words 2..10: loop_words
+    write_u32_le(@mutable arm_stub[..], 8u64, 3531606024u32);
+    write_u32_le(@mutable arm_stub[..], 12u64, 3531604000u32);
+    write_u32_le(@mutable arm_stub[..], 16u64, 3556769793u32);
+    write_u32_le(@mutable arm_stub[..], 20u64, 4043309087u32);
+    write_u32_le(@mutable arm_stub[..], 24u64, 1409286317u32);
+    write_u32_le(@mutable arm_stub[..], 28u64, 2332033057u32);
+    write_u32_le(@mutable arm_stub[..], 32u64, 3942645826u32);
+    write_u32_le(@mutable arm_stub[..], 36u64, 1426063169u32);
+    // word 10 (skip = 10): b #(52/4 - 10 = 3) => 0x1400_0003 = 335544323
+    write_u32_le(@mutable arm_stub[..], 40u64, 335544323u32);
+    // word 11: brk #0 => 0xd420_0000 = 3558866944
+    write_u32_le(@mutable arm_stub[..], 44u64, 3558866944u32);
+
+    let arm_settlement: |brb|::LinuxWriteLineSettlement = |brb|::LinuxWriteLineSettlement {
+        object_format: |brb|::OBJECT_FORMAT_ELF,
+        architecture: |brb|::ARCH_AARCH64,
+        realization_kind: |brb|::REALIZATION_LINUX_WRITE_LINE,
+        byte_sequence_argument_count: 1u64,
+        scalar_argument_count: 0u64,
+        runtime_scalar_argument_count: 0u64,
+        argument_count: 1u64,
+        argument_matches_custody: true,
+        custody_argument_path_is_empty: true,
+        custody_is_borrowed_view_byte_sequence: true,
+        native_result_is_unit: true,
+        settlement_code_offset: 0u64,
+        settlement_byte_count: 52u64,
+        custody_code_offset: 0u64,
+        custody_code_byte_count: 48u64,
+        custody_data_offset: 48u64,
+        custody_data_byte_count: 3u64,
+        custody_literal_byte_count: 2u64
+    };
+    require_true(|brb|::linux_write_line_custody_is_exact(@arm_settlement, @arm_stub[..], true, @literal[..]));
+
+    // Non-zero alignment padding byte must be rejected.
+    arm_stub[51u64] = 1u8;
+    require_true(!|brb|::linux_write_line_custody_is_exact(@arm_settlement, @arm_stub[..], true, @literal[..]));
+}

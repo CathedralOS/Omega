@@ -144,15 +144,18 @@ pub(super) fn check_ordinary_exit_roster(
     }
     let encoded = &encoding.decoded;
     let layout_rows = unique_layout_rows(layout)?;
-    let mut seen: Vec<MachineId> = Vec::with_capacity(contract.functions.len());
-    for (claimed, function) in contract.functions.iter().zip(&selected.functions) {
-        let inserted = match seen.binary_search(&claimed.machine) {
-            Ok(_) => false,
-            Err(pos) => {
-                seen.insert(pos, claimed.machine);
-                true
-            }
-        };
+    let layout_functions = layout.functions();
+    let mut layout_function_index: Option<Vec<(MachineId, usize)>> = None;
+    let mut frame_function_index: Option<Vec<(MachineId, usize)>> = None;
+    let mut protocol_function_ids: Option<Vec<MachineId>> = None;
+    let mut seen = FlatMachineSet::with_capacity(contract.functions.len());
+    for (function_index, (claimed, function)) in contract
+        .functions
+        .iter()
+        .zip(&selected.functions)
+        .enumerate()
+    {
+        let inserted = seen.insert(claimed.machine);
         require_artifact(
             claimed.machine == function.machine
                 && inserted
@@ -162,11 +165,30 @@ pub(super) fn check_ordinary_exit_roster(
         let machine_function = exits
             .function(claimed.machine)
             .ok_or(FunctionRosterMismatch(claimed.machine))?;
-        let layout_function = layout
-            .functions()
-            .iter()
-            .find(|row| row.machine == claimed.machine)
-            .ok_or(FunctionRosterMismatch(claimed.machine))?;
+        let layout_function = if let Some(row) = layout_functions
+            .get(function_index)
+            .filter(|row| row.machine == claimed.machine)
+        {
+            row
+        } else {
+            let index = layout_function_index.get_or_insert_with(|| {
+                let mut entries: Vec<(MachineId, usize)> = layout_functions
+                    .iter()
+                    .enumerate()
+                    .map(|(row_index, row)| (row.machine, row_index))
+                    .collect();
+                if !entries.is_sorted_by_key(|&(machine, _)| machine) {
+                    entries.sort_by_key(|&(machine, _)| machine);
+                }
+                entries
+            });
+            let row_index = index
+                .binary_search_by_key(&claimed.machine, |&(machine, _)| machine)
+                .ok()
+                .map(|slot| index[slot].1)
+                .ok_or(FunctionRosterMismatch(claimed.machine))?;
+            &layout_functions[row_index]
+        };
         if machine_function.blocks.len() != function.blocks.len()
             || layout_function.blocks.len() != function.blocks.len()
         {
@@ -174,21 +196,52 @@ pub(super) fn check_ordinary_exit_roster(
         }
         let function_frame = frame
             .map(|(frame, _)| {
-                frame
-                    .plan()
-                    .functions
-                    .iter()
-                    .find(|row| row.machine == claimed.machine)
-                    .ok_or(FunctionRosterMismatch(claimed.machine))
+                let frame_functions = &frame.plan().functions;
+                if let Some(row) = frame_functions
+                    .get(function_index)
+                    .filter(|row| row.machine == claimed.machine)
+                {
+                    Ok(row)
+                } else {
+                    let index = frame_function_index.get_or_insert_with(|| {
+                        let mut entries: Vec<(MachineId, usize)> = frame_functions
+                            .iter()
+                            .enumerate()
+                            .map(|(row_index, row)| (row.machine, row_index))
+                            .collect();
+                        if !entries.is_sorted_by_key(|&(machine, _)| machine) {
+                            entries.sort_by_key(|&(machine, _)| machine);
+                        }
+                        entries
+                    });
+                    let row_index = index
+                        .binary_search_by_key(&claimed.machine, |&(machine, _)| machine)
+                        .ok()
+                        .map(|slot| index[slot].1)
+                        .ok_or(FunctionRosterMismatch(claimed.machine))?;
+                    Ok(&frame_functions[row_index])
+                }
             })
             .transpose()?;
-        if let Some((_, protocol)) = frame
-            && !protocol
+        if let Some((_, protocol)) = frame {
+            let has_protocol_function = protocol
                 .functions
-                .iter()
-                .any(|row| row.machine == claimed.machine)
-        {
-            return Err(FunctionRosterMismatch(claimed.machine));
+                .get(function_index)
+                .is_some_and(|row| row.machine == claimed.machine)
+                || {
+                    let ids = protocol_function_ids.get_or_insert_with(|| {
+                        let mut ids: Vec<MachineId> =
+                            protocol.functions.iter().map(|row| row.machine).collect();
+                        if !ids.is_sorted() {
+                            ids.sort_unstable();
+                        }
+                        ids
+                    });
+                    ids.binary_search(&claimed.machine).is_ok()
+                };
+            if !has_protocol_function {
+                return Err(FunctionRosterMismatch(claimed.machine));
+            }
         }
         let (allowed, link_write) = frame_permissions(physical, function_frame)?;
         let exact_control_privileged_exit = function_frame
@@ -210,18 +263,51 @@ pub(super) fn check_ordinary_exit_roster(
         let mut returns = claimed.returns.iter();
         let mut process_exits = claimed.process_exits.iter();
         let mut crashes = claimed.crashes.iter();
-        for block in &function.blocks {
-            let machine_block = machine_function
+        let mut machine_block_index: Option<Vec<(SelectedBlockId, usize)>> = None;
+        let mut layout_block_ids: Option<Vec<SelectedBlockId>> = None;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let machine_block = if let Some(row) = machine_function
                 .blocks
-                .iter()
-                .find(|row| row.block == block.id)
-                .ok_or(BlockRosterMismatch(block.id))?;
-            if !layout_function
-                .blocks
-                .iter()
-                .any(|row| row.block == block.id)
-                || machine_block.instructions.len() != block.instructions.len()
+                .get(block_index)
+                .filter(|row| row.block == block.id)
             {
+                row
+            } else {
+                let index = machine_block_index.get_or_insert_with(|| {
+                    let mut entries: Vec<(SelectedBlockId, usize)> = machine_function
+                        .blocks
+                        .iter()
+                        .enumerate()
+                        .map(|(row_index, row)| (row.block, row_index))
+                        .collect();
+                    if !entries.is_sorted_by_key(|&(block_id, _)| block_id) {
+                        entries.sort_by_key(|&(block_id, _)| block_id);
+                    }
+                    entries
+                });
+                let row_index = index
+                    .binary_search_by_key(&block.id, |&(block_id, _)| block_id)
+                    .ok()
+                    .map(|slot| index[slot].1)
+                    .ok_or(BlockRosterMismatch(block.id))?;
+                &machine_function.blocks[row_index]
+            };
+            let has_layout_block = layout_function
+                .blocks
+                .get(block_index)
+                .is_some_and(|row| row.block == block.id)
+                || {
+                    let ids = layout_block_ids.get_or_insert_with(|| {
+                        let mut ids: Vec<SelectedBlockId> =
+                            layout_function.blocks.iter().map(|row| row.block).collect();
+                        if !ids.is_sorted() {
+                            ids.sort_unstable();
+                        }
+                        ids
+                    });
+                    ids.binary_search(&block.id).is_ok()
+                };
+            if !has_layout_block || machine_block.instructions.len() != block.instructions.len() {
                 return Err(BlockRosterMismatch(block.id));
             }
             for (origin, actual) in block.instructions.iter().zip(&machine_block.instructions) {
@@ -511,4 +597,84 @@ fn check_claimed_return(
         _ => return Err(ArtifactMismatch),
     }
     Ok(())
+}
+
+const FLAT_MACHINE_HASH_THRESHOLD: usize = 16;
+
+struct FlatMachineSet {
+    entries: Vec<MachineId>,
+    buckets: Vec<usize>,
+}
+
+impl FlatMachineSet {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_machine(machine: MachineId) -> usize {
+        let mixed = machine.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_entries: usize) {
+        let bucket_count = (min_entries.saturating_mul(2)).max(32).next_power_of_two();
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, usize::MAX);
+        let mask = bucket_count - 1;
+        for (entry_index, &machine) in self.entries.iter().enumerate() {
+            let mut bucket_index = Self::hash_machine(machine) & mask;
+            while self.buckets[bucket_index] != usize::MAX {
+                bucket_index = (bucket_index + 1) & mask;
+            }
+            self.buckets[bucket_index] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, machine: MachineId) -> bool {
+        if self.buckets.is_empty() {
+            match self.entries.last().copied() {
+                None => {
+                    self.entries.push(machine);
+                    return true;
+                }
+                Some(last) if machine > last => {
+                    self.entries.push(machine);
+                    return true;
+                }
+                Some(last) if machine == last => return false,
+                Some(_) => {}
+            }
+            if self.entries.len() < FLAT_MACHINE_HASH_THRESHOLD {
+                match self.entries.binary_search(&machine) {
+                    Ok(_) => return false,
+                    Err(slot) => {
+                        self.entries.insert(slot, machine);
+                        return true;
+                    }
+                }
+            }
+            self.rebuild_buckets(self.entries.len() + 1);
+        } else if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            self.rebuild_buckets(self.entries.len() + 1);
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_machine(machine) & mask;
+        loop {
+            let entry_index = self.buckets[bucket_index];
+            if entry_index == usize::MAX {
+                let new_index = self.entries.len();
+                self.entries.push(machine);
+                self.buckets[bucket_index] = new_index;
+                return true;
+            }
+            if self.entries[entry_index] == machine {
+                return false;
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
 }

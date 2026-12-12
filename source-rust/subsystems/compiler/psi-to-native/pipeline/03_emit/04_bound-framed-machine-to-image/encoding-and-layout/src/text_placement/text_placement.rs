@@ -120,6 +120,18 @@ impl MachineOffsetTable {
             self.dense[raw] = offset;
             return true;
         }
+        if let Some(&(last_machine, _)) = self.sparse.last() {
+            if machine > last_machine {
+                self.sparse.push((machine, offset));
+                return true;
+            }
+            if machine == last_machine {
+                return false;
+            }
+        } else {
+            self.sparse.push((machine, offset));
+            return true;
+        }
         match self.sparse.binary_search_by_key(&machine, |&(id, _)| id) {
             Ok(_) => false,
             Err(slot) => {

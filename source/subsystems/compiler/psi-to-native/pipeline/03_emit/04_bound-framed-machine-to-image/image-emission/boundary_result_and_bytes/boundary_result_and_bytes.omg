@@ -1,0 +1,420 @@
+// Hosted read-byte structural result placement and Linux write-line byte-sequence custody validation.
+// Ported 1:1 from:
+// - `image-emission/src/object_artifact/replay/boundary/result_placement.rs`
+// - `image-emission/src/object_artifact/replay/boundary/byte_sequence_custody.rs`
+// - `targets/target-x86_64/src/write_line.rs`
+// - `targets/target-aarch64/src/write_line.rs`
+
+public const FIELD_KIND_OTHER: u32 = 0u32;
+public const FIELD_KIND_SCALAR_INTEGER: u32 = 1u32;
+public const FIELD_KIND_BOUNDED_INTEGER: u32 = 2u32;
+
+public const OBJECT_FORMAT_ELF: u32 = 1u32;
+public const OBJECT_FORMAT_MACHO: u32 = 2u32;
+public const OBJECT_FORMAT_PE: u32 = 3u32;
+
+public const ARCH_X86_64: u32 = 1u32;
+public const ARCH_AARCH64: u32 = 2u32;
+public const ARCH_WASM32: u32 = 3u32;
+public const ARCH_WASM64: u32 = 4u32;
+
+public const REALIZATION_OTHER: u32 = 0u32;
+public const REALIZATION_LINUX_WRITE_LINE: u32 = 1u32;
+
+public const X86_64_WRITE_LINE_CODE_BYTES: u64 = 52u64;
+public const I32_MAX_U64: u64 = 2147483647u64;
+public const AARCH64_MAX_PAYLOAD_BYTES: u64 = 1048576u64;
+
+public data ReadByteDeclaration [copy] {
+    is_sum: bool;
+    case_count: u64;
+    declaration_identity: u32;
+    empty_case_id: u32;
+    empty_case_identity: u32;
+    empty_field_count: u64;
+    byte_case_id: u32;
+    byte_case_identity: u32;
+    byte_field_count: u64;
+    byte_field_identity: u32;
+    byte_field_is_erased: bool;
+    byte_field_kind: u32;
+    integer_is_address: bool;
+    integer_is_signed: bool;
+    integer_has_known_bits: bool;
+    integer_bits: u32;
+    bound_min: i64;
+    bound_max: i64;
+}
+
+public data WriteLineLayoutResult [copy] {
+    valid: bool;
+    data_start: u64;
+    data_end: u64;
+    total_bytes: u64;
+}
+
+public data LinuxWriteLineSettlement [copy] {
+    object_format: u32;
+    architecture: u32;
+    realization_kind: u32;
+    byte_sequence_argument_count: u64;
+    scalar_argument_count: u64;
+    runtime_scalar_argument_count: u64;
+    argument_count: u64;
+    argument_matches_custody: bool;
+    custody_argument_path_is_empty: bool;
+    custody_is_borrowed_view_byte_sequence: bool;
+    native_result_is_unit: bool;
+    settlement_code_offset: u64;
+    settlement_byte_count: u64;
+    custody_code_offset: u64;
+    custody_code_byte_count: u64;
+    custody_data_offset: u64;
+    custody_data_byte_count: u64;
+    custody_literal_byte_count: u64;
+}
+
+// Mirrors `result_placement.rs::hosted_read_byte_declaration_is_valid`.
+public machine hosted_read_byte_declaration_is_valid(
+    declaration: @ReadByteDeclaration
+) -> bool {
+    let basic_valid: bool = declaration.is_sum && declaration.case_count == 2u64 && declaration.empty_field_count == 0u64 && declaration.byte_field_count == 1u64
+        && declaration.declaration_identity != 0u32 && declaration.empty_case_identity != 0u32 && declaration.byte_case_identity != 0u32 && declaration.byte_field_identity != 0u32
+        && declaration.empty_case_id < declaration.byte_case_id && declaration.empty_case_identity != declaration.byte_case_identity && !declaration.byte_field_is_erased;
+    match basic_valid {
+        false -> false,
+        true -> {
+            let signed_i32_ok: bool = !declaration.integer_is_address && declaration.integer_is_signed && declaration.integer_has_known_bits && declaration.integer_bits == 32u32;
+            match declaration.byte_field_kind == FIELD_KIND_SCALAR_INTEGER {
+                true -> signed_i32_ok,
+                false ->
+                    match declaration.byte_field_kind == FIELD_KIND_BOUNDED_INTEGER {
+                        true -> signed_i32_ok && declaration.bound_min <= 0i64 && declaration.bound_max >= 255i64,
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `target_x86_64::write_line::layout`.
+public machine x86_64_write_line_layout(
+    literal_byte_count: u64
+) -> WriteLineLayoutResult {
+    // payload = literal_byte_count + 1; payload + 2 must fit in i32::MAX.
+    match literal_byte_count <= I32_MAX_U64 - 3u64 {
+        false -> WriteLineLayoutResult {
+                valid: false,
+                data_start: 0u64,
+                data_end: 0u64,
+                total_bytes: 0u64
+            },
+        true -> {
+            let payload: u64 = literal_byte_count + 1u64;
+            let end_offset: u64 = X86_64_WRITE_LINE_CODE_BYTES + payload;
+            WriteLineLayoutResult {
+                valid: true,
+                data_start: X86_64_WRITE_LINE_CODE_BYTES,
+                data_end: end_offset,
+                total_bytes: end_offset
+            }
+        }
+    }
+}
+
+// Mirrors `target_aarch64::write_line::layout`.
+public machine aarch64_write_line_layout(
+    literal_byte_count: u64
+) -> WriteLineLayoutResult {
+    match literal_byte_count <= AARCH64_MAX_PAYLOAD_BYTES - 2u64 {
+        false -> WriteLineLayoutResult {
+                valid: false,
+                data_start: 0u64,
+                data_end: 0u64,
+                total_bytes: 0u64
+            },
+        true -> {
+            let payload: u64 = literal_byte_count + 1u64;
+            let start_offset: u64 = match payload > 65535u64 {
+                true -> 52u64,
+                false -> 48u64
+            };
+            let end_offset: u64 = start_offset + payload;
+            let aligned_total: u64 = (end_offset + 3u64) & 18446744073709551612u64;
+            WriteLineLayoutResult {
+                valid: true,
+                data_start: start_offset,
+                data_end: end_offset,
+                total_bytes: aligned_total
+            }
+        }
+    }
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    byte_offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64
+{
+    let b0: u32 = bytes[byte_offset] as u32;
+    let b1: u32 = bytes[byte_offset + 1u64] as u32;
+    let b2: u32 = bytes[byte_offset + 2u64] as u32;
+    let b3: u32 = bytes[byte_offset + 3u64] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+machine x86_64_rel32_target_matches(
+    bytes: @[u8],
+    field_offset: u64,
+    expected_target: u64
+) -> bool
+    requires bytes.length >= 4u64 && field_offset <= bytes.length - 4u64
+{
+    let raw_word: u32 = read_u32_le(bytes, field_offset);
+    let next_rip: u64 = field_offset + 4u64;
+    let is_negative: bool = (raw_word & 2147483648u32) != 0u32;
+    match is_negative {
+        false -> {
+            let delta_pos: u64 = raw_word as u64;
+            next_rip <= 18446744073709551615u64 - delta_pos && next_rip + delta_pos == expected_target
+        },
+        true -> {
+            // Two's complement magnitude: (0x1_0000_0000 - raw_word).
+            let delta_neg: u64 = 4294967296u64 - (raw_word as u64);
+            next_rip >= delta_neg && next_rip - delta_neg == expected_target
+        }
+    }
+}
+
+machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> compare_byte(left, right, 0u64)
+    }
+
+    machine compare_byte(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= left.length && left.length == right.length
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            false -> true,
+            true -> {
+                transition left[byte_index] == right[byte_index] {
+                    false -> false,
+                    true -> compare_byte(left, right, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine bytes_all_zero(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> bool
+    requires start_offset <= end_offset && end_offset <= bytes.length
+{
+    check_zero(bytes, start_offset, end_offset)
+
+    machine check_zero(
+        bytes: @[u8],
+        byte_offset: u64,
+        end_offset: u64
+    ) -> bool
+        requires byte_offset <= end_offset && end_offset <= bytes.length
+        terminates by end_offset - byte_offset
+    {
+        transition byte_offset < end_offset {
+            false -> true,
+            true -> {
+                transition bytes[byte_offset] == 0u8 {
+                    false -> false,
+                    true -> check_zero(bytes, byte_offset + 1u64, end_offset)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `target_x86_64::write_line::decode(bytes) == Some(expected_literal)`.
+public machine x86_64_write_line_decode_matches(
+    bytes: @[u8],
+    expected_literal: @[u8]
+) -> bool {
+    transition bytes.length >= X86_64_WRITE_LINE_CODE_BYTES {
+        false -> false,
+        true -> {
+            let payload_len: u64 = read_u32_le(bytes, 13u64) as u64;
+            transition payload_len >= 1u64 {
+                false -> false,
+                true -> {
+                    let literal_len: u64 = payload_len - 1u64;
+                    let layout: WriteLineLayoutResult = x86_64_write_line_layout(literal_len);
+                    transition layout.valid && layout.data_start < layout.data_end && layout.data_end <= layout.total_bytes && bytes.length == layout.total_bytes
+                            && expected_literal.length == literal_len {
+                        false -> false,
+                        true -> {
+                            let prefix_ok: bool = bytes[0u64] == 191u8 && bytes[1u64] == 1u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
+                                && bytes[5u64] == 72u8 && bytes[6u64] == 141u8 && bytes[7u64] == 53u8 && x86_64_rel32_target_matches(
+                                bytes,
+                                8u64,
+                                layout.data_start
+                            ) && bytes[12u64] == 186u8;
+                            let syscall_loop_ok: bool = bytes[17u64] == 184u8 && bytes[18u64] == 1u8 && bytes[19u64] == 0u8 && bytes[20u64] == 0u8
+                                && bytes[21u64] == 0u8 && bytes[22u64] == 15u8 && bytes[23u64] == 5u8 && bytes[24u64] == 72u8 && bytes[25u64] == 133u8
+                                && bytes[26u64] == 192u8 && bytes[27u64] == 15u8 && bytes[28u64] == 142u8 && x86_64_rel32_target_matches(bytes, 29u64, 50u64);
+                            let retry_and_trap_ok: bool = bytes[33u64] == 72u8 && bytes[34u64] == 1u8 && bytes[35u64] == 198u8 && bytes[36u64] == 72u8
+                                && bytes[37u64] == 41u8 && bytes[38u64] == 194u8 && bytes[39u64] == 15u8 && bytes[40u64] == 133u8 && x86_64_rel32_target_matches(
+                                bytes,
+                                41u64,
+                                17u64
+                            ) && bytes[45u64] == 233u8 && x86_64_rel32_target_matches(bytes, 46u64, layout.total_bytes) && bytes[50u64] == 15u8
+                                && bytes[51u64] == 11u8;
+                            match prefix_ok && syscall_loop_ok && retry_and_trap_ok {
+                                false -> false,
+                                true -> {
+                                    let newline_offset: u64 = layout.data_end - 1u64;
+                                    let literal_slice: @[u8] = @bytes[layout.data_start..newline_offset];
+                                    bytes[newline_offset] == 10u8 && slices_equal(literal_slice, expected_literal)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `target_aarch64::write_line::decode(bytes) == Some(expected_literal)`.
+public machine aarch64_write_line_decode_matches(
+    bytes: @[u8],
+    expected_literal: @[u8]
+) -> bool {
+    transition bytes.length >= 48u64 {
+        false -> false,
+        true -> {
+            let adr: u32 = read_u32_le(bytes, 0u64);
+            let low: u32 = read_u32_le(bytes, 4u64);
+            let high: u32 = read_u32_le(bytes, 8u64);
+            transition (adr & 2667577375u32) == 268435457u32 && (low & 4292870175u32) == 3531603970u32 {
+                false -> false,
+                true -> {
+                    let has_movk: bool = (high & 4292870175u32) == 4070572034u32;
+                    let low_imm: u32 = (low >> 5u32) & 65535u32;
+                    let length_u32: u32 = match has_movk {
+                        true -> low_imm | (((high >> 5u32) & 65535u32) << 16u32),
+                        false -> low_imm
+                    };
+                    let call_word_index: u64 = match has_movk {
+                        true -> 3u64,
+                        false -> 2u64
+                    };
+                    let length_u64: u64 = length_u32 as u64;
+                    transition length_u64 >= 1u64 {
+                        false -> false,
+                        true -> {
+                            let literal_len: u64 = length_u64 - 1u64;
+                            let layout: WriteLineLayoutResult = aarch64_write_line_layout(literal_len);
+                            let data_offset_u32: u32 = (((adr >> 5u32) & 524287u32) << 2u32) | ((adr >> 29u32) & 3u32);
+                            let skip_word_index: u64 = call_word_index + 8u64;
+                            let skip_byte_offset: u64 = skip_word_index * 4u64;
+                            let brk_byte_offset: u64 = skip_byte_offset + 4u64;
+                            transition layout.valid && layout.data_start < layout.data_end && layout.data_end <= layout.total_bytes && bytes.length == layout.total_bytes
+                                    && brk_byte_offset <= bytes.length - 4u64 && expected_literal.length == literal_len && (data_offset_u32 as u64) == layout.data_start
+                                    && (call_word_index + 10u64) * 4u64 == layout.data_start {
+                                false -> false,
+                                true -> {
+                                    let loop_base: u64 = call_word_index * 4u64;
+                                    let loop_ok: bool = read_u32_le(bytes, loop_base) == 3531606024u32 && read_u32_le(bytes, loop_base + 4u64) == 3531604000u32
+                                        && read_u32_le(bytes, loop_base + 8u64) == 3556769793u32 && read_u32_le(bytes, loop_base + 12u64) == 4043309087u32
+                                        && read_u32_le(bytes, loop_base + 16u64) == 1409286317u32 && read_u32_le(bytes, loop_base + 20u64) == 2332033057u32
+                                        && read_u32_le(bytes, loop_base + 24u64) == 3942645826u32 && read_u32_le(bytes, loop_base + 28u64) == 1426063169u32;
+                                    let skip_branch: u32 = read_u32_le(bytes, skip_byte_offset);
+                                    let brk_word: u32 = read_u32_le(bytes, brk_byte_offset);
+                                    let total_words: u64 = layout.total_bytes / 4u64;
+                                    let skip_ok: bool = (skip_branch & 4227858432u32) == 335544320u32 && total_words >= skip_word_index && ((skip_branch & 67108863u32) as u64) == total_words - skip_word_index
+                                        && brk_word == 3558866944u32;
+                                    match loop_ok && skip_ok {
+                                        false -> false,
+                                        true -> {
+                                            let newline_offset: u64 = layout.data_end - 1u64;
+                                            let literal_slice: @[u8] = @bytes[layout.data_start..newline_offset];
+                                            bytes_all_zero(bytes, layout.data_end, layout.total_bytes) && bytes[newline_offset] == 10u8 && slices_equal(
+                                                literal_slice,
+                                                expected_literal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `byte_sequence_custody.rs::linux_write_line_custody_is_exact`.
+public machine linux_write_line_custody_is_exact(
+    settlement: @LinuxWriteLineSettlement,
+    function_bytes: @[u8],
+    has_function_bytes: bool,
+    expected_literal: @[u8]
+) -> bool {
+    let arch_supported: bool = settlement.architecture == ARCH_X86_64 || settlement.architecture == ARCH_AARCH64;
+    let contract_ok: bool = settlement.realization_kind == REALIZATION_LINUX_WRITE_LINE && settlement.byte_sequence_argument_count == 1u64 && settlement.object_format == OBJECT_FORMAT_ELF
+        && arch_supported && settlement.scalar_argument_count == 0u64 && settlement.runtime_scalar_argument_count == 0u64 && settlement.argument_count == 1u64
+        && settlement.argument_matches_custody && settlement.custody_argument_path_is_empty && settlement.custody_is_borrowed_view_byte_sequence
+        && settlement.native_result_is_unit;
+    transition contract_ok {
+        false -> false,
+        true -> {
+            let layout: WriteLineLayoutResult = match settlement.architecture == ARCH_X86_64 {
+                true -> x86_64_write_line_layout(settlement.custody_literal_byte_count),
+                false -> aarch64_write_line_layout(settlement.custody_literal_byte_count)
+            };
+            transition layout.valid && layout.data_start <= layout.data_end {
+                false -> false,
+                true -> {
+                    let data_len: u64 = layout.data_end - layout.data_start;
+                    let offsets_ok: bool = settlement.settlement_byte_count == layout.total_bytes && settlement.custody_code_offset == settlement.settlement_code_offset
+                        && settlement.custody_code_byte_count == layout.data_start && settlement.settlement_code_offset <= 18446744073709551615u64 - layout.data_start
+                        && settlement.settlement_code_offset + layout.data_start == settlement.custody_data_offset && settlement.custody_data_byte_count == data_len;
+                    transition offsets_ok {
+                        false -> false,
+                        true -> {
+                            transition has_function_bytes {
+                                false -> true,
+                                true -> {
+                                    transition settlement.settlement_code_offset <= function_bytes.length && layout.total_bytes <= function_bytes.length - settlement.settlement_code_offset {
+                                        false -> false,
+                                        true -> {
+                                            let slice_start: u64 = settlement.settlement_code_offset;
+                                            let slice_end: u64 = slice_start + layout.total_bytes;
+                                            let stub_bytes: @[u8] = @function_bytes[slice_start..slice_end];
+                                            match settlement.architecture == ARCH_X86_64 {
+                                                true -> x86_64_write_line_decode_matches(stub_bytes, expected_literal),
+                                                false -> aarch64_write_line_decode_matches(stub_bytes, expected_literal)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
