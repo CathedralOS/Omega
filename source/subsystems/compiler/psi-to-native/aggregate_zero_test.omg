@@ -1,0 +1,121 @@
+// A scalar zero in a whole-record store initializes all reserved bytes.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/check_state.omg as checked_state;
+use {compiler_psi}/psi.omg;
+use driver/driver.omg as native;
+use representations/output_buffer.omg as buffer;
+use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as words;
+
+public trait AggregateZeroTests {
+    machine run(
+        program: @mutable |pops|::ProgramArena,
+        body: @mutable |psi|::TerminalMachine,
+        checked: @mutable |checked_state|::CheckState,
+        output: @mutable |buffer|::OutputBuffer
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match !condition {
+        true -> {
+            crash Trap;
+        },
+        _ -> {
+        }
+    };
+}
+
+machine contains_word(
+    output: @|buffer|::OutputBuffer,
+    offset: u64,
+    expected: u32
+) -> bool
+    requires offset <= 65536
+    terminates by 65536 - offset
+{
+    transition {
+        offset > 65532 || offset + 4 > output.len -> false,
+        |words|::read_u32_le(@output.bytes[..], offset) == expected -> true,
+        _ -> contains_word(output, offset + 4, expected)
+    }
+}
+
+machine stack_aggregate_initialization(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    checked: @mutable |checked_state|::CheckState,
+    output: @mutable |buffer|::OutputBuffer
+)
+    satisfies AggregateZeroTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    |psi|::reset_terminal_machine(body);
+    |psi|::set_machine_address_bytes(body, 8);
+    program.types[3].byte_size = 536;
+    program.types[3].align = 8;
+    let layout: u16 = ((|psi|::TY_LAYOUT_BASE as u64) + 3) as u16;
+    program.decls[11].kind = |arena|::DECL_MACHINE;
+    body.decl_id = 11;
+    body.ret_type = |psi|::TY_UNIT;
+    body.ok = true;
+    checked.ok = true;
+    checked.err_kind = |checked_state|::CHK_OK;
+    let record: u64 = |psi|::push_place_sized(
+        body,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: layout,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 3
+        },
+        536,
+        8,
+        0
+    );
+    let initial: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: initial, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_STORE, type_id: layout, dst: record, arg0: initial, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: 3, term_inst: 3 }, 0);
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(3, program, body, checked, output));
+    // 33 pairs, then one last doubleword. The record begins at sp+8.
+    require_true(contains_word(output, 0, 0x910023F0u32));
+    require_true(contains_word(output, 0, 0xD2800431u32));
+    require_true(contains_word(output, 0, 0xA8817E1Fu32));
+    require_true(contains_word(output, 0, 0xB5FFFFD1u32));
+    require_true(contains_word(output, 0, 0xF900021Fu32));
+    // An ordinary store of a nonzero value must never clear its destination.
+    body.insts[1].imm = 1;
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(3, program, body, checked, output));
+    require_true(!contains_word(output, 0, 0xA9007E1Fu32));
+    // A packed byte array must stop at its final byte, even for a short tail.
+    body.insts[1].imm = 0;
+    body.frame_bytes = 23;
+    body.places[1].type_id = |psi|::TY_ARRAY;
+    body.places[1].elem_type = |psi|::TY_U8;
+    body.places[1].field_count = 23;
+    body.places[1].byte_offset = 23;
+    body.insts[2].type_id = |psi|::TY_ARRAY;
+    |buffer|::reset_output(output);
+    require_true(|native|::emit_body(2, program, body, checked, output));
+    require_true(contains_word(output, 0, 0xA9007E1Fu32));
+    require_true(contains_word(output, 0, 0xB900121Fu32));
+    require_true(contains_word(output, 0, 0x79002A1Fu32));
+    require_true(contains_word(output, 0, 0x39005A1Fu32));
+}
