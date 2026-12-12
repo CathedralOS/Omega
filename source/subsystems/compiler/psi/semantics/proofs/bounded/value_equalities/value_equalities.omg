@@ -198,6 +198,60 @@ machine value_defs_lower_bound(
     }
 }
 
+machine value_def_probe_hit(
+    rows: @[ValueDefEntry],
+    delta: u64,
+    value_id: u64
+) -> bool
+    requires delta > 0u64 && delta < rows.length
+{
+    let cur_id: u64 = rows[delta].value_id;
+    let prev_id: u64 = rows[delta - 1u64].value_id;
+    cur_id == value_id && prev_id < value_id
+}
+
+machine find_value_def_start(
+    rows: @[ValueDefEntry],
+    len: u64,
+    value_id: u64
+) -> u64
+    requires len <= rows.length
+    ensures result <= len
+{
+    transition len == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let first: u64 = rows[0u64].value_id;
+            transition value_id < first {
+                true -> len,
+                _ -> {
+                    transition value_id == first {
+                        true -> 0u64,
+                        _ -> {
+                            let last: u64 = rows[len - 1u64].value_id;
+                            transition value_id > last {
+                                true -> len,
+                                _ -> {
+                                    let delta: u64 = value_id - first;
+                                    transition delta > 0u64 && delta < len && delta < rows.length {
+                                        true -> {
+                                            transition value_def_probe_hit(rows, delta, value_id) {
+                                                true -> delta,
+                                                _ -> value_defs_lower_bound(rows, len, value_id)
+                                            }
+                                        },
+                                        _ -> value_defs_lower_bound(rows, len, value_id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine probe_other_index(
     ve: @ValueEqualities,
     target: ScalarKey,
@@ -285,7 +339,7 @@ public machine ve_lookup(
                 true -> ve.value_def_len,
                 _ -> VE_MAX_DEFS
             };
-            let start: u64 = value_defs_lower_bound(@ve.value_defs[..], vn, original.value_id);
+            let start: u64 = find_value_def_start(@ve.value_defs[..], vn, original.value_id);
             scan_value_run(ve, def_n, vn, original, start)
         },
         _ ->
@@ -400,16 +454,34 @@ public machine ve_add_equality(
                             match left.kind == SCALAR_VALUE {
                                 true -> {
                                     let vn: u64 = ve.value_def_len;
-                                    match vn >= VE_MAX_DEFS {
-                                        true -> VE_ERR_FULL,
-                                        _ -> {
+                                    transition vn < VE_MAX_DEFS {
+                                        false -> VE_ERR_FULL,
+                                        true -> {
                                             ve.defs[pos] = ScalarDef { left: left, right: right };
                                             ve.def_len = pos + 1u64;
-                                            let slot: u64 = value_defs_lower_bound(@ve.value_defs[..], vn, left.value_id);
-                                            shift_value_defs(@mutable ve.value_defs[..], slot, vn);
-                                            ve.value_defs[slot] = ValueDefEntry { value_id: left.value_id, pos: pos };
-                                            ve.value_def_len = vn + 1u64;
-                                            VE_OK
+                                            transition vn == 0u64 {
+                                                true -> {
+                                                    ve.value_defs[0u64] = ValueDefEntry { value_id: left.value_id, pos: pos };
+                                                    ve.value_def_len = 1u64;
+                                                    VE_OK
+                                                },
+                                                _ -> {
+                                                    transition ve.value_defs[vn - 1u64].value_id <= left.value_id {
+                                                        true -> {
+                                                            ve.value_defs[vn] = ValueDefEntry { value_id: left.value_id, pos: pos };
+                                                            ve.value_def_len = vn + 1u64;
+                                                            VE_OK
+                                                        },
+                                                        _ -> {
+                                                            let slot: u64 = value_defs_lower_bound(@ve.value_defs[..], vn, left.value_id);
+                                                            shift_value_defs(@mutable ve.value_defs[..], slot, vn);
+                                                            ve.value_defs[slot] = ValueDefEntry { value_id: left.value_id, pos: pos };
+                                                            ve.value_def_len = vn + 1u64;
+                                                            VE_OK
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 },

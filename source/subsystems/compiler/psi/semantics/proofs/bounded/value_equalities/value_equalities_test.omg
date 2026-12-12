@@ -105,9 +105,43 @@ public machine test_value_equalities_sorted_values_and_subject_filter(
     assert_check(r1.found && r1.right.payload == 100u64);
     assert_check(r2.found && r2.right.payload == 200u64);
     assert_check(r3.found && r3.right.payload == 300u64);
-    // Negative twin: missing ValueId and non-subject literal return not found.
+    // Negative twin: below first, interior gap, above last, and non-subject literal return not found.
     assert_check(!|ve|::ve_lookup(@bufs.eqs, lit1).found);
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 1u64, type_tag: 1u32, payload: 0u64 }).found);
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 6u64, type_tag: 1u32, payload: 0u64 }).found);
     assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 99u64, type_tag: 1u32, payload: 0u64 }).found);
+
+    // Dense ascending append fast path + base-offset lookup probe.
+    |ve|::ve_init(@mutable bufs.eqs);
+    let v5: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_VALUE,
+        value_id: 5u64,
+        type_tag: 1u32,
+        payload: 0u64
+    };
+    let v6: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_VALUE,
+        value_id: 6u64,
+        type_tag: 1u32,
+        payload: 0u64
+    };
+    let v7: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_VALUE,
+        value_id: 7u64,
+        type_tag: 1u32,
+        payload: 0u64
+    };
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v5, lit1) == |ve|::VE_OK);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v6, lit2) == |ve|::VE_OK);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v7, lit3) == |ve|::VE_OK);
+    let d5: |ve|::LookupDefResult = |ve|::ve_lookup(@bufs.eqs, v5);
+    let d6: |ve|::LookupDefResult = |ve|::ve_lookup(@bufs.eqs, v6);
+    let d7: |ve|::LookupDefResult = |ve|::ve_lookup(@bufs.eqs, v7);
+    assert_check(d5.found && d5.right.payload == 100u64);
+    assert_check(d6.found && d6.right.payload == 200u64);
+    assert_check(d7.found && d7.right.payload == 300u64);
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 4u64, type_tag: 1u32, payload: 0u64 }).found);
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 8u64, type_tag: 1u32, payload: 0u64 }).found);
 }
 
 public machine test_other_subjects_spill_to_open_addressed_index(

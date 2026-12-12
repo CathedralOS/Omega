@@ -30,7 +30,9 @@ impl IdentityGraph {
             terms.push(edge.from);
             terms.push(edge.to);
         }
-        terms.sort_unstable_by_key(|t| t.arena_index());
+        if terms.len() > 1 && !terms.is_sorted_by_key(|t| t.arena_index()) {
+            terms.sort_unstable_by_key(|t| t.arena_index());
+        }
         terms.dedup();
         let mut graph = Self {
             neighbors: vec![Vec::new(); terms.len()],
@@ -46,8 +48,24 @@ impl IdentityGraph {
     }
 
     fn index(&self, term: TermHandle) -> Option<usize> {
+        let key = term.arena_index();
+        let first = self.terms.first()?.arena_index();
+        if key < first {
+            return None;
+        }
+        if key == first {
+            return Some(0);
+        }
+        let last_slot = self.terms.len() - 1;
+        let last = self.terms[last_slot].arena_index();
+        if key > last {
+            return None;
+        }
+        if key == last {
+            return Some(last_slot);
+        }
         self.terms
-            .binary_search_by_key(&term.arena_index(), |t| t.arena_index())
+            .binary_search_by_key(&key, |t| t.arena_index())
             .ok()
     }
 
