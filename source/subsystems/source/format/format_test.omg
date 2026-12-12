@@ -113,6 +113,18 @@ machine fmt_machine_vertical_params_clauses_hybrid_braces(
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 
+// 1:1 port of `compacts_only_empty_transition_and_match_arms`
+machine fmt_compact_empty_transition_and_match_arms(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+{
+    let input: [u8; 176] = "machine update(ready: bool) {\n    match ready { true -> {\n    }, false -> { apply(); } };\n    transition ready { true -> {\n        // Deliberately idle.\n    }, false -> {} }\n}\n";
+    let expected: [u8; 245] = "machine update(\n    ready: bool\n) {\n    match ready {\n        true -> {},\n        false -> {\n            apply();\n        }\n    };\n    transition ready {\n        true -> {\n            // Deliberately idle.\n        },\n        false -> {}\n    }\n}\n";
+    require_true(check_format_exact(bufs, @input[..], @expected[..]));
+}
+
 // 1:1 port of `formats_zero_arg_and_single_arg_machines_according_to_rules`
 machine fmt_zero_arg_and_single_arg_machines(
     bufs: @mutable FormatTestBufs

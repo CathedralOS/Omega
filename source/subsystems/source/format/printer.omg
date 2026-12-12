@@ -88,31 +88,51 @@ machine start_inline_brace_block(
                 _ -> 0
             }
     };
-    let body_ind: u64 = |pe|::add_indent(indent, rules.indent_width);
     |pe|::emit_token_text(src, tokens, comments, lbrace, out, ob);
-    |pe|::emit_trailing_comment(src, tokens, comments, lbrace, out, ob);
-    |pe|::push_newline(out, ob);
-    push_frame(frames, fsp, ob, PrintFrame { kind: FRM_CLOSE_BRACE, flags: 0, subkind: 0, a: rbrace, b: body_ind, c: 0, d: 0, e: 0, f: 0, indent: indent });
-    match lbrace < rbrace && lbrace + 1 < rbrace {
-        true ->
+    match lbrace < rbrace && lbrace + 1 == rbrace && !|sc|::range_has_internal_comments(tokens, lbrace, |pe|::inc_idx(rbrace)) {
+        true -> |pe|::emit_token_text(src, tokens, comments, rbrace, out, ob),
+        false -> {
+            let body_ind: u64 = |pe|::add_indent(indent, rules.indent_width);
+            |pe|::emit_trailing_comment(src, tokens, comments, lbrace, out, ob);
+            |pe|::push_newline(out, ob);
             push_frame(
                 frames,
                 fsp,
                 ob,
                 PrintFrame {
-                    kind: FRM_BLOCK_ITEMS,
-                    flags: 1,
-                    subkind: BLOCK_MACHINE_BODY,
-                    a: lbrace + 1,
-                    b: rbrace,
+                    kind: FRM_CLOSE_BRACE,
+                    flags: 0,
+                    subkind: 0,
+                    a: rbrace,
+                    b: body_ind,
                     c: 0,
                     d: 0,
                     e: 0,
                     f: 0,
-                    indent: body_ind
+                    indent: indent
                 }
-            ),
-        _ -> {
+            );
+            match lbrace < rbrace && lbrace + 1 < rbrace {
+                true ->
+                    push_frame(
+                        frames,
+                        fsp,
+                        ob,
+                        PrintFrame {
+                            kind: FRM_BLOCK_ITEMS,
+                            flags: 1,
+                            subkind: BLOCK_MACHINE_BODY,
+                            a: lbrace + 1,
+                            b: rbrace,
+                            c: 0,
+                            d: 0,
+                            e: 0,
+                            f: 0,
+                            indent: body_ind
+                        }
+                    ),
+                _ -> {}
+            };
         }
     };
 }
@@ -190,8 +210,7 @@ machine start_transition_expr(
                         }
                     );
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             |pe|::inc_idx(rbrace)
         }
@@ -276,8 +295,7 @@ machine start_machine_decl(
         true -> {
             match prev1_b > 0 && (|pe|::has_trailing(tokens, prev1_b - 1) || |pe|::has_leading(tokens, name_end)) {
                 true -> |pe|::emit_gap(src, tokens, tok_cnt, comments, generic_close, rules, prev1_b, name_end, indent, false, out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
             |pe|::format_machine_params(
                 src,
@@ -335,16 +353,14 @@ machine start_machine_decl(
         true -> {
             ob.overflow = true;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let has_clauses: bool = cspan.len > 0;
     let last_hdr2: u64 = match has_clauses {
         true -> {
             match last_hdr1 > 0 {
                 true -> |pe|::emit_trailing_comment(src, tokens, comments, last_hdr1 - 1, out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
             |pe|::emit_clauses_loop(
                 src,
@@ -392,8 +408,7 @@ machine start_machine_decl(
             };
             match b1 {
                 true -> |pe|::start_line(out, ob, indent),
-                _ -> {
-                }
+                _ -> {}
             };
             |pe|::emit_token_text(src, tokens, comments, tok_idx, out, ob);
             |pe|::emit_trailing_comment(src, tokens, comments, tok_idx, out, ob);
@@ -482,16 +497,14 @@ machine start_machine_decl(
                             indent: body_ind
                         }
                     ),
-                _ -> {
-                }
+                _ -> {}
             };
             rbrace + 1
         },
         _ -> {
             match last_hdr2 > 0 {
                 true -> |pe|::emit_trailing_comment(src, tokens, comments, last_hdr2 - 1, out, ob),
-                _ -> {
-                }
+                _ -> {}
             };
             |pe|::push_newline(out, ob);
             header_end
@@ -541,8 +554,7 @@ machine start_decl_block_item(
                 true -> {
                     ob.overflow = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let has_clauses: bool = clauses.len > 0;
             let head_had_tr: bool = match cl_start > start && |pe|::has_trailing(tokens, cl_start - 1) {
@@ -642,8 +654,7 @@ machine start_decl_block_item(
                                     indent: body_ind
                                 }
                             ),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     rbrace + 1
                 }
@@ -700,8 +711,7 @@ machine start_asm_stmt(
                             |pe|::format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, lbrace + 1, rbrace, indent, out, ob);
                             |pe|::push_byte(out, ob, 32);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     |pe|::emit_token_text(src, tokens, comments, rbrace, out, ob);
                 },
@@ -736,8 +746,7 @@ machine start_asm_stmt(
                     };
                     match b1 {
                         true -> |pe|::start_line(out, ob, indent),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     |pe|::emit_token_text(src, tokens, comments, next0, out, ob);
                     |pe|::emit_trailing_comment(src, tokens, comments, next0, out, ob);
@@ -802,8 +811,7 @@ machine start_statement(
                     indent: indent
                 }
             ),
-        _ -> {
-        }
+        _ -> {}
     };
     match se.semi > 0 {
         true -> se.semi,
@@ -837,8 +845,7 @@ machine start_bracket_list(
         true -> {
             ob.overflow = true;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let is_arr: bool = items.len >= 2 || (items.len == 1 && |pe|::first_item_has_comma(scratch, items.base));
     transition !is_arr {
@@ -895,8 +902,7 @@ machine start_record_or_block_brace(
                 true -> {
                     ob.overflow = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let has_c: bool = |sc|::range_has_internal_comments(tokens, lbrace, rb_next);
             transition items.len == 0 && !has_c {
@@ -953,8 +959,7 @@ machine start_paren_expr(
         true -> {
             ob.overflow = true;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let flat: u64 = |sc|::measure_inline_width(src, tokens, tok_cnt, comments, generic_close, lparen, rp_next);
     let has_c: bool = |sc|::range_has_internal_comments(tokens, lparen, rp_next);
@@ -991,8 +996,7 @@ machine start_paren_expr(
                             indent: indent
                         }
                     ),
-                _ -> {
-                }
+                _ -> {}
             };
         },
         _ -> start_multiline_list(src, tokens, comments, rules, saved_top, lparen, rparen, items.base, items.len, indent, frames, fsp, out, ob)
@@ -1035,8 +1039,7 @@ public machine print(
                     indent: 0
                 }
             ),
-        _ -> {
-        }
+        _ -> {}
     };
     let max_steps: u64 = match meta.token_count < 268435456 {
         true -> meta.token_count * 16 + 64,
@@ -1061,8 +1064,7 @@ public machine print(
     |pe|::emit_eof_comments(src, comments, meta, rules, out, @mutable ob);
     match ob.len > 0 && |pe|::last_byte(out, @ob) != 10 {
         true -> |pe|::push_byte(out, @mutable ob, 10),
-        _ -> {
-        }
+        _ -> {}
     };
     PrintResult { out_len: ob.len, ok: !ob.overflow }
 
@@ -1097,8 +1099,7 @@ public machine print(
                     }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1141,8 +1142,7 @@ public machine print(
             fr.kind == FRM_TRANS_STMT_SEMI ->
                 step_trans_stmt_semi(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, fr, scratch, top, frames, fsp, out, ob),
             fr.kind == FRM_PAREN_CLOSE -> |pe|::emit_token_text(src, tokens, comments, fr.a, out, ob),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1168,8 +1168,7 @@ public machine print(
         let indent: u64 = fr.indent;
         let first_item: bool = fr.flags != 0;
         transition {
-            pos >= end -> {
-            },
+            pos >= end -> {},
             bkind == BLOCK_ASM_BODY -> |pe|::format_asm_body(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, pos, end, indent, out, ob),
             _ -> {
                 |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, pos, indent, !first_item, out, ob);
@@ -1315,8 +1314,7 @@ public machine print(
                     indent: old.indent
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1341,8 +1339,7 @@ public machine print(
                     indent: old.indent
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1368,8 +1365,7 @@ public machine print(
         let prev1: u64 = fr.d;
         let indent: u64 = fr.indent;
         transition i >= end {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let k: u8 = |sc|::tok_kind(tokens, i);
                 let cont_ind: u64 = |pe|::add_indent(indent, rules.indent_width);
@@ -1546,13 +1542,11 @@ public machine print(
                     chain_break || bin_break -> {
                         match prev1 > 0 {
                             true -> |pe|::emit_trailing_comment(src, tokens, comments, prev1 - 1, out, ob),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match i > start {
                             true -> |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, i, cont_ind, false, out, ob),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         |pe|::start_line(out, ob, cont_ind);
                         |pe|::emit_token_text(src, tokens, comments, i, out, ob);
@@ -1621,8 +1615,7 @@ public machine print(
                     indent: old.indent
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1687,8 +1680,7 @@ public machine print(
                     true -> {
                         ob.overflow = true;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 push_frame(
                     frames,
@@ -1708,8 +1700,7 @@ public machine print(
                     }
                 );
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -2024,13 +2015,11 @@ public machine print(
         |pe|::emit_token_text(src, tokens, comments, rbrace, out, ob);
         match (fr.flags & 1) != 0 {
             true -> |pe|::emit_trailing_comment(src, tokens, comments, rbrace, out, ob),
-            _ -> {
-            }
+            _ -> {}
         };
         match (fr.flags & 2) != 0 {
             true -> |pe|::push_newline(out, ob),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -2073,8 +2062,7 @@ public machine print(
                 };
                 match b1 {
                     true -> |pe|::start_line(out, ob, indent),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |pe|::emit_token_text(src, tokens, comments, s, out, ob);
                 |pe|::emit_trailing_comment(src, tokens, comments, s, out, ob);
@@ -2083,8 +2071,7 @@ public machine print(
             _ -> {
                 match stmt_end > start {
                     true -> |pe|::emit_trailing_comment(src, tokens, comments, stmt_end - 1, out, ob),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |pe|::push_newline(out, ob);
             }
@@ -2129,8 +2116,7 @@ public machine print(
                 };
                 match b1 {
                     true -> |pe|::start_line(out, ob, indent),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |pe|::emit_token_text(src, tokens, comments, next, out, ob);
                 |pe|::emit_trailing_comment(src, tokens, comments, next, out, ob);
@@ -2139,8 +2125,7 @@ public machine print(
             _ -> {
                 match next > start {
                     true -> |pe|::emit_trailing_comment(src, tokens, comments, next - 1, out, ob),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |pe|::push_newline(out, ob);
             }
