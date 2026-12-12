@@ -181,10 +181,28 @@ pub(super) fn across_closed_observations(
             }
         }
     }
-    private_storage.read_only_boundary_calls.sort_unstable();
-    private_storage.read_only_boundary_calls.dedup();
-    private_storage.closed_provider_calls.sort_unstable();
-    private_storage.closed_provider_calls.dedup();
+    if private_storage.read_only_boundary_calls.len() > 1
+        && !private_storage
+            .read_only_boundary_calls
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    {
+        if !private_storage.read_only_boundary_calls.is_sorted() {
+            private_storage.read_only_boundary_calls.sort_unstable();
+        }
+        private_storage.read_only_boundary_calls.dedup();
+    }
+    if private_storage.closed_provider_calls.len() > 1
+        && !private_storage
+            .closed_provider_calls
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    {
+        if !private_storage.closed_provider_calls.is_sorted() {
+            private_storage.closed_provider_calls.sort_unstable();
+        }
+        private_storage.closed_provider_calls.dedup();
+    }
     if observations.is_empty() {
         return private_storage;
     }
@@ -212,8 +230,10 @@ pub(super) fn across_closed_observations(
     if candidates.is_empty() {
         return private_storage;
     }
-    if candidates.len() > 1 {
-        candidates.sort_unstable();
+    if candidates.len() > 1 && !candidates.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !candidates.is_sorted() {
+            candidates.sort_unstable();
+        }
         candidates.dedup();
     }
     let mut remaining_private = candidates.len();
@@ -256,8 +276,10 @@ pub(super) fn across_closed_observations(
         .into_iter()
         .filter_map(|(place, private)| private.then_some(place))
         .collect();
-    if observations.len() > 1 {
-        observations.sort_unstable();
+    if observations.len() > 1 && !observations.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !observations.is_sorted() {
+            observations.sort_unstable();
+        }
         observations.dedup();
     }
     private_storage.observations = observations;
@@ -271,8 +293,12 @@ pub(super) struct PrivateLocations(Vec<(DescriptorLocation, bool)>);
 
 impl PrivateLocations {
     pub(super) fn new(mut tags: Vec<DescriptorLocation>) -> Self {
-        tags.sort_unstable();
-        tags.dedup();
+        if tags.len() > 1 && !tags.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !tags.is_sorted() {
+                tags.sort_unstable();
+            }
+            tags.dedup();
+        }
         Self(tags.into_iter().map(|tag| (tag, true)).collect())
     }
 

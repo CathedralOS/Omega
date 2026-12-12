@@ -53,13 +53,32 @@ pub(crate) fn provider_outputs_cover_writable_slots_indexed(
                 };
                 output_locations.push(location);
             }
-            if output_locations.len() > 1 {
+            if output_locations.len() > 1 && !output_locations.is_sorted() {
                 output_locations.sort_unstable();
             }
-            slots.iter().all(|slot| {
-                let lo = output_locations.partition_point(|loc| loc < slot);
-                output_locations.get(lo) == Some(slot) && output_locations.get(lo + 1) != Some(slot)
-            })
+            if slots.len() > 1 && slots.is_sorted() {
+                let mut output_cursor = 0usize;
+                for slot in &slots {
+                    while output_cursor < output_locations.len()
+                        && &output_locations[output_cursor] < slot
+                    {
+                        output_cursor += 1;
+                    }
+                    if output_locations.get(output_cursor) != Some(slot)
+                        || output_locations.get(output_cursor + 1) == Some(slot)
+                    {
+                        return false;
+                    }
+                    output_cursor += 1;
+                }
+                true
+            } else {
+                slots.iter().all(|slot| {
+                    let lo = output_locations.partition_point(|loc| loc < slot);
+                    output_locations.get(lo) == Some(slot)
+                        && output_locations.get(lo + 1) != Some(slot)
+                })
+            }
         })
 }
 

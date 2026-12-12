@@ -686,9 +686,11 @@ impl FlowAdapter<'_> {
                 edge.definitions
                     .push(self.location(action.place(), action.path(), None)?);
             }
-            if edge.definitions.len() > 1 {
+            if edge.definitions.len() > 1
+                && !edge.definitions.windows(2).all(|pair| pair[0] < pair[1])
+            {
                 if !edge.definitions.is_sorted() {
-                    edge.definitions.sort();
+                    edge.definitions.sort_unstable();
                 }
                 edge.definitions.dedup();
             }
