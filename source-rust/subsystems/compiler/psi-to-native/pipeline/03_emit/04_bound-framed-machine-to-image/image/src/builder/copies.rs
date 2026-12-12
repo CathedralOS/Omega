@@ -98,9 +98,15 @@ pub(super) fn copy_object_imports(image: &mut FinalImage, object: &ObjectPlan) {
         .filter(|import| import.symbol.is_valid())
         .map(|import| import.symbol.arena_index() as usize)
         .max();
-    let mut first_by_slot = match max_slot {
-        Some(max_slot) => vec![usize::MAX; max_slot + 1],
-        None => Vec::new(),
+    let mut inline_slots = [usize::MAX; 64];
+    let mut heap_slots = Vec::new();
+    let first_by_slot: &mut [usize] = match max_slot {
+        Some(max_slot) if max_slot < inline_slots.len() => &mut inline_slots[..=max_slot],
+        Some(max_slot) => {
+            heap_slots.resize(max_slot + 1, usize::MAX);
+            &mut heap_slots
+        }
+        None => &mut [],
     };
     let mut has_slot_collision = false;
     for (index, import) in normalized.iter().enumerate() {
@@ -114,6 +120,7 @@ pub(super) fn copy_object_imports(image: &mut FinalImage, object: &ObjectPlan) {
             has_slot_collision = true;
         }
     }
+    let first_by_slot: &[usize] = first_by_slot;
     image.symbol_table.imports.insert_many(
         object
             .layout
