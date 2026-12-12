@@ -1,0 +1,200 @@
+use fixed_layouts_inventory.omg as fl;
+
+public trait CompileTimeFixedLayoutsInventoryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domains_scopes_and_invariant_policy()
+    satisfies CompileTimeFixedLayoutsInventoryTests::run
+    crashes? Trap
+{
+    // Constrained wrapper chain reaching an access-policy domain.
+    let nodes: [|fl|::ConstrainedTypeNode; 3] = [
+        |fl|::ConstrainedTypeNode {
+            is_constrained: true,
+            has_access_policy: false,
+            has_base: true,
+            base_index: 1u64
+        },
+        |fl|::ConstrainedTypeNode {
+            is_constrained: true,
+            has_access_policy: true,
+            has_base: true,
+            base_index: 2u64
+        },
+        |fl|::ConstrainedTypeNode {
+            is_constrained: false,
+            has_access_policy: false,
+            has_base: false,
+            base_index: 0u64
+        }
+    ];
+    assert_true(|fl|::has_access_policy_domain(@nodes[..], 0u64));
+    assert_true(!|fl|::has_access_policy_domain(@nodes[..], 2u64));
+
+    // Single-scope fast path and multi-scope disagreement / profile mismatch.
+    let single_ok: [|fl|::TargetScopeRow; 1] = [|fl|::TargetScopeRow { target_id: 10u32, has_facts: true, facts_valid: true, facts_profile_id: 10u32, facts_hash: 999u64, checks_subject: false, entry_count: 1u64, provider_count: 0u64 }];
+    assert_eq_u8(|fl|::validate_scope_facts(@single_ok[..]), |fl|::SCOPE_OK);
+    assert_true(|fl|::any_scope_requests_geometry(@single_ok[..]));
+
+    let disagree: [|fl|::TargetScopeRow; 2] = [
+        |fl|::TargetScopeRow {
+            target_id: 10u32,
+            has_facts: true,
+            facts_valid: true,
+            facts_profile_id: 10u32,
+            facts_hash: 111u64,
+            checks_subject: false,
+            entry_count: 0u64,
+            provider_count: 0u64
+        },
+        |fl|::TargetScopeRow {
+            target_id: 10u32,
+            has_facts: true,
+            facts_valid: true,
+            facts_profile_id: 10u32,
+            facts_hash: 222u64,
+            checks_subject: false,
+            entry_count: 0u64,
+            provider_count: 0u64
+        }
+    ];
+    assert_eq_u8(|fl|::validate_scope_facts(@disagree[..]), |fl|::SCOPE_ERR_DISAGREE_FACTS);
+    assert_true(!|fl|::any_scope_requests_geometry(@disagree[..]));
+
+    // Invariant const policy check: passes when const integer params are unreferenced.
+    let summary: |fl|::InvariantPolicySummary = |fl|::InvariantPolicySummary {
+        semantic_type_closed: true,
+        policy_is_generic: true,
+        has_lifetime_args: false,
+        base_symbol_valid: true,
+        conformance_found: true,
+        conformance_has_lifetimes: false,
+        arg_count: 2u64,
+        plan_row_count: 1u64,
+        plan_machine_found: true
+    };
+    let params_ok: [|fl|::PolicyParamDesc; 2] = [
+        |fl|::PolicyParamDesc { symbol: 50u32, is_const: true, is_landed_int: true },
+        |fl|::PolicyParamDesc { symbol: 51u32, is_const: true, is_landed_int: true }
+    ];
+    let refs_clean: [u32; 2] = [10u32, 20u32];
+    let refs_hit: [u32; 2] = [10u32, 51u32];
+    let deps_clean: [u32; 1] = [30u32];
+    assert_true(|fl|::is_invariant_const_policy(summary, @params_ok[..], @refs_clean[..], @deps_clean[..]));
+    assert_true(!|fl|::is_invariant_const_policy(summary, @params_ok[..], @refs_hit[..], @deps_clean[..]));
+
+    let params_non_int: [|fl|::PolicyParamDesc; 2] = [
+        |fl|::PolicyParamDesc { symbol: 50u32, is_const: true, is_landed_int: true },
+        |fl|::PolicyParamDesc { symbol: 51u32, is_const: false, is_landed_int: false }
+    ];
+    assert_true(!|fl|::is_invariant_const_policy(summary, @params_non_int[..], @refs_clean[..], @deps_clean[..]));
+}
+
+public machine test_holder_partition_precompile_deps_and_install()
+    satisfies CompileTimeFixedLayoutsInventoryTests::run
+    crashes? Trap
+{
+    // Sorted written holders partition point lookup.
+    let written: [|fl|::WrittenHolderRow; 5] = [
+        |fl|::WrittenHolderRow { identity: 10u64, holder: 1u32 },
+        |fl|::WrittenHolderRow { identity: 20u64, holder: 2u32 },
+        |fl|::WrittenHolderRow { identity: 20u64, holder: 5u32 },
+        |fl|::WrittenHolderRow { identity: 20u64, holder: 8u32 },
+        |fl|::WrittenHolderRow { identity: 35u64, holder: 9u32 }
+    ];
+    let r20: |fl|::HolderRange = |fl|::partition_written_holders(@written[..], 5u64, 20u64);
+    assert_eq_u64(r20.start, 1u64);
+    assert_eq_u64(r20.end, 4u64);
+
+    let r25: |fl|::HolderRange = |fl|::partition_written_holders(@written[..], 5u64, 25u64);
+    assert_eq_u64(r25.start, 4u64);
+    assert_eq_u64(r25.end, 4u64);
+
+    // Precompile non-layout dependency reachability (0 -> 1 -> 2, and cycle 1 -> 0).
+    let dep_nodes: [|fl|::DepNodeEdges; 3] = [
+        |fl|::DepNodeEdges { edge_start: 0u64, edge_end: 1u64 },
+        |fl|::DepNodeEdges { edge_start: 1u64, edge_end: 3u64 },
+        |fl|::DepNodeEdges { edge_start: 3u64, edge_end: 3u64 }
+    ];
+    let dep_edges: [u32; 3] = [1u32, 0u32, 2u32];
+    let roots: [u32; 1] = [0u32];
+    let holders_hit: [u32; 2] = [2u32, 9u32];
+    let holders_miss: [u32; 1] = [9u32];
+    assert_true(|fl|::policy_depends_on_non_layout(@roots[..], @dep_nodes[..], @dep_edges[..], @holders_hit[..]));
+    assert_true(!|fl|::policy_depends_on_non_layout(@roots[..], @dep_nodes[..], @dep_edges[..], @holders_miss[..]));
+
+    // Target-layout installation decisions.
+    let existing: [|fl|::ExistingLayoutRow; 2] = [
+        |fl|::ExistingLayoutRow {
+            identity: 100u64,
+            is_invariant: false,
+            target_start: 0u64,
+            target_end: 2u64
+        },
+        |fl|::ExistingLayoutRow {
+            identity: 200u64,
+            is_invariant: true,
+            target_start: 2u64,
+            target_end: 2u64
+        }
+    ];
+    let targets: [u32; 2] = [1u32, 2u32];
+    let d_new: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 300u64, 1u32);
+    assert_eq_u8(d_new.status, |fl|::INSTALL_NEW);
+
+    let d_ext: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 100u64, 3u32);
+    assert_eq_u8(d_ext.status, |fl|::INSTALL_EXTEND);
+    assert_eq_u64(d_ext.layout_index, 0u64);
+
+    let d_dup: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 100u64, 2u32);
+    assert_eq_u8(d_dup.status, |fl|::INSTALL_ERR_DUPLICATE_TARGET);
+
+    let d_inv: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 200u64, 1u32);
+    assert_eq_u8(d_inv.status, |fl|::INSTALL_ERR_INVARIANT);
+}

@@ -1,0 +1,8 @@
+use fixed_layouts_inventory_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_fixed_layouts_inventory" };
+    _ = builder.tests.group::<|test|::CompileTimeFixedLayoutsInventoryTests::run>();
+}
