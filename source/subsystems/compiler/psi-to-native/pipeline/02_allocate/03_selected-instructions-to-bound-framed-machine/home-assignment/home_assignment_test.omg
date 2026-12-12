@@ -1,6 +1,7 @@
 use placement.omg as pl;
 use same_home.omg as sh;
 use prepared_affinities.omg as pa;
+use preservation_preference.omg as pp;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -259,4 +260,33 @@ public machine test_prepared_affinities_csr_and_self_domain_dedup()
         && entries[1u64].has_partner_domain && entries[1u64].partner_domain == 0u32 && entries[2u64].partner == 0u32 && entries[2u64].has_partner_domain
         && entries[2u64].partner_domain == 0u32 && entries[3u64].partner == 4u32 && !entries[3u64].has_partner_domain && entries[4u64].partner == 4u32
         && !entries[4u64].has_partner_domain);
+}
+
+public machine test_preservation_preference_tiers_aliases_and_avoid_mask()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let view_units: [u64; 6] = [1u64, 2u64, 4u64, 8u64, 8u64, 16u64];
+    let convs: [u64; 2] = [8u64, 12u64];
+    let avoid: u64 = 2u64 | 32u64;
+    mutable aliases: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let model: |pp|::PreservationModel = |pp|::build_preservation_preference(@view_units[..], @convs[..], avoid, @mutable aliases[..]);
+    require_ok(model.preserved_somewhere_mask == 28u64 && model.preserved_everywhere_mask == 24u64 && |pp|::aliases_of_view(@aliases[..], 6u64, 0u16) == 0u64
+        && |pp|::aliases_of_view(@aliases[..], 6u64, 3u16) == 24u64 && |pp|::aliases_of_view(@aliases[..], 6u64, 4u16) == 24u64);
+    require_ok(|pp|::pick_preferred_view(model, 63u64, 0u64) == 0u16);
+    require_ok(|pp|::pick_preferred_view(model, 62u64, 0u64) == 5u16);
+    require_ok(|pp|::pick_preferred_view(model, 28u64, 0u64) == 2u16);
+    require_ok(|pp|::pick_preferred_view(model, 28u64, 24u64) == 3u16);
+    mutable used: [bool; 6] = [false, false, false, false, false, false];
+    require_ok(|pp|::slice_cost_for_view(model, 0u16, @used[..]) == 0u8 && |pp|::slice_cost_for_view(model, 1u16, @used[..]) == 1u8 && |pp|::slice_cost_for_view(
+        model,
+        2u16,
+        @used[..]
+    ) == 3u8 && |pp|::slice_cost_for_view(model, 3u16, @used[..]) == 4u8);
+    |pp|::mark_view_used(@aliases[..], 6u64, 3u16, @mutable used[..]);
+    require_ok(used[3u64] && used[4u64] && !used[2u64] && |pp|::slice_cost_for_view(model, 3u16, @used[..]) == 2u8 && |pp|::slice_cost_for_view(
+        model,
+        4u16,
+        @used[..]
+    ) == 2u8 && |pp|::slice_cost_for_view(model, 2u16, @used[..]) == 3u8);
 }

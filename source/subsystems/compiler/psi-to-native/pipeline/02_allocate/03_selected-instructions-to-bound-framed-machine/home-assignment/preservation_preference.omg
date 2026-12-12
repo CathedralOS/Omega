@@ -1,0 +1,409 @@
+// Callee-saved preservation cost ranking, avoided-view scratch preference, and
+// written-unit alias propagation for home assignment tie-breaking.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/preservation_preference.rs` 1:1.
+
+public const VIEW_INVALID: u16 = 65535u16;
+const U64_ALL_ONES: u64 = 18446744073709551615u64;
+
+const BIT64: [u64; 64] = [
+    1u64,
+    2u64,
+    4u64,
+    8u64,
+    16u64,
+    32u64,
+    64u64,
+    128u64,
+    256u64,
+    512u64,
+    1024u64,
+    2048u64,
+    4096u64,
+    8192u64,
+    16384u64,
+    32768u64,
+    65536u64,
+    131072u64,
+    262144u64,
+    524288u64,
+    1048576u64,
+    2097152u64,
+    4194304u64,
+    8388608u64,
+    16777216u64,
+    33554432u64,
+    67108864u64,
+    134217728u64,
+    268435456u64,
+    536870912u64,
+    1073741824u64,
+    2147483648u64,
+    4294967296u64,
+    8589934592u64,
+    17179869184u64,
+    34359738368u64,
+    68719476736u64,
+    137438953472u64,
+    274877906944u64,
+    549755813888u64,
+    1099511627776u64,
+    2199023255552u64,
+    4398046511104u64,
+    8796093022208u64,
+    17592186044416u64,
+    35184372088832u64,
+    70368744177664u64,
+    140737488355328u64,
+    281474976710656u64,
+    562949953421312u64,
+    1125899906842624u64,
+    2251799813685248u64,
+    4503599627370496u64,
+    9007199254740992u64,
+    18014398509481984u64,
+    36028797018963968u64,
+    72057594037927936u64,
+    144115188075855872u64,
+    288230376151711744u64,
+    576460752303423488u64,
+    1152921504606846976u64,
+    2305843009213693952u64,
+    4611686018427387904u64,
+    9223372036854775808u64
+];
+
+public data PreservationModel [copy] {
+    view_count: u64;
+    preserved_somewhere_mask: u64;
+    preserved_everywhere_mask: u64;
+    avoid_mask: u64;
+}
+
+public machine neutral_preservation_model(
+) -> PreservationModel {
+    PreservationModel {
+        view_count: 0u64,
+        preserved_somewhere_mask: 0u64,
+        preserved_everywhere_mask: 0u64,
+        avoid_mask: 0u64
+    }
+}
+
+// =========================================================================
+// Bit-scan helpers (lowest set bit & highest set bit)
+// =========================================================================
+
+machine ctz64_loop(
+    mask: u64,
+    bit: u64
+) -> u16
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+{
+    transition bit < 64u64 {
+        true -> {
+            match (mask & BIT64[bit]) != 0u64 {
+                true -> bit as u16,
+                _ -> ctz64_loop(mask, bit + 1u64)
+            }
+        },
+        _ -> VIEW_INVALID
+    }
+}
+
+public machine lowest_set_bit(
+    mask: u64
+) -> u16 {
+    ctz64_loop(mask, 0u64)
+}
+
+machine msb64_loop(
+    mask: u64,
+    remaining: u64
+) -> u16
+    requires remaining <= 64u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let bit: u64 = remaining - 1u64;
+            match (mask & BIT64[bit]) != 0u64 {
+                true -> bit as u16,
+                _ -> msb64_loop(mask, bit)
+            }
+        },
+        _ -> VIEW_INVALID
+    }
+}
+
+public machine highest_set_bit(
+    mask: u64
+) -> u16 {
+    msb64_loop(mask, 64u64)
+}
+
+// =========================================================================
+// Model construction (`PreservationPreference::with_avoided_views`)
+// =========================================================================
+
+machine count_preserving_convs_loop(
+    unit_mask: u64,
+    conv_masks: @[u64],
+    ci: u64,
+    acc: u64
+) -> u64
+    requires ci <= conv_masks.length && acc <= ci
+    ensures result <= conv_masks.length
+    terminates by conv_masks.length - ci
+{
+    transition ci < conv_masks.length {
+        true -> {
+            let overlaps: bool = (unit_mask & conv_masks[ci]) != 0u64;
+            let next_acc: u64 = match overlaps {
+                true -> {
+                    acc + 1u64
+                },
+                _ -> acc
+            };
+            count_preserving_convs_loop(unit_mask, conv_masks, ci + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+data PreservedMasks [copy] {
+    somewhere: u64;
+    everywhere: u64;
+}
+
+machine classify_views_loop(
+    view_unit_masks: @[u64],
+    conv_masks: @[u64],
+    view_count: u64,
+    idx: u64,
+    somewhere: u64,
+    everywhere: u64
+) -> PreservedMasks
+    requires idx <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
+    terminates by view_count - idx
+{
+    transition idx < view_count {
+        true -> {
+            let preserving: u64 = count_preserving_convs_loop(view_unit_masks[idx], conv_masks, 0u64, 0u64);
+            let bit: u64 = BIT64[idx];
+            let next_some: u64 = match preserving != 0u64 {
+                true -> {
+                    somewhere | bit
+                },
+                _ -> somewhere
+            };
+            let next_every: u64 = match preserving != 0u64 && preserving == conv_masks.length {
+                true -> {
+                    everywhere | bit
+                },
+                _ -> everywhere
+            };
+            classify_views_loop(view_unit_masks, conv_masks, view_count, idx + 1u64, next_some, next_every)
+        },
+        _ -> PreservedMasks { somewhere: somewhere, everywhere: everywhere }
+    }
+}
+
+machine compute_aliases_for_view_loop(
+    my_mask: u64,
+    view_unit_masks: @[u64],
+    preserved_somewhere_mask: u64,
+    view_count: u64,
+    other: u64,
+    acc: u64
+) -> u64
+    requires other <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
+    terminates by view_count - other
+{
+    transition other < view_count {
+        true -> {
+            let obit: u64 = BIT64[other];
+            let next_acc: u64 = match (preserved_somewhere_mask & obit) != 0u64 && (my_mask & view_unit_masks[other]) != 0u64 {
+                true -> {
+                    acc | obit
+                },
+                _ -> acc
+            };
+            compute_aliases_for_view_loop(my_mask, view_unit_masks, preserved_somewhere_mask, view_count, other + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine fill_preserved_aliases_loop(
+    view_unit_masks: @[u64],
+    preserved_somewhere_mask: u64,
+    view_count: u64,
+    idx: u64,
+    out_aliases: @mutable [u64]
+)
+    requires idx <= view_count && view_count <= view_unit_masks.length && view_count <= out_aliases.length && view_count <= 64u64
+    terminates by view_count - idx
+{
+    transition idx < view_count {
+        true -> {
+            let aliases: u64 = match preserved_somewhere_mask == 0u64 {
+                true -> 0u64,
+                _ -> compute_aliases_for_view_loop(view_unit_masks[idx], view_unit_masks, preserved_somewhere_mask, view_count, 0u64, 0u64)
+            };
+            out_aliases[idx] = aliases;
+            fill_preserved_aliases_loop(view_unit_masks, preserved_somewhere_mask, view_count, idx + 1u64, out_aliases)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine build_preservation_preference(
+    view_unit_masks: @[u64],
+    conv_callee_saved_masks: @[u64],
+    avoid_mask: u64,
+    out_aliases: @mutable [u64]
+) -> PreservationModel
+    requires view_unit_masks.length <= 64u64 && view_unit_masks.length <= out_aliases.length
+{
+    let vc: u64 = view_unit_masks.length;
+    let pm: PreservedMasks = classify_views_loop(view_unit_masks, conv_callee_saved_masks, vc, 0u64, 0u64, 0u64);
+    fill_preserved_aliases_loop(view_unit_masks, pm.somewhere, vc, 0u64, out_aliases);
+    PreservationModel {
+        view_count: vc,
+        preserved_somewhere_mask: pm.somewhere,
+        preserved_everywhere_mask: pm.everywhere,
+        avoid_mask: avoid_mask
+    }
+}
+
+// =========================================================================
+// Tiered view selection (`pick`), alias lookup, slice cost, and mark_used
+// =========================================================================
+
+machine pick_standard_tiers(
+    model: PreservationModel,
+    mask: u64,
+    used_mask: u64
+) -> u16 {
+    let tier0: u64 = mask & (model.preserved_somewhere_mask ^ U64_ALL_ONES);
+    match tier0 != 0u64 {
+        true -> lowest_set_bit(tier0),
+        _ -> {
+            let tier1: u64 = mask & used_mask;
+            match tier1 != 0u64 {
+                true -> lowest_set_bit(tier1),
+                _ -> {
+                    let tier2: u64 = mask & (model.preserved_everywhere_mask ^ U64_ALL_ONES);
+                    match tier2 != 0u64 {
+                        true -> lowest_set_bit(tier2),
+                        _ -> lowest_set_bit(mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pick_preferred_view(
+    model: PreservationModel,
+    mask: u64,
+    used_mask: u64
+) -> u16 {
+    match mask == 0u64 {
+        true -> VIEW_INVALID,
+        _ ->
+            match model.avoid_mask != 0u64 {
+                true -> {
+                    let unpreserved: u64 = mask & (model.preserved_somewhere_mask ^ U64_ALL_ONES);
+                    let scratch: u64 = unpreserved & (model.avoid_mask ^ U64_ALL_ONES);
+                    match scratch != 0u64 {
+                        true -> lowest_set_bit(scratch),
+                        _ ->
+                            match unpreserved != 0u64 {
+                                true -> highest_set_bit(unpreserved),
+                                _ -> pick_standard_tiers(model, mask, used_mask)
+                            }
+                    }
+                },
+                _ -> pick_standard_tiers(model, mask, used_mask)
+            }
+    }
+}
+
+public machine aliases_of_view(
+    aliases: @[u64],
+    view_count: u64,
+    view_id: u16
+) -> u64 {
+    let idx: u64 = view_id as u64;
+    match idx < view_count && idx < aliases.length {
+        true -> aliases[idx],
+        _ -> 0u64
+    }
+}
+
+public machine slice_cost_for_view(
+    model: PreservationModel,
+    view_id: u16,
+    used: @[bool]
+) -> u8 {
+    let idx: u64 = view_id as u64;
+    transition idx < 64u64 {
+        false -> 0u8,
+        _ -> {
+            let bit: u64 = BIT64[idx];
+            let base_cost: u8 = match (model.preserved_somewhere_mask & bit) == 0u64 {
+                true ->
+                    match (model.avoid_mask & bit) != 0u64 {
+                        true -> 1u8,
+                        _ -> 0u8
+                    },
+                _ ->
+                    match (model.preserved_everywhere_mask & bit) != 0u64 {
+                        true -> 4u8,
+                        _ -> 3u8
+                    }
+            };
+            let is_used: bool = idx < used.length && used[idx];
+            match base_cost >= 3u8 && is_used {
+                true -> 2u8,
+                _ -> base_cost
+            }
+        }
+    }
+}
+
+machine mark_used_loop(
+    alias_mask: u64,
+    bit: u64,
+    used: @mutable [bool]
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+{
+    transition bit < 64u64 {
+        true -> {
+            match (alias_mask & BIT64[bit]) != 0u64 && bit < used.length {
+                true -> {
+                    used[bit] = true;
+                    mark_used_loop(alias_mask, bit + 1u64, used)
+                },
+                _ -> mark_used_loop(alias_mask, bit + 1u64, used)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine mark_view_used(
+    aliases: @[u64],
+    view_count: u64,
+    view_id: u16,
+    used: @mutable [bool]
+) {
+    let mask: u64 = aliases_of_view(aliases, view_count, view_id);
+    mark_used_loop(mask, 0u64, used);
+}
