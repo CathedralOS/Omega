@@ -5,7 +5,6 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
-use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as preparation;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use representations/mono_fields.omg as mfld;
 use pipeline/01_analyze/04_typed-program-to-prepared-program/content_projection.omg;
@@ -1026,7 +1025,7 @@ machine lower_machine_core(
 {
     |psi|::reset_terminal_machine(ir);
     let stored: |mcor|::TypeSubst = match subst.template_decl == 0 && decl_id > 0 && decl_id <= prog.decl_count && decl_id < |arena|::MAX_DECLS {
-        true -> |preparation|::machine_contract_substitution(prog, mono, decl_id),
+        true -> |lcon|::machine_contract_substitution(prog, mono, decl_id),
         _ -> |mono|::empty_subst()
     };
     mono.cur_subst = match stored.template_decl > 0 {
@@ -1261,7 +1260,7 @@ machine lower_machine_core(
             true -> |psi|::OP_PROOF_ASSUME,
             _ -> |psi|::OP_ASSUME
         };
-        let contract_substitution: |mcor|::TypeSubst = |preparation|::static_contract_substitution(mono.cur_subst);
+        let contract_substitution: |mcor|::TypeSubst = |lcon|::static_contract_substitution(mono.cur_subst);
         let req_ok: bool = b1 == 1 && |lcst|::emit_param_domain_assumes(src, prog, base, ir) && |lcst|::emit_param_data_assumes(src, prog, base, ir)
             && |lcon|::emit_decl_contracts_imm_sub(src, prog, cur_did, |arena|::CONTRACT_REQUIRES, req_op, 0, 0, 0, 0, @contract_substitution, base, ir)
             && emit_indexed_crash_guard_observations(prog, cur_did, ir) && |lcst|::emit_entry_rank_capture(src, prog, cur_did, base, ir) && |lcst|::capture_ensures_old_snaps(
@@ -1945,7 +1944,7 @@ machine lower_machine_core(
             pos,
             ir
         );
-        let contract_substitution: |mcor|::TypeSubst = |preparation|::static_contract_substitution(mono.cur_subst);
+        let contract_substitution: |mcor|::TypeSubst = |lcon|::static_contract_substitution(mono.cur_subst);
         let ens_ok: bool = ret_ok && |lcon|::emit_decl_contracts_imm_sub(
             src,
             prog,

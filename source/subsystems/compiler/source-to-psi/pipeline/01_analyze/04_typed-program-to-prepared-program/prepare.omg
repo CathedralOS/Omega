@@ -8,7 +8,6 @@ expressions via `representations/mono.omg`) without duplicating `BodyAst`.
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
@@ -268,69 +267,6 @@ public machine prepare_body_spec(
                     prepared_exprs: prepared,
                     const_count: prep.const_count
                 }
-        }
-    }
-}
-
-// Contract substitutions are valid only for the declaration that owns the
-// specialization. A MonoId can refer to another declaration in a fresh table.
-public machine machine_contract_substitution(
-    program: @|pops|::ProgramArena,
-    specializations: @|mcor|::MonoTable,
-    declaration: u64
-) -> |mcor|::TypeSubst {
-    transition declaration > 0 && declaration <= program.decl_count && declaration < |arena|::MAX_DECLS {
-        true -> read_specialization(program, specializations, declaration),
-        _ -> |mono|::empty_subst()
-    }
-
-    machine read_specialization(
-        program: @|pops|::ProgramArena,
-        specializations: @|mcor|::MonoTable,
-        declaration: u64
-    ) -> |mcor|::TypeSubst
-        requires declaration < |arena|::MAX_DECLS
-    {
-        let machine_decl: |ptab|::Decl = program.decls[declaration];
-        let specialization: u64 = machine_decl.mono_id;
-        transition machine_decl.mono_origin_decl > 0 && specialization > 0 && specialization <= specializations.mono_count && specialization < |mcor|::MAX_MONOS
-                && specializations.concrete_decl[specialization] == declaration && specializations.template_decl[specialization] == machine_decl.mono_origin_decl {
-            true -> |mcor|::load_subst(specializations, specialization),
-            _ -> |mono|::empty_subst()
-        }
-    }
-}
-
-// A specialization key can carry a runtime argument span. That span never
-// identifies a value for a contract observation.
-public machine static_contract_substitution(
-    substitution: |mcor|::TypeSubst
-) -> |mcor|::TypeSubst {
-    mutable bindings: |mcor|::TypeSubst = substitution;
-    clear_runtime_keys(@mutable bindings, 0);
-    bindings
-
-    machine clear_runtime_keys(
-        bindings: @mutable |mcor|::TypeSubst,
-        slot: u64
-    )
-        requires slot <= 16
-        terminates by 16 - slot
-    {
-        transition slot < 16 {
-            true -> {
-                match bindings.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL {
-                    true -> {
-                        bindings.arg_kinds[slot] = 0;
-                        bindings.arg_consts[slot] = 0;
-                    },
-                    _ -> {
-                    }
-                };
-                clear_runtime_keys(bindings, slot + 1)
-            },
-            _ -> {
-            }
         }
     }
 }
