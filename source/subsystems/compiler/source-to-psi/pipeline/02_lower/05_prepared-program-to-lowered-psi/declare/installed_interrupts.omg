@@ -968,3 +968,19 @@ public machine publish_installed_interrupts(
         }
     }
 }
+
+// Mirrors lazy `machine_declarations` indexing in `declare/installed_interrupts.rs`:
+// native-callback-only modules skip scanning and sorting all module machine declarations.
+public machine should_build_machine_declaration_index(
+    has_static_interrupt_calls: bool
+) -> bool {
+    has_static_interrupt_calls
+}
+
+// Mirrors lazy `toolchain_source_identities` resolution in `declare/installed_interrupts.rs`.
+public machine should_resolve_interrupt_sources(
+    has_static_interrupt_calls: bool,
+    site_count: u64
+) -> bool {
+    has_static_interrupt_calls && site_count > 0u64
+}
