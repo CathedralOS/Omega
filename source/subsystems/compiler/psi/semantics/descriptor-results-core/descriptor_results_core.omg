@@ -95,7 +95,7 @@ public machine flat_map_lookup(
 ) -> LookupResult
     requires len <= rows.length
 {
-    flat_map_lookup_loop(rows, len, key, 0u64, len, 64u64)
+    flat_map_lookup_loop(rows, len, key, 0u64, len)
 }
 
 machine flat_map_lookup_loop(
@@ -103,29 +103,30 @@ machine flat_map_lookup_loop(
     len: u64,
     key: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> LookupResult
-    requires len <= rows.length
-    terminates by fuel
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> LookupResult { found: false, index: lo },
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < len && mid < rows.length {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < len - lo {
+                false -> LookupResult { found: false, index: lo },
                 true -> {
+                    let mid: u64 = lo + half;
                     let cur: u64 = rows[mid].key;
                     match cur == key {
                         true -> LookupResult { found: true, index: mid },
                         false ->
                             match cur < key {
-                                true -> flat_map_lookup_loop(rows, len, key, mid +% 1u64, hi, fuel - 1u64),
-                                false -> flat_map_lookup_loop(rows, len, key, lo, mid, fuel - 1u64)
+                                true -> flat_map_lookup_loop(rows, len, key, mid + 1u64, span_m1 - half),
+                                false -> flat_map_lookup_loop(rows, len, key, lo, half)
                             }
                     }
-                },
-                false -> LookupResult { found: false, index: lo }
+                }
             }
         }
     }
@@ -453,29 +454,31 @@ machine binary_search_slot(
     q_start: u64,
     q_len: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> LookupResult
-    terminates by fuel
+    requires lo <= slots.length && span <= slots.length - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> LookupResult { found: false, index: lo },
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < slots.length {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < slots.length - lo {
+                false -> LookupResult { found: false, index: lo },
                 true -> {
+                    let mid: u64 = lo + half;
                     let s: SlotPathSpan = slots[mid];
                     let cmp: i8 = compare_paths(pool, s.start, s.len, q_start, q_len);
                     match cmp == 0i8 {
                         true -> LookupResult { found: true, index: mid },
                         false ->
                             match cmp < 0i8 {
-                                true -> binary_search_slot(slots, pool, q_start, q_len, mid +% 1u64, hi, fuel - 1u64),
-                                false -> binary_search_slot(slots, pool, q_start, q_len, lo, mid, fuel - 1u64)
+                                true -> binary_search_slot(slots, pool, q_start, q_len, mid + 1u64, span_m1 - half),
+                                false -> binary_search_slot(slots, pool, q_start, q_len, lo, half)
                             }
                     }
-                },
-                false -> LookupResult { found: false, index: lo }
+                }
             }
         }
     }
@@ -489,7 +492,7 @@ machine match_longest_prefix_loop(
 ) -> LookupResult
     terminates by prefix_len
 {
-    let hit: LookupResult = binary_search_slot(slots, pool, q_start, prefix_len, 0u64, slots.length, 64u64);
+    let hit: LookupResult = binary_search_slot(slots, pool, q_start, prefix_len, 0u64, slots.length);
     match hit.found {
         true -> hit,
         false ->

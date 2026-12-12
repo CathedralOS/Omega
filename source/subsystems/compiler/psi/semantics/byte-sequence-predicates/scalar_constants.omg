@@ -234,27 +234,31 @@ machine binary_search_id(
     table: ScalarConstantsTable,
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
     requires table.len <= 8u64
-    requires lo <= 8u64
-    requires hi <= 8u64
-    requires fuel <= 8u64
-    terminates by fuel
+    requires lo <= table.len
+    requires span <= table.len - lo
+    terminates by span
 {
-    transition (fuel == 0u64 || lo >= hi) {
+    transition (span == 0u64) {
         true -> 8u64,
         false -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            let cur: u64 = table.ids[mid];
-            transition (cur == target) {
-                true -> mid,
-                false -> {
-                    transition (cur < target) {
-                        true -> binary_search_id(table, target, mid + 1u64, hi, fuel - 1u64),
-                        false -> binary_search_id(table, target, lo, mid, fuel - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition (half <= span_m1 && half < table.len - lo) {
+                false -> 8u64,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = table.ids[mid];
+                    transition (cur == target) {
+                        true -> mid,
+                        false -> {
+                            transition (cur < target) {
+                                true -> binary_search_id(table, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_id(table, target, lo, half)
+                            }
+                        }
                     }
                 }
             }
@@ -282,16 +286,16 @@ public machine lookup_value_index(
                                 true -> {
                                     transition (table.ids[offset] == target) {
                                         true -> offset,
-                                        false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+                                        false -> binary_search_id(table, target, 0u64, table.len)
                                     }
                                 },
-                                false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+                                false -> binary_search_id(table, target, 0u64, table.len)
                             }
                         },
-                        false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+                        false -> binary_search_id(table, target, 0u64, table.len)
                     }
                 },
-                false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+                false -> binary_search_id(table, target, 0u64, table.len)
             }
         }
     }
@@ -372,15 +376,17 @@ machine complete_slot(
 machine worklist_loop(
     table: ScalarConstantsTable,
     stack: WorkStack,
-    fuel: u64
+    rem_unvisited: u64,
+    steps: u64,
+    max_steps: u64
 ) -> ScalarConstantsTable
     requires table.len <= 8u64
     requires stack.len <= 16u64
-    requires fuel <= 32u64
+    requires rem_unvisited <= 8u64
     ensures result.len <= 8u64
-    terminates by fuel
+    terminates by 17u64 * rem_unvisited + stack.len
 {
-    transition (fuel == 0u64 || stack.len == 0u64) {
+    transition (steps >= max_steps || stack.len == 0u64) {
         true -> table,
         false -> {
             let top_idx: u64 = stack.len - 1u64;
@@ -388,35 +394,49 @@ machine worklist_loop(
             let popped: WorkStack = WorkStack { len: top_idx, steps: stack.steps };
             let slot: u64 = lookup_value_index(table, step.id);
             transition (slot >= 8u64) {
-                true -> worklist_loop(table, popped, fuel - 1u64),
+                true -> worklist_loop(table, popped, rem_unvisited, steps +% 1u64, max_steps),
                 false -> {
                     transition (step.kind == 1u64) {
                         true -> {
                             let updated: ScalarConstantsTable = complete_slot(table, slot);
-                            worklist_loop(updated, popped, fuel - 1u64)
+                            worklist_loop(updated, popped, rem_unvisited, steps +% 1u64, max_steps)
                         },
                         false -> {
                             let st: u64 = table.states[slot];
                             transition (st == 2u64 || st == 3u64) {
-                                true -> worklist_loop(table, popped, fuel - 1u64),
+                                true -> worklist_loop(table, popped, rem_unvisited, steps +% 1u64, max_steps),
                                 false -> {
                                     transition (st == 1u64) {
                                         true -> {
                                             // Cycle detected: Active -> Complete(None).
                                             let broken: ScalarConstantsTable = mark_state(table, slot, 2u64, 0u64);
-                                            worklist_loop(broken, popped, fuel - 1u64)
+                                            worklist_loop(broken, popped, rem_unvisited, steps +% 1u64, max_steps)
                                         },
                                         false -> {
-                                            let active_t: ScalarConstantsTable = mark_state(table, slot, 1u64, 0u64);
-                                            let orig: ScalarOrigin = active_t.origins[slot];
-                                            let s1: WorkStack = push_step(popped, WorkStep { kind: 1u64, id: step.id });
-                                            transition (orig.kind == 2u64 || orig.kind == 3u64) {
-                                                true -> {
-                                                    let s2: WorkStack = push_step(s1, WorkStep { kind: 0u64, id: orig.arg_b });
-                                                    let s3: WorkStack = push_step(s2, WorkStep { kind: 0u64, id: orig.arg_a });
-                                                    worklist_loop(active_t, s3, fuel - 1u64)
-                                                },
-                                                false -> worklist_loop(active_t, s1, fuel - 1u64)
+                                            transition (rem_unvisited == 0u64) {
+                                                true -> table,
+                                                false -> {
+                                                    let active_t: ScalarConstantsTable = mark_state(table, slot, 1u64, 0u64);
+                                                    let orig: ScalarOrigin = active_t.origins[slot];
+                                                    let s1: WorkStack = push_step(popped, WorkStep { kind: 1u64, id: step.id });
+                                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                                    transition (orig.kind == 2u64 || orig.kind == 3u64) {
+                                                        true -> {
+                                                            let s2: WorkStack = push_step(s1, WorkStep { kind: 0u64, id: orig.arg_b });
+                                                            let s3: WorkStack = push_step(s2, WorkStep { kind: 0u64, id: orig.arg_a });
+                                                            transition (s3.len <= 16u64 && 17u64 * next_rem + s3.len < 17u64 * rem_unvisited + stack.len) {
+                                                                true -> worklist_loop(active_t, s3, next_rem, steps +% 1u64, max_steps),
+                                                                false -> active_t
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition (s1.len <= 16u64 && 17u64 * next_rem + s1.len < 17u64 * rem_unvisited + stack.len) {
+                                                                true -> worklist_loop(active_t, s1, next_rem, steps +% 1u64, max_steps),
+                                                                false -> active_t
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -453,7 +473,7 @@ public machine resolve_constant(
                         len: 1u64,
                         steps: [init_step, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
                     };
-                    let final_table: ScalarConstantsTable = worklist_loop(table, init_stack, fuel);
+                    let final_table: ScalarConstantsTable = worklist_loop(table, init_stack, table.len, 0u64, fuel);
                     let final_st: u64 = final_table.states[root_slot];
                     transition (final_st == 3u64) {
                         true -> ConstantResolution {
