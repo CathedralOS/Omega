@@ -42,9 +42,15 @@ pub(crate) fn capture(
     bindings: &[abstract_operations::AbstractStructuralBinding],
     parameters: &[terminal_psi::StructuralParameterDeclaration],
 ) -> Result<BorrowedSources, LoweringError> {
-    let mut sources = live.borrowed_reference_sources.as_ref().clone();
+    if bindings.is_empty() || live.borrowed_reference_sources.is_empty() {
+        return Ok(std::sync::Arc::clone(&live.borrowed_reference_sources));
+    }
+    let mut sources = std::sync::Arc::clone(&live.borrowed_reference_sources);
     for (binding, parameter) in bindings.iter().zip(parameters) {
-        if !sources.contains_key(&parameter.place) {
+        if !live
+            .borrowed_reference_sources
+            .contains_key(&parameter.place)
+        {
             continue;
         }
         let projection = storage_projection(function, live, types, &binding.argument)
@@ -91,7 +97,7 @@ pub(crate) fn capture(
                 }
             }
         }
-        sources.insert(
+        std::sync::Arc::make_mut(&mut sources).insert(
             parameter.place,
             Some(vec![BorrowedSource {
                 root,
@@ -101,10 +107,13 @@ pub(crate) fn capture(
             }]),
         );
     }
-    Ok(std::sync::Arc::new(sources))
+    Ok(sources)
 }
 
 pub(crate) fn merge(left: &mut BorrowedSources, right: &BorrowedSources) {
+    if std::sync::Arc::ptr_eq(left, right) || left.is_empty() {
+        return;
+    }
     for (place, sources) in std::sync::Arc::make_mut(left) {
         let Some(incoming) = right.get(&place).and_then(Option::as_ref) else {
             *sources = None;
@@ -113,12 +122,21 @@ pub(crate) fn merge(left: &mut BorrowedSources, right: &BorrowedSources) {
         let Some(existing) = sources.as_mut() else {
             continue;
         };
+        let mut added = false;
         for source in incoming {
             if !existing.contains(source) {
                 existing.push(source.clone());
+                added = true;
             }
         }
-        existing.sort_by(|left, right| (&left.root, left.access).cmp(&(&right.root, right.access)));
+        if added
+            && !existing.is_sorted_by(|left, right| {
+                (&left.root, left.access) <= (&right.root, right.access)
+            })
+        {
+            existing
+                .sort_by(|left, right| (&left.root, left.access).cmp(&(&right.root, right.access)));
+        }
     }
 }
 

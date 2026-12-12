@@ -58,18 +58,34 @@ pub(crate) fn lower_write_only_primitive_store(
             ) {
                 return Err(invalid());
             }
-            if let Some(entry) = function.blocks.iter().find(|entry| {
-                entry.structural_parameters.contains(parameter)
-                    && matches!(
-                        parameter.access,
-                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-                    )
-            }) {
+            let block_entry = if matches!(
+                parameter.access,
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+            ) {
+                function
+                    .blocks
+                    .iter()
+                    .find(|entry| entry.structural_parameters.contains(parameter))
+            } else {
+                None
+            };
+            if let Some(entry) = block_entry {
                 target_operations::TargetStructuralArgumentSource::BlockParameter {
                     block: entry.block,
                     place: parameter.place,
                 }
             } else {
+                let target_parameter = parameters_by_place
+                    .get(&parameter.place)
+                    .copied()
+                    .filter(|target| {
+                        function.structural_parameters.contains(parameter)
+                            && target.structural_type == parameter.structural_type
+                            && target.multiplicity == parameter.multiplicity
+                            && target.access == parameter.access
+                            && target.projected_qualifications == parameter.projected_qualifications
+                    })
+                    .ok_or_else(invalid)?;
                 let root_shape = super::super::structural_layout::structural_shape(
                     parameter.structural_type,
                     structural_types,
@@ -82,19 +98,11 @@ pub(crate) fn lower_write_only_primitive_store(
                         parameter.access,
                         structural_types,
                     );
-                let target_parameter = parameters_by_place
-                    .get(&parameter.place)
-                    .copied()
-                    .filter(|target| {
-                        function.structural_parameters.contains(parameter)
-                            && target.structural_type == parameter.structural_type
-                            && target.multiplicity == parameter.multiplicity
-                            && target.access == parameter.access
-                            && target.projected_qualifications == parameter.projected_qualifications
-                            && target.shape == expected_shape
-                            && target.placement.shape == expected_shape
-                    })
-                    .ok_or_else(invalid)?;
+                if target_parameter.shape != expected_shape
+                    || target_parameter.placement.shape != expected_shape
+                {
+                    return Err(invalid());
+                }
                 TargetStructuralArgumentSource::Placement(target_parameter.placement.clone())
             }
         }

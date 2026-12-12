@@ -14,7 +14,6 @@ use super::super::structural_layout::{
     direct_scalar_field_geometry, runtime_projection, static_field_geometry,
 };
 use crate::target_lowering::control_flow::scalar_sources::{resolved_source, runtime_indices};
-use abstract_operations::StructuralScalarStoreDestination;
 use target_operations::TargetStructuralArgumentSource;
 
 #[allow(clippy::too_many_arguments)]
@@ -49,7 +48,7 @@ pub(crate) fn lower_field_store(
         place: destination.place(),
         reason,
     };
-    let (destination, path, destination_storage) = match destination {
+    let destination_storage = match destination {
         abstract_operations::StructuralScalarStoreDestination::Parameter(destination) => {
             if function.arrival_parameter(destination.place) != Some(destination)
                 || !matches!(
@@ -77,11 +76,7 @@ pub(crate) fn lower_field_store(
                     .ok_or(unsupported(
                         "scalar field parameter has no matching native placement",
                     ))?;
-                (
-                    StructuralScalarStoreDestination::Parameter(destination.clone()),
-                    path.clone(),
-                    TargetStructuralArgumentSource::Placement(parameter.placement.clone()),
-                )
+                TargetStructuralArgumentSource::Placement(parameter.placement.clone())
             } else {
                 let block = function
                     .blocks
@@ -90,14 +85,10 @@ pub(crate) fn lower_field_store(
                     .ok_or(unsupported(
                         "scalar field parameter has no matching block declaration",
                     ))?;
-                (
-                    StructuralScalarStoreDestination::Parameter(destination.clone()),
-                    path.clone(),
-                    target_operations::TargetStructuralArgumentSource::BlockParameter {
-                        block: block.block,
-                        place: destination.place,
-                    },
-                )
+                target_operations::TargetStructuralArgumentSource::BlockParameter {
+                    block: block.block,
+                    place: destination.place,
+                }
             }
         }
         abstract_operations::StructuralScalarStoreDestination::OwnedResult { producer, result } => {
@@ -111,13 +102,6 @@ pub(crate) fn lower_field_store(
                         "returned reference has no matching declared carrier home",
                     ));
                 }
-                (
-                    destination.clone(),
-                    path.clone(),
-                    target_operations::TargetStructuralArgumentSource::StructuralHome {
-                        psi_operation: *producer,
-                    },
-                )
             } else {
                 structural_homes
                     .get(&result.place)
@@ -125,13 +109,9 @@ pub(crate) fn lower_field_store(
                     .ok_or(unsupported(
                         "scalar field result has no matching storage home",
                     ))?;
-                (
-                    destination.clone(),
-                    path.clone(),
-                    target_operations::TargetStructuralArgumentSource::StructuralHome {
-                        psi_operation: *producer,
-                    },
-                )
+            }
+            target_operations::TargetStructuralArgumentSource::StructuralHome {
+                psi_operation: *producer,
             }
         }
         abstract_operations::StructuralScalarStoreDestination::OwnedBlockParameter {
@@ -140,14 +120,10 @@ pub(crate) fn lower_field_store(
         } => {
             super::owned_store_home::block_home(structural_homes, *block, parameter)
                 .ok_or_else(|| unsupported("owned scalar arrival has no matching storage home"))?;
-            (
-                destination.clone(),
-                path.clone(),
-                target_operations::TargetStructuralArgumentSource::BlockParameter {
-                    block: *block,
-                    place: parameter.place,
-                },
-            )
+            target_operations::TargetStructuralArgumentSource::BlockParameter {
+                block: *block,
+                place: parameter.place,
+            }
         }
     };
     let (projection_root, projection_path) = reference_destination
@@ -261,8 +237,8 @@ pub(crate) fn lower_field_store(
         ))?;
     operations.push(TargetUnitOperation::StructuralScalarFieldStore {
         psi_operation: *psi_operation,
-        destination,
-        path,
+        destination: destination.clone(),
+        path: path.clone(),
         field: *field,
         storage_scalar,
         destination_storage,

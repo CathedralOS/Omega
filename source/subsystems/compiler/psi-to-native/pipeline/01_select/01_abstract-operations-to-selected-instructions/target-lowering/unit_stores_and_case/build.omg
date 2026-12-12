@@ -1,0 +1,8 @@
+use unit_stores_and_case_test.omg as usctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "target_lowering_unit_stores_and_case" };
+    _ = builder.tests.group::<|usctest|::UnitStoresAndCaseTests::run>();
+}
