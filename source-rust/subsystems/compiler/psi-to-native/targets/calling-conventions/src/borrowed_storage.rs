@@ -11,6 +11,17 @@ use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTy
 impl NativeGeometry<'_> {
     pub fn borrowed_storage(&self, root: StructuralTypeId) -> Option<NativeBorrowedStorageLayout> {
         let shape = self.shape(root).ok()?;
+        let declaration = self.declaration(root).ok()?;
+        if let StructuralTypeShape::PrimitiveScalar(scalar) = &declaration.shape {
+            return Some(NativeBorrowedStorageLayout::new(
+                root,
+                shape.byte_size,
+                shape.alignment,
+                vec![(Vec::new(), Vec::new(), 0, *scalar, *scalar)],
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
         let mut recipes = StorageRecipes {
             geometry: self,
             path: Vec::new(),
@@ -118,16 +129,13 @@ impl StorageRecipes<'_, '_> {
                 if layout.discriminant != layout_plans::SumDiscriminantEncoding::Tagged {
                     return None;
                 }
-                let tags = cases
-                    .iter()
-                    .enumerate()
-                    .map(|(ordinal, case)| {
-                        Some(NativeStorageCaseTag {
-                            case: case.id,
-                            native_tag: layout.case_selector(ordinal)?,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                let mut tags = Vec::with_capacity(cases.len());
+                for (ordinal, case) in cases.iter().enumerate() {
+                    tags.push(NativeStorageCaseTag {
+                        case: case.id,
+                        native_tag: layout.case_selector(ordinal)?,
+                    });
+                }
                 self.discriminators.push((
                     self.path.clone(),
                     self.repetitions.clone(),

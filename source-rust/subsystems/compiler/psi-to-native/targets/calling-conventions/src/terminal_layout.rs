@@ -645,24 +645,36 @@ impl<'a> StructuralLayouts<'a> {
         &self,
         roots: impl IntoIterator<Item = StructuralTypeId>,
     ) -> Result<Vec<ScalarApplicationId>, TerminalLayoutError> {
-        let mut known = self.shapes.map(|_, shape| shape.ok());
-        let mut active = self.declarations.map(|_, _| false);
+        let mut scratch: Option<(KnownShapes, IdTable<StructuralTypeId, bool>)> = None;
         let mut required = Vec::new();
         for root in roots {
+            if matches!(self.shapes.get(root), Some(Ok(_))) {
+                continue;
+            }
+            let (known, active) = scratch.get_or_insert_with(|| {
+                (
+                    self.shapes.map(|_, shape| shape.ok()),
+                    self.declarations.map(|_, _| false),
+                )
+            });
             resolve_structural_shape(
                 root,
                 &self.declarations,
                 self.inputs,
-                &mut known,
-                &mut active,
+                known,
+                active,
                 &mut |_, application| {
                     required.push(application);
                     Ok(None)
                 },
             )?;
         }
-        required.sort_unstable();
-        required.dedup();
+        if required.len() > 1 {
+            if !required.is_sorted() {
+                required.sort_unstable();
+            }
+            required.dedup();
+        }
         Ok(required)
     }
 }

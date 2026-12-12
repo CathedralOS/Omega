@@ -129,25 +129,54 @@ pub struct CallbackMaterializationContext {
     pub demands: Vec<NativeCallbackDemand>,
 }
 
+fn native_place_key(
+    place: &NativePlace,
+) -> (NativeParameterId, u8, Option<LayoutPlanId>, &[LayoutSlotId]) {
+    match place {
+        NativePlace::Parameter(parameter) => (*parameter, 0, None, &[]),
+        NativePlace::Field {
+            parameter,
+            layout,
+            field_path,
+        } => (*parameter, 1, Some(*layout), field_path.as_slice()),
+    }
+}
+
 pub(crate) fn validate_callback_materializations(
     rows: &[CallbackMaterialization],
     context: &CallbackMaterializationContext,
 ) -> Result<(), PlanDiagnostic> {
-    for (index, binder) in context.binders.iter().enumerate() {
-        if context.binders[..index]
-            .iter()
-            .any(|prior| prior.binder == binder.binder)
+    let mut sorted_binders = Vec::with_capacity(context.binders.len());
+    sorted_binders.extend_from_slice(&context.binders);
+    if sorted_binders.len() > 1 {
+        if !sorted_binders.is_sorted_by_key(|entry| entry.binder) {
+            sorted_binders.sort_unstable_by_key(|entry| entry.binder);
+        }
+        if sorted_binders
+            .windows(2)
+            .any(|pair| pair[0].binder == pair[1].binder)
         {
             return Err(PlanDiagnostic(
                 "callback materialization context repeats a binder identity".into(),
             ));
         }
     }
-    for (index, demand) in context.demands.iter().enumerate() {
+
+    for demand in &context.demands {
         validate_native_place(&demand.destination)?;
-        if context.demands[..index]
-            .iter()
-            .any(|prior| native_places_overlap(&prior.destination, &demand.destination))
+    }
+    let mut sorted_demands: Vec<&NativeCallbackDemand> = context.demands.iter().collect();
+    if sorted_demands.len() > 1 {
+        if !sorted_demands.is_sorted_by(|a, b| {
+            native_place_key(&a.destination) <= native_place_key(&b.destination)
+        }) {
+            sorted_demands.sort_unstable_by(|a, b| {
+                native_place_key(&a.destination).cmp(&native_place_key(&b.destination))
+            });
+        }
+        if sorted_demands
+            .windows(2)
+            .any(|pair| native_places_overlap(&pair[0].destination, &pair[1].destination))
         {
             return Err(PlanDiagnostic(
                 "callback materialization context contains overlapping native-place demands".into(),
@@ -155,41 +184,54 @@ pub(crate) fn validate_callback_materializations(
         }
     }
 
+    let mut seen_binders = vec![false; sorted_binders.len()];
+    let mut seen_demands = vec![false; sorted_demands.len()];
+
     for (index, row) in rows.iter().enumerate() {
         validate_native_place(&row.destination)?;
-        let Some(binder) = context
-            .binders
-            .iter()
-            .find(|candidate| candidate.binder == row.binder)
+        let Ok(binder_pos) = sorted_binders.binary_search_by_key(&row.binder, |entry| entry.binder)
         else {
             return Err(PlanDiagnostic(
                 "callback materialization names an unknown binder identity".into(),
             ));
         };
-        if rows[..index].iter().any(|prior| prior.binder == row.binder) {
+        if seen_binders[binder_pos] {
             return Err(PlanDiagnostic(
                 "callback materialization repeats a binder identity".into(),
             ));
         }
-        if rows[..index]
-            .iter()
-            .any(|prior| native_places_overlap(&prior.destination, &row.destination))
+        seen_binders[binder_pos] = true;
+        let binder = sorted_binders[binder_pos];
+
+        let row_key = native_place_key(&row.destination);
+        let demand_pos = match sorted_demands
+            .binary_search_by(|entry| native_place_key(&entry.destination).cmp(&row_key))
         {
-            return Err(PlanDiagnostic(
-                "callback materializations overlap one native destination".into(),
-            ));
-        }
-        let Some(demand) = context
-            .demands
-            .iter()
-            .find(|candidate| candidate.destination == row.destination)
-        else {
-            return Err(PlanDiagnostic(
-                "callback materialization does not name a declared private native-place demand"
-                    .into(),
-            ));
+            Ok(pos) => {
+                if seen_demands[pos] {
+                    return Err(PlanDiagnostic(
+                        "callback materializations overlap one native destination".into(),
+                    ));
+                }
+                seen_demands[pos] = true;
+                pos
+            }
+            Err(_) => {
+                if rows[..index]
+                    .iter()
+                    .any(|prior| native_places_overlap(&prior.destination, &row.destination))
+                {
+                    return Err(PlanDiagnostic(
+                        "callback materializations overlap one native destination".into(),
+                    ));
+                }
+                return Err(PlanDiagnostic(
+                    "callback materialization does not name a declared private native-place demand"
+                        .into(),
+                ));
+            }
         };
-        if binder.requirement != demand.requirement {
+        if binder.requirement != sorted_demands[demand_pos].requirement {
             return Err(PlanDiagnostic(
                 "callback materialization binder and native-place demand require different callback contracts"
                     .into(),
@@ -197,20 +239,12 @@ pub(crate) fn validate_callback_materializations(
         }
     }
 
-    if context
-        .binders
-        .iter()
-        .any(|binder| !rows.iter().any(|row| row.binder == binder.binder))
-    {
+    if seen_binders.iter().any(|&seen| !seen) {
         return Err(PlanDiagnostic(
             "callback materialization plan omits a nominal callback binder".into(),
         ));
     }
-    if context
-        .demands
-        .iter()
-        .any(|demand| !rows.iter().any(|row| row.destination == demand.destination))
-    {
+    if seen_demands.iter().any(|&seen| !seen) {
         return Err(PlanDiagnostic(
             "callback materialization plan leaves a private native-place demand unsatisfied".into(),
         ));
@@ -421,9 +455,43 @@ mod tests {
                 .clone();
 
         let error = validate_boundary_entry_plan_with_callback_materializations(
-            registrar, &signature, &context,
+            registrar.clone(),
+            &signature,
+            &context,
         )
         .expect_err("overlapping private layout demands");
         assert!(error.0.contains("overlapping native-place demands"));
+
+        // Also reject Parameter + Field overlap on the same parameter even when
+        // separated by a different parameter demand.
+        let other_param = NativeParameterId::new(37).unwrap();
+        let mixed_context = CallbackMaterializationContext {
+            binders: Vec::new(),
+            demands: vec![
+                NativeCallbackDemand {
+                    destination: NativePlace::Parameter(parameter),
+                    requirement: CallbackRequirementId::new(34).unwrap(),
+                },
+                NativeCallbackDemand {
+                    destination: NativePlace::Parameter(other_param),
+                    requirement: CallbackRequirementId::new(35).unwrap(),
+                },
+                NativeCallbackDemand {
+                    destination: NativePlace::Field {
+                        parameter,
+                        layout,
+                        field_path: vec![outer],
+                    },
+                    requirement: CallbackRequirementId::new(36).unwrap(),
+                },
+            ],
+        };
+        let mixed_err = validate_boundary_entry_plan_with_callback_materializations(
+            registrar,
+            &signature,
+            &mixed_context,
+        )
+        .expect_err("parameter and field on same parameter must overlap");
+        assert!(mixed_err.0.contains("overlapping native-place demands"));
     }
 }
