@@ -181,6 +181,28 @@ machine test_reference_returns_prefix_range_and_budget()
         seg1: 0u64
     };
 
+    let prefix_1: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 1u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+    let prefix_0: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 0u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+    let prefix_99: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 99u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+
+    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_1) == 1u64);
+    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_0) == 0u64);
+    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_99) == 0u64);
     assert_true(|rr|::count_resident_referents(table, 6u64, prefix_5_2) == 3u64);
     assert_true(|rr|::count_resident_referents(table, 6u64, prefix_5_all) == 4u64);
     assert_true(|rr|::count_resident_referents(table, 6u64, prefix_7) == 0u64);

@@ -1,5 +1,58 @@
 use super::*;
 
+fn contains_sorted_qualification(
+    projected: &[terminal_psi::StructuralPathQualification],
+    target: &terminal_psi::StructuralPathQualification,
+) -> bool {
+    let Some(first) = projected.first() else {
+        return false;
+    };
+    match target.cmp(first) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let Some(last) = projected.last() else {
+        return false;
+    };
+    match target.cmp(last) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    projected.binary_search(target).is_ok()
+}
+
+fn lookup_structural_domain(
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    identity: semantic_vocabulary::StructuralDomainId,
+) -> Option<&terminal_psi::StructuralDomainDeclaration> {
+    let first = domains.first()?;
+    if identity < first.id {
+        return None;
+    }
+    if identity == first.id {
+        return Some(first);
+    }
+    let last = domains.last()?;
+    if identity > last.id {
+        return None;
+    }
+    if identity == last.id {
+        return Some(last);
+    }
+    if let Ok(dense_index) = usize::try_from(identity.get() - 1)
+        && let Some(candidate) = domains.get(dense_index)
+        && candidate.id == identity
+    {
+        return Some(candidate);
+    }
+    domains
+        .binary_search_by_key(&identity, |domain| domain.id)
+        .ok()
+        .map(|position| &domains[position])
+}
+
 impl TerminalExecution<'_> {
     pub(crate) fn reference_carrier_access(
         &self,
@@ -913,14 +966,28 @@ impl TerminalExecution<'_> {
             }
         }
         drop(memberships);
-        if !referent.qualifications.is_sorted() {
-            referent.qualifications.sort_unstable();
+        if referent.qualifications.len() > 1
+            && !referent
+                .qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !referent.qualifications.is_sorted() {
+                referent.qualifications.sort_unstable();
+            }
+            referent.qualifications.dedup();
         }
-        referent.qualifications.dedup();
-        if !referent.projected_qualifications.is_sorted() {
-            referent.projected_qualifications.sort_unstable();
+        if referent.projected_qualifications.len() > 1
+            && !referent
+                .projected_qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !referent.projected_qualifications.is_sorted() {
+                referent.projected_qualifications.sort_unstable();
+            }
+            referent.projected_qualifications.dedup();
         }
-        referent.projected_qualifications.dedup();
         let mut required_projected = Vec::new();
         terminal_psi::StructuralPathQualification::append_under(
             &required_whole,
@@ -942,35 +1009,34 @@ impl TerminalExecution<'_> {
             &[StructuralPathSegment::Referent],
             &mut projected,
         );
-        if !projected.is_sorted() {
-            projected.sort_unstable();
+        if projected.len() > 1 && !projected.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !projected.is_sorted() {
+                projected.sort_unstable();
+            }
+            projected.dedup();
         }
-        projected.dedup();
         if !access_covers(source.access, access)
             || projected_qualifications
                 .iter()
                 .any(|row| !row.path.starts_with(&[StructuralPathSegment::Referent]))
             || required_projected
                 .iter()
-                .any(|row| projected.binary_search(row).is_err())
+                .any(|row| !contains_sorted_qualification(&projected, row))
             || (access != StructuralAccess::SharedBorrow
                 && projected.iter().any(|row| {
                     !required_projected.contains(row)
-                        && !self
-                            .program
-                            .catalogs
-                            .types
-                            .structural_domains
-                            .iter()
-                            .any(|domain| {
-                                domain.id == row.domain
-                                    && domain.is_pure_predicate()
-                                    && terminal_semantics::qualification_path_carrier(
-                                        self.structural_types(),
-                                        reference_type,
-                                        &row.path,
-                                    ) == Some(domain.carrier)
-                            })
+                        && !lookup_structural_domain(
+                            &self.program.catalogs.types.structural_domains,
+                            row.domain,
+                        )
+                        .is_some_and(|domain| {
+                            domain.is_pure_predicate()
+                                && terminal_semantics::qualification_path_carrier(
+                                    self.structural_types(),
+                                    reference_type,
+                                    &row.path,
+                                ) == Some(domain.carrier)
+                        })
                 }))
             || (aggregate_view.is_none()
                 && !field_compatible

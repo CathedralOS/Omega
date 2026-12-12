@@ -20,6 +20,28 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
+fn lookup_replacement_value<'a>(
+    values: &'a [TerminalBoundaryStorageValue],
+    path: &[Path],
+) -> Option<&'a TerminalBoundaryStorageValue> {
+    let first = values.first()?;
+    match path.cmp(first.path.as_slice()) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(first),
+        std::cmp::Ordering::Greater => {}
+    }
+    let last = values.last()?;
+    match path.cmp(last.path.as_slice()) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last),
+        std::cmp::Ordering::Less => {}
+    }
+    values
+        .binary_search_by(|value| value.path.as_slice().cmp(path))
+        .ok()
+        .map(|position| &values[position])
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalStorageContents {
     Scalar {
@@ -461,10 +483,7 @@ fn collect(
         | StructuralTypeShape::Mixed { cases, .. }
         | StructuralTypeShape::TargetSum { cases, .. } => {
             let case = if let Some(values) = replacement {
-                let position = values
-                    .binary_search_by(|value| value.path.cmp(path))
-                    .map_err(|_| malformed())?;
-                let value = &values[position];
+                let value = lookup_replacement_value(values, path).ok_or_else(malformed)?;
                 let TerminalStorageContents::Case(case) = value.contents else {
                     return Err(malformed());
                 };
