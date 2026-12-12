@@ -1,0 +1,523 @@
+// 1:1 Omega port of:
+// - `source-rust/subsystems/compiler/build/inputs/source/canonical_fs.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/diagnostic_locations.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/source_loading.rs`
+// - `source-rust/subsystems/compiler/build/inputs/source/toolchain_library.rs`
+
+public const CANONICAL_DIR_MODE: u32 = 365u32; // 0o555
+public const CANONICAL_FILE_MODE: u32 = 292u32; // 0o444
+public const CANONICAL_EXECUTABLE_FILE_MODE: u32 = 365u32; // 0o555
+public const CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT: u64 = 262145u64;
+
+public const CFS_OK: u8 = 0u8;
+public const CFS_ERR_NONCANONICAL_MODE: u8 = 1u8;
+public const CFS_ERR_CONTENT_LIMIT: u8 = 2u8;
+public const CFS_ERR_METADATA_ROW_LIMIT: u8 = 3u8;
+
+public const LOAD_OK: u8 = 0u8;
+public const LOAD_ERR_UNREADABLE: u8 = 1u8;
+public const LOAD_ERR_CAPACITY: u8 = 2u8;
+
+public const SCOPE_PRODUCT: u8 = 0u8;
+public const SCOPE_BUILD: u8 = 1u8;
+
+public const LIB_SLOT_UNSET: u8 = 0u8;
+public const LIB_SLOT_SELECTED: u8 = 1u8;
+public const LIB_SLOT_FAILED: u8 = 2u8;
+
+public const LIB_OK: u8 = 0u8;
+public const LIB_ERR_RELATIVE_ROOT: u8 = 1u8;
+public const LIB_ERR_MISSING_CORE: u8 = 2u8;
+public const LIB_ERR_CONTAINS_SYMLINK: u8 = 3u8;
+public const LIB_ERR_DIGEST_MISMATCH: u8 = 4u8;
+public const LIB_ERR_DIFFERENT_ALREADY_SELECTED: u8 = 5u8;
+public const LIB_ERR_DISCOVERY_ALREADY_FAILED: u8 = 6u8;
+public const LIB_ERR_NO_INSTALLATION_PARENT: u8 = 7u8;
+
+public const LIB_CHOICE_EXPLICIT: u8 = 0u8;
+public const LIB_CHOICE_INSTALLED: u8 = 1u8;
+public const LIB_CHOICE_DEVELOPMENT: u8 = 2u8;
+
+public data CanonicalExecutableResult [copy] {
+    status: u8;
+    executable: bool;
+}
+
+public data SymlinkAccountingResult [copy] {
+    status: u8;
+    next_aggregate: u64;
+}
+
+public data LineColumn [copy] {
+    line: u32;
+    column: u32;
+}
+
+public data DiagnosticRecord [copy] {
+    has_resolved_location: bool;
+    has_source_span: bool;
+    is_default_span: bool;
+    source_id: u64;
+    span_start: u64;
+    resolved_package_id: u64;
+    resolved_has_package: bool;
+    resolved_file_id: u64;
+    resolved_line: u32;
+    resolved_column: u32;
+}
+
+public data AdmittedSourceFile [copy] {
+    source_id: u64;
+    file_id: u64;
+    has_package: bool;
+    package_id: u64;
+    text_offset: u64;
+    text_len: u64;
+}
+
+public data FrontierRequest [copy] {
+    path_id: u64;
+    scope: u8;
+    readable: bool;
+    byte_len: u64;
+}
+
+public data LoadedFrontierEntry [copy] {
+    path_id: u64;
+    scope: u8;
+    byte_len: u64;
+}
+
+public data LoadFrontierOutcome [copy] {
+    status: u8;
+    loaded_count: u64;
+    total_bytes: u64;
+    failed_index: u64;
+}
+
+public data ToolchainLibrarySlot [copy] {
+    state: u8;
+    selected_root_id: u64;
+}
+
+public data ToolchainSelectOutcome [copy] {
+    status: u8;
+    slot: ToolchainLibrarySlot;
+}
+
+public data ToolchainRootChoice [copy] {
+    status: u8;
+    choice_kind: u8;
+    root_id: u64;
+}
+
+// Mirrors `canonical_fs::require_canonical_mode`.
+public machine require_canonical_mode(
+    raw_mode: u32,
+    expected: u32
+) -> u8 {
+    let masked: u32 = raw_mode & 511u32;
+    match masked == expected {
+        true -> CFS_OK,
+        _ -> CFS_ERR_NONCANONICAL_MODE
+    }
+}
+
+// Mirrors `canonical_fs::canonical_file_executable`.
+public machine canonical_file_executable(
+    is_unix: bool,
+    raw_mode: u32
+) -> CanonicalExecutableResult {
+    transition !is_unix {
+        true -> CanonicalExecutableResult { status: CFS_OK, executable: false },
+        false -> {
+            let masked: u32 = raw_mode & 511u32;
+            transition masked == CANONICAL_FILE_MODE {
+                true -> CanonicalExecutableResult { status: CFS_OK, executable: false },
+                false -> {
+                    transition masked == CANONICAL_EXECUTABLE_FILE_MODE {
+                        true -> CanonicalExecutableResult { status: CFS_OK, executable: true },
+                        false -> CanonicalExecutableResult { status: CFS_ERR_NONCANONICAL_MODE, executable: false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `canonical_fs::canonical_symlink_target` byte-budget accounting.
+public machine account_symlink_target_bytes(
+    aggregate_content_bytes: u64,
+    target_length: u64,
+    ceiling: u64
+) -> SymlinkAccountingResult {
+    transition aggregate_content_bytes <= ceiling {
+        false -> SymlinkAccountingResult {
+                status: CFS_ERR_CONTENT_LIMIT,
+                next_aggregate: aggregate_content_bytes
+            },
+        true -> {
+            let rem: u64 = ceiling - aggregate_content_bytes;
+            transition target_length <= rem {
+                true -> SymlinkAccountingResult {
+                        status: CFS_OK,
+                        next_aggregate: aggregate_content_bytes + target_length
+                    },
+                false -> SymlinkAccountingResult {
+                        status: CFS_ERR_CONTENT_LIMIT,
+                        next_aggregate: aggregate_content_bytes
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `canonical_fs::check_metadata_row_ceiling`.
+public machine check_metadata_row_ceiling(
+    rows: u64,
+    stack: u64
+) -> u8 {
+    transition rows < CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
+        false -> CFS_ERR_METADATA_ROW_LIMIT,
+        true -> {
+            let rem: u64 = CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT - 1u64 - rows;
+            match stack <= rem {
+                true -> CFS_OK,
+                _ -> CFS_ERR_METADATA_ROW_LIMIT
+            }
+        }
+    }
+}
+
+// Computes 1-based `(line, column)` at `byte_offset` in `pool[text_offset..text_offset + text_len]`.
+public machine compute_line_column(
+    pool: @[u8],
+    text_offset: u64,
+    text_len: u64,
+    byte_offset: u64
+) -> LineColumn {
+    transition text_offset <= pool.length {
+        false -> LineColumn { line: 1u32, column: 1u32 },
+        true -> {
+            let avail: u64 = pool.length - text_offset;
+            transition text_len <= avail {
+                false -> LineColumn { line: 1u32, column: 1u32 },
+                true -> {
+                    let limit: u64 = match byte_offset < text_len {
+                        true -> byte_offset,
+                        _ -> text_len
+                    };
+                    transition limit <= avail {
+                        true -> line_col_loop(pool, text_offset, limit, 0u64, 1u32, 1u32),
+                        false -> LineColumn { line: 1u32, column: 1u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine line_col_loop(
+    pool: @[u8],
+    base: u64,
+    limit: u64,
+    idx: u64,
+    line: u32,
+    column: u32
+) -> LineColumn
+    requires base <= pool.length
+    requires limit <= pool.length - base
+    requires idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> LineColumn { line: line, column: column },
+        false -> {
+            let b: u8 = pool[base + idx];
+            transition b == 10u8 {
+                true -> {
+                    let next_line: u32 = match line < 4294967295u32 {
+                        true -> line + 1u32,
+                        _ -> line
+                    };
+                    line_col_loop(pool, base, limit, idx + 1u64, next_line, 1u32)
+                },
+                false -> {
+                    let next_col: u32 = match column < 4294967295u32 {
+                        true -> column + 1u32,
+                        _ -> column
+                    };
+                    line_col_loop(pool, base, limit, idx + 1u64, line, next_col)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `diagnostic_locations::attribute_diagnostics`.
+public machine attribute_diagnostics(
+    pool: @[u8],
+    diagnostics: @mutable [DiagnosticRecord],
+    diag_count: u64,
+    files: @[AdmittedSourceFile],
+    file_count: u64,
+    has_package_inputs: bool
+)
+    requires diag_count <= diagnostics.length
+    requires file_count <= files.length
+{
+    attribute_loop(pool, diagnostics, diag_count, 0u64, files, file_count, has_package_inputs)
+}
+
+machine find_source_file(
+    files: @[AdmittedSourceFile],
+    file_count: u64,
+    idx: u64,
+    source_id: u64
+) -> u64
+    requires file_count <= files.length
+    requires idx <= file_count
+    ensures result <= file_count
+    terminates by file_count - idx
+{
+    transition idx == file_count {
+        true -> file_count,
+        false -> {
+            transition files[idx].source_id == source_id {
+                true -> idx,
+                false -> find_source_file(files, file_count, idx + 1u64, source_id)
+            }
+        }
+    }
+}
+
+machine attribute_loop(
+    pool: @[u8],
+    diagnostics: @mutable [DiagnosticRecord],
+    diag_count: u64,
+    idx: u64,
+    files: @[AdmittedSourceFile],
+    file_count: u64,
+    has_package_inputs: bool
+)
+    requires diag_count <= diagnostics.length
+    requires file_count <= files.length
+    requires idx <= diag_count
+    terminates by diag_count - idx
+{
+    transition idx == diag_count {
+        true -> {
+        },
+        false -> {
+            let d: DiagnosticRecord = diagnostics[idx];
+            transition d.has_resolved_location || !d.has_source_span || d.is_default_span {
+                true -> attribute_loop(pool, diagnostics, diag_count, idx + 1u64, files, file_count, has_package_inputs),
+                false -> {
+                    let f_idx: u64 = find_source_file(files, file_count, 0u64, d.source_id);
+                    transition f_idx < file_count && f_idx < files.length {
+                        false -> attribute_loop(pool, diagnostics, diag_count, idx + 1u64, files, file_count, has_package_inputs),
+                        true -> {
+                            let f: AdmittedSourceFile = files[f_idx];
+                            let pos: LineColumn = compute_line_column(pool, f.text_offset, f.text_len, d.span_start);
+                            let attach_pkg: bool = has_package_inputs && f.has_package;
+                            let pkg_id: u64 = match attach_pkg {
+                                true -> f.package_id,
+                                _ -> 0u64
+                            };
+                            diagnostics[idx] = DiagnosticRecord {
+                                has_resolved_location: true,
+                                has_source_span: d.has_source_span,
+                                is_default_span: d.is_default_span,
+                                source_id: d.source_id,
+                                span_start: d.span_start,
+                                resolved_package_id: pkg_id,
+                                resolved_has_package: attach_pkg,
+                                resolved_file_id: f.file_id,
+                                resolved_line: pos.line,
+                                resolved_column: pos.column
+                            };
+                            attribute_loop(pool, diagnostics, diag_count, idx + 1u64, files, file_count, has_package_inputs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `source_loading::load_source_files`: preserves input order & distinct scopes,
+// sums total bytes, and reports the first unreadable entry.
+public machine load_frontier_batch(
+    requests: @[FrontierRequest],
+    req_count: u64,
+    out_loaded: @mutable [LoadedFrontierEntry]
+) -> LoadFrontierOutcome
+    requires req_count <= requests.length
+{
+    transition req_count > out_loaded.length {
+        true -> LoadFrontierOutcome {
+                status: LOAD_ERR_CAPACITY,
+                loaded_count: 0u64,
+                total_bytes: 0u64,
+                failed_index: 0u64
+            },
+        false -> load_frontier_loop(requests, req_count, 0u64, out_loaded, 0u64)
+    }
+}
+
+machine load_frontier_loop(
+    requests: @[FrontierRequest],
+    req_count: u64,
+    idx: u64,
+    out_loaded: @mutable [LoadedFrontierEntry],
+    total_bytes: u64
+) -> LoadFrontierOutcome
+    requires req_count <= requests.length
+    requires req_count <= out_loaded.length
+    requires idx <= req_count
+    terminates by req_count - idx
+{
+    transition idx == req_count {
+        true -> LoadFrontierOutcome {
+                status: LOAD_OK,
+                loaded_count: req_count,
+                total_bytes: total_bytes,
+                failed_index: req_count
+            },
+        false -> {
+            let r: FrontierRequest = requests[idx];
+            transition !r.readable {
+                true -> LoadFrontierOutcome {
+                        status: LOAD_ERR_UNREADABLE,
+                        loaded_count: idx,
+                        total_bytes: total_bytes,
+                        failed_index: idx
+                    },
+                false -> {
+                    out_loaded[idx] = LoadedFrontierEntry { path_id: r.path_id, scope: r.scope, byte_len: r.byte_len };
+                    let max_rem: u64 = 18446744073709551615u64 - total_bytes;
+                    let next_total: u64 = match r.byte_len <= max_rem {
+                        true -> total_bytes + r.byte_len,
+                        _ -> 18446744073709551615u64
+                    };
+                    load_frontier_loop(requests, req_count, idx + 1u64, out_loaded, next_total)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_library::select`.
+public machine toolchain_select_library(
+    slot: ToolchainLibrarySlot,
+    root_id: u64
+) -> ToolchainSelectOutcome {
+    transition slot.state == LIB_SLOT_UNSET {
+        true -> ToolchainSelectOutcome {
+                status: LIB_OK,
+                slot: ToolchainLibrarySlot { state: LIB_SLOT_SELECTED, selected_root_id: root_id }
+            },
+        false -> {
+            transition slot.state == LIB_SLOT_FAILED {
+                true -> ToolchainSelectOutcome { status: LIB_ERR_DISCOVERY_ALREADY_FAILED, slot: slot },
+                false -> {
+                    transition slot.selected_root_id == root_id {
+                        true -> ToolchainSelectOutcome { status: LIB_OK, slot: slot },
+                        false -> ToolchainSelectOutcome { status: LIB_ERR_DIFFERENT_ALREADY_SELECTED, slot: slot }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_library::select_root`.
+public machine toolchain_select_root_policy(
+    has_explicit: bool,
+    explicit_is_absolute: bool,
+    explicit_root_id: u64,
+    has_installation_parent: bool,
+    installed_or_manifest_exists: bool,
+    installed_root_id: u64,
+    has_development_root: bool,
+    development_root_id: u64
+) -> ToolchainRootChoice {
+    transition has_explicit {
+        true -> {
+            transition explicit_is_absolute {
+                true -> ToolchainRootChoice {
+                        status: LIB_OK,
+                        choice_kind: LIB_CHOICE_EXPLICIT,
+                        root_id: explicit_root_id
+                    },
+                false -> ToolchainRootChoice {
+                        status: LIB_ERR_RELATIVE_ROOT,
+                        choice_kind: LIB_CHOICE_EXPLICIT,
+                        root_id: 0u64
+                    }
+            }
+        },
+        false -> {
+            transition !has_installation_parent {
+                true -> ToolchainRootChoice {
+                        status: LIB_ERR_NO_INSTALLATION_PARENT,
+                        choice_kind: LIB_CHOICE_INSTALLED,
+                        root_id: 0u64
+                    },
+                false -> {
+                    transition installed_or_manifest_exists {
+                        true -> ToolchainRootChoice {
+                                status: LIB_OK,
+                                choice_kind: LIB_CHOICE_INSTALLED,
+                                root_id: installed_root_id
+                            },
+                        false -> {
+                            transition has_development_root {
+                                true -> ToolchainRootChoice {
+                                        status: LIB_OK,
+                                        choice_kind: LIB_CHOICE_DEVELOPMENT,
+                                        root_id: development_root_id
+                                    },
+                                false -> ToolchainRootChoice {
+                                        status: LIB_OK,
+                                        choice_kind: LIB_CHOICE_INSTALLED,
+                                        root_id: installed_root_id
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_library::validate` + `capture`.
+public machine toolchain_validate_capture(
+    root_is_absolute: bool,
+    has_core_dir: bool,
+    has_symlink_entry: bool,
+    has_expected_digest: bool,
+    expected_digest: u64,
+    actual_digest: u64
+) -> u8 {
+    transition !root_is_absolute {
+        true -> LIB_ERR_RELATIVE_ROOT,
+        false -> {
+            transition !has_core_dir {
+                true -> LIB_ERR_MISSING_CORE,
+                false -> {
+                    transition has_symlink_entry {
+                        true -> LIB_ERR_CONTAINS_SYMLINK,
+                        false -> {
+                            match has_expected_digest && expected_digest != actual_digest {
+                                true -> LIB_ERR_DIGEST_MISMATCH,
+                                _ -> LIB_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

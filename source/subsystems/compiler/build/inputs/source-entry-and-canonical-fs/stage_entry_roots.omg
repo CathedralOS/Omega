@@ -1,0 +1,315 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/build/inputs/source/entry.rs`.
+
+use canonical_fs_and_toolchain.omg as cfs;
+
+public const BINDING_DESCRIBED: u8 = 0u8;
+public const BINDING_AUTHORED_PATH: u8 = 1u8;
+
+public const ENTRY_OK: u8 = 0u8;
+public const ENTRY_NONE: u8 = 1u8;
+public const ENTRY_ERR_MULTIPLE_MAIN: u8 = 2u8;
+public const ENTRY_ERR_MULTIPLE_BUILD: u8 = 3u8;
+public const ENTRY_ERR_OWNER_CAPTURE_MISMATCH: u8 = 4u8;
+public const ENTRY_ERR_SUCCESSOR_NEEDS_FROZEN_SOURCE: u8 = 5u8;
+public const ENTRY_ERR_SUCCESSOR_INVALID_OMG_PATH: u8 = 6u8;
+public const ENTRY_ERR_SUCCESSOR_NOT_DIRECT_REGULAR_FILE: u8 = 7u8;
+public const ENTRY_ERR_SUCCESSOR_NO_FREE_BUILD: u8 = 8u8;
+public const ENTRY_ERR_BUILD_SOURCE_NOT_ALLOWED: u8 = 9u8;
+
+public const PRODUCT_ROOT_NONE: u8 = 0u8;
+public const PRODUCT_ROOT_SELF: u8 = 1u8;
+public const PRODUCT_ROOT_SIBLING_MAIN: u8 = 2u8;
+public const PRODUCT_ROOT_PACKAGE_MAIN: u8 = 3u8;
+
+public data TextSpan [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public data RootBindingItem [copy] {
+    kind: u8;
+    described_path_id: u64;
+    authored_is_build: bool;
+    has_matching_free_machine: bool;
+}
+
+public data StageRootsOutcome [copy] {
+    status: u8;
+    selected_entry_is_build_omg: bool;
+    selected_entry_is_main_omg: bool;
+    has_build_machine: bool;
+    product_root_kind: u8;
+}
+
+public data SelectedSourceRow [copy] {
+    path_id: u64;
+    scope: u8;
+    source_id: u64;
+}
+
+public data BuildEntryResolveOutcome [copy] {
+    status: u8;
+    source_id: u64;
+}
+
+// Mirrors `entry::same_file_spelling`: exact byte-for-byte match after normalizing
+// `main_separator` (e.g. '\\' on Windows, '/' on Unix) to '/'. Never discards "." or "//".
+public machine same_file_spelling(
+    pool: @[u8],
+    left: TextSpan,
+    right: TextSpan,
+    main_separator: u8
+) -> bool {
+    transition left.len == right.len && left.offset <= pool.length && right.offset <= pool.length {
+        false -> false,
+        true -> {
+            let l_avail: u64 = pool.length - left.offset;
+            let r_avail: u64 = pool.length - right.offset;
+            transition left.len <= l_avail && right.len <= r_avail {
+                true -> spelling_loop(pool, left.offset, right.offset, left.len, 0u64, main_separator),
+                false -> false
+            }
+        }
+    }
+}
+
+machine normalize_sep(
+    byte: u8,
+    main_separator: u8
+) -> u8 {
+    match byte == main_separator {
+        true -> 47u8,
+        _ -> byte
+    }
+}
+
+machine spelling_loop(
+    pool: @[u8],
+    l_off: u64,
+    r_off: u64,
+    len: u64,
+    idx: u64,
+    main_separator: u8
+) -> bool
+    requires l_off <= pool.length
+    requires len <= pool.length - l_off
+    requires r_off <= pool.length
+    requires len <= pool.length - r_off
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let lb: u8 = normalize_sep(pool[l_off + idx], main_separator);
+            let rb: u8 = normalize_sep(pool[r_off + idx], main_separator);
+            transition lb == rb {
+                true -> spelling_loop(pool, l_off, r_off, len, idx + 1u64, main_separator),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `NamedSource::selected_by`.
+public machine named_source_selected_by(
+    self_path_id: u64,
+    bindings: @[RootBindingItem],
+    binding_count: u64
+) -> bool
+    requires binding_count <= bindings.length
+{
+    selected_by_loop(self_path_id, bindings, binding_count, 0u64)
+}
+
+machine selected_by_loop(
+    self_path_id: u64,
+    bindings: @[RootBindingItem],
+    binding_count: u64,
+    idx: u64
+) -> bool
+    requires binding_count <= bindings.length
+    requires idx <= binding_count
+    terminates by binding_count - idx
+{
+    transition idx == binding_count {
+        true -> false,
+        false -> {
+            let b: RootBindingItem = bindings[idx];
+            let matched: bool = match b.kind == BINDING_DESCRIBED {
+                true -> b.described_path_id == self_path_id,
+                _ -> !b.authored_is_build && b.has_matching_free_machine
+            };
+            transition matched {
+                true -> true,
+                false -> selected_by_loop(self_path_id, bindings, binding_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `NamedSource::product_main`.
+public machine select_product_main(
+    has_product_scope_file: bool,
+    free_main_count: u64
+) -> u8 {
+    transition !has_product_scope_file || free_main_count == 0u64 {
+        true -> ENTRY_NONE,
+        false -> {
+            match free_main_count == 1u64 {
+                true -> ENTRY_OK,
+                _ -> ENTRY_ERR_MULTIPLE_MAIN
+            }
+        }
+    }
+}
+
+// Mirrors `CapturedBuildEntry::check_capture`.
+public machine check_captured_build_entry(
+    is_successor: bool,
+    has_source_owner: bool,
+    owner_matches_capture: bool,
+    has_source_capture: bool,
+    package_has_captured_root_owning_path: bool,
+    relative_build_entry_valid: bool
+) -> u8 {
+    transition !is_successor {
+        true -> ENTRY_OK,
+        false -> {
+            transition has_source_owner && !owner_matches_capture {
+                true -> ENTRY_ERR_OWNER_CAPTURE_MISMATCH,
+                false -> {
+                    transition has_source_capture || package_has_captured_root_owning_path {
+                        false -> ENTRY_ERR_SUCCESSOR_NEEDS_FROZEN_SOURCE,
+                        true -> {
+                            match relative_build_entry_valid {
+                                true -> ENTRY_OK,
+                                _ -> ENTRY_ERR_SUCCESSOR_INVALID_OMG_PATH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `StageRoots::prepare` selection and validation logic.
+public machine prepare_stage_roots(
+    is_successor: bool,
+    operand_is_dir: bool,
+    dir_has_build_omg: bool,
+    canonical_spelling_matches_root: bool,
+    canonical_is_regular_file: bool,
+    free_build_count: u64,
+    has_free_main: bool,
+    fallback_main_differs_and_is_file: bool
+) -> StageRootsOutcome {
+    let pick_build_omg: bool = !is_successor && operand_is_dir && dir_has_build_omg;
+    let pick_main_omg: bool = !is_successor && operand_is_dir && !dir_has_build_omg;
+    transition is_successor && (!canonical_spelling_matches_root || !canonical_is_regular_file) {
+        true ->
+            StageRootsOutcome {
+                status: ENTRY_ERR_SUCCESSOR_NOT_DIRECT_REGULAR_FILE,
+                selected_entry_is_build_omg: pick_build_omg,
+                selected_entry_is_main_omg: pick_main_omg,
+                has_build_machine: false,
+                product_root_kind: PRODUCT_ROOT_NONE
+            },
+        false -> {
+            transition free_build_count > 1u64 {
+                true ->
+                    StageRootsOutcome {
+                        status: ENTRY_ERR_MULTIPLE_BUILD,
+                        selected_entry_is_build_omg: pick_build_omg,
+                        selected_entry_is_main_omg: pick_main_omg,
+                        has_build_machine: false,
+                        product_root_kind: PRODUCT_ROOT_NONE
+                    },
+                false -> {
+                    let has_build: bool = free_build_count == 1u64;
+                    transition is_successor && !has_build {
+                        true ->
+                            StageRootsOutcome {
+                                status: ENTRY_ERR_SUCCESSOR_NO_FREE_BUILD,
+                                selected_entry_is_build_omg: pick_build_omg,
+                                selected_entry_is_main_omg: pick_main_omg,
+                                has_build_machine: false,
+                                product_root_kind: PRODUCT_ROOT_NONE
+                            },
+                        false -> {
+                            let prod_kind: u8 = select_product_root_kind(has_build, has_free_main, is_successor, fallback_main_differs_and_is_file);
+                            StageRootsOutcome {
+                                status: ENTRY_OK,
+                                selected_entry_is_build_omg: pick_build_omg,
+                                selected_entry_is_main_omg: pick_main_omg,
+                                has_build_machine: has_build,
+                                product_root_kind: prod_kind
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_product_root_kind(
+    has_build: bool,
+    has_free_main: bool,
+    is_successor: bool,
+    fallback_main_differs_and_is_file: bool
+) -> u8 {
+    transition !has_build || has_free_main {
+        true -> PRODUCT_ROOT_SELF,
+        false -> {
+            transition !fallback_main_differs_and_is_file {
+                true -> PRODUCT_ROOT_NONE,
+                false -> {
+                    match is_successor {
+                        true -> PRODUCT_ROOT_PACKAGE_MAIN,
+                        _ -> PRODUCT_ROOT_SIBLING_MAIN
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `StageRoots::build_entry`.
+public machine resolve_build_entry(
+    has_build: bool,
+    build_path_id: u64,
+    selected_files: @[SelectedSourceRow],
+    selected_count: u64
+) -> BuildEntryResolveOutcome
+    requires selected_count <= selected_files.length
+{
+    transition !has_build {
+        true -> BuildEntryResolveOutcome { status: ENTRY_NONE, source_id: 0u64 },
+        false -> find_build_scope_file(build_path_id, selected_files, selected_count, 0u64)
+    }
+}
+
+machine find_build_scope_file(
+    build_path_id: u64,
+    selected_files: @[SelectedSourceRow],
+    selected_count: u64,
+    idx: u64
+) -> BuildEntryResolveOutcome
+    requires selected_count <= selected_files.length
+    requires idx <= selected_count
+    terminates by selected_count - idx
+{
+    transition idx == selected_count {
+        true -> BuildEntryResolveOutcome { status: ENTRY_ERR_BUILD_SOURCE_NOT_ALLOWED, source_id: 0u64 },
+        false -> {
+            let row: SelectedSourceRow = selected_files[idx];
+            transition row.path_id == build_path_id && row.scope == |cfs|::SCOPE_BUILD {
+                true -> BuildEntryResolveOutcome { status: ENTRY_OK, source_id: row.source_id },
+                false -> find_build_scope_file(build_path_id, selected_files, selected_count, idx + 1u64)
+            }
+        }
+    }
+}
