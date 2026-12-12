@@ -168,21 +168,26 @@ machine pa_row_find_chain(
     blk: @ArenaRowBlock,
     hash: u64,
     value: u64,
-    cur: u32,
-    fuel: u64
+    cur: u32
 ) -> u32
     reaches none
-    terminates by fuel
+    terminates by cur
 {
     let n: u64 = blk.len;
-    transition fuel > 0u64 && cur != PA_EMPTY_SLOT && n <= PA_MAX_ROWS {
+    transition cur != PA_EMPTY_SLOT && n <= PA_MAX_ROWS {
         true -> {
             let slot: u64 = cur as u64;
             transition slot < n {
                 true -> {
                     transition blk.index.hashes[slot] == hash && blk.values[slot] == value {
                         true -> cur,
-                        _ -> pa_row_find_chain(blk, hash, value, blk.index.previous[slot], fuel - 1u64)
+                        _ -> {
+                            let prev: u32 = blk.index.previous[slot];
+                            match prev < cur {
+                                true -> pa_row_find_chain(blk, hash, value, prev),
+                                _ -> PA_EMPTY_SLOT
+                            }
+                        }
                     }
                 },
                 _ -> PA_EMPTY_SLOT
@@ -203,7 +208,7 @@ machine pa_row_block_find(
         true -> PA_EMPTY_SLOT,
         _ -> {
             let bucket: u64 = hash & PA_BUCKET_MASK;
-            pa_row_find_chain(blk, hash, value, blk.index.buckets[bucket], PA_MAX_ROWS)
+            pa_row_find_chain(blk, hash, value, blk.index.buckets[bucket])
         }
     }
 }
@@ -378,41 +383,44 @@ machine pa_slice_find_chain(
     offset: u64,
     hash: u64,
     elems: @[u32],
-    cur: u32,
-    fuel: u64
+    cur: u32
 ) -> u32
     reaches none
-    terminates by fuel
+    terminates by cur
 {
     let slen: u64 = blk.spans_len;
     let elen: u64 = blk.elements_len;
-    transition fuel > 0u64 && cur != PA_EMPTY_SLOT && slen <= PA_MAX_ROWS && elen <= PA_MAX_ELEMS {
+    transition cur != PA_EMPTY_SLOT && slen <= PA_MAX_ROWS && elen <= PA_MAX_ELEMS {
         true -> {
             let slot: u64 = cur as u64;
             transition slot < slen {
                 true -> {
-                    transition blk.index.hashes[slot] == hash {
+                    let prev: u32 = blk.index.previous[slot];
+                    let is_hit: bool = match blk.index.hashes[slot] == hash {
                         true -> {
                             let sp: ArenaSpan = blk.spans[slot];
                             let sp_start: u64 = sp.start as u64;
                             let sp_len: u64 = sp.len as u64;
-                            transition sp_len == elems.length && sp_start >= offset {
+                            match sp_len == elems.length && sp_start >= offset {
                                 true -> {
                                     let local_start: u64 = sp_start - offset;
-                                    transition local_start <= elen && elems.length <= PA_MAX_ELEMS - local_start {
-                                        true -> {
-                                            transition pa_slice_eq_loop(blk, local_start, elems, 0u64) {
-                                                true -> cur,
-                                                _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
-                                            }
-                                        },
-                                        _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
+                                    match local_start <= elen && elems.length <= PA_MAX_ELEMS - local_start {
+                                        true -> pa_slice_eq_loop(blk, local_start, elems, 0u64),
+                                        _ -> false
                                     }
                                 },
-                                _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
+                                _ -> false
                             }
                         },
-                        _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
+                        _ -> false
+                    };
+                    match is_hit {
+                        true -> cur,
+                        _ ->
+                            match prev < cur {
+                                true -> pa_slice_find_chain(blk, offset, hash, elems, prev),
+                                _ -> PA_EMPTY_SLOT
+                            }
                     }
                 },
                 _ -> PA_EMPTY_SLOT
@@ -491,7 +499,7 @@ public machine pa_slices_intern(
             let hash: u64 = pa_hash_u32_slice(elems);
             let bucket: u64 = hash & PA_BUCKET_MASK;
             let body_hit: u32 = match slices.has_body && slices.body.spans_len > 0u64 {
-                true -> pa_slice_find_chain(@slices.body, 0u64, hash, elems, slices.body.index.buckets[bucket], PA_MAX_ROWS),
+                true -> pa_slice_find_chain(@slices.body, 0u64, hash, elems, slices.body.index.buckets[bucket]),
                 _ -> PA_EMPTY_SLOT
             };
             transition body_hit != PA_EMPTY_SLOT && (body_hit as u64) < PA_MAX_ROWS {
@@ -502,7 +510,7 @@ public machine pa_slices_intern(
                         _ -> 0u64
                     };
                     let phase_hit: u32 = match slices.phase.spans_len > 0u64 {
-                        true -> pa_slice_find_chain(@slices.phase, offset, hash, elems, slices.phase.index.buckets[bucket], PA_MAX_ROWS),
+                        true -> pa_slice_find_chain(@slices.phase, offset, hash, elems, slices.phase.index.buckets[bucket]),
                         _ -> PA_EMPTY_SLOT
                     };
                     transition phase_hit != PA_EMPTY_SLOT && (phase_hit as u64) < PA_MAX_ROWS {
@@ -660,21 +668,41 @@ machine po_pop_sum(
     }
 }
 
+machine po_zero_visited(
+    visited: @mutable [u8],
+    idx: u64
+)
+    requires visited.length == 64u64 && idx <= 64u64
+    reaches none
+    terminates by 64u64 - idx
+{
+    match idx >= 64u64 {
+        true -> {
+        },
+        _ -> {
+            visited[idx] = 0u8;
+            po_zero_visited(visited, idx + 1u64)
+        }
+    }
+}
+
 machine po_loop(
     graph: @PostorderGraph,
     scratch: @mutable PostorderScratch,
-    fuel: u64
+    visited: @mutable [u8],
+    wlen: u64,
+    rem_unvisited: u64
 ) -> bool
+    requires visited.length == 64u64 && wlen <= 128u64 && rem_unvisited <= 64u64
     reaches none
-    terminates by fuel
+    terminates by 129u64 * rem_unvisited + wlen
 {
-    let wlen: u64 = scratch.work_len;
     let nlen: u64 = graph.nodes_len;
     let clen: u64 = graph.children_len;
     transition wlen == 0u64 {
         true -> true,
         _ -> {
-            transition fuel > 0u64 && wlen <= PA_MAX_WORK && nlen <= PA_MAX_ROWS && clen <= PA_MAX_ELEMS {
+            transition scratch.work_len == wlen && nlen <= 64u64 && clen <= PA_MAX_ELEMS {
                 true -> {
                     let top: u64 = wlen - 1u64;
                     let job: PostorderWork = scratch.work[top];
@@ -691,44 +719,51 @@ machine po_loop(
                                         true -> {
                                             scratch.results[rlen] = nd.weight +% child_sum;
                                             scratch.results_len = rlen + 1u64;
-                                            po_loop(graph, scratch, fuel - 1u64)
+                                            po_loop(graph, scratch, visited, top, rem_unvisited)
                                         },
                                         _ -> false
                                     }
                                 },
-                                _ -> {
-                                    let c_start: u64 = nd.children_start as u64;
-                                    let c_count: u64 = nd.children_len as u64;
-                                    transition c_count == 0u64 {
-                                        true -> {
-                                            let rlen: u64 = scratch.results_len;
-                                            transition rlen < PA_MAX_WORK {
-                                                true -> {
-                                                    scratch.results[rlen] = nd.weight;
-                                                    scratch.results_len = rlen + 1u64;
-                                                    po_loop(graph, scratch, fuel - 1u64)
-                                                },
-                                                _ -> false
-                                            }
-                                        },
+                                _ ->
+                                    match visited[n_idx] != 0u8 || rem_unvisited == 0u64 {
+                                        true -> false,
                                         _ -> {
-                                            let c_end: u64 = c_start + c_count;
-                                            transition c_start <= c_end && c_end <= clen {
+                                            visited[n_idx] = 1u8;
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            let c_start: u64 = nd.children_start as u64;
+                                            let c_count: u64 = nd.children_len as u64;
+                                            transition c_count == 0u64 {
                                                 true -> {
-                                                    let cur_w: u64 = scratch.work_len;
-                                                    scratch.work[cur_w] = PostorderWork { kind: PO_WORK_FINISH, node: job.node, child_count: c_count };
-                                                    scratch.work_len = cur_w + 1u64;
-                                                    let pushed: bool = po_push_children_rev(graph, scratch, c_start, c_end);
-                                                    transition pushed {
-                                                        true -> po_loop(graph, scratch, fuel - 1u64),
+                                                    let rlen: u64 = scratch.results_len;
+                                                    transition rlen < PA_MAX_WORK {
+                                                        true -> {
+                                                            scratch.results[rlen] = nd.weight;
+                                                            scratch.results_len = rlen + 1u64;
+                                                            po_loop(graph, scratch, visited, top, next_rem)
+                                                        },
                                                         _ -> false
                                                     }
                                                 },
-                                                _ -> false
+                                                _ -> {
+                                                    let c_end: u64 = c_start + c_count;
+                                                    transition c_start <= c_end && c_end <= clen {
+                                                        true -> {
+                                                            let cur_w: u64 = scratch.work_len;
+                                                            scratch.work[cur_w] = PostorderWork { kind: PO_WORK_FINISH, node: job.node, child_count: c_count };
+                                                            scratch.work_len = cur_w + 1u64;
+                                                            let pushed: bool = po_push_children_rev(graph, scratch, c_start, c_end);
+                                                            let next_w: u64 = scratch.work_len;
+                                                            transition pushed && next_w <= 128u64 && 129u64 * next_rem + next_w < 129u64 * rem_unvisited + wlen {
+                                                                true -> po_loop(graph, scratch, visited, next_w, next_rem),
+                                                                _ -> false
+                                                            }
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                }
                             }
                         },
                         _ -> false
@@ -750,7 +785,13 @@ public machine pa_postorder_sum(
     scratch.work_len = 1u64;
     scratch.work[0u64] = PostorderWork { kind: PO_WORK_VISIT, node: root, child_count: 0u64 };
     scratch.results_len = 0u64;
-    let ok: bool = po_loop(graph, scratch, 256u64);
+    mutable visited: [u8; 64];
+    po_zero_visited(@mutable visited[..], 0u64);
+    let rem0: u64 = match graph.nodes_len <= 64u64 {
+        true -> graph.nodes_len,
+        _ -> 64u64
+    };
+    let ok: bool = po_loop(graph, scratch, @mutable visited[..], 1u64, rem0);
     transition ok && scratch.results_len > 0u64 && scratch.results_len <= PA_MAX_WORK {
         true -> scratch.results[scratch.results_len - 1u64],
         _ -> 0u64
