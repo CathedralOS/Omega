@@ -179,3 +179,107 @@ public machine classify_flow_location(
         }
     }
 }
+
+public data StorageAlternativesSummary [copy] {
+    kind: u64;
+    unique_count: u64;
+    first_origin: u64;
+}
+
+machine insert_sorted_unique_origin_shift(
+    buf: @mutable [u64],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < buf.length
+    terminates by cur - pos
+{
+    match cur == pos {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = cur - 1u64;
+            buf[cur] = buf[prev];
+            insert_sorted_unique_origin_shift(buf, pos, prev)
+        }
+    }
+}
+
+machine origin_lower_bound(
+    buf: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= buf.length && span <= buf.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < buf.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match buf[mid] < target {
+                        true -> origin_lower_bound(buf, mid + 1u64, span_m1 - half, target),
+                        false -> origin_lower_bound(buf, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine dedup_origins_loop(
+    raw: @[u64],
+    idx: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= raw.length
+    requires out_len <= out.length
+    terminates by raw.length - idx
+{
+    match idx >= raw.length {
+        true -> out_len,
+        false -> {
+            let val: u64 = raw[idx];
+            let pos: u64 = origin_lower_bound(out, 0u64, out_len, val);
+            let exists: bool = match pos < out_len && pos < out.length {
+                true -> out[pos] == val,
+                false -> false
+            };
+            match exists {
+                true -> dedup_origins_loop(raw, idx + 1u64, out, out_len),
+                false ->
+                    match out_len < out.length && pos <= out_len {
+                        false -> dedup_origins_loop(raw, idx + 1u64, out, out_len),
+                        true -> {
+                            insert_sorted_unique_origin_shift(out, pos, out_len);
+                            out[pos] = val;
+                            dedup_origins_loop(raw, idx + 1u64, out, out_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `Replay::storage_alternatives`: collects raw origin IDs into a
+// flat sorted deduplicated buffer and collapses into the exact resolution kind.
+public machine dedup_storage_alternatives(
+    raw: @[u64],
+    has_unavailable_reason: bool,
+    out: @mutable [u64]
+) -> StorageAlternativesSummary {
+    let unique_count: u64 = dedup_origins_loop(raw, 0u64, out, 0u64);
+    let kind: u64 = collapse_storage_alternatives(unique_count, has_unavailable_reason);
+    let first: u64 = match unique_count > 0u64 && out.length > 0u64 {
+        true -> out[0u64],
+        false -> 0u64
+    };
+    StorageAlternativesSummary { kind: kind, unique_count: unique_count, first_origin: first }
+}
