@@ -26,7 +26,9 @@ impl BlockLookup {
             .enumerate()
             .map(|(i, b)| (b.id, i))
             .collect();
-        pairs.sort_unstable_by_key(|&(id, _)| id);
+        if pairs.len() > 1 && !pairs.is_sorted_by_key(|&(id, _)| id) {
+            pairs.sort_unstable_by_key(|&(id, _)| id);
+        }
         Self::Sparse(pairs)
     }
 
@@ -59,21 +61,40 @@ fn necessary_block(machine: &TerminalMachine, block: BlockId) -> bool {
     let (Some(entry_idx), Some(target_idx)) = (lookup.get(machine.entry), lookup.get(block)) else {
         return false;
     };
-    let n = machine.blocks.len();
-    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut remaining = vec![0usize; n];
-    for (idx, body) in machine.blocks.iter().enumerate() {
+    let block_count = machine.blocks.len();
+    let mut predecessor_offsets = vec![0usize; block_count + 1];
+    let mut remaining = vec![0usize; block_count];
+    for (block_index, body) in machine.blocks.iter().enumerate() {
         for target in body.terminator.successor_target_iter() {
-            remaining[idx] += 1;
+            remaining[block_index] += 1;
             if let Some(target_slot) = lookup.get(target) {
-                predecessors[target_slot].push(idx);
+                predecessor_offsets[target_slot + 1] += 1;
             }
         }
     }
+    for block_index in 0..block_count {
+        predecessor_offsets[block_index + 1] += predecessor_offsets[block_index];
+    }
+    let mut predecessor_slots = vec![0usize; predecessor_offsets[block_count]];
+    let mut write_cursors = predecessor_offsets[..block_count].to_vec();
+    for (block_index, body) in machine.blocks.iter().enumerate() {
+        for target in body.terminator.successor_target_iter() {
+            if let Some(target_slot) = lookup.get(target) {
+                let write_slot = write_cursors[target_slot];
+                predecessor_slots[write_slot] = block_index;
+                write_cursors[target_slot] = write_slot + 1;
+            }
+        }
+    }
+    let mut processed = vec![false; block_count];
     let mut required = vec![target_idx];
     while let Some(known) = required.pop() {
-        let preds = std::mem::take(&mut predecessors[known]);
-        for predecessor in preds {
+        if processed[known] {
+            continue;
+        }
+        processed[known] = true;
+        let preds = &predecessor_slots[predecessor_offsets[known]..predecessor_offsets[known + 1]];
+        for &predecessor in preds {
             remaining[predecessor] -= 1;
             if remaining[predecessor] == 0 {
                 if predecessor == entry_idx {

@@ -869,3 +869,191 @@ public machine required_authority_kind(
             }
     }
 }
+
+machine reset_bool_flags_loop(
+    flags: @mutable [bool],
+    block_cursor: u64,
+    limit: u64
+)
+    requires block_cursor <= limit && limit <= flags.length
+    terminates by limit - block_cursor
+{
+    match block_cursor == limit {
+        true -> {
+        },
+        false -> {
+            flags[block_cursor] = false;
+            reset_bool_flags_loop(flags, block_cursor + 1u64, limit)
+        }
+    }
+}
+
+machine relax_csr_predecessors_loop(
+    predecessor_slots: @[u64],
+    edge_cursor: u64,
+    end_cursor: u64,
+    remaining: @mutable [u64],
+    processed: @[bool],
+    required: @mutable [u64],
+    stack_len: u64
+) -> u64
+    requires edge_cursor <= end_cursor && end_cursor <= predecessor_slots.length
+    terminates by end_cursor - edge_cursor
+{
+    match edge_cursor == end_cursor {
+        true -> stack_len,
+        false -> {
+            let predecessor_block: u64 = predecessor_slots[edge_cursor];
+            let next_stack_len: u64 = match predecessor_block < remaining.length && predecessor_block < processed.length {
+                false -> stack_len,
+                true ->
+                    match processed[predecessor_block] {
+                        true -> stack_len,
+                        false -> {
+                            let current_remaining: u64 = remaining[predecessor_block];
+                            match current_remaining > 0u64 {
+                                false -> stack_len,
+                                true -> {
+                                    let decremented: u64 = current_remaining - 1u64;
+                                    remaining[predecessor_block] = decremented;
+                                    match decremented == 0u64 && stack_len < required.length {
+                                        true -> {
+                                            required[stack_len] = predecessor_block;
+                                            stack_len + 1u64
+                                        },
+                                        false -> stack_len
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            relax_csr_predecessors_loop(predecessor_slots, edge_cursor + 1u64, end_cursor, remaining, processed, required, next_stack_len)
+        }
+    }
+}
+
+machine necessary_block_csr_drain_loop(
+    entry_block: u64,
+    block_count: u64,
+    predecessor_offsets: @[u64],
+    predecessor_slots: @[u64],
+    remaining: @mutable [u64],
+    processed: @mutable [bool],
+    required: @mutable [u64],
+    stack_len: u64,
+    remaining_steps: u64
+) -> bool
+    requires block_count < predecessor_offsets.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || stack_len == 0u64 {
+        true -> false,
+        false -> {
+            let popped_len: u64 = stack_len - 1u64;
+            match popped_len < required.length {
+                false -> false,
+                true -> {
+                    let current_block: u64 = required[popped_len];
+                    match current_block == entry_block {
+                        true -> true,
+                        false ->
+                            match current_block < block_count && current_block < processed.length {
+                                false ->
+                                    necessary_block_csr_drain_loop(
+                                        entry_block,
+                                        block_count,
+                                        predecessor_offsets,
+                                        predecessor_slots,
+                                        remaining,
+                                        processed,
+                                        required,
+                                        popped_len,
+                                        remaining_steps - 1u64
+                                    ),
+                                true ->
+                                    match processed[current_block] {
+                                        true ->
+                                            necessary_block_csr_drain_loop(
+                                                entry_block,
+                                                block_count,
+                                                predecessor_offsets,
+                                                predecessor_slots,
+                                                remaining,
+                                                processed,
+                                                required,
+                                                popped_len,
+                                                remaining_steps - 1u64
+                                            ),
+                                        false -> {
+                                            processed[current_block] = true;
+                                            let start_cursor: u64 = predecessor_offsets[current_block];
+                                            let end_cursor: u64 = predecessor_offsets[current_block + 1u64];
+                                            let next_stack_len: u64 = match start_cursor <= end_cursor && end_cursor <= predecessor_slots.length {
+                                                false -> popped_len,
+                                                true ->
+                                                    relax_csr_predecessors_loop(
+                                                        predecessor_slots,
+                                                        start_cursor,
+                                                        end_cursor,
+                                                        remaining,
+                                                        processed,
+                                                        required,
+                                                        popped_len
+                                                    )
+                                            };
+                                            necessary_block_csr_drain_loop(
+                                                entry_block,
+                                                block_count,
+                                                predecessor_offsets,
+                                                predecessor_slots,
+                                                remaining,
+                                                processed,
+                                                required,
+                                                next_stack_len,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine necessary_block_csr(
+    entry_block: u64,
+    target_block: u64,
+    block_count: u64,
+    predecessor_offsets: @[u64],
+    predecessor_slots: @[u64],
+    remaining: @mutable [u64],
+    processed: @mutable [bool],
+    required: @mutable [u64]
+) -> bool {
+    match entry_block == target_block {
+        true -> true,
+        false ->
+            match block_count < predecessor_offsets.length && block_count <= remaining.length && block_count <= processed.length && required.length > 0u64
+                    && target_block < block_count {
+                false -> false,
+                true -> {
+                    reset_bool_flags_loop(processed, 0u64, block_count);
+                    required[0u64] = target_block;
+                    necessary_block_csr_drain_loop(
+                        entry_block,
+                        block_count,
+                        predecessor_offsets,
+                        predecessor_slots,
+                        remaining,
+                        processed,
+                        required,
+                        1u64,
+                        block_count
+                    )
+                }
+            }
+    }
+}
