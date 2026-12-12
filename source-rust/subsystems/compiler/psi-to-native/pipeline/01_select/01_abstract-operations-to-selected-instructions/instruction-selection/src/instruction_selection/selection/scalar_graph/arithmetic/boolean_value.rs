@@ -53,7 +53,9 @@ pub(crate) fn emit(
                         && folded.folded_constant_value == Some(left);
                     let right_folded = folded.folded_constant.is_some()
                         && folded.folded_constant_value == Some(right);
-                    if !left_folded {
+                    // An input used only by this folded comparison has no
+                    // register. Retain the type checks on every live input.
+                    if !left_folded && state.required_values.contains(&left) {
                         let (_, _, _, actual_left_type) = state
                             .resolve(left)
                             .ok_or(SelectedInstructionError::custody())?;
@@ -61,7 +63,7 @@ pub(crate) fn emit(
                             return Err(SelectedInstructionError::custody());
                         }
                     }
-                    if !right_folded {
+                    if !right_folded && state.required_values.contains(&right) {
                         let (_, _, _, actual_right_type) = state
                             .resolve(right)
                             .ok_or(SelectedInstructionError::custody())?;
@@ -246,13 +248,13 @@ pub(crate) fn emit_branch_comparison(
             folded.folded_constant.is_some() && folded.folded_constant_value == Some(*left);
         let right_folded =
             folded.folded_constant.is_some() && folded.folded_constant_value == Some(*right);
-        if !left_folded {
+        if !left_folded && builder.required_values.contains(left) {
             let (_, _, _, actual_left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             if actual_left_type != *operand_type {
                 return Err(invalid());
             }
         }
-        if !right_folded {
+        if !right_folded && builder.required_values.contains(right) {
             let (_, _, _, actual_right_type) = builder.resolve(*right).ok_or_else(invalid)?;
             if actual_right_type != *right_operand_type {
                 return Err(invalid());

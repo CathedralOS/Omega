@@ -137,6 +137,10 @@ pub(crate) struct FoldedCompareImmediate<'a> {
 }
 
 impl<'a> ImmediateConstants<'a> {
+    pub(crate) fn boolean_guards(&self) -> &super::scoped_ranges::BooleanGuards {
+        &self.scoped_ranges.boolean_guards
+    }
+
     #[cfg(test)]
     pub(crate) fn analyze(
         source: &'a legalized_operations::LegalizedScalarFunction,
@@ -174,7 +178,7 @@ impl<'a> ImmediateConstants<'a> {
         absorbed_branch_constants: &[semantic_vocabulary::OperationId],
         proved_ranges: Option<&'a operation_evidence::value_ranges::MachineValueRanges>,
     ) -> Self {
-        Self::analyze_with_proved_ranges(
+        Self::analyze_with_scoped_ranges(
             source,
             capabilities,
             branch_suffix_starts,
@@ -183,13 +187,12 @@ impl<'a> ImmediateConstants<'a> {
             publication,
             byte_slice_aliases,
             absorbed_branch_constants,
-            proved_ranges,
-            None,
+            super::scoped_ranges::ScopedValueRanges::analyze(source, proved_ranges, None),
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn analyze_with_proved_ranges(
+    pub(crate) fn analyze_with_scoped_ranges(
         source: &'a legalized_operations::LegalizedScalarFunction,
         capabilities: ImmediateCapabilities,
         branch_suffix_starts: &[usize],
@@ -200,14 +203,8 @@ impl<'a> ImmediateConstants<'a> {
             &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
         >,
         absorbed_branch_constants: &[semantic_vocabulary::OperationId],
-        proved_ranges: Option<&'a operation_evidence::value_ranges::MachineValueRanges>,
-        all_proved_ranges: Option<&'a operation_evidence::value_ranges::ProvedValueRanges>,
+        scoped_ranges: super::scoped_ranges::ScopedValueRanges,
     ) -> Self {
-        let scoped_ranges = super::scoped_ranges::ScopedValueRanges::analyze(
-            source,
-            proved_ranges,
-            all_proved_ranges,
-        );
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
         for block in &source.blocks {
@@ -282,7 +279,7 @@ impl<'a> ImmediateConstants<'a> {
                     .binary_search(&instruction.operation)
                     .is_ok()
                     || (index >= branch_suffix
-                        && super::super::control::boolean_constant_equality(source, instruction)
+                        && scoped_ranges.boolean_guards.get(instruction)
                             .is_some())
                     || byte_slice_aliases.is_some_and(|plan| {
                         plan.is_aliased_array(instruction.operation)
@@ -324,7 +321,7 @@ impl<'a> ImmediateConstants<'a> {
                     .binary_search(&instruction.operation)
                     .is_ok()
                     || (index >= branch_suffix
-                        && super::super::control::boolean_constant_equality(source, instruction)
+                        && scoped_ranges.boolean_guards.get(instruction)
                             .is_some())
                     || byte_slice_aliases.is_some_and(|plan| {
                         plan.is_aliased_array(instruction.operation)
@@ -337,10 +334,15 @@ impl<'a> ImmediateConstants<'a> {
                     continue;
                 }
                 let is_branch_compare = index == branch_suffix
-                    && super::super::control::boolean_constant_equality(source, instruction)
-                        .is_none();
+                    && scoped_ranges.boolean_guards.get(instruction).is_none();
                 let allow_static_compare =
                     !is_branch_compare || block.terminator.cleanup_calls().next().is_none();
+                if instruction
+                    .result
+                    .is_some_and(|result| required_values.mask_source(result.value).is_some())
+                {
+                    continue;
+                }
                 let Some(constant_value) = selected_constant_for(
                     instruction,
                     &entries,
@@ -881,18 +883,6 @@ fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8>
     (u16::from(shift) < value_bits && shift <= 63).then_some(shift)
 }
 
-fn value_range_of(
-    operation: semantic_vocabulary::OperationId,
-    value: semantic_vocabulary::ValueId,
-    entries: &[ConstantEntry<'_>],
-    scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
-) -> Option<operation_evidence::value_ranges::ValueRange> {
-    if let Some(entry) = lookup_constant_entry(entries, value) {
-        return operation_evidence::value_ranges::ValueRange::from_constant(entry.constant);
-    }
-    scoped_ranges.range_at_operation(operation, value)
-}
-
 #[allow(clippy::type_complexity)]
 fn match_power_of_two_multiply_or_divide<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
@@ -926,9 +916,7 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
         }
         | LegalizedScalarInstructionKind::WrappingDivide { left, right, .. }
             if value_integer.sign() == IntegerSign::Unsigned
-                || scoped_ranges
-                    .range_at_operation(instruction.operation, left)
-                    .is_some_and(operation_evidence::value_ranges::ValueRange::is_non_negative) =>
+                || scoped_ranges.nonnegative_at(instruction.operation, left) =>
         {
             (true, [(right, left), (right, left)])
         }
@@ -980,10 +968,7 @@ fn match_power_of_two_remainder<'b, 'a>(
         | LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } => (left, right),
         _ => return None,
     };
-    if !scoped_ranges
-        .range_at_operation(instruction.operation, left)
-        .is_some_and(operation_evidence::value_ranges::ValueRange::is_non_negative)
-    {
+    if !scoped_ranges.nonnegative_at(instruction.operation, left) {
         return None;
     }
     let entry = lookup_constant_entry(entries, right)?;
@@ -999,44 +984,15 @@ fn match_static_compare<'b, 'a>(
     entries: &'b [ConstantEntry<'a>],
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(bool, Option<&'b ConstantEntry<'a>>)> {
-    let LegalizedScalarInstructionKind::Compare {
-        predicate,
-        operand_type,
-        right_operand_type,
-        left,
-        right,
-    } = instruction.kind
-    else {
+    let LegalizedScalarInstructionKind::Compare { left, right, .. } = instruction.kind else {
         return None;
     };
-    let result = instruction.result?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
-        return None;
-    }
-    let supported_operand = |ty: semantic_vocabulary::ClosedScalarType| {
-        ty == semantic_vocabulary::ClosedScalarType::Boolean || fixed_integer_word(ty).is_some()
-    };
-    if !supported_operand(operand_type) || !supported_operand(right_operand_type) {
-        return None;
-    }
     if lookup_constant_entry(entries, left).is_some()
         && lookup_constant_entry(entries, right).is_some()
     {
         return None;
     }
-    let left_range = value_range_of(instruction.operation, left, entries, scoped_ranges)?;
-    let right_range = value_range_of(instruction.operation, right, entries, scoped_ranges)?;
-    let decided = match predicate {
-        legalized_operations::LegalizedScalarComparison::Equal => {
-            left_range.compare_equal(right_range)?
-        }
-        legalized_operations::LegalizedScalarComparison::LessThan => {
-            left_range.compare_less_than(right_range)?
-        }
-        legalized_operations::LegalizedScalarComparison::LessOrEqual => {
-            left_range.compare_less_or_equal(right_range)?
-        }
-    };
+    let decided = scoped_ranges.decided_comparison(instruction)?;
     let folded_entry = lookup_constant_entry(entries, right)
         .or_else(|| lookup_constant_entry(entries, left));
     Some((decided, folded_entry))
@@ -1331,6 +1287,20 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::BitwiseAnd { left, right }
         | LegalizedScalarInstructionKind::BitwiseOr { left, right }
         | LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
+            if let Some(source) = builder.required_values.mask_source(result.value) {
+                let (_, input, _, input_type) = builder.resolve(source).ok_or_else(invalid)?;
+                if input_type != scalar_type {
+                    return Err(invalid());
+                }
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                builder.emit_integer(
+                    SelectedInstructionKind::CopyI64,
+                    constraints.keys.copy_i64,
+                    &[input, output],
+                    operation_provenance(operation, vec![*left, *right, result.value]),
+                )?;
+                return Ok(output);
+            }
             if let Some(folded) =
                 immediate_constants.bitwise_and_mask(operation, environment.target().architecture)
             {

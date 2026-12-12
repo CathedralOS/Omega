@@ -1,0 +1,156 @@
+//! Queries available to runtime demand and instruction selection. Keep raw
+//! intervals inside the analysis so consumers cannot reevaluate a comparison
+//! from its inputs and lose a relational or operation-specific decision.
+
+use super::{
+    ClosedScalarType, LegalizedScalarInstruction, LegalizedScalarInstructionKind, OperationId,
+    ScopedValueRanges, ValueId, ValueRange, fixed_integer_word,
+};
+
+impl ScopedValueRanges {
+    pub(crate) fn nonnegative_at(&self, operation: OperationId, value: ValueId) -> bool {
+        self.range_at_operation(operation, value)
+            .is_some_and(ValueRange::is_non_negative)
+    }
+
+    /// Read the Boolean established at the comparison's definition. A later
+    /// branch that tests this result cannot justify folding its own condition.
+    pub(crate) fn decided_comparison(
+        &self,
+        instruction: &LegalizedScalarInstruction,
+    ) -> Option<bool> {
+        let LegalizedScalarInstructionKind::Compare {
+            operand_type,
+            right_operand_type,
+            ..
+        } = instruction.kind
+        else {
+            return None;
+        };
+        let result = instruction.result?;
+        if result.scalar_type != ClosedScalarType::Boolean {
+            return None;
+        }
+        if !super::is_ranged_scalar(operand_type) || !super::is_ranged_scalar(right_operand_type) {
+            return None;
+        }
+        let range = self.def_range(result.value)?;
+        match (range.min, range.max) {
+            (0, 0) => Some(false),
+            (1, 1) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Establish the identity at the exact use, before demanding operands. A
+    /// nonnegative input below the first clear bit has no bits the mask clears.
+    pub(crate) fn unchanged_mask_operand(
+        &self,
+        instruction: &LegalizedScalarInstruction,
+    ) -> Option<ValueId> {
+        let LegalizedScalarInstructionKind::BitwiseAnd { left, right } = instruction.kind else {
+            return None;
+        };
+        fixed_integer_word(instruction.result?.scalar_type)?;
+        for (mask, source) in [(right, left), (left, right)] {
+            let Some(bits) = self
+                .range_at_operation(instruction.operation, mask)
+                .filter(|range| range.min == range.max)
+                .and_then(|range| u64::try_from(range.min).ok())
+            else {
+                continue;
+            };
+            if self
+                .range_at_operation(instruction.operation, source)
+                .is_some_and(|range| range.min >= 0 && range.max < (1i128 << bits.trailing_ones()))
+            {
+                return Some(source);
+            }
+        }
+        None
+    }
+}
+
+/// A Boolean pattern such as `match predicate { true -> ... }` lowers to
+/// equality with a literal. Resolve that literal once for both CFG analysis
+/// and branch selection. Rows are keyed by the comparison's operation.
+#[derive(Default, Debug, Clone)]
+pub(crate) struct BooleanGuards {
+    rows: Vec<(OperationId, BooleanGuard)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BooleanGuard {
+    pub(crate) operand: ValueId,
+    pub(crate) constant: ValueId,
+    pub(crate) invert: bool,
+    pub(crate) constant_operation: OperationId,
+}
+
+impl BooleanGuards {
+    pub(crate) fn analyze(source: &super::LegalizedScalarFunction) -> Self {
+        let instructions = || source.blocks.iter().flat_map(|block| &block.instructions);
+        let mut literals = Vec::new();
+        for instruction in instructions() {
+            if let LegalizedScalarInstructionKind::Constant(
+                semantic_vocabulary::IntegerValue::Unsigned(raw @ 0..=1),
+            ) = instruction.kind
+                && let Some(result) = instruction.result
+                && result.scalar_type == ClosedScalarType::Boolean
+                && instruction.ownership.is_empty()
+            {
+                literals.push((result.value, raw == 0, instruction.operation));
+            }
+        }
+        if literals.is_empty() {
+            return Self::default();
+        }
+        literals.sort_unstable_by_key(|entry| entry.0);
+        let mut rows = Vec::new();
+        for instruction in instructions() {
+            let LegalizedScalarInstructionKind::Compare {
+                predicate: super::LegalizedScalarComparison::Equal,
+                operand_type: ClosedScalarType::Boolean,
+                right_operand_type: ClosedScalarType::Boolean,
+                left,
+                right,
+            } = instruction.kind
+            else {
+                continue;
+            };
+            if left == right
+                || !instruction.ownership.is_empty()
+                || instruction
+                    .result
+                    .is_none_or(|result| result.scalar_type != ClosedScalarType::Boolean)
+            {
+                continue;
+            }
+            for (operand, constant) in [(left, right), (right, left)] {
+                if let Ok(index) = literals.binary_search_by_key(&constant, |entry| entry.0) {
+                    let (_, invert, constant_operation) = literals[index];
+                    rows.push((
+                        instruction.operation,
+                        BooleanGuard {
+                            operand,
+                            constant,
+                            invert,
+                            constant_operation,
+                        },
+                    ));
+                    break;
+                }
+            }
+        }
+        rows.sort_unstable_by_key(|entry| entry.0);
+        Self { rows }
+    }
+
+    pub(crate) fn get(&self, instruction: &LegalizedScalarInstruction) -> Option<BooleanGuard> {
+        let index = self
+            .rows
+            .binary_search_by_key(&instruction.operation, |entry| entry.0)
+            .ok()?;
+        Some(self.rows[index].1)
+    }
+}
