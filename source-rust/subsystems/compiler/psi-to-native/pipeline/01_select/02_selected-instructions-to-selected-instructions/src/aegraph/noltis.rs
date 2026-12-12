@@ -238,13 +238,23 @@ impl<const WIDTH: usize> Case<WIDTH> {
 }
 
 fn production_plan(graph: &AeGraph, roots: &[EClassId], rows: &EmitRows<'_>) -> Vec<Option<usize>> {
+    recorded_plan(graph, roots, rows, None)
+}
+
+fn recorded_plan(
+    graph: &AeGraph,
+    roots: &[EClassId],
+    rows: &EmitRows<'_>,
+    report: Option<&mut Result<u8, &'static str>>,
+) -> Vec<Option<usize>> {
     let model = TargetCostModel::for_architecture(rows.arch);
-    let selection = DpExtraction::solve_legal_roots(
+    let selection = DpExtraction::solve_recorded(
         graph,
         &model,
         roots,
         |node| rows.can_emit_node(node, &[]),
         |node| byte_cost::node_bytes(graph, rows, node),
+        report,
     )
     .unwrap();
     let mut production = vec![None; graph.class_count()];
@@ -408,5 +418,51 @@ fn paired_extraction() {
             }
         }
         println!("{:?} counts={counts:?} totals={totals:?}", rows.arch);
+    }
+}
+
+// Pricing is all-or-nothing. An unknown price on an unselected
+// alternative must not turn a latency decision into a byte certificate.
+#[test]
+fn incomplete_prices_keep_the_latency_plan() {
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let (graph, roots, _) = Case {
+        sums: 15,
+        forced: 0,
+        literals: [5, 11],
+    }
+    .build(&rows);
+    let model = TargetCostModel::for_architecture(rows.arch);
+    let solve = |report| {
+        DpExtraction::solve_recorded(
+            &graph,
+            &model,
+            &roots,
+            |node| rows.can_emit_node(node, &[]),
+            |node| {
+                if matches!(node, ENode::Add(..)) {
+                    None
+                } else {
+                    byte_cost::node_bytes(&graph, &rows, node)
+                }
+            },
+            report,
+        )
+        .unwrap()
+    };
+    let baseline = solve(None);
+    let mut route = Err("unreported");
+    let candidate = solve(Some(&mut route));
+    assert_eq!(route, Err("unknown_price"));
+    let schedule = baseline.schedule_roots(&graph, &roots);
+    assert_eq!(candidate.schedule_roots(&graph, &roots), schedule);
+    for class in schedule {
+        assert_eq!(
+            baseline.class_cost(&graph, class).unwrap().best_node,
+            candidate.class_cost(&graph, class).unwrap().best_node
+        );
     }
 }

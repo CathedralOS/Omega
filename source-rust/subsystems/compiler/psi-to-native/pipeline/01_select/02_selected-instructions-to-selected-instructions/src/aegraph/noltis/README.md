@@ -1,6 +1,55 @@
 # Which extraction costs can we certify cheaply?
 
-A shared producer costs bytes once, even if many instructions use it. The [reference solver](cover.rs) identifies graphs where the remaining decision is which producers to materialize. It reconstructs a legal plan and checks its byte cost against a lower bound. This runs in tests only. The compiler still uses its usual extractor.
+A shared producer costs bytes once, even if many instructions use it. The [reference solver](cover.rs) identifies graphs where the remaining decision is which producers to materialize. It reconstructs a legal plan and checks its byte cost against a lower bound. This runs in tests only. The compiler still uses its usual extractor by default.
+
+## Opt-in compiler experiment
+
+The default selector tries several sharing proposals. The `bounded-extraction` feature lets one release executable run that selector and the [bounded candidate](../dp_extract/bounded.rs) on the same input.
+
+```bash
+timeout 1500 mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/bounded-extraction < /dev/null
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+for mode in 0 1 audit
+do
+    OMEGA_BOUNDED_EXTRACTION="$mode" timeout 90 target/release/omega build --timings-tsv --target windows_x86_64 --build-dir "build/compare-$mode" samples/programs/gui/dungeon_crawler_smoke/build.omg < /dev/null
+done
+OMEGA_COVER_MISSES=1 timeout 480 mbx test -p selected-instructions-to-selected-instructions --features bounded-extraction,dag-bytes --lib aegraph::noltis -- --nocapture --test-threads=1 < /dev/null
+```
+
+Mode 0 or an unset variable runs the usual selector. Mode 1 enables the candidate. Both candidate modes log each fallback with architecture, reason, class count and roots. Only `audit` logs successful solves. These events count extractor calls. A rewrite can still be declined after placement. Keep tracing out of timings.
+
+| Certificate code | Decision |
+|---|---|
+| 0 | Fixed plan or independent choices after removing mandatory operands and dominated alternatives |
+| 1 | Original tree DP with no charged sharing, or a forest of one-neighbor messages |
+| 2 | A cycle required two-neighbor messages |
+| 3 | One binary materialization decision followed by two bounded solves |
+
+The compiler first computes its usual legal tree choice. If the reduced graph needs a solver, the candidate minimizes the sum of tile prices as described below. A tie keeps the tree choice. A strict improvement recomputes register and latency information using the winning nodes. Both paths skip the heuristic's extra proposals. The existing profitability check still accounts for placement and copies.
+
+On a width refusal, choose one optional producer with one real encoding and no optional inputs. Every plan either omits it or pays its price once. In the first branch forbid every tile needing it. In the second allow every such use and charge the producer once. Remove the vertex in both branches. The lesser feasible minimum is exact because these cases exhaust the possibilities and all remaining constraints are unchanged. There is no recursive retry. An unsupported branch, missing price or exceeded size limit keeps the heuristic. The dense four-by-four regression exercises this boundary.
+
+### Qualification on Windows x86-64
+
+At base `88d949e621f2` with this candidate, the generated three-by-three family gave the following results. The test enumerates 46,080,576 assignments independently. It prints every baseline miss with both masks and the literal vector when `OMEGA_COVER_MISSES` is set.
+
+| Family | Baseline misses | Excess bytes | Codes 0 / 1 / 2 / 3 | Candidate misses |
+|---|---:|---:|---|---:|
+| Arm64 | 4,690 | 22,368 | 5,505 / 10,731 / 714 / 10 | 0 |
+| x86-64, small literals | 1,044 | 1,800 | 5,505 / 10,731 / 714 / 10 | 0 |
+| x86-64, mixed literals | 675 | 1,352 | 2,793 / 13,443 / 714 / 10 | 0 |
+
+For the paired build experiment, use the command above with distinct output directories under `build` and the manifests under `samples/programs` in `gui/dungeon_crawler_smoke`, `scientific/disk_collision_lab`, `interpreters/stack_vm` and `arithmetic/dot_product`. Discard one warm-up pair per program. Alternate the order of modes 0 and 1 over eight more rounds. Measure process start to exit, peak working set and the Native 06 row of the timing TSV. Native 06 includes the extractor and surrounding optimizations. Use the median percentage change within the 32 pairs. The ranges below resample whole rounds with replacement 5,000 times and take the middle 95%.
+
+| Metric | Median paired change | Approximate range |
+|---|---:|---:|
+| Whole build | +0.23% | −2.64% to +2.90% |
+| Native 06 | +5.20% | +0.72% to +13.65% |
+| Peak working set | −0.01% | −0.58% to +1.06% |
+
+The host was shared. Summing all times instead gives +4.55% for whole builds and +6.28% for Native 06. The sample cannot establish the 1% and 10% ceilings. Keep the default until a controlled run on larger workloads can resolve both.
+
+Every paired output matched by SHA-256. The four images together occupied 60,416 bytes on Windows x86-64 and 58,128 bytes on Linux Arm64 in a separate cross-build. On Windows, compare `omega run --target windows_x86_64 <manifest>` with the two images, using one digit 0 followed by LF for the disk lab and closed input otherwise. All 168 native launches agreed on stdout, stderr and exits (0, 0, 70, 32). The median paired process time changed by +1.52% over 20 alternating rounds after warm-up. Identical images make this a measure of launch and host variation. Arm64 execution remains unmeasured.
 
 ## When a cover is exact
 
