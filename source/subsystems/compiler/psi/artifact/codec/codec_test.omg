@@ -600,20 +600,25 @@ public machine test_scalar_leaf_program(
     bufs.input.ops[6] = operation(7, |scalar|::BOOLEAN_EQUAL, flag, 7, 8);
     bufs.input.ops[7] = operation(8, |scalar|::BOOLEAN_NOT, flag, 9, 0);
     bufs.input.op_count = 8;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0,
+        op_count: 8,
+        exit: |scalar|::ScalarExit::Return { edge: 1, value: 10 }
+    };
+    bufs.input.blocks.count = 1;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
         id: 1,
         name_start: name,
         name_len: 11,
         first_param: 0,
         param_count: 2,
-        block: |scalar|::ScalarBlock {
-            id: 1,
-            first_op: 0,
-            op_count: 8,
-            return_edge: 1,
-            return_value: 10
-        },
-        result_type: flag
+        first_block: 0,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 10, scalar_type: flag }
     };
     bufs.input.machine_count = 1;
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -628,13 +633,91 @@ public machine test_scalar_leaf_program(
     require_ok(
         match inspected {
             |si|::Inspection::Program { summary, fingerprint as _ } ->
-                (summary.count == 1 && summary.machines[0].body.operation_count == 8 && summary.machines[0].body.return_value == 10),
+                (summary.count == 1 && summary.machines[0].body.operation_count == 8 && summary.machines[0].body.result.id == 10),
             _ -> false
         }
     );
     require_ok(bufs.operations[0].right == 2 && bufs.operations[3].left == 5 && bufs.operations[5].constant == 1 && bufs.operations[7].left == 9);
+    // One path jumps through a block parameter. The other sends a
+    // different Boolean directly to the shared continuation.
+    bufs.input.args[0] = 7;
+    bufs.input.args[1] = 8;
+    bufs.input.args[2] = 11;
+    bufs.input.arg_count = 3;
+    bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::Conditional {
+        condition: 10,
+        when_true: |scalar|::ScalarSuccessor { edge: 1, target: 2, argument_start: 0, argument_count: 1 },
+        when_false: |scalar|::ScalarSuccessor { edge: 2, target: 3, argument_start: 1, argument_count: 1 }
+    };
+    bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2,
+        first_param: 0,
+        param_count: 1,
+        first_op: 8,
+        op_count: 0,
+        exit: |scalar|::ScalarExit::Jump {
+            successor: |scalar|::ScalarSuccessor { edge: 3, target: 3, argument_start: 2, argument_count: 1 }
+        }
+    };
+    bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 3,
+        first_param: 1,
+        param_count: 1,
+        first_op: 8,
+        op_count: 0,
+        exit: |scalar|::ScalarExit::Return { edge: 4, value: 12 }
+    };
+    bufs.input.blocks.params[0] = |scalar|::ScalarValue { id: 11, scalar_type: flag };
+    bufs.input.blocks.params[1] = |scalar|::ScalarValue { id: 12, scalar_type: flag };
+    bufs.input.blocks.count = 3;
+    bufs.input.blocks.param_count = 2;
+    bufs.input.machines[0].block_count = 3;
+    bufs.input.machines[0].result.id = 13;
+    require_ok(inspect_join(bufs));
+    require_ok(bufs.arguments[0] == 7 && bufs.arguments[1] == 8 && bufs.arguments[2] == 11);
+    bufs.input.args[2] = 1; // wrong argument type
+    require_ok(!inspect_join(bufs));
+    bufs.input.args[2] = 11;
+    bufs.input.args[0] = 11; // a successor's own parameter is not visible yet
+    require_ok(!inspect_join(bufs));
+    bufs.input.args[0] = 7;
+    bufs.input.blocks.rows[1].exit = |scalar|::ScalarExit::Jump {
+        successor: |scalar|::ScalarSuccessor { edge: 3, target: 2, argument_start: 2, argument_count: 1 }
+    };
+    require_ok(!inspect_join(bufs)); // an unranked cycle
+    bufs.input.blocks.rows[1].exit = |scalar|::ScalarExit::Jump {
+        successor: |scalar|::ScalarSuccessor { edge: 3, target: 3, argument_start: 2, argument_count: 1 }
+    };
+    bufs.input.machines[0].entry_block = 2;
+    require_ok(!inspect_join(bufs)); // entry would need an incoming value
+    bufs.input.machines[0].entry_block = 1;
     bufs.input.ops[5].constant = 2;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    machine inspect_join(
+        bufs: @mutable PublishTestBufs
+    ) -> bool {
+        let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+        let used: u64 = result.written;
+        transition result.ok && used <= 8192 {
+            true -> {
+                let inspected: |si|::Inspection = |si|::read_with_arguments(
+                    @bufs.artifact[0..used],
+                    |cm|::default_load_limits(),
+                    @mutable bufs.parameters[..],
+                    @mutable bufs.operations[..],
+                    @mutable bufs.arguments[..]
+                );
+                transition inspected {
+                    |si|::Inspection::Program { summary, fingerprint as _ } ->
+                        (summary.count == 1 && summary.blocks.count == 3 && summary.blocks.param_count == 2 && summary.blocks.params[1].id == 12
+                            && summary.machines[0].body.result.id == 13 && summary.blocks.rows[2].op_count == 0),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
 
     machine operation(
         id: u64,
@@ -710,35 +793,45 @@ public machine test_canonical_publish_roundtrip(
         right: 2u64
     };
     bufs.input.op_count = 3u64;
+    bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 }
+    };
+    bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
         id: 1u64,
         name_start: caller_name,
         name_len: 11u64,
         first_param: 0u64,
         param_count: 1u64,
-        block: |scalar|::ScalarBlock {
-            id: 1u64,
-            first_op: 0u64,
-            op_count: 1u64,
-            return_edge: 1u64,
-            return_value: 2u64
-        },
-        result_type: |scalar|::unsigned_type(32u16)
+        first_block: 0u64,
+        block_count: 1,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) }
     };
+    bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0,
+        param_count: 0,
+        first_op: 1u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+    };
+    bufs.input.blocks.count = 2;
     bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
         id: 2u64,
         name_start: leaf_name,
         name_len: 9u64,
         first_param: 1u64,
         param_count: 1u64,
-        block: |scalar|::ScalarBlock {
-            id: 1u64,
-            first_op: 1u64,
-            op_count: 2u64,
-            return_edge: 1u64,
-            return_value: 3u64
-        },
-        result_type: |scalar|::unsigned_type(32u16)
+        first_block: 1u64,
+        block_count: 1,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(32u16) }
     };
     bufs.input.machine_count = 2u64;
 
@@ -801,24 +894,65 @@ public machine test_canonical_publish_roundtrip(
         }
     );
 
+    // The same direct call in a non-entry block must be reported at the
+    // correct block in both the operation table and the behavior record.
+    bufs.input.blocks.rows[2] = bufs.input.blocks.rows[1];
+    bufs.input.blocks.rows[1] = bufs.input.blocks.rows[0];
+    bufs.input.blocks.rows[1].id = 2;
+    bufs.input.blocks.rows[1].param_count = 1;
+    bufs.input.blocks.rows[0].op_count = 0;
+    bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::Jump {
+        successor: |scalar|::ScalarSuccessor { edge: 2, target: 2, argument_start: 0, argument_count: 1 }
+    };
+    bufs.input.blocks.params[0] = |scalar|::ScalarValue { id: 3, scalar_type: |scalar|::unsigned_type(32) };
+    bufs.input.blocks.param_count = 1;
+    bufs.input.blocks.count = 3;
+    bufs.input.machines[0].block_count = 2;
+    bufs.input.machines[1].first_block = 2;
+    bufs.input.ops[0].argument_start = 1;
+    bufs.input.args[1] = 3;
+    bufs.input.arg_count = 2;
+    let moved: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let moved_size: u64 = moved.written;
+    require_ok(moved.ok && moved_size <= 8192);
+    require_ok(
+        match |si|::read_with_arguments(
+                @bufs.artifact[0..moved_size],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            ) {
+            |si|::Inspection::Program { summary, fingerprint as _ } ->
+                (summary.blocks.count == 3 && summary.blocks.rows[1].op_count == 1 && summary.machines[1].body.first_block == 2),
+            _ -> false
+        }
+    );
+    require_ok(bufs.operations[0].argument_start == 1 && bufs.arguments[1] == 3);
+
     // Positive: unit-return entry machine (floor shape) round-trips cleanly.
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
         id: 1u64,
         name_start: main_name,
         name_len: 10u64,
         first_param: 0u64,
         param_count: 0u64,
-        block: |scalar|::ScalarBlock {
-            id: 1u64,
-            first_op: 0u64,
-            op_count: 0u64,
-            return_edge: 1u64,
-            return_value: 0u64
-        },
-        result_type: |scalar|::unit_result_type()
+        first_block: 0u64,
+        block_count: 1,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() }
     };
     bufs.input.machine_count = 1u64;
     let unit_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -835,7 +969,7 @@ public machine test_canonical_publish_roundtrip(
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
-            |si|::Inspection::Program { summary, fingerprint as _ } -> (summary.count == 1u64 && summary.machines[0u64].body.return_value == 0u64),
+            |si|::Inspection::Program { summary, fingerprint as _ } -> (summary.count == 1u64 && summary.machines[0u64].body.result.id == 0u64),
             _ -> false
         }
     );
@@ -849,15 +983,19 @@ public machine test_canonical_publish_roundtrip(
     require_ok(!too_small.ok);
 
     // Both identifiers must survive publication without losing the high bits.
-    bufs.input.machines[0].block.id = 4294967299u64;
-    bufs.input.machines[0].block.return_edge = 8589934595u64;
+    bufs.input.machines[0].entry_block = 4294967299u64;
+    bufs.input.blocks.rows[0].id = 4294967299u64;
+    bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::ReturnUnit { edge: 8589934595u64 };
     let wide: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let used: u64 = wide.written;
     let roundtrip: bool = match wide.ok && used <= 8192 {
         true ->
             match |si|::read(@bufs.artifact[0..used], |cm|::default_load_limits(), @mutable bufs.parameters[..], @mutable bufs.operations[..]) {
                 |si|::Inspection::Program { summary, fingerprint as _ } ->
-                    summary.count == 1 && summary.machines[0].body.entry_block == 4294967299u64 && summary.machines[0].body.return_edge == 8589934595u64,
+                    summary.count == 1 && summary.machines[0].body.entry_block == 4294967299u64 && match summary.blocks.rows[0].exit {
+                        |scalar|::ScalarExit::ReturnUnit { edge } -> (edge == 8589934595u64),
+                        _ -> false
+                    },
                 _ -> false
             },
         _ -> false
@@ -865,6 +1003,6 @@ public machine test_canonical_publish_roundtrip(
     require_ok(roundtrip);
 
     // A zero edge must be rejected by the writer, before sealing the envelope.
-    bufs.input.machines[0].block.return_edge = 0;
+    bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::ReturnUnit { edge: 0 };
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }

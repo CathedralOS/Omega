@@ -391,36 +391,34 @@ public machine decode_case_successor_header(
     }
 }
 
-// Encodes fixed-layout terminator wire rows (Return, ReturnUnit, Jump header,
-// ExternalCompletion header, PrivilegeExit header, EliminateEmpty header).
+// Encode the fixed prefix. Jump and Conditional are followed by one
+// and two successor records respectively, each with its own argument lists.
 public machine encode_terminator_head(
     buf: @mutable [u8],
     offset: u64,
     head: TerminatorHead
 ) -> WireCursor {
-    match head.tag == TAG_RETURN {
-        true -> encode_return(buf, offset, head.primary_id, head.secondary_id, head.list_count_a),
-        false ->
-            match head.tag == TAG_RETURN_UNIT {
-                true -> encode_return_unit(buf, offset, head.primary_id, head.list_count_a),
-                false ->
-                    match head.tag == TAG_ELIMINATE_EMPTY {
-                        true -> encode_eliminate_empty(buf, offset, head.primary_id, head.secondary_id, head.list_count_a),
-                        false ->
-                            match head.tag == TAG_EXTERNAL_COMPLETION {
-                                true -> encode_external_completion_head(buf, offset, head.primary_id, head.secondary_id, head.aux_tag),
-                                false ->
-                                    match head.tag == TAG_PRIVILEGE_EXIT {
-                                        true -> encode_privilege_exit_head(buf, offset, head.primary_id, head.secondary_id, head.tertiary_id, head.aux_tag),
-                                        false ->
-                                            match head.tag == TAG_INVOKE_NO_NORMAL {
-                                                true -> encode_invoke_no_normal_head(buf, offset, head),
-                                                false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
-                                            }
-                                    }
-                            }
+    transition {
+        head.tag == TAG_RETURN -> encode_return(buf, offset, head.primary_id, head.secondary_id, head.list_count_a),
+        head.tag == TAG_RETURN_UNIT -> encode_return_unit(buf, offset, head.primary_id, head.list_count_a),
+        head.tag == TAG_JUMP -> write_u8(buf, offset, TAG_JUMP),
+        head.tag == TAG_CONDITIONAL -> {
+            transition head.primary_id == 0 {
+                true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                _ -> {
+                    let tag: WireCursor = write_u8(buf, offset, TAG_CONDITIONAL);
+                    transition tag.code == OK {
+                        true -> write_id(buf, tag.offset, head.primary_id),
+                        _ -> tag
                     }
+                }
             }
+        },
+        head.tag == TAG_ELIMINATE_EMPTY -> encode_eliminate_empty(buf, offset, head.primary_id, head.secondary_id, head.list_count_a),
+        head.tag == TAG_EXTERNAL_COMPLETION -> encode_external_completion_head(buf, offset, head.primary_id, head.secondary_id, head.aux_tag),
+        head.tag == TAG_PRIVILEGE_EXIT -> encode_privilege_exit_head(buf, offset, head.primary_id, head.secondary_id, head.tertiary_id, head.aux_tag),
+        head.tag == TAG_INVOKE_NO_NORMAL -> encode_invoke_no_normal_head(buf, offset, head),
+        _ -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
     }
 }
 
@@ -648,41 +646,42 @@ public machine decode_terminator_head(
     buf: @[u8],
     offset: u64
 ) -> DecodedTerminatorHead {
-    let r_tag: ReadU8 = read_u8(buf, offset);
-    match r_tag.code != OK {
-        true -> DecodedTerminatorHead {
-                code: r_tag.code,
+    let tag: ReadU8 = read_u8(buf, offset);
+    transition {
+        tag.code != OK -> DecodedTerminatorHead {
+                code: tag.code,
                 offset: offset,
                 head: empty_terminator_head()
             },
-        false ->
-            match r_tag.value == TAG_RETURN {
-                true -> decode_return(buf, r_tag.offset, offset),
-                false ->
-                    match r_tag.value == TAG_RETURN_UNIT {
-                        true -> decode_return_unit(buf, r_tag.offset, offset),
-                        false ->
-                            match r_tag.value == TAG_ELIMINATE_EMPTY {
-                                true -> decode_eliminate_empty(buf, r_tag.offset, offset),
-                                false ->
-                                    match r_tag.value == TAG_EXTERNAL_COMPLETION {
-                                        true -> decode_external_completion_head(buf, r_tag.offset, offset),
-                                        false ->
-                                            match r_tag.value == TAG_PRIVILEGE_EXIT {
-                                                true -> decode_privilege_exit_head(buf, r_tag.offset, offset),
-                                                false ->
-                                                    match r_tag.value == TAG_INVOKE_NO_NORMAL {
-                                                        true -> decode_invoke_no_normal_head(buf, r_tag.offset, offset),
-                                                        false -> DecodedTerminatorHead {
-                                                                code: ERR_INVALID_TAG,
-                                                                offset: offset,
-                                                                head: empty_terminator_head()
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+        tag.value == TAG_RETURN -> decode_return(buf, tag.offset, offset),
+        tag.value == TAG_RETURN_UNIT -> decode_return_unit(buf, tag.offset, offset),
+        tag.value == TAG_JUMP -> {
+            mutable head: TerminatorHead = empty_terminator_head();
+            head.tag = TAG_JUMP;
+            DecodedTerminatorHead { code: OK, offset: tag.offset, head: head }
+        },
+        tag.value == TAG_CONDITIONAL -> {
+            let condition: ReadId = read_id(buf, tag.offset);
+            mutable head: TerminatorHead = empty_terminator_head();
+            head.tag = TAG_CONDITIONAL;
+            head.primary_id = condition.value;
+            transition condition.code == OK {
+                true -> DecodedTerminatorHead { code: OK, offset: condition.offset, head: head },
+                _ -> DecodedTerminatorHead {
+                        code: condition.code,
+                        offset: offset,
+                        head: empty_terminator_head()
                     }
+            }
+        },
+        tag.value == TAG_ELIMINATE_EMPTY -> decode_eliminate_empty(buf, tag.offset, offset),
+        tag.value == TAG_EXTERNAL_COMPLETION -> decode_external_completion_head(buf, tag.offset, offset),
+        tag.value == TAG_PRIVILEGE_EXIT -> decode_privilege_exit_head(buf, tag.offset, offset),
+        tag.value == TAG_INVOKE_NO_NORMAL -> decode_invoke_no_normal_head(buf, tag.offset, offset),
+        _ -> DecodedTerminatorHead {
+                code: ERR_INVALID_TAG,
+                offset: offset,
+                head: empty_terminator_head()
             }
     }
 }

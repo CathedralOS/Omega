@@ -76,13 +76,28 @@ machine tick_bytes(
     ).ok);
 }
 
+machine read_tick(
+    encoded: @[u8],
+    id: u64,
+    types: @mutable [u32],
+    parameters: @mutable [|body|::ScalarValue],
+    operations: @mutable [|body|::ScalarOperation],
+    table: @mutable |body|::ScalarBlocks
+) -> |body|::ScalarBodyResult {
+    mutable sites: [|body|::DirectCallSite; 1];
+    mutable arguments: [u64; 1];
+    |body|::reset_blocks(table);
+    |body|::read(encoded, 63, id, 0, 63, types, parameters, operations, @sites[0..0], @mutable arguments[..], 0, table)
+}
+
 machine decode(
     encoded: @[u8]
 ) -> |body|::ScalarBodyResult {
+    mutable table: |body|::ScalarBlocks;
     mutable types: [u32; 1];
     mutable parameters: [|body|::ScalarValue; 1];
     mutable operations: [|body|::ScalarOperation; 2];
-    |body|::read(encoded, 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..])
+    read_tick(encoded, 1, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable table)
 }
 
 public machine test_unit_result_matches_the_terminator()
@@ -99,7 +114,7 @@ public machine test_unit_result_matches_the_terminator()
     unit_bytes[357] = 0;
     require_true(|bytes|::write_bytes(@mutable unit_bytes[..], 358, @scalar_bytes[386..466]).ok);
     let row: |body|::ScalarBodyResult = decode(@unit_bytes[..]);
-    require_true(row.ok && row.next_offset == unit_bytes.length && row.operation_count == 2 && row.return_edge == 1 && row.return_value == 0);
+    require_true(row.ok && row.next_offset == unit_bytes.length && row.operation_count == 2 && row.block_count == 1 && row.result.id == 0);
     require_true(|body|::same_type(row.result.scalar_type, |body|::unit_result_type()));
     // A unit return cannot satisfy a scalar contract or carry an unvalidated cleanup.
     unit_bytes[357] = 1;
@@ -152,18 +167,25 @@ public machine test_checked_rust_machine()
 {
     mutable encoded: [u8; 466];
     tick_bytes(@mutable encoded);
+    mutable table: |body|::ScalarBlocks;
     mutable types: [u32; 1];
     mutable parameters: [|body|::ScalarValue; 1];
     mutable operations: [|body|::ScalarOperation; 2];
-    let row: |body|::ScalarBodyResult = |body|::read(@encoded[..], 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..]);
+    let row: |body|::ScalarBodyResult = read_tick(@encoded[..], 1, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable table);
     require_true(row.ok && row.next_offset == 466 && row.parameter_count == 1 && row.operation_count == 2);
-    require_true(row.entry_block == 1 && row.return_edge == 1 && row.return_value == 4 && row.result.id == 2 && row.result.scalar_type.width == 32);
+    require_true(row.entry_block == 1 && row.block_count == 1 && row.result.id == 2 && row.result.scalar_type.width == 32);
+    require_true(
+        match table.rows[0].exit {
+            |body|::ScalarExit::Return { edge, value } -> (edge == 1 && value == 4),
+            _ -> false
+        }
+    );
     require_true(types[0] == 4 && parameters[0].id == 1 && parameters[0].scalar_type.width == 32);
     require_true(operations[0].id == 1 && operations[0].kind == |body|::INTEGER_CONSTANT && operations[0].result.id == 3 && operations[0].constant == 1);
     require_true(operations[1].id == 2 && operations[1].kind == |body|::WRAPPING_INTEGER_ADD && operations[1].result.id == 4 && operations[1].left == 1
         && operations[1].right == 3);
-    require_true(!|body|::read(@encoded[..], 63, 2, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..]).ok);
-    require_true(!|body|::read(@encoded[..], 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[0..1]).ok);
+    require_true(!read_tick(@encoded[..], 2, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable table).ok);
+    require_true(!read_tick(@encoded[..], 1, @mutable types[..], @mutable parameters[..], @mutable operations[0..1], @mutable table).ok);
     require_true(!decode(@encoded[0..465]).ok);
     // Duplicate operation ID.
     encoded[188] = 1;

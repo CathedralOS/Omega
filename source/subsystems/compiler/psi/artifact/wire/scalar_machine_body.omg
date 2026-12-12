@@ -1,5 +1,5 @@
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
-// effect-free, single-block machine using scalar values.
+// effect-free, unranked scalar control-flow graph.
 use {wire}/cursor.omg;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/places.omg;
@@ -174,8 +174,9 @@ public data ScalarBodyResult [copy] {
     operation_count: u64;
     argument_end: u64;
     entry_block: u64;
-    return_edge: u64;
-    return_value: u64;
+    first_block: u64;
+    block_count: u64;
+    site_count: u64;
     result: ScalarValue;
 }
 
@@ -227,12 +228,47 @@ machine value_decl(
     }
 }
 
+// A successor owns its transfer identity and a contiguous slice of runtime
+// value arguments. The block table and the operation table are machine-local
+// ranges in the same publication or inspection arena.
+public data ScalarSuccessor [copy] {
+    edge: u64;
+    target: u64;
+    argument_start: u64;
+    argument_count: u64;
+}
+
+public data ScalarExit [copy] {
+    case Return(edge: u64, value: u64);
+    case ReturnUnit(edge: u64);
+    case Jump(successor: ScalarSuccessor);
+    case Conditional(condition: u64, when_true: ScalarSuccessor, when_false: ScalarSuccessor);
+}
+
 public data ScalarBlock [copy] {
     id: u64;
+    first_param: u64;
+    param_count: u64;
     first_op: u64;
     op_count: u64;
-    return_edge: u64;
-    return_value: u64;
+    exit: ScalarExit;
+}
+
+public const MAX_BLOCKS: u64 = 512;
+public const MAX_BLOCK_PARAMS: u64 = 1024;
+
+public data ScalarBlocks {
+    count: u64;
+    rows: [ScalarBlock; 512];
+    param_count: u64;
+    params: [ScalarValue; 1024];
+}
+
+public machine reset_blocks(
+    table: @mutable ScalarBlocks
+) {
+    table.count = 0;
+    table.param_count = 0;
 }
 
 machine scalar_type_to_wire(
@@ -281,6 +317,7 @@ public machine write_value_decl(
 }
 
 public machine write_block(
+    params: @[ScalarValue],
     rows: @[ScalarOperation],
     arguments: @[u64],
     out: @mutable [u8],
@@ -288,28 +325,56 @@ public machine write_block(
     block: ScalarBlock
 ) -> |codec_bytes|::WriteResult {
     transition {
-        block.op_count > 4294967295 || block.first_op > rows.length || block.op_count > rows.length - block.first_op ->
+        block.op_count > 4294967295 || block.first_op > rows.length || block.op_count > rows.length - block.first_op || block.param_count > 4294967295 || block.first_param > params.length || block.param_count > params.length - block.first_param ->
             |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             let header: |blocks|::WireCursor = |blocks|::encode_block_header(
                 out,
                 offset,
-                |blocks|::BlockHeader {
-                    block_id: block.id,
-                    param_count: 0,
-                    erased_scalar_count: 0,
-                    erased_proof_count: 0,
-                    structural_param_count: 0,
-                    operation_count: block.op_count as u32
-                }
+                |blocks|::BlockHeader { block_id: block.id, param_count: block.param_count as u32 }
             );
-            let operations: |codec_bytes|::WriteResult = match header.code == |blocks|::OK {
-                true -> write_operations(rows, arguments, out, header.offset, block.first_op, block.op_count, 0),
+            let prefix: |codec_bytes|::WriteResult = match header.code == |blocks|::OK {
+                true -> write_formals(params, out, header.offset, block.first_param, block.param_count, block.op_count as u32),
                 _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             };
+            let operations: |codec_bytes|::WriteResult = match prefix.ok {
+                true -> write_operations(rows, arguments, out, prefix.next_pos, block.first_op, block.op_count, 0),
+                _ -> prefix
+            };
             transition operations.ok {
-                true -> write_terminator(out, operations.next_pos, block),
+                true -> write_terminator(out, operations.next_pos, arguments, block.exit),
                 _ -> operations
+            }
+        }
+    }
+}
+
+machine write_formals(
+    params: @[ScalarValue],
+    out: @mutable [u8],
+    offset: u64,
+    first: u64,
+    count: u64,
+    operations: u32
+) -> |codec_bytes|::WriteResult
+    terminates by count
+{
+    transition {
+        count == 0 -> {
+            // Erased scalar, proof and structural parameters.
+            let empty: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            let tail: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @empty[..]);
+            transition tail.ok {
+                true -> |codec_bytes|::write_u32(out, tail.next_pos, operations),
+                _ -> tail
+            }
+        },
+        first >= params.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let value: |codec_bytes|::WriteResult = write_value_decl(out, offset, params[first]);
+            transition value.ok {
+                true -> write_formals(params, out, value.next_pos, first + 1, count - 1, operations),
+                _ -> value
             }
         }
     }
@@ -402,34 +467,45 @@ machine write_op_operands(
                 _ -> w0
             }
         },
-        op.kind == SCALAR_CALL -> {
-            transition op.argument_count > 4294967295 || op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start {
-                true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                _ -> {
-                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.callee);
-                    let w1: |codec_bytes|::WriteResult = match w0.ok {
-                        true -> |codec_bytes|::write_u32(out, w0.next_pos, op.argument_count as u32),
-                        _ -> w0
-                    };
-                    let w2: |codec_bytes|::WriteResult = match w1.ok {
-                        true -> write_call_args(arguments, out, w1.next_pos, op.argument_start, op.argument_count, 0u64),
-                        _ -> w1
-                    };
-                    match w2.ok {
-                        true -> {
-                            let empty_lists: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-                            |codec_bytes|::write_bytes(out, w2.next_pos, @empty_lists[..])
-                        },
-                        _ -> w2
-                    }
-                }
-            }
-        },
+        op.kind == SCALAR_CALL -> write_target(out, offset, arguments, op.callee, op.argument_start, op.argument_count),
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     }
 }
 
-machine write_call_args(
+// Both direct calls and block transfers carry a target, runtime arguments
+// and four further lists. All four must be empty for this scalar subset.
+machine write_target(
+    out: @mutable [u8],
+    offset: u64,
+    arguments: @[u64],
+    target: u64,
+    start: u64,
+    count: u64
+) -> |codec_bytes|::WriteResult {
+    transition target == 0 || count > 4294967295 || start > arguments.length || count > arguments.length - start {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, target);
+            let w1: |codec_bytes|::WriteResult = match w0.ok {
+                true -> |codec_bytes|::write_u32(out, w0.next_pos, count as u32),
+                _ -> w0
+            };
+            let w2: |codec_bytes|::WriteResult = match w1.ok {
+                true -> write_arguments(arguments, out, w1.next_pos, start, count, 0),
+                _ -> w1
+            };
+            transition w2.ok {
+                true -> {
+                    let empty_lists: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                    |codec_bytes|::write_bytes(out, w2.next_pos, @empty_lists[..])
+                },
+                _ -> w2
+            }
+        }
+    }
+}
+
+machine write_arguments(
     arguments: @[u64],
     out: @mutable [u8],
     offset: u64,
@@ -445,7 +521,7 @@ machine write_call_args(
         _ -> {
             let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, arguments[arg_start + arg_offset]);
             transition w0.ok {
-                true -> write_call_args(arguments, out, w0.next_pos, arg_start, count, arg_offset + 1u64),
+                true -> write_arguments(arguments, out, w0.next_pos, arg_start, count, arg_offset + 1u64),
                 _ -> w0
             }
         }
@@ -455,19 +531,66 @@ machine write_call_args(
 machine write_terminator(
     out: @mutable [u8],
     offset: u64,
-    block: ScalarBlock
+    arguments: @[u64],
+    exit: ScalarExit
 ) -> |codec_bytes|::WriteResult {
     mutable head: |terminator|::TerminatorHead = |terminator|::empty_terminator_head();
-    head.tag = match block.return_value == 0 {
-        true -> |terminator|::TAG_RETURN_UNIT,
-        _ -> |terminator|::TAG_RETURN
+    match exit {
+        ScalarExit::Return { edge, value } -> {
+            head.tag = |terminator|::TAG_RETURN;
+            head.primary_id = edge;
+            head.secondary_id = value;
+        },
+        ScalarExit::ReturnUnit { edge } -> {
+            head.tag = |terminator|::TAG_RETURN_UNIT;
+            head.primary_id = edge;
+        },
+        ScalarExit::Jump { successor as _ } -> {
+            head.tag = |terminator|::TAG_JUMP;
+        },
+        ScalarExit::Conditional { condition, when_true as _, when_false as _ } -> {
+            head.tag = |terminator|::TAG_CONDITIONAL;
+            head.primary_id = condition;
+        }
     };
-    head.primary_id = block.return_edge;
-    head.secondary_id = block.return_value;
-    let result: |terminator|::WireCursor = |terminator|::encode_terminator_head(out, offset, head);
-    transition result.code == |terminator|::OK {
-        true -> |codec_bytes|::write_byte(out, result.offset, 0), // no assembly exit
-        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+    let prefix: |terminator|::WireCursor = |terminator|::encode_terminator_head(out, offset, head);
+    transition prefix.code == |terminator|::OK {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        true -> {
+            let result: |codec_bytes|::WriteResult = match exit {
+                ScalarExit::Jump { successor } -> write_successor(out, prefix.offset, arguments, successor),
+                ScalarExit::Conditional { condition as _, when_true, when_false } -> {
+                    let first: |codec_bytes|::WriteResult = write_successor(out, prefix.offset, arguments, when_true);
+                    match first.ok {
+                        true -> write_successor(out, first.next_pos, arguments, when_false),
+                        _ -> first
+                    }
+                },
+                _ -> |codec_bytes|::WriteResult { ok: true, next_pos: prefix.offset }
+            };
+            transition result.ok {
+                true -> |codec_bytes|::write_byte(out, result.next_pos, 0), // no assembly exit
+                _ -> result
+            }
+        }
+    }
+}
+
+machine write_successor(
+    out: @mutable [u8],
+    offset: u64,
+    arguments: @[u64],
+    successor: ScalarSuccessor
+) -> |codec_bytes|::WriteResult {
+    transition successor.edge == 0 {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let edge: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, successor.edge);
+            transition edge.ok {
+                true -> write_target(out, edge.next_pos, arguments, successor.target, successor.argument_start, successor.argument_count),
+                _ -> edge
+            }
+        }
     }
 }
 
@@ -476,7 +599,7 @@ machine read_operations(
     pos: @mutable |cursor|::Cursor,
     rows: @mutable [ScalarOperation],
     sites: @[DirectCallSite],
-    next_site: u64,
+    block_id: u64,
     body: @mutable ScalarBodyResult,
     arguments: @mutable [u64],
     count: u64,
@@ -486,7 +609,7 @@ machine read_operations(
     terminates by count - op_index
 {
     transition {
-        op_index == count -> (next_site == sites.length),
+        op_index == count -> true,
         op_index >= rows.length -> false,
         _ -> {
             let prefix: |blocks|::DecodeOperationPrefix = |blocks|::decode_operation_prefix(bytes, pos.offset);
@@ -497,6 +620,7 @@ machine read_operations(
                     pos.offset = prefix.offset;
                     let result: ScalarValue = value_decl(bytes, pos);
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                    let next_site: u64 = body.site_count;
                     let site: DirectCallSite = match next_site < sites.length {
                         true -> sites[next_site],
                         _ -> DirectCallSite { block: 0, operation: 0, callee: 0 }
@@ -513,17 +637,20 @@ machine read_operations(
                         right: 0
                     };
                     transition {
-                        result.id == 0 || (op.kind == SCALAR_CALL && (site.block != body.entry_block || next_site >= sites.length)) || (site.operation == op.id) != (op.kind == SCALAR_CALL) || !operands(bytes, pos, @mutable op, site, arguments) || !byte_is(bytes, pos, 0) ->
+                        result.id == 0 || (op.kind == SCALAR_CALL && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != (op.kind == SCALAR_CALL) || !operands(bytes, pos, @mutable op, site, arguments) || !byte_is(bytes, pos, 0) ->
                             false,
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
                         _ -> {
                             rows[op_index] = op;
                             body.argument_end = op.argument_start +% op.argument_count;
-                            transition {
-                                op.kind != SCALAR_CALL -> read_operations(bytes, pos, rows, sites, next_site, body, arguments, count, op_index + 1),
-                                next_site >= sites.length -> false,
-                                _ -> read_operations(bytes, pos, rows, sites, next_site + 1, body, arguments, count, op_index + 1)
-                            }
+                            match op.kind == SCALAR_CALL && next_site < sites.length {
+                                true -> {
+                                    body.site_count = next_site + 1;
+                                },
+                                _ -> {
+                                }
+                            };
+                            read_operations(bytes, pos, rows, sites, block_id, body, arguments, count, op_index + 1)
                         }
                     }
                 }
@@ -571,20 +698,65 @@ machine operands(
             }
         },
         op.kind == SCALAR_CALL && site.operation == op.id && site.callee != 0 -> {
-            let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-            op.callee = target.value;
-            op.argument_count = count.value as u64;
-            // Runtime arguments followed by erased values, erased proofs,
-            // requirement obligations and crash continuations.
-            target.ok && target.value == site.callee && count.ok && op.argument_start <= arguments.length && op.argument_count <= arguments.length - op.argument_start
-                && call_arguments(bytes, pos, arguments, op.argument_start, op.argument_count) && empty_lists(bytes, pos, 4)
+            let target: DecodedTarget = read_target(bytes, pos, arguments, op.argument_start);
+            op.callee = target.id;
+            op.argument_count = target.count;
+            target.id == site.callee
         },
         _ -> false
     }
 }
 
-machine call_arguments(
+data DecodedTarget [copy] {
+    id: u64;
+    count: u64;
+}
+
+machine read_target(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    start: u64
+) -> DecodedTarget {
+    let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let length: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: u64 = length.value as u64;
+    transition target.ok && target.value != 0 && length.ok && start <= arguments.length && count <= arguments.length - start && read_arguments(
+            bytes,
+            pos,
+            arguments,
+            start,
+            count
+        ) && empty_lists(bytes, pos, 4) {
+        true -> DecodedTarget { id: target.value, count: count },
+        _ -> DecodedTarget { id: 0, count: 0 }
+    }
+}
+
+machine read_successor(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    body: @mutable ScalarBodyResult
+) -> ScalarSuccessor {
+    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let start: u64 = body.argument_end;
+    let target: DecodedTarget = read_target(bytes, pos, arguments, start);
+    transition edge.ok && edge.value != 0 && target.id != 0 && start <= arguments.length && target.count <= arguments.length - start {
+        true -> {
+            body.argument_end = start + target.count;
+            ScalarSuccessor {
+                edge: edge.value,
+                target: target.id,
+                argument_start: start,
+                argument_count: target.count
+            }
+        },
+        _ -> ScalarSuccessor { edge: 0, target: 0, argument_start: 0, argument_count: 0 }
+    }
+}
+
+machine read_arguments(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
@@ -602,7 +774,7 @@ machine call_arguments(
                 !value.ok || value.value == 0 -> false,
                 _ -> {
                     arguments[arg_index] = value.value;
-                    call_arguments(bytes, pos, arguments, arg_index + 1, remaining - 1)
+                    read_arguments(bytes, pos, arguments, arg_index + 1, remaining - 1)
                 }
             }
         }
@@ -623,50 +795,139 @@ machine constant_fits(
     }
 }
 
-machine block(
+machine read_blocks(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     ops: @mutable [ScalarOperation],
     sites: @[DirectCallSite],
     arguments: @mutable [u64],
+    table: @mutable ScalarBlocks,
     body: @mutable ScalarBodyResult
 ) -> bool {
     let entry: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     body.entry_block = entry.value;
+    body.first_block = table.count;
+    body.block_count = count.value as u64;
     transition {
-        entry.value == 0 || !count_is(bytes, pos, 1) -> false,
-        _ -> {
-            let decoded: |blocks|::DecodeBlockHeader = |blocks|::decode_block_header(bytes, pos.offset);
-            let header: |blocks|::BlockHeader = decoded.value;
-            body.operation_count = header.operation_count as u64;
-            pos.offset = decoded.offset;
-            transition {
-                decoded.code != |blocks|::OK || header.block_id != entry.value -> false,
-                header.param_count != 0 || header.erased_scalar_count != 0 || header.erased_proof_count != 0 || header.structural_param_count != 0 -> false,
-                body.operation_count > ops.length -> false,
-                !read_operations(bytes, pos, ops, sites, 0, body, arguments, header.operation_count as u64, 0) -> false,
-                _ -> read_return(bytes, pos, body)
+        !entry.ok || entry.value == 0 || !count.ok || body.block_count == 0 -> false,
+        table.count > MAX_BLOCKS || body.block_count > MAX_BLOCKS - table.count -> false,
+        _ -> walk(bytes, pos, ops, sites, arguments, table, body, count.value as u64)
+    }
+
+    machine walk(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        ops: @mutable [ScalarOperation],
+        sites: @[DirectCallSite],
+        arguments: @mutable [u64],
+        table: @mutable ScalarBlocks,
+        body: @mutable ScalarBodyResult,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let index: u64 = table.count;
+        transition {
+            remaining == 0 -> (body.site_count == sites.length),
+            index >= MAX_BLOCKS -> false,
+            _ -> {
+                let decoded: |blocks|::DecodeBlockHeader = |blocks|::decode_block_header(bytes, pos.offset);
+                pos.offset = decoded.offset;
+                mutable row: ScalarBlock = ScalarBlock {
+                    id: decoded.value.block_id,
+                    first_param: table.param_count,
+                    param_count: decoded.value.param_count as u64,
+                    first_op: body.operation_count,
+                    op_count: 0,
+                    exit: ScalarExit::ReturnUnit { edge: 0 }
+                };
+                transition {
+                    decoded.code != |blocks|::OK || row.first_param > MAX_BLOCK_PARAMS || row.param_count > MAX_BLOCK_PARAMS - row.first_param -> false,
+                    !formals(bytes, pos, table, row.param_count) || !empty_lists(bytes, pos, 3) -> false,
+                    _ -> {
+                        let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+                        row.op_count = count.value as u64;
+                        let start: u64 = row.first_op;
+                        let end: u64 = start +% row.op_count;
+                        transition count.ok && end >= start && end <= ops.length {
+                            false -> false,
+                            _ -> {
+                                let ok: bool = read_operations(bytes, pos, ops, sites, row.id, body, arguments, end, start);
+                                transition ok && read_exit(bytes, pos, arguments, body, @mutable row) {
+                                    true -> {
+                                        table.rows[index] = row;
+                                        table.count = index + 1;
+                                        body.operation_count = end;
+                                        walk(bytes, pos, ops, sites, arguments, table, body, remaining - 1)
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine formals(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        table: @mutable ScalarBlocks,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let index: u64 = table.param_count;
+        transition {
+            remaining == 0 -> true,
+            index >= MAX_BLOCK_PARAMS -> false,
+            _ -> {
+                let param: ScalarValue = value_decl(bytes, pos);
+                table.params[index] = param;
+                table.param_count = index + 1;
+                transition param.id != 0 {
+                    true -> formals(bytes, pos, table, remaining - 1),
+                    _ -> false
+                }
             }
         }
     }
 }
 
-machine read_return(
+machine read_exit(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    body: @mutable ScalarBodyResult
+    arguments: @mutable [u64],
+    body: @mutable ScalarBodyResult,
+    row: @mutable ScalarBlock
 ) -> bool {
     let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
     let head: |terminator|::TerminatorHead = decoded.head;
+    pos.offset = decoded.offset;
     transition {
         decoded.code != |terminator|::OK || head.list_count_a != 0 -> false,
-        head.tag != |terminator|::TAG_RETURN && head.tag != |terminator|::TAG_RETURN_UNIT -> false,
-        _ -> {
-            body.return_edge = head.primary_id;
-            body.return_value = head.secondary_id;
-            pos.offset = decoded.offset;
+        head.tag == |terminator|::TAG_RETURN -> {
+            row.exit = ScalarExit::Return { edge: head.primary_id, value: head.secondary_id };
             byte_is(bytes, pos, 0)
-        }
+        },
+        head.tag == |terminator|::TAG_RETURN_UNIT -> {
+            row.exit = ScalarExit::ReturnUnit { edge: head.primary_id };
+            byte_is(bytes, pos, 0)
+        },
+        head.tag == |terminator|::TAG_JUMP -> {
+            let jump: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
+            row.exit = ScalarExit::Jump { successor: jump };
+            jump.edge != 0 && byte_is(bytes, pos, 0)
+        },
+        head.tag == |terminator|::TAG_CONDITIONAL -> {
+            let yes: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
+            let no: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
+            row.exit = ScalarExit::Conditional { condition: head.primary_id, when_true: yes, when_false: no };
+            yes.edge != 0 && no.edge != 0 && yes.edge != no.edge && byte_is(bytes, pos, 0)
+        },
+        _ -> false
     }
 }
 
@@ -773,14 +1034,20 @@ machine signature(
                 !equal_fields(bytes, first, start, size) || !byte_is(bytes, pos, 0) -> false,
                 body.parameter_count > values.length || !count_is(bytes, pos, body.parameter_count) -> false,
                 !parameters_and_order(bytes, pos, values, body.parameter_count, 0) || !count_is(bytes, pos, 0) -> false,
-                body.return_value == 0 -> {
-                    body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                    byte_is(bytes, pos, |contract|::MACHINE_RESULT_UNIT) && contract_tail(bytes, pos)
-                },
-                !byte_is(bytes, pos, |contract|::MACHINE_RESULT_SCALAR) -> false,
                 _ -> {
-                    body.result = value_decl(bytes, pos);
-                    body.result.id != 0 && contract_tail(bytes, pos)
+                    let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                    transition {
+                        !kind.ok -> false,
+                        kind.value == |contract|::MACHINE_RESULT_UNIT -> {
+                            body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
+                            contract_tail(bytes, pos)
+                        },
+                        kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
+                            body.result = value_decl(bytes, pos);
+                            body.result.id != 0 && contract_tail(bytes, pos)
+                        },
+                        _ -> false
+                    }
                 }
             }
         }
@@ -833,27 +1100,209 @@ machine known_op(
     }
 }
 
+public machine block_index(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    id: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition {
+        body.first_block > MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
+        table.rows[body.first_block + remaining - 1].id == id -> (body.first_block + remaining - 1),
+        _ -> block_index(table, body, id, remaining - 1)
+    }
+}
+
+machine owner(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    at: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition {
+        body.first_block > MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
+        _ -> {
+            let index: u64 = body.first_block + remaining - 1;
+            let row: ScalarBlock = table.rows[index];
+            transition at >= row.first_op && at - row.first_op < row.op_count {
+                true -> index,
+                _ -> owner(table, body, at, remaining - 1)
+            }
+        }
+    }
+}
+
+// Only machine inputs, the current block's arguments and locally defined
+// values are visible. A join receives different values through its edges.
+machine local_type(
+    table: @ScalarBlocks,
+    row: ScalarBlock,
+    params: @[ScalarValue],
+    n: u64,
+    ops: @[ScalarOperation],
+    at: u64,
+    id: u64
+) -> ScalarType {
+    transition {
+        id == 0 || row.first_param > MAX_BLOCK_PARAMS || row.param_count > MAX_BLOCK_PARAMS - row.first_param -> unknown_type(),
+        row.first_op > at || at > ops.length -> unknown_type(),
+        _ -> {
+            let arg: ScalarType = parameter_type(@table.params[row.first_param..MAX_BLOCK_PARAMS], row.param_count, id);
+            transition arg.tag != 0 {
+                true -> arg,
+                _ -> value_type(params, n, @ops[row.first_op..at], at - row.first_op, id)
+            }
+        }
+    }
+}
+
+machine check_transfer(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    row: ScalarBlock,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    arguments: @[u64],
+    at: u64,
+    successor: ScalarSuccessor
+) -> bool {
+    let index: u64 = block_index(table, body, successor.target, body.block_count);
+    transition {
+        index >= MAX_BLOCKS || successor.argument_start > arguments.length || successor.argument_count > arguments.length - successor.argument_start -> false,
+        _ -> {
+            let target: ScalarBlock = table.rows[index];
+            target.param_count == successor.argument_count && target.first_param <= MAX_BLOCK_PARAMS && target.param_count <= MAX_BLOCK_PARAMS - target.first_param
+                && argument_types(
+                table,
+                row,
+                params,
+                body.parameter_count,
+                ops,
+                at,
+                @table.params[target.first_param..MAX_BLOCK_PARAMS],
+                @arguments[successor.argument_start..arguments.length],
+                target.param_count,
+                0
+            )
+        }
+    }
+}
+
 machine check_values(
+    table: @ScalarBlocks,
     body: @ScalarBodyResult,
     params: @[ScalarValue],
     ops: @[ScalarOperation],
-    op_index: u64
+    arguments: @[u64],
+    index: u64
 ) -> bool
-    requires op_index <= body.operation_count
-    terminates by body.operation_count - op_index
+    requires index <= body.block_count
+    terminates by body.block_count - index
 {
     transition {
-        op_index == body.operation_count -> {
-            body.return_value == 0 || same_type(value_type(params, body.parameter_count, ops, op_index, body.return_value), body.result.scalar_type)
-        },
-        op_index >= ops.length -> false,
+        index == body.block_count -> true,
+        body.first_block >= MAX_BLOCKS || index >= MAX_BLOCKS - body.first_block -> false,
         _ -> {
-            let op: ScalarOperation = ops[op_index];
+            let row: ScalarBlock = table.rows[body.first_block + index];
+            let start: u64 = row.first_op;
+            let size: u64 = row.op_count;
+            transition start <= ops.length && size <= ops.length - start {
+                false -> false,
+                _ -> {
+                    let at: u64 = start + size;
+                    let unique: bool = block_index(table, body, row.id, index) == MAX_BLOCKS;
+                    let valid_rows: bool = valid_parameters(table, body, params, ops, row, row.param_count) && valid_ops(
+                        table,
+                        body,
+                        params,
+                        ops,
+                        row,
+                        row.first_op,
+                        row.op_count
+                    );
+                    let valid: bool = match row.exit {
+                        ScalarExit::ReturnUnit { edge as _ } -> body.result.id == 0,
+                        ScalarExit::Return { edge as _, value } ->
+                            same_type(local_type(table, row, params, body.parameter_count, ops, at, value), body.result.scalar_type),
+                        ScalarExit::Jump { successor } -> check_transfer(table, body, row, params, ops, arguments, at, successor),
+                        ScalarExit::Conditional { condition, when_true, when_false } ->
+                            is_boolean(local_type(table, row, params, body.parameter_count, ops, at, condition)) && check_transfer(
+                                table,
+                                body,
+                                row,
+                                params,
+                                ops,
+                                arguments,
+                                at,
+                                when_true
+                            ) && check_transfer(table, body, row, params, ops, arguments, at, when_false)
+                    };
+                    transition unique && valid_rows && valid && index < body.block_count {
+                        true -> check_values(table, body, params, ops, arguments, index + 1),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine valid_parameters(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    row: ScalarBlock,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        body.first_block >= MAX_BLOCKS || row.first_param >= MAX_BLOCK_PARAMS || remaining > MAX_BLOCK_PARAMS - row.first_param -> false,
+        _ -> {
+            let base: u64 = table.rows[body.first_block].first_param;
+            let here: u64 = row.first_param + remaining - 1;
+            let id: u64 = table.params[here].id;
+            transition base <= here && parameter_type(@table.params[base..here], here - base, id).tag == 0 && value_type(
+                    params,
+                    body.parameter_count,
+                    ops,
+                    body.operation_count,
+                    id
+                ).tag == 0 {
+                true -> valid_parameters(table, body, params, ops, row, remaining - 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine valid_ops(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    row: ScalarBlock,
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        index >= ops.length -> false,
+        _ -> {
+            let op: ScalarOperation = ops[index];
             transition {
-                known_op(ops, op_index, op.id) || value_type(params, body.parameter_count, ops, op_index, op.result.id).tag != 0 -> false,
-                op.kind != SCALAR_CALL && !valid_leaf(@op, value_type(params, body.parameter_count, ops, op_index, op.left), value_type(params, body.parameter_count, ops, op_index, op.right)) ->
+                known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
+                op.kind != SCALAR_CALL && !valid_leaf(@op, local_type(table, row, params, body.parameter_count, ops, index, op.left), local_type(table, row, params, body.parameter_count, ops, index, op.right)) ->
                     false,
-                _ -> check_values(body, params, ops, op_index + 1)
+                _ -> valid_ops(table, body, params, ops, row, index + 1, remaining - 1)
             }
         }
     }
@@ -898,45 +1347,11 @@ public machine read(
     decl_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
-    operations: @mutable [ScalarOperation]
-) -> ScalarBodyResult {
-    mutable unused: [u64; 1];
-    let none: DirectCallSite = DirectCallSite { block: 0, operation: 0, callee: 0 };
-    read_with_call(bytes, start, machine_id, decl_start, decl_end, parameter_types, parameters, operations, none, @mutable unused[0..0])
-}
-
-public machine read_with_call(
-    bytes: @[u8],
-    start: u64,
-    machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
-    parameter_types: @mutable [u32],
-    parameters: @mutable [ScalarValue],
-    operations: @mutable [ScalarOperation],
-    site: DirectCallSite,
-    arguments: @mutable [u64]
-) -> ScalarBodyResult {
-    let one: [DirectCallSite; 1] = [site];
-    let size: u64 = match site.operation == 0 {
-        true -> 0,
-        _ -> 1
-    };
-    read_sites(bytes, start, machine_id, decl_start, decl_end, parameter_types, parameters, operations, @one[0..size], arguments, 0)
-}
-
-public machine read_sites(
-    bytes: @[u8],
-    start: u64,
-    machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
-    parameter_types: @mutable [u32],
-    parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
     sites: @[DirectCallSite],
     arguments: @mutable [u64],
-    argument_start: u64
+    argument_start: u64,
+    table: @mutable ScalarBlocks
 ) -> ScalarBodyResult {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
@@ -946,8 +1361,9 @@ public machine read_sites(
         operation_count: 0,
         argument_end: argument_start,
         entry_block: 0,
-        return_edge: 0,
-        return_value: 0,
+        first_block: 0,
+        block_count: 0,
+        site_count: 0,
         result: ScalarValue { id: 0, scalar_type: unknown_type() }
     };
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
@@ -957,9 +1373,9 @@ public machine read_sites(
         // loan completions, content identity reshuffles or partition compositions.
         !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !empty_lists(bytes, @mutable pos, 2) || (!count_is(bytes, @mutable pos, sites.length) || !formations(bytes, @mutable pos, sites, 0)) || !empty_lists(bytes, @mutable pos, 3) ->
             body,
-        !block(bytes, @mutable pos, operations, sites, arguments, @mutable body) -> body,
+        !read_blocks(bytes, @mutable pos, operations, sites, arguments, table, @mutable body) -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,
-        !check_values(@body, parameters, operations, 0) -> body,
+        !check_values(table, @body, parameters, operations, arguments, 0) -> body,
         _ -> {
             body.ok = true;
             body.next_offset = pos.offset;
@@ -1005,61 +1421,28 @@ machine read_bool(
 
 // Bind the runtime call's argument use sites and result to the callee's checked
 // signature. The same argument scratch populated by read_with_call is required.
-public machine call_matches(
-    caller: ScalarBodyResult,
-    callee: ScalarBodyResult,
-    site: DirectCallSite,
-    caller_parameters: @[ScalarValue],
-    caller_ops: @[ScalarOperation],
-    callee_parameters: @[ScalarValue],
-    arguments: @[u64]
-) -> bool {
-    transition {
-        !caller.ok || !callee.ok || site.operation == 0 || site.block != caller.entry_block -> false,
-        caller.parameter_count > caller_parameters.length || caller.operation_count > caller_ops.length || callee.parameter_count > callee_parameters.length ->
-            false,
-        _ -> find_call(caller, callee, site, caller_parameters, caller_ops, callee_parameters, arguments, 0)
-    }
-}
-machine find_call(
-    caller: ScalarBodyResult,
-    callee: ScalarBodyResult,
-    site: DirectCallSite,
-    params: @[ScalarValue],
-    ops: @[ScalarOperation],
-    expected: @[ScalarValue],
-    arguments: @[u64],
-    op_index: u64
-) -> bool
-    requires op_index <= caller.operation_count
-    terminates by caller.operation_count - op_index
-{
-    transition {
-        op_index == caller.operation_count || op_index >= ops.length -> false,
-        ops[op_index].id != site.operation -> find_call(caller, callee, site, params, ops, expected, arguments, op_index + 1),
-        _ -> call_at(caller, callee, site, params, ops, expected, arguments, op_index)
-    }
-}
 public machine call_at(
     caller: ScalarBodyResult,
     callee: ScalarBodyResult,
-    site: DirectCallSite,
+    table: @ScalarBlocks,
     params: @[ScalarValue],
     ops: @[ScalarOperation],
     expected: @[ScalarValue],
     arguments: @[u64],
     op_index: u64
 ) -> bool {
+    let block: u64 = owner(table, @caller, op_index, caller.block_count);
     transition {
-        !caller.ok || !callee.ok || site.operation == 0 || site.block != caller.entry_block -> false,
-        op_index >= caller.operation_count || op_index >= ops.length || ops[op_index].id != site.operation || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
+        !caller.ok || !callee.ok || block >= MAX_BLOCKS -> false,
+        op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
-        ops[op_index].kind != SCALAR_CALL || ops[op_index].callee != site.callee || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
-            false,
+        ops[op_index].kind != SCALAR_CALL || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) -> false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
         _ ->
             argument_types(
+                table,
+                table.rows[block],
                 params,
                 caller.parameter_count,
                 ops,
@@ -1072,6 +1455,8 @@ public machine call_at(
     }
 }
 machine argument_types(
+    table: @ScalarBlocks,
+    row: ScalarBlock,
     params: @[ScalarValue],
     used: u64,
     ops: @[ScalarOperation],
@@ -1086,8 +1471,8 @@ machine argument_types(
 {
     transition {
         arg_index == count -> true,
-        arg_index >= expected.length || arg_index >= arguments.length || !same_type(value_type(params, used, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
+        arg_index >= expected.length || arg_index >= arguments.length || !same_type(local_type(table, row, params, used, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
             false,
-        _ -> argument_types(params, used, ops, at, expected, arguments, count, arg_index + 1)
+        _ -> argument_types(table, row, params, used, ops, at, expected, arguments, count, arg_index + 1)
     }
 }
