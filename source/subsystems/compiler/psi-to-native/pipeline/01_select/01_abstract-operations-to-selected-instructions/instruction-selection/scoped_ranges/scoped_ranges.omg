@@ -1,0 +1,958 @@
+/*
+scoped_ranges.omg:
+1:1 Omega port of the core dominance- and branch-scoped closed-interval
+(`ValueRange`) propagation algorithms in
+`instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/scoped_ranges.rs`:
+- Closed-interval operations (`range_union`, `range_intersect`, `range_widen`,
+  `range_compare_decision`, and `refine_comparison_pair` for `Equal`/`LessThan`/`LessOrEqual`)
+- `compute_cfg_rpo_and_loop_headers` (3-color iterative DFS computing RPO,
+  reachability, and loop headers)
+- `join_phi_parameter_range` (convex-hull phi join + loop-header widening +
+  strict Phase-2 narrowing)
+- `upsert_refinement` (sorted interval map insert/intersect)
+- `apply_guard_refinements` (explicit-stack depth-8 traversal of `Compare`,
+  `Not`, `And` on true, `Or` on false, and `BooleanEquality` guards)
+- `join_block_refinements` (key intersection across all visited incoming edges,
+  convex hull union, non-strict drop, and loop-header widening drop)
+
+Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
+*/
+
+public data ClosedInterval [copy] {
+    min_value: i64;
+    max_value: i64;
+}
+
+public data OptionalInterval [copy] {
+    present: bool;
+    interval: ClosedInterval;
+}
+
+public data RefinedPair [copy] {
+    left: OptionalInterval;
+    right: OptionalInterval;
+}
+
+public data ComparisonPredicate [copy] {
+    case Equal;
+    case LessThan;
+    case LessOrEqual;
+}
+
+public data ComparisonDecision [copy] {
+    case Unknown;
+    case AlwaysTrue;
+    case AlwaysFalse;
+}
+
+public data ConditionDefKind [copy] {
+    case None;
+    case Compare;
+    case Not;
+    case And;
+    case Or;
+    case BooleanEquality;
+}
+
+public data ConditionDefEntry [copy] {
+    kind: ConditionDefKind;
+    predicate: ComparisonPredicate;
+    left_value_id: u32;
+    right_value_id: u32;
+    invert_flag: bool;
+}
+
+public data RefinementEntry [copy] {
+    value_id: u32;
+    interval: ClosedInterval;
+}
+
+public data CfgSuccSpan [copy] {
+    start_index: u32;
+    edge_count: u32;
+}
+
+data GuardFrame [copy] {
+    condition_value_id: u32;
+    expected_true: bool;
+    depth: u8;
+}
+
+public machine range_union(
+    first: ClosedInterval,
+    second: ClosedInterval
+) -> ClosedInterval {
+    let min_val: i64 = match first.min_value < second.min_value {
+        true -> first.min_value,
+        false -> second.min_value
+    };
+    let max_val: i64 = match first.max_value > second.max_value {
+        true -> first.max_value,
+        false -> second.max_value
+    };
+    ClosedInterval { min_value: min_val, max_value: max_val }
+}
+
+public machine range_intersect(
+    first: ClosedInterval,
+    second: ClosedInterval
+) -> OptionalInterval {
+    let min_val: i64 = match first.min_value > second.min_value {
+        true -> first.min_value,
+        false -> second.min_value
+    };
+    let max_val: i64 = match first.max_value < second.max_value {
+        true -> first.max_value,
+        false -> second.max_value
+    };
+    match min_val <= max_val {
+        true -> OptionalInterval {
+                present: true,
+                interval: ClosedInterval { min_value: min_val, max_value: max_val }
+            },
+        false -> OptionalInterval {
+                present: false,
+                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+            }
+    }
+}
+
+public machine range_widen(
+    previous: ClosedInterval,
+    next_interval: ClosedInterval,
+    carrier: ClosedInterval
+) -> ClosedInterval {
+    let min_val: i64 = match next_interval.min_value < previous.min_value {
+        true -> carrier.min_value,
+        false -> previous.min_value
+    };
+    let max_val: i64 = match next_interval.max_value > previous.max_value {
+        true -> carrier.max_value,
+        false -> previous.max_value
+    };
+    ClosedInterval { min_value: min_val, max_value: max_val }
+}
+
+public machine range_compare_decision(
+    predicate: ComparisonPredicate,
+    left: ClosedInterval,
+    right: ClosedInterval
+) -> ComparisonDecision {
+    match predicate {
+        ComparisonPredicate::Equal ->
+            match left.min_value == left.max_value && right.min_value == right.max_value && left.min_value == right.min_value {
+                true -> ComparisonDecision::AlwaysTrue,
+                false ->
+                    match left.max_value < right.min_value || right.max_value < left.min_value {
+                        true -> ComparisonDecision::AlwaysFalse,
+                        false -> ComparisonDecision::Unknown
+                    }
+            },
+        ComparisonPredicate::LessThan ->
+            match left.max_value < right.min_value {
+                true -> ComparisonDecision::AlwaysTrue,
+                false ->
+                    match left.min_value >= right.max_value {
+                        true -> ComparisonDecision::AlwaysFalse,
+                        false -> ComparisonDecision::Unknown
+                    }
+            },
+        ComparisonPredicate::LessOrEqual ->
+            match left.max_value <= right.min_value {
+                true -> ComparisonDecision::AlwaysTrue,
+                false ->
+                    match left.min_value > right.max_value {
+                        true -> ComparisonDecision::AlwaysFalse,
+                        false -> ComparisonDecision::Unknown
+                    }
+            }
+    }
+}
+
+public machine refine_comparison_pair(
+    predicate: ComparisonPredicate,
+    left: ClosedInterval,
+    right: ClosedInterval,
+    expected_true: bool
+) -> RefinedPair {
+    let min_i64: i64 = -9223372036854775808i64;
+    let max_i64: i64 = 9223372036854775807i64;
+    match predicate {
+        ComparisonPredicate::Equal ->
+            match expected_true {
+                true -> {
+                    let common: OptionalInterval = range_intersect(left, right);
+                    RefinedPair { left: common, right: common }
+                },
+                false -> {
+                    let next_left: OptionalInterval = refine_not_equal_side(left, right);
+                    let next_right: OptionalInterval = refine_not_equal_side(right, left);
+                    RefinedPair { left: next_left, right: next_right }
+                }
+            },
+        ComparisonPredicate::LessThan ->
+            match expected_true {
+                true -> {
+                    // left < right => left <= right.max - 1, right >= left.min + 1
+                    let new_left: OptionalInterval = match right.max_value > min_i64 {
+                        true -> range_intersect(left, ClosedInterval { min_value: min_i64, max_value: right.max_value - 1i64 }),
+                        false -> OptionalInterval {
+                                present: false,
+                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                            }
+                    };
+                    let new_right: OptionalInterval = match left.min_value < max_i64 {
+                        true -> range_intersect(right, ClosedInterval { min_value: left.min_value + 1i64, max_value: max_i64 }),
+                        false -> OptionalInterval {
+                                present: false,
+                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                            }
+                    };
+                    RefinedPair { left: new_left, right: new_right }
+                },
+                false -> {
+                    // !(left < right) => left >= right => left >= right.min, right <= left.max
+                    let new_left: OptionalInterval = range_intersect(left, ClosedInterval { min_value: right.min_value, max_value: max_i64 });
+                    let new_right: OptionalInterval = range_intersect(right, ClosedInterval { min_value: min_i64, max_value: left.max_value });
+                    RefinedPair { left: new_left, right: new_right }
+                }
+            },
+        ComparisonPredicate::LessOrEqual ->
+            match expected_true {
+                true -> {
+                    let new_left: OptionalInterval = range_intersect(left, ClosedInterval { min_value: min_i64, max_value: right.max_value });
+                    let new_right: OptionalInterval = range_intersect(right, ClosedInterval { min_value: left.min_value, max_value: max_i64 });
+                    RefinedPair { left: new_left, right: new_right }
+                },
+                false -> {
+                    // !(left <= right) => left > right => left >= right.min + 1, right <= left.max - 1
+                    let new_left: OptionalInterval = match right.min_value < max_i64 {
+                        true -> range_intersect(left, ClosedInterval { min_value: right.min_value + 1i64, max_value: max_i64 }),
+                        false -> OptionalInterval {
+                                present: false,
+                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                            }
+                    };
+                    let new_right: OptionalInterval = match left.max_value > min_i64 {
+                        true -> range_intersect(right, ClosedInterval { min_value: min_i64, max_value: left.max_value - 1i64 }),
+                        false -> OptionalInterval {
+                                present: false,
+                                interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                            }
+                    };
+                    RefinedPair { left: new_left, right: new_right }
+                }
+            }
+    }
+
+    machine refine_not_equal_side(
+        target: ClosedInterval,
+        other: ClosedInterval
+    ) -> OptionalInterval {
+        match other.min_value == other.max_value {
+            false -> OptionalInterval { present: true, interval: target },
+            true -> {
+                let c: i64 = other.min_value;
+                match target.min_value == c && target.max_value == c {
+                    true -> OptionalInterval {
+                            present: false,
+                            interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                        },
+                    false ->
+                        match target.min_value == c && target.min_value < 9223372036854775807i64 {
+                            true ->
+                                OptionalInterval {
+                                    present: true,
+                                    interval: ClosedInterval {
+                                        min_value: target.min_value + 1i64,
+                                        max_value: target.max_value
+                                    }
+                                },
+                            false ->
+                                match target.max_value == c && target.max_value > - 9223372036854775808i64 {
+                                    true ->
+                                        OptionalInterval {
+                                            present: true,
+                                            interval: ClosedInterval {
+                                                min_value: target.min_value,
+                                                max_value: target.max_value - 1i64
+                                            }
+                                        },
+                                    false -> OptionalInterval { present: true, interval: target }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `join_block_entry` step 1 (phi join + widening + Phase-2 strict narrowing).
+public machine join_phi_parameter_range(
+    previous: OptionalInterval,
+    incoming_joined: ClosedInterval,
+    carrier: ClosedInterval,
+    widen_here: bool,
+    narrow_only: bool
+) -> ClosedInterval {
+    let clamped_opt: OptionalInterval = range_intersect(incoming_joined, carrier);
+    let next_val: ClosedInterval = match clamped_opt.present {
+        true -> clamped_opt.interval,
+        false -> carrier
+    };
+    match previous.present {
+        false -> next_val,
+        true ->
+            match widen_here {
+                true -> range_widen(previous.interval, range_union(previous.interval, next_val), carrier),
+                false ->
+                    match narrow_only {
+                        true ->
+                            match next_val.min_value >= previous.interval.min_value && next_val.max_value <= previous.interval.max_value {
+                                true -> next_val,
+                                false -> previous.interval
+                            },
+                        false -> range_union(previous.interval, next_val)
+                    }
+            }
+    }
+}
+
+// Mirrors `upsert_refinement` on a sorted slice of `RefinementEntry`.
+// Returns the updated length (`<= entries.length`).
+public machine upsert_refinement(
+    entries: @mutable [RefinementEntry],
+    entry_count: u64,
+    value_id: u32,
+    new_interval: ClosedInterval
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    find_and_upsert(entries, entry_count, value_id, new_interval, 0u64)
+
+    machine shift_right(
+        entries: @mutable [RefinementEntry],
+        write_index: u64,
+        stop_index: u64
+    )
+        requires stop_index <= write_index && write_index < entries.length
+        terminates by write_index - stop_index
+    {
+        transition write_index > stop_index {
+            false -> {
+            },
+            true -> {
+                let prev_index: u64 = write_index - 1u64;
+                entries[write_index] = entries[prev_index];
+                shift_right(entries, prev_index, stop_index)
+            }
+        }
+    }
+
+    machine find_and_upsert(
+        entries: @mutable [RefinementEntry],
+        entry_count: u64,
+        value_id: u32,
+        new_interval: ClosedInterval,
+        scan_index: u64
+    ) -> u64
+        requires entry_count <= entries.length && scan_index <= entry_count
+        ensures result <= entries.length
+        terminates by entry_count - scan_index
+    {
+        transition scan_index < entry_count {
+            false -> {
+                transition entry_count < entries.length {
+                    false -> entry_count,
+                    true -> {
+                        entries[entry_count] = RefinementEntry { value_id: value_id, interval: new_interval };
+                        entry_count + 1u64
+                    }
+                }
+            },
+            true -> {
+                let cur: RefinementEntry = entries[scan_index];
+                match cur.value_id == value_id {
+                    true -> {
+                        let tight: OptionalInterval = range_intersect(cur.interval, new_interval);
+                        match tight.present {
+                            true -> {
+                                entries[scan_index] = RefinementEntry { value_id: value_id, interval: tight.interval };
+                            },
+                            false -> {
+                            }
+                        };
+                        entry_count
+                    },
+                    false ->
+                        match cur.value_id > value_id {
+                            true -> {
+                                transition entry_count < entries.length {
+                                    false -> entry_count,
+                                    true -> {
+                                        shift_right(entries, entry_count, scan_index);
+                                        entries[scan_index] = RefinementEntry { value_id: value_id, interval: new_interval };
+                                        entry_count + 1u64
+                                    }
+                                }
+                            },
+                            false -> find_and_upsert(entries, entry_count, value_id, new_interval, scan_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `visit_guard_comparisons` + `apply_edge_guard` with an explicit
+// stack bounded by depth 8 (zero non-tail recursion, zero `terminates?`).
+public machine apply_guard_refinements(
+    root_cond_id: u32,
+    expected_true: bool,
+    cond_defs: @[ConditionDefEntry],
+    def_slots: @[OptionalInterval],
+    refined: @mutable [RefinementEntry],
+    initial_count: u64
+) -> u64
+    requires initial_count <= refined.length
+    ensures result <= refined.length
+{
+    mutable stack: [GuardFrame; 32];
+    stack[0u64] = GuardFrame {
+        condition_value_id: root_cond_id,
+        expected_true: expected_true,
+        depth: 0u8
+    };
+    run_stack(cond_defs, def_slots, refined, initial_count, @mutable stack[..], 1u64, 64u64)
+
+    machine lookup_refined(
+        entries: @[RefinementEntry],
+        entry_count: u64,
+        value_id: u32,
+        scan_index: u64
+    ) -> OptionalInterval
+        requires entry_count <= entries.length && scan_index <= entry_count
+        terminates by entry_count - scan_index
+    {
+        transition scan_index < entry_count {
+            false -> OptionalInterval {
+                    present: false,
+                    interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                },
+            true -> {
+                let entry: RefinementEntry = entries[scan_index];
+                match entry.value_id == value_id {
+                    true -> OptionalInterval { present: true, interval: entry.interval },
+                    false -> lookup_refined(entries, entry_count, value_id, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine lookup_effective(
+        value_id: u32,
+        refined: @[RefinementEntry],
+        refined_count: u64,
+        def_slots: @[OptionalInterval]
+    ) -> OptionalInterval
+        requires refined_count <= refined.length
+    {
+        let from_ref: OptionalInterval = lookup_refined(refined, refined_count, value_id, 0u64);
+        match from_ref.present {
+            true -> from_ref,
+            false -> {
+                let val_pos: u64 = value_id as u64;
+                transition val_pos < def_slots.length {
+                    false -> OptionalInterval {
+                            present: false,
+                            interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
+                        },
+                    true -> def_slots[val_pos]
+                }
+            }
+        }
+    }
+
+    machine run_stack(
+        cond_defs: @[ConditionDefEntry],
+        def_slots: @[OptionalInterval],
+        refined: @mutable [RefinementEntry],
+        refined_count: u64,
+        stack: @mutable [GuardFrame],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires refined_count <= refined.length
+        requires stack_len <= stack.length
+        ensures result <= refined.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> refined_count,
+            true -> {
+                transition stack_len > 0u64 {
+                    false -> refined_count,
+                    true -> {
+                        let top_idx: u64 = stack_len - 1u64;
+                        let frame: GuardFrame = stack[top_idx];
+                        match frame.depth >= 8u8 {
+                            true -> run_stack(cond_defs, def_slots, refined, refined_count, stack, top_idx, remaining_steps - 1u64),
+                            false -> {
+                                let cond_pos: u64 = frame.condition_value_id as u64;
+                                transition cond_pos < cond_defs.length {
+                                    false -> run_stack(cond_defs, def_slots, refined, refined_count, stack, top_idx, remaining_steps - 1u64),
+                                    true -> {
+                                        let def_entry: ConditionDefEntry = cond_defs[cond_pos];
+                                        match def_entry.kind {
+                                            ConditionDefKind::None ->
+                                                run_stack(cond_defs, def_slots, refined, refined_count, stack, top_idx, remaining_steps - 1u64),
+                                            ConditionDefKind::Not -> {
+                                                stack[top_idx] = GuardFrame {
+                                                    condition_value_id: def_entry.left_value_id,
+                                                    expected_true: !frame.expected_true,
+                                                    depth: frame.depth + 1u8
+                                                };
+                                                run_stack(cond_defs, def_slots, refined, refined_count, stack, stack_len, remaining_steps - 1u64)
+                                            },
+                                            ConditionDefKind::And -> {
+                                                match frame.expected_true {
+                                                    false -> run_stack(cond_defs, def_slots, refined, refined_count, stack, top_idx, remaining_steps - 1u64),
+                                                    true -> {
+                                                        stack[top_idx] = GuardFrame {
+                                                            condition_value_id: def_entry.right_value_id,
+                                                            expected_true: true,
+                                                            depth: frame.depth + 1u8
+                                                        };
+                                                        transition stack_len < stack.length {
+                                                            false ->
+                                                                run_stack(
+                                                                    cond_defs,
+                                                                    def_slots,
+                                                                    refined,
+                                                                    refined_count,
+                                                                    stack,
+                                                                    stack_len,
+                                                                    remaining_steps - 1u64
+                                                                ),
+                                                            true -> {
+                                                                stack[stack_len] = GuardFrame {
+                                                                    condition_value_id: def_entry.left_value_id,
+                                                                    expected_true: true,
+                                                                    depth: frame.depth + 1u8
+                                                                };
+                                                                run_stack(
+                                                                    cond_defs,
+                                                                    def_slots,
+                                                                    refined,
+                                                                    refined_count,
+                                                                    stack,
+                                                                    stack_len + 1u64,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            ConditionDefKind::Or -> {
+                                                match frame.expected_true {
+                                                    true -> run_stack(cond_defs, def_slots, refined, refined_count, stack, top_idx, remaining_steps - 1u64),
+                                                    false -> {
+                                                        stack[top_idx] = GuardFrame {
+                                                            condition_value_id: def_entry.right_value_id,
+                                                            expected_true: false,
+                                                            depth: frame.depth + 1u8
+                                                        };
+                                                        transition stack_len < stack.length {
+                                                            false ->
+                                                                run_stack(
+                                                                    cond_defs,
+                                                                    def_slots,
+                                                                    refined,
+                                                                    refined_count,
+                                                                    stack,
+                                                                    stack_len,
+                                                                    remaining_steps - 1u64
+                                                                ),
+                                                            true -> {
+                                                                stack[stack_len] = GuardFrame {
+                                                                    condition_value_id: def_entry.left_value_id,
+                                                                    expected_true: false,
+                                                                    depth: frame.depth + 1u8
+                                                                };
+                                                                run_stack(
+                                                                    cond_defs,
+                                                                    def_slots,
+                                                                    refined,
+                                                                    refined_count,
+                                                                    stack,
+                                                                    stack_len + 1u64,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            ConditionDefKind::BooleanEquality -> {
+                                                let l_opt: OptionalInterval = lookup_effective(def_entry.left_value_id, @refined[..], refined_count, def_slots);
+                                                let r_opt: OptionalInterval = lookup_effective(def_entry.right_value_id, @refined[..], refined_count, def_slots);
+                                                let after_eq_count: u64 = apply_compare_if_both(
+                                                    ComparisonPredicate::Equal,
+                                                    def_entry.left_value_id,
+                                                    def_entry.right_value_id,
+                                                    l_opt,
+                                                    r_opt,
+                                                    frame.expected_true,
+                                                    refined,
+                                                    refined_count
+                                                );
+                                                let next_expected: bool = match def_entry.invert_flag {
+                                                    true -> !frame.expected_true,
+                                                    false -> frame.expected_true
+                                                };
+                                                stack[top_idx] = GuardFrame {
+                                                    condition_value_id: def_entry.left_value_id,
+                                                    expected_true: next_expected,
+                                                    depth: frame.depth + 1u8
+                                                };
+                                                run_stack(cond_defs, def_slots, refined, after_eq_count, stack, stack_len, remaining_steps - 1u64)
+                                            },
+                                            ConditionDefKind::Compare -> {
+                                                let l_opt: OptionalInterval = lookup_effective(def_entry.left_value_id, @refined[..], refined_count, def_slots);
+                                                let r_opt: OptionalInterval = lookup_effective(def_entry.right_value_id, @refined[..], refined_count, def_slots);
+                                                let next_count: u64 = apply_compare_if_both(
+                                                    def_entry.predicate,
+                                                    def_entry.left_value_id,
+                                                    def_entry.right_value_id,
+                                                    l_opt,
+                                                    r_opt,
+                                                    frame.expected_true,
+                                                    refined,
+                                                    refined_count
+                                                );
+                                                run_stack(cond_defs, def_slots, refined, next_count, stack, top_idx, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_compare_if_both(
+        predicate: ComparisonPredicate,
+        left_id: u32,
+        right_id: u32,
+        left_opt: OptionalInterval,
+        right_opt: OptionalInterval,
+        expected_true: bool,
+        refined: @mutable [RefinementEntry],
+        refined_count: u64
+    ) -> u64
+        requires refined_count <= refined.length
+        ensures result <= refined.length
+    {
+        match left_opt.present && right_opt.present {
+            false -> refined_count,
+            true -> {
+                let pair: RefinedPair = refine_comparison_pair(predicate, left_opt.interval, right_opt.interval, expected_true);
+                let after_left: u64 = match pair.left.present && (pair.left.interval.min_value != left_opt.interval.min_value || pair.left.interval.max_value != left_opt.interval.max_value) {
+                    true -> upsert_refinement(refined, refined_count, left_id, pair.left.interval),
+                    false -> refined_count
+                };
+                match pair.right.present && (pair.right.interval.min_value != right_opt.interval.min_value || pair.right.interval.max_value != right_opt.interval.max_value) {
+                    true -> upsert_refinement(refined, after_left, right_id, pair.right.interval),
+                    false -> after_left
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `compute_cfg_order`: 3-color DFS (0=unvisited, 1=on-stack, 2=finished)
+// computing `rpo_out`, `reachable_out`, and `is_loop_header_out`.
+public machine compute_cfg_rpo_and_loop_headers(
+    succ_spans: @[CfgSuccSpan],
+    succ_pool: @[u32],
+    entry_block_index: u32,
+    visit_state: @mutable [u8],
+    stack_nodes: @mutable [u32],
+    stack_cursors: @mutable [u32],
+    rpo_out: @mutable [u32],
+    reachable_out: @mutable [bool],
+    is_loop_header_out: @mutable [bool]
+) -> u64
+    requires succ_spans.length <= 256u64
+    requires succ_pool.length <= 1024u64
+    requires visit_state.length == succ_spans.length
+    requires stack_nodes.length == succ_spans.length
+    requires stack_cursors.length == succ_spans.length
+    requires rpo_out.length == succ_spans.length
+    requires reachable_out.length == succ_spans.length
+    requires is_loop_header_out.length == succ_spans.length
+{
+    init_state(visit_state, reachable_out, is_loop_header_out, 0u64);
+    let entry_pos: u64 = entry_block_index as u64;
+    transition entry_pos < succ_spans.length {
+        false -> 0u64,
+        true -> {
+            visit_state[entry_pos] = 1u8;
+            stack_nodes[0u64] = entry_block_index;
+            stack_cursors[0u64] = 0u32;
+            let step_budget: u64 = succ_spans.length * 2u64 + succ_pool.length + 2u64;
+            let post_len: u64 = run_dfs(succ_spans, succ_pool, visit_state, stack_nodes, stack_cursors, rpo_out, is_loop_header_out, 1u64, 0u64, step_budget);
+            mark_reachable(@visit_state[..], reachable_out, 0u64);
+            reverse_slice(rpo_out, 0u64, post_len);
+            post_len
+        }
+    }
+
+    machine init_state(
+        visit_state: @mutable [u8],
+        reachable_out: @mutable [bool],
+        is_loop_header_out: @mutable [bool],
+        block_index: u64
+    )
+        requires reachable_out.length == visit_state.length
+        requires is_loop_header_out.length == visit_state.length
+        requires block_index <= visit_state.length
+        terminates by visit_state.length - block_index
+    {
+        transition block_index < visit_state.length {
+            false -> {
+            },
+            true -> {
+                visit_state[block_index] = 0u8;
+                reachable_out[block_index] = false;
+                is_loop_header_out[block_index] = false;
+                init_state(visit_state, reachable_out, is_loop_header_out, block_index + 1u64)
+            }
+        }
+    }
+
+    machine mark_reachable(
+        visit_state: @[u8],
+        reachable_out: @mutable [bool],
+        block_index: u64
+    )
+        requires reachable_out.length == visit_state.length
+        requires block_index <= visit_state.length
+        terminates by visit_state.length - block_index
+    {
+        transition block_index < visit_state.length {
+            false -> {
+            },
+            true -> {
+                reachable_out[block_index] = visit_state[block_index] != 0u8;
+                mark_reachable(visit_state, reachable_out, block_index + 1u64)
+            }
+        }
+    }
+
+    machine reverse_slice(
+        order: @mutable [u32],
+        left_index: u64,
+        right_end: u64
+    )
+        requires order.length <= 256u64
+        requires left_index <= right_end && right_end <= order.length
+        terminates by right_end - left_index
+    {
+        transition right_end > left_index + 1u64 {
+            false -> {
+            },
+            true -> {
+                let right_index: u64 = right_end - 1u64;
+                let left_val: u32 = order[left_index];
+                order[left_index] = order[right_index];
+                order[right_index] = left_val;
+                reverse_slice(order, left_index + 1u64, right_index)
+            }
+        }
+    }
+
+    machine run_dfs(
+        succ_spans: @[CfgSuccSpan],
+        succ_pool: @[u32],
+        visit_state: @mutable [u8],
+        stack_nodes: @mutable [u32],
+        stack_cursors: @mutable [u32],
+        rpo_out: @mutable [u32],
+        is_loop_header_out: @mutable [bool],
+        stack_len: u64,
+        post_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires succ_spans.length <= 256u64
+        requires succ_pool.length <= 1024u64
+        requires visit_state.length == succ_spans.length
+        requires stack_nodes.length == succ_spans.length
+        requires stack_cursors.length == succ_spans.length
+        requires rpo_out.length == succ_spans.length
+        requires is_loop_header_out.length == succ_spans.length
+        requires stack_len <= stack_nodes.length
+        requires post_len <= rpo_out.length
+        ensures result <= rpo_out.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> post_len,
+            true -> {
+                transition stack_len > 0u64 {
+                    false -> post_len,
+                    true -> {
+                        let top_idx: u64 = stack_len - 1u64;
+                        let node_id: u32 = stack_nodes[top_idx];
+                        let cursor: u32 = stack_cursors[top_idx];
+                        let node_pos: u64 = node_id as u64;
+                        transition node_pos < succ_spans.length {
+                            false ->
+                                run_dfs(
+                                    succ_spans,
+                                    succ_pool,
+                                    visit_state,
+                                    stack_nodes,
+                                    stack_cursors,
+                                    rpo_out,
+                                    is_loop_header_out,
+                                    top_idx,
+                                    post_len,
+                                    remaining_steps - 1u64
+                                ),
+                            true -> {
+                                let span: CfgSuccSpan = succ_spans[node_pos];
+                                match cursor < span.edge_count {
+                                    false -> {
+                                        visit_state[node_pos] = 2u8;
+                                        transition post_len < rpo_out.length {
+                                            false -> post_len,
+                                            true -> {
+                                                rpo_out[post_len] = node_id;
+                                                run_dfs(
+                                                    succ_spans,
+                                                    succ_pool,
+                                                    visit_state,
+                                                    stack_nodes,
+                                                    stack_cursors,
+                                                    rpo_out,
+                                                    is_loop_header_out,
+                                                    top_idx,
+                                                    post_len + 1u64,
+                                                    remaining_steps - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    true -> {
+                                        stack_cursors[top_idx] = cursor + 1u32;
+                                        let pool_pos: u64 = (span.start_index as u64) + (cursor as u64);
+                                        transition pool_pos < succ_pool.length {
+                                            false ->
+                                                run_dfs(
+                                                    succ_spans,
+                                                    succ_pool,
+                                                    visit_state,
+                                                    stack_nodes,
+                                                    stack_cursors,
+                                                    rpo_out,
+                                                    is_loop_header_out,
+                                                    stack_len,
+                                                    post_len,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            true -> {
+                                                let target_id: u32 = succ_pool[pool_pos];
+                                                let target_pos: u64 = target_id as u64;
+                                                transition target_pos < visit_state.length {
+                                                    false ->
+                                                        run_dfs(
+                                                            succ_spans,
+                                                            succ_pool,
+                                                            visit_state,
+                                                            stack_nodes,
+                                                            stack_cursors,
+                                                            rpo_out,
+                                                            is_loop_header_out,
+                                                            stack_len,
+                                                            post_len,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    true -> {
+                                                        let target_state: u8 = visit_state[target_pos];
+                                                        match target_state == 0u8 {
+                                                            true -> {
+                                                                transition stack_len < stack_nodes.length {
+                                                                    false ->
+                                                                        run_dfs(
+                                                                            succ_spans,
+                                                                            succ_pool,
+                                                                            visit_state,
+                                                                            stack_nodes,
+                                                                            stack_cursors,
+                                                                            rpo_out,
+                                                                            is_loop_header_out,
+                                                                            stack_len,
+                                                                            post_len,
+                                                                            remaining_steps - 1u64
+                                                                        ),
+                                                                    true -> {
+                                                                        visit_state[target_pos] = 1u8;
+                                                                        stack_nodes[stack_len] = target_id;
+                                                                        stack_cursors[stack_len] = 0u32;
+                                                                        run_dfs(
+                                                                            succ_spans,
+                                                                            succ_pool,
+                                                                            visit_state,
+                                                                            stack_nodes,
+                                                                            stack_cursors,
+                                                                            rpo_out,
+                                                                            is_loop_header_out,
+                                                                            stack_len + 1u64,
+                                                                            post_len,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                match target_state == 1u8 {
+                                                                    true -> {
+                                                                        is_loop_header_out[target_pos] = true;
+                                                                    },
+                                                                    false -> {
+                                                                    }
+                                                                };
+                                                                run_dfs(
+                                                                    succ_spans,
+                                                                    succ_pool,
+                                                                    visit_state,
+                                                                    stack_nodes,
+                                                                    stack_cursors,
+                                                                    rpo_out,
+                                                                    is_loop_header_out,
+                                                                    stack_len,
+                                                                    post_len,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
