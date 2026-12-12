@@ -294,13 +294,13 @@ impl CapturedSourceTree {
         })
     }
 
-    pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
+    pub fn file_bytes(&self, path: &Path) -> io::Result<&[u8]> {
         if let Some(node) = self.resolve_direct(path) {
-            return read_node_to_string(path, node);
+            return read_node_bytes(path, node);
         }
         let resolved = self.canonicalize(path)?;
         match self.get(&resolved) {
-            Some(node) => read_node_to_string(path, node),
+            Some(node) => read_node_bytes(path, node),
             None => Err(path_error(
                 io::ErrorKind::IsADirectory,
                 path,
@@ -308,19 +308,22 @@ impl CapturedSourceTree {
             )),
         }
     }
+
+    pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
+        let bytes = self.file_bytes(path)?;
+        let text = std::str::from_utf8(bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            )
+        })?;
+        Ok(Arc::from(text))
+    }
 }
 
-fn read_node_to_string(path: &Path, node: &CapturedSourceNode) -> io::Result<Arc<str>> {
+fn read_node_bytes<'a>(path: &Path, node: &'a CapturedSourceNode) -> io::Result<&'a [u8]> {
     match node {
-        CapturedSourceNode::File { bytes, .. } => {
-            let text = std::str::from_utf8(bytes).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "stream did not contain valid UTF-8",
-                )
-            })?;
-            Ok(Arc::from(text))
-        }
+        CapturedSourceNode::File { bytes, .. } => Ok(bytes.as_ref()),
         _ => Err(path_error(
             io::ErrorKind::IsADirectory,
             path,
