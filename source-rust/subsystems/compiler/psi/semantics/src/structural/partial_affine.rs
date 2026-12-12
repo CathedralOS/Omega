@@ -21,32 +21,6 @@ fn is_partial_affine_path(
         && crate::runtime_structural_path_tip(types.iter(), root, path).is_some()
 }
 
-fn contains_sorted_path(
-    sorted: &[Vec<StructuralPathSegment>],
-    target: &[StructuralPathSegment],
-) -> bool {
-    let Some(first) = sorted.first() else {
-        return false;
-    };
-    match target.cmp(first.as_slice()) {
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = sorted.len() - 1;
-    match target.cmp(sorted[last_index].as_slice()) {
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    sorted[1..last_index]
-        .binary_search_by(|entry| entry.as_slice().cmp(target))
-        .is_ok()
-}
-
 /// Tests typed coverage of a receiving region, not allocation or access
 /// authority. A live sibling or missing ancestor cannot be erased by a
 /// store into this region. Callers retain their own home and loan checks.
@@ -61,29 +35,47 @@ pub(crate) fn structural_region_is_vacant(
     let Some(selected) = crate::runtime_structural_path_tip(types.iter(), root, region) else {
         return false;
     };
-    if missing.iter().any(|absent| {
-        crate::structural_paths_may_overlap(absent, region) && !absent.starts_with(region)
-    }) {
-        return false;
-    }
-    if contains_sorted_path(missing, region) {
+    // The storage walk normally supplies paths relative to the selected
+    // root. For a nested region, its descendants form one contiguous run.
+    let descendants = if region.is_empty() {
+        missing
+    } else {
+        let mut span = 0..0;
+        for (index, absent) in missing.iter().enumerate() {
+            if absent.starts_with(region) {
+                if span.is_empty() {
+                    span.start = index;
+                } else if span.end != index {
+                    return false;
+                }
+                span.end = index + 1;
+            } else if crate::structural_paths_may_overlap(absent, region) {
+                // Even an exact match cannot override an overlapping path.
+                return false;
+            }
+        }
+        &missing[span]
+    };
+    if descendants
+        .first()
+        .is_some_and(|path| path.len() == region.len())
+    {
         return true;
     }
-    let children: Vec<&[StructuralPathSegment]> = missing
+    let children: Vec<_> = descendants
         .iter()
-        .filter_map(|absent| absent.strip_prefix(region))
+        .map(|path| &path[region.len()..])
         .collect();
-    // The counting pass proves an empty typed complement before any
-    // output is allocated or untouched array elements are enumerated.
-    let region_len = region.len();
-    let mut selected_path = region.to_vec();
-    let mut admit = |path: &[StructuralPathSegment], case| {
-        selected_path.truncate(region_len);
-        selected_path.extend_from_slice(path);
-        admitted_case(&selected_path, case)
-    };
-    partition_slices(types, selected.id, &children, None, 0, &mut admit)
-        .is_some_and(|residuals| residuals.is_empty())
+    partition_slices(
+        types,
+        selected.id,
+        &children,
+        None,
+        region,
+        0,
+        &mut |path, case| admitted_case(path, case),
+    )
+    .is_some_and(|residuals| residuals.is_empty())
 }
 
 pub(crate) fn partial_affine_residuals(
@@ -157,6 +149,7 @@ fn partition(
         root_type,
         &moved,
         regions.as_deref(),
+        &[],
         max_residuals,
         admitted_case,
     )
@@ -170,6 +163,7 @@ fn partition_slices(
     root_type: StructuralTypeId,
     moved: &[&[StructuralPathSegment]],
     regions: Option<&[&[StructuralPathSegment]]>,
+    root_path: &[StructuralPathSegment],
     max_residuals: usize,
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
@@ -192,10 +186,11 @@ fn partition_slices(
     }
     let regions = regions.filter(|paths| !paths.iter().any(|path| path.is_empty()));
     if moved.is_empty() && regions.is_none() {
-        return (max_residuals != 0).then(|| vec![(Vec::new(), root_type)]);
+        return (max_residuals != 0).then(|| vec![(root_path.to_vec(), root_type)]);
     }
     let mut residuals = Vec::new();
-    let mut prefix = Vec::new();
+    // Case evidence refers to the full path, even for a nested receiving region.
+    let mut prefix = root_path.to_vec();
     let count = visit(
         types,
         root_type,
@@ -210,8 +205,11 @@ fn partition_slices(
     if count > max_residuals {
         return None;
     }
+    if count == 0 {
+        return Some(residuals);
+    }
     residuals.try_reserve_exact(count).ok()?;
-    prefix.clear();
+    prefix.truncate(root_path.len());
     let emitted = visit(
         types,
         root_type,
