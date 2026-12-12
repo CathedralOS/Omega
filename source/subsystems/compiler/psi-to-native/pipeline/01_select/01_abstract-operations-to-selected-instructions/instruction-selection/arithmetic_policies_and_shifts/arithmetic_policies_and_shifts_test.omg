@@ -1,4 +1,5 @@
 use arithmetic_policies_and_shifts.omg as aps;
+use immediate_folding.omg as imf;
 
 public trait ArithmeticPoliciesAndShiftsTests {
     machine run()
@@ -137,4 +138,181 @@ public machine test_ieee_float_comparisons()
     assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, true, n1_64, p1_64));
     assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_LE, true, nan64, p1_64));
     assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_NE, true, nan64, nan64));
+}
+
+public machine test_immediate_folding_decoders_and_matchers()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    // Bitwise AND mask width: AArch64 supports 1..=63, x86-64 supports 1..=31, Wasm none.
+    let m8_arm: |imf|::DecodedImmediate = |imf|::bitwise_and_mask_width(255u64, |imf|::ARCH_AARCH64);
+    let m32_arm: |imf|::DecodedImmediate = |imf|::bitwise_and_mask_width(4294967295u64, |imf|::ARCH_AARCH64);
+    let m32_x64: |imf|::DecodedImmediate = |imf|::bitwise_and_mask_width(4294967295u64, |imf|::ARCH_X86_64);
+    let m31_x64: |imf|::DecodedImmediate = |imf|::bitwise_and_mask_width(2147483647u64, |imf|::ARCH_X86_64);
+    let m_bad: |imf|::DecodedImmediate = |imf|::bitwise_and_mask_width(10u64, |imf|::ARCH_AARCH64);
+    assert_true(m8_arm.ok && m8_arm.immediate == 8u64);
+    assert_true(m32_arm.ok && m32_arm.immediate == 32u64);
+    assert_true(!m32_x64.ok && m31_x64.ok && m31_x64.immediate == 31u64);
+    assert_true(!m_bad.ok && !|imf|::bitwise_and_mask_width(255u64, |imf|::ARCH_WASM32).ok);
+
+    // u12, u12+1 (including -1 -> 0 and 4095 rejected), signed u12 delta.
+    let c_neg1: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 1u64 };
+    let c_neg5: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 5u64 };
+    let c_4094: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 4094u64 };
+    let c_4095: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 4095u64 };
+    assert_true(|imf|::decode_u12(c_4095).ok && !|imf|::decode_u12(c_neg1).ok);
+    assert_true(|imf|::decode_u12_plus_one(c_neg1).ok && |imf|::decode_u12_plus_one(c_neg1).immediate == 0u64);
+    assert_true(|imf|::decode_u12_plus_one(c_4094).ok && |imf|::decode_u12_plus_one(c_4094).immediate == 4095u64);
+    assert_true(!|imf|::decode_u12_plus_one(c_4095).ok);
+
+    let d_neg5: |imf|::SignedU12Delta = |imf|::decode_signed_u12_delta(c_neg5);
+    assert_true(d_neg5.ok && d_neg5.is_negative && d_neg5.magnitude == 5u64);
+
+    // Shift constant decoding (exact vs wrapping including negative Euclidean remainder).
+    let c_67: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 67u64 };
+    let sh_exact_bad: |imf|::DecodedImmediate = |imf|::decode_shift_constant(false, 64u64, c_67);
+    let sh_wrap_pos: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 64u64, c_67);
+    let sh_wrap_neg: |imf|::DecodedImmediate = |imf|::decode_shift_constant(true, 24u64, c_neg5);
+    assert_true(!sh_exact_bad.ok);
+    assert_true(sh_wrap_pos.ok && sh_wrap_pos.immediate == 3u64);
+    assert_true(sh_wrap_neg.ok && sh_wrap_neg.immediate == 19u64);
+
+    // Power-of-two shift decoding.
+    let c_16: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 16u64 };
+    let c_256: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: false, magnitude: 256u64 };
+    let p16: |imf|::DecodedImmediate = |imf|::decode_power_of_two_shift(c_16, 64u64);
+    let p256_u8: |imf|::DecodedImmediate = |imf|::decode_power_of_two_shift(c_256, 8u64);
+    assert_true(p16.ok && p16.immediate == 4u64 && !p256_u8.ok);
+
+    // Exact add/subtract immediate folding: `x + (-5)` -> `sub x, 5`, `(-5) + x` -> `sub x, 5`.
+    let caps: |imf|::ImmediateCapabilities = |imf|::ImmediateCapabilities {
+        architecture: |imf|::ARCH_AARCH64,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true
+    };
+    let add_neg_left: |imf|::ExactAddSubImmediateMatch = |imf|::match_exact_add_subtract_immediate(
+        true,
+        10u64,
+        20u64,
+        true,
+        true,
+        c_neg5,
+        false,
+        false,
+        c_neg5,
+        caps
+    );
+    assert_true(add_neg_left.matched && !add_neg_left.emit_add && add_neg_left.immediate == 5u64 && add_neg_left.other_value_id == 20u64 && add_neg_left.constant_is_left);
+    // `x - (-5)` -> `add x, 5`.
+    let sub_neg_right: |imf|::ExactAddSubImmediateMatch = |imf|::match_exact_add_subtract_immediate(
+        false,
+        10u64,
+        20u64,
+        false,
+        false,
+        c_neg5,
+        true,
+        true,
+        c_neg5,
+        caps
+    );
+    assert_true(sub_neg_right.matched && sub_neg_right.emit_add && sub_neg_right.immediate == 5u64 && !sub_neg_right.constant_is_left);
+
+    // Compare immediate folding: branch `x <= 16` -> `cmp x, 17` with invert_branch=true;
+    // branch `k < x` -> `cmp x, k+1` with invert_branch=true; non-branch `k < x` does not fold.
+    let cmp_le_branch: |imf|::CompareImmediateMatch = |imf|::match_compare_immediate(
+        |imf|::CMP_LESS_OR_EQUAL,
+        true,
+        true,
+        10u64,
+        20u64,
+        false,
+        false,
+        c_16,
+        true,
+        true,
+        c_16,
+        caps
+    );
+    assert_true(cmp_le_branch.matched && cmp_le_branch.operand_value_id == 10u64 && cmp_le_branch.immediate == 17u64 && cmp_le_branch.invert_branch);
+    let cmp_lt_left_branch: |imf|::CompareImmediateMatch = |imf|::match_compare_immediate(
+        |imf|::CMP_LESS_THAN,
+        true,
+        true,
+        10u64,
+        20u64,
+        true,
+        true,
+        c_16,
+        false,
+        false,
+        c_16,
+        caps
+    );
+    let cmp_lt_left_nonbranch: |imf|::CompareImmediateMatch = |imf|::match_compare_immediate(
+        |imf|::CMP_LESS_THAN,
+        true,
+        false,
+        10u64,
+        20u64,
+        true,
+        true,
+        c_16,
+        false,
+        false,
+        c_16,
+        caps
+    );
+    assert_true(cmp_lt_left_branch.matched && cmp_lt_left_branch.operand_value_id == 20u64 && cmp_lt_left_branch.immediate == 17u64 && cmp_lt_left_branch.invert_branch);
+    assert_true(!cmp_lt_left_nonbranch.matched);
+
+    // Single-use same-block constant folding selection.
+    let cands: [|imf|::SingleUseConstantCandidate; 3] = [
+        // 0: single-use, same block, after def, selected by consumer -> FOLD (op 100)
+        |imf|::SingleUseConstantCandidate {
+            constant_value_id: 1u64,
+            constant_operation_id: 100u64,
+            defined_block_id: 1u64,
+            defined_index: 0u64,
+            has_ownership_events: false,
+            use_count: 1u64,
+            consumer_block_id: 1u64,
+            consumer_index: 2u64,
+            consumer_has_mask_source: false,
+            consumer_selected_constant_value_id: 1u64,
+            consumer_has_selected_constant: true
+        },
+        // 1: two-use constant -> DO NOT FOLD
+        |imf|::SingleUseConstantCandidate {
+            constant_value_id: 2u64,
+            constant_operation_id: 101u64,
+            defined_block_id: 1u64,
+            defined_index: 1u64,
+            has_ownership_events: false,
+            use_count: 2u64,
+            consumer_block_id: 1u64,
+            consumer_index: 2u64,
+            consumer_has_mask_source: false,
+            consumer_selected_constant_value_id: 2u64,
+            consumer_has_selected_constant: true
+        },
+        // 2: single-use same block, but consumer selected a different constant -> DO NOT FOLD
+        |imf|::SingleUseConstantCandidate {
+            constant_value_id: 3u64,
+            constant_operation_id: 102u64,
+            defined_block_id: 1u64,
+            defined_index: 1u64,
+            has_ownership_events: false,
+            use_count: 1u64,
+            consumer_block_id: 1u64,
+            consumer_index: 3u64,
+            consumer_has_mask_source: false,
+            consumer_selected_constant_value_id: 1u64,
+            consumer_has_selected_constant: true
+        }
+    ];
+    mutable folded: [u64; 3] = [0u64, 0u64, 0u64];
+    let folded_count: u64 = |imf|::select_single_use_folded_constants(@cands[..], @mutable folded[..], 3u64);
+    assert_true(folded_count == 1u64 && folded[0u64] == 100u64);
 }

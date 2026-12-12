@@ -57,13 +57,71 @@ pub(crate) struct ImmediateCapabilities {
     pub compare_i64_immediate: bool,
 }
 
+const DENSE_CONSTANT_LIMIT: usize = 65_536;
+
+#[derive(Default)]
+struct ConstantTable<'a> {
+    entries: Vec<ConstantEntry<'a>>,
+    dense_slots: Vec<u32>,
+}
+
+impl<'a> ConstantTable<'a> {
+    fn from_entries(mut entries: Vec<ConstantEntry<'a>>) -> Self {
+        if !entries.is_sorted_by_key(|entry| entry.value) {
+            entries.sort_unstable_by_key(|entry| entry.value);
+        }
+        let max_dense_id = entries
+            .iter()
+            .filter_map(|entry| {
+                let value_index = entry.value.get() as usize;
+                (value_index < DENSE_CONSTANT_LIMIT).then_some(value_index)
+            })
+            .max();
+        let mut dense_slots = match max_dense_id {
+            Some(max_id) => vec![u32::MAX; max_id + 1],
+            None => Vec::new(),
+        };
+        for (slot, entry) in entries.iter().enumerate() {
+            let value_index = entry.value.get() as usize;
+            if value_index < dense_slots.len() {
+                dense_slots[value_index] = slot as u32;
+            }
+        }
+        Self {
+            entries,
+            dense_slots,
+        }
+    }
+
+    #[inline]
+    fn slot(&self, value: semantic_vocabulary::ValueId) -> Option<usize> {
+        let value_index = value.get() as usize;
+        if value_index < self.dense_slots.len() {
+            let slot = self.dense_slots[value_index];
+            return (slot != u32::MAX).then_some(slot as usize);
+        }
+        if value_index < DENSE_CONSTANT_LIMIT {
+            return None;
+        }
+        self.entries
+            .binary_search_by_key(&value, |entry| entry.value)
+            .ok()
+    }
+
+    #[inline]
+    fn get(&self, value: semantic_vocabulary::ValueId) -> Option<&ConstantEntry<'a>> {
+        let slot = self.slot(value)?;
+        Some(&self.entries[slot])
+    }
+}
+
 /// Function-wide table of fixed-width (`<= 64`-bit) integer and Boolean
 /// constants used to select immediate arithmetic, shifts, bitmasks, and
 /// comparisons in Stage 05 and elide single-use same-block constant
 /// materializations when folded into their consumer.
 #[derive(Default)]
 pub(crate) struct ImmediateConstants<'a> {
-    entries: Vec<ConstantEntry<'a>>,
+    constants: ConstantTable<'a>,
     folded_constant_ops: Vec<semantic_vocabulary::OperationId>,
     add_i64_immediate: bool,
     scoped_ranges: super::scoped_ranges::ScopedValueRanges,
@@ -248,21 +306,17 @@ impl<'a> ImmediateConstants<'a> {
                 ..Self::default()
             };
         }
-        entries.sort_unstable_by_key(|entry| entry.value);
-        subslice_byte_places.sort_unstable();
+        let mut constants = ConstantTable::from_entries(entries);
+        if !subslice_byte_places.is_sorted() {
+            subslice_byte_places.sort_unstable();
+        }
         subslice_byte_places.dedup();
 
-        let mut use_counts = vec![0u32; entries.len()];
-        let mut single_consumer: Vec<
-            Option<(
-                semantic_vocabulary::BlockId,
-                usize,
-                semantic_vocabulary::OperationId,
-            )>,
-        > = vec![None; entries.len()];
+        let mut use_counts = vec![0u32; constants.entries.len()];
+        let mut single_consumer: Vec<Option<(usize, usize)>> = vec![None; constants.entries.len()];
 
         for value in pinned_values {
-            if let Ok(slot) = entries.binary_search_by_key(value, |entry| entry.value) {
+            if let Some(slot) = constants.slot(*value) {
                 use_counts[slot] = use_counts[slot].saturating_add(2);
             }
         }
@@ -279,8 +333,7 @@ impl<'a> ImmediateConstants<'a> {
                     .binary_search(&instruction.operation)
                     .is_ok()
                     || (index >= branch_suffix
-                        && scoped_ranges.boolean_guards.get(instruction)
-                            .is_some())
+                        && scoped_ranges.boolean_guards.get(instruction).is_some())
                     || byte_slice_aliases.is_some_and(|plan| {
                         plan.is_aliased_array(instruction.operation)
                             || (plan.is_elidable_read(instruction.operation)
@@ -292,86 +345,67 @@ impl<'a> ImmediateConstants<'a> {
                     continue;
                 }
                 instruction.visit_scalar_operands(|value| {
-                    if let Ok(slot) = entries.binary_search_by_key(&value, |entry| entry.value) {
+                    if let Some(slot) = constants.slot(value) {
                         use_counts[slot] = use_counts[slot].saturating_add(1);
                         if use_counts[slot] == 1 {
-                            single_consumer[slot] = Some((block.id, index, instruction.operation));
+                            single_consumer[slot] = Some((block_index, index));
                         }
                     }
                 });
             }
             visit_terminator_values(&block.terminator, |value| {
-                if let Ok(slot) = entries.binary_search_by_key(&value, |entry| entry.value) {
+                if let Some(slot) = constants.slot(value) {
                     use_counts[slot] = use_counts[slot].saturating_add(2);
                 }
             });
         }
 
         let mut folded_constant_ops = Vec::new();
-        for (block_index, block) in source.blocks.iter().enumerate() {
+        for slot in 0..constants.entries.len() {
+            if use_counts[slot] != 1 {
+                continue;
+            }
+            let Some((block_index, index)) = single_consumer[slot] else {
+                continue;
+            };
+            let block = &source.blocks[block_index];
+            let entry = &constants.entries[slot];
+            if entry.block != block.id || entry.index >= index || !entry.row.ownership.is_empty() {
+                continue;
+            }
+            let instruction = &block.instructions[index];
+            if instruction
+                .result
+                .is_some_and(|result| required_values.mask_source(result.value).is_some())
+            {
+                continue;
+            }
             let branch_suffix = branch_suffix_starts[block_index];
-            for (index, instruction) in block.instructions.iter().enumerate() {
-                if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
-                    instruction,
-                    required_values,
-                ) || crate::instruction_selection::selection::value_transport::is_pooled_scalar_array(
-                    instruction,
-                    publication,
-                ) || absorbed_branch_constants
-                    .binary_search(&instruction.operation)
-                    .is_ok()
-                    || (index >= branch_suffix
-                        && scoped_ranges.boolean_guards.get(instruction)
-                            .is_some())
-                    || byte_slice_aliases.is_some_and(|plan| {
-                        plan.is_aliased_array(instruction.operation)
-                            || (plan.is_elidable_read(instruction.operation)
-                                && instruction
-                                    .result
-                                    .is_some_and(|res| !required_values.contains(&res.value)))
-                    })
-                {
-                    continue;
-                }
-                let is_branch_compare = index == branch_suffix
-                    && scoped_ranges.boolean_guards.get(instruction).is_none();
-                let allow_static_compare =
-                    !is_branch_compare || block.terminator.cleanup_calls().next().is_none();
-                if instruction
-                    .result
-                    .is_some_and(|result| required_values.mask_source(result.value).is_some())
-                {
-                    continue;
-                }
-                let Some(constant_value) = selected_constant_for(
-                    instruction,
-                    &entries,
-                    capabilities,
-                    is_branch_compare,
-                    allow_static_compare,
-                    &subslice_byte_places,
-                    &scoped_ranges,
-                ) else {
-                    continue;
-                };
-                let Ok(slot) = entries.binary_search_by_key(&constant_value, |entry| entry.value)
-                else {
-                    continue;
-                };
-                if use_counts[slot] == 1
-                    && single_consumer[slot] == Some((block.id, index, instruction.operation))
-                    && entries[slot].block == block.id
-                    && entries[slot].index < index
-                    && entries[slot].row.ownership.is_empty()
-                {
-                    entries[slot].folded_into = Some(instruction.operation);
-                    folded_constant_ops.push(entries[slot].row.operation);
-                }
+            let is_branch_compare =
+                index == branch_suffix && scoped_ranges.boolean_guards.get(instruction).is_none();
+            let allow_static_compare =
+                !is_branch_compare || block.terminator.cleanup_calls().next().is_none();
+            let Some(constant_value) = selected_constant_for(
+                instruction,
+                &constants,
+                capabilities,
+                is_branch_compare,
+                allow_static_compare,
+                &subslice_byte_places,
+                &scoped_ranges,
+            ) else {
+                continue;
+            };
+            if constant_value == constants.entries[slot].value {
+                constants.entries[slot].folded_into = Some(instruction.operation);
+                folded_constant_ops.push(constants.entries[slot].row.operation);
             }
         }
-        folded_constant_ops.sort_unstable();
+        if !folded_constant_ops.is_sorted() {
+            folded_constant_ops.sort_unstable();
+        }
         Self {
-            entries,
+            constants,
             folded_constant_ops,
             add_i64_immediate: capabilities.add_i64_immediate,
             scoped_ranges,
@@ -414,12 +448,9 @@ impl<'a> ImmediateConstants<'a> {
         self.folded_constant_ops.binary_search(&operation).is_ok()
     }
 
+    #[inline]
     fn entry(&self, value: semantic_vocabulary::ValueId) -> Option<&ConstantEntry<'a>> {
-        let slot = self
-            .entries
-            .binary_search_by_key(&value, |entry| entry.value)
-            .ok()?;
-        Some(&self.entries[slot])
+        self.constants.get(value)
     }
 
     fn bitwise_and_mask(
@@ -530,7 +561,7 @@ impl<'a> ImmediateConstants<'a> {
         capabilities: ImmediateCapabilities,
     ) -> Option<FoldedExactAddSubImmediate<'a>> {
         let (other, constant, entry, is_add, immediate, constant_is_left) =
-            match_exact_add_subtract_immediate(operation, &self.entries, capabilities)?;
+            match_exact_add_subtract_immediate(operation, &self.constants, capabilities)?;
         Some(FoldedExactAddSubImmediate {
             other,
             constant,
@@ -546,11 +577,8 @@ impl<'a> ImmediateConstants<'a> {
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoShift<'a>> {
-        let (other, constant, entry, shift, is_divide) = match_power_of_two_multiply_or_divide(
-            operation,
-            &self.entries,
-            &self.scoped_ranges,
-        )?;
+        let (other, constant, entry, shift, is_divide) =
+            match_power_of_two_multiply_or_divide(operation, &self.constants, &self.scoped_ranges)?;
         Some(FoldedPowerOfTwoShift {
             other,
             constant,
@@ -566,7 +594,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoRemainder<'a>> {
         let (dividend, constant, entry, shift) =
-            match_power_of_two_remainder(operation, &self.entries, &self.scoped_ranges)?;
+            match_power_of_two_remainder(operation, &self.constants, &self.scoped_ranges)?;
         Some(FoldedPowerOfTwoRemainder {
             dividend,
             constant,
@@ -581,7 +609,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedStaticCompare<'a>> {
         let (result, folded_entry) =
-            match_static_compare(operation, &self.entries, &self.scoped_ranges)?;
+            match_static_compare(operation, &self.constants, &self.scoped_ranges)?;
         let (folded_constant_value, folded_constant) = match folded_entry {
             Some(entry) => (
                 Some(entry.value),
@@ -603,7 +631,7 @@ impl<'a> ImmediateConstants<'a> {
         is_branch_compare: bool,
     ) -> Option<FoldedCompareImmediate<'a>> {
         let (operand, constant, entry, immediate, invert_branch) =
-            match_compare_immediate(operation, &self.entries, capabilities, is_branch_compare)?;
+            match_compare_immediate(operation, &self.constants, capabilities, is_branch_compare)?;
         Some(FoldedCompareImmediate {
             operand,
             constant,
@@ -639,20 +667,10 @@ fn decode_signed_u12_delta(value: IntegerValue) -> Option<(bool, u16)> {
     }
 }
 
-fn lookup_constant_entry<'b, 'a>(
-    entries: &'b [ConstantEntry<'a>],
-    value: semantic_vocabulary::ValueId,
-) -> Option<&'b ConstantEntry<'a>> {
-    let slot = entries
-        .binary_search_by_key(&value, |entry| entry.value)
-        .ok()?;
-    Some(&entries[slot])
-}
-
 #[allow(clippy::type_complexity)]
 fn match_exact_add_subtract_immediate<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    entries: &'b [ConstantEntry<'a>],
+    constants: &'b ConstantTable<'a>,
     capabilities: ImmediateCapabilities,
 ) -> Option<(
     semantic_vocabulary::ValueId,
@@ -688,7 +706,7 @@ fn match_exact_add_subtract_immediate<'b, 'a>(
         &[(right, left, false)]
     };
     for &(constant_value, other, constant_is_left) in candidates {
-        let Some(entry) = lookup_constant_entry(entries, constant_value) else {
+        let Some(entry) = constants.get(constant_value) else {
             continue;
         };
         if fixed_integer_word(entry.scalar_type).is_none() {
@@ -719,7 +737,7 @@ fn match_exact_add_subtract_immediate<'b, 'a>(
 #[allow(clippy::type_complexity)]
 fn match_compare_immediate<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    entries: &'b [ConstantEntry<'a>],
+    constants: &'b ConstantTable<'a>,
     capabilities: ImmediateCapabilities,
     is_branch_compare: bool,
 ) -> Option<(
@@ -776,7 +794,7 @@ fn match_compare_immediate<'b, 'a>(
         }
     };
     for &(constant_value, other, plus_one_and_invert) in candidates {
-        let Some(entry) = lookup_constant_entry(entries, constant_value) else {
+        let Some(entry) = constants.get(constant_value) else {
             continue;
         };
         if entry.scalar_type != operand_type {
@@ -843,7 +861,7 @@ fn decode_shift_constant(
 
 fn match_byte_subslice_index<'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    entries: &[ConstantEntry<'a>],
+    constants: &ConstantTable<'a>,
     capabilities: ImmediateCapabilities,
     subslice_byte_places: &[semantic_vocabulary::PlaceId],
 ) -> Option<semantic_vocabulary::ValueId> {
@@ -862,7 +880,7 @@ fn match_byte_subslice_index<'a>(
     if !source.path.is_empty() || subslice_byte_places.binary_search(&source.place).is_err() {
         return None;
     }
-    let entry = lookup_constant_entry(entries, index)?;
+    let entry = constants.get(index)?;
     let semantic_vocabulary::ClosedScalarType::Integer(integer) = entry.scalar_type else {
         return None;
     };
@@ -886,7 +904,7 @@ fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8>
 #[allow(clippy::type_complexity)]
 fn match_power_of_two_multiply_or_divide<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    entries: &'b [ConstantEntry<'a>],
+    constants: &'b ConstantTable<'a>,
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(
     semantic_vocabulary::ValueId,
@@ -928,7 +946,7 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
         &candidates[..]
     };
     for &(constant_value, other) in candidates {
-        let Some(entry) = lookup_constant_entry(entries, constant_value) else {
+        let Some(entry) = constants.get(constant_value) else {
             continue;
         };
         if entry.scalar_type != result.scalar_type {
@@ -945,7 +963,7 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
 #[allow(clippy::type_complexity)]
 fn match_power_of_two_remainder<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    entries: &'b [ConstantEntry<'a>],
+    constants: &'b ConstantTable<'a>,
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(
     semantic_vocabulary::ValueId,
@@ -971,7 +989,7 @@ fn match_power_of_two_remainder<'b, 'a>(
     if !scoped_ranges.nonnegative_at(instruction.operation, left) {
         return None;
     }
-    let entry = lookup_constant_entry(entries, right)?;
+    let entry = constants.get(right)?;
     if entry.scalar_type != result.scalar_type {
         return None;
     }
@@ -981,26 +999,23 @@ fn match_power_of_two_remainder<'b, 'a>(
 
 fn match_static_compare<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    entries: &'b [ConstantEntry<'a>],
+    constants: &'b ConstantTable<'a>,
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(bool, Option<&'b ConstantEntry<'a>>)> {
     let LegalizedScalarInstructionKind::Compare { left, right, .. } = instruction.kind else {
         return None;
     };
-    if lookup_constant_entry(entries, left).is_some()
-        && lookup_constant_entry(entries, right).is_some()
-    {
+    if constants.get(left).is_some() && constants.get(right).is_some() {
         return None;
     }
     let decided = scoped_ranges.decided_comparison(instruction)?;
-    let folded_entry = lookup_constant_entry(entries, right)
-        .or_else(|| lookup_constant_entry(entries, left));
+    let folded_entry = constants.get(right).or_else(|| constants.get(left));
     Some((decided, folded_entry))
 }
 
 fn selected_constant_for(
     instruction: &legalized_operations::LegalizedScalarInstruction,
-    entries: &[ConstantEntry<'_>],
+    constants: &ConstantTable<'_>,
     capabilities: ImmediateCapabilities,
     is_branch_compare: bool,
     allow_static_compare: bool,
@@ -1008,38 +1023,38 @@ fn selected_constant_for(
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<semantic_vocabulary::ValueId> {
     if let Some((_, constant, _, _, _, _)) =
-        match_exact_add_subtract_immediate(instruction, entries, capabilities)
+        match_exact_add_subtract_immediate(instruction, constants, capabilities)
     {
         return Some(constant);
     }
     if let Some((_, constant, _, _, _)) =
-        match_power_of_two_multiply_or_divide(instruction, entries, scoped_ranges)
+        match_power_of_two_multiply_or_divide(instruction, constants, scoped_ranges)
     {
         return Some(constant);
     }
     if let Some((_, constant, _, _)) =
-        match_power_of_two_remainder(instruction, entries, scoped_ranges)
+        match_power_of_two_remainder(instruction, constants, scoped_ranges)
     {
         return Some(constant);
     }
     if allow_static_compare
-        && let Some((_, folded_entry)) = match_static_compare(instruction, entries, scoped_ranges)
+        && let Some((_, folded_entry)) = match_static_compare(instruction, constants, scoped_ranges)
     {
         return folded_entry.map(|entry| entry.value);
     }
     if let Some((_, constant, _, _, _)) =
-        match_compare_immediate(instruction, entries, capabilities, is_branch_compare)
+        match_compare_immediate(instruction, constants, capabilities, is_branch_compare)
     {
         return Some(constant);
     }
     if let Some(constant) =
-        match_byte_subslice_index(instruction, entries, capabilities, subslice_byte_places)
+        match_byte_subslice_index(instruction, constants, capabilities, subslice_byte_places)
     {
         return Some(constant);
     }
     let result = instruction.result?;
     let value_integer = fixed_integer_word(result.scalar_type)?;
-    let lookup = |value: semantic_vocabulary::ValueId| lookup_constant_entry(entries, value);
+    let lookup = |value: semantic_vocabulary::ValueId| constants.get(value);
     match instruction.kind {
         LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
             for candidate in [right, left] {
@@ -1685,8 +1700,7 @@ pub(crate) fn emit(
                 )?;
                 return Ok(output);
             }
-            if !divides
-                && let Some(folded) = immediate_constants.power_of_two_remainder(operation)
+            if !divides && let Some(folded) = immediate_constants.power_of_two_remainder(operation)
             {
                 return emit_folded_power_of_two_remainder(
                     function,
