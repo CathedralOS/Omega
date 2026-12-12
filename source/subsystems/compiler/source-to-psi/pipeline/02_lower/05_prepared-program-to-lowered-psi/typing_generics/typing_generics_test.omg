@@ -365,3 +365,43 @@ public machine test_template_body_requires_lowering_ancestors()
     assert_true(!|tmpl|::template_body_requires_lowering(2u64, @machines[..]));
     assert_true(|tmpl|::template_body_requires_lowering(3u64, @machines[..]));
 }
+
+public machine test_retained_binding_insert_and_keep_last_targets_fast_paths()
+    satisfies Stage05TypingGenericsTests::run
+    crashes? Trap
+{
+    // RetainedBindings::insert monotonic-tail, tail replace, out-of-order insert, middle replace.
+    mutable entries: [|sc|::RetainedBindingEntry; 4] = [
+        |sc|::RetainedBindingEntry { arena_index: 0u64, generation: 0u64, binding_id: 0u64 },
+        |sc|::RetainedBindingEntry { arena_index: 0u64, generation: 0u64, binding_id: 0u64 },
+        |sc|::RetainedBindingEntry { arena_index: 0u64, generation: 0u64, binding_id: 0u64 },
+        |sc|::RetainedBindingEntry { arena_index: 0u64, generation: 0u64, binding_id: 0u64 }
+    ];
+    let r1: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], 0u64, 2u64, 1u64, 10u64);
+    assert_true(!r1.replaced && r1.new_count == 1u64);
+    let r2: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], r1.new_count, 5u64, 1u64, 20u64);
+    assert_true(!r2.replaced && r2.new_count == 2u64);
+    let r3: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], r2.new_count, 5u64, 1u64, 25u64);
+    assert_true(r3.replaced && r3.new_count == 2u64 && r3.previous_binding_id == 20u64);
+    let r4: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], r3.new_count, 1u64, 1u64, 5u64);
+    assert_true(!r4.replaced && r4.new_count == 3u64);
+    let r5: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], r4.new_count, 2u64, 1u64, 15u64);
+    assert_true(r5.replaced && r5.new_count == 3u64 && r5.previous_binding_id == 10u64);
+    assert_eq_u64(entries[0u64].binding_id, 5u64);
+    assert_eq_u64(entries[1u64].binding_id, 15u64);
+    assert_eq_u64(entries[2u64].binding_id, 25u64);
+
+    // dedup_keep_last_targets: unsorted with duplicates preserves the LAST callee for duplicate (machine, site).
+    mutable targets: [|sc|::CallSiteTargetRow; 5] = [
+        |sc|::CallSiteTargetRow { machine_id: 2u64, site_id: 1u64, callee_id: 100u64 },
+        |sc|::CallSiteTargetRow { machine_id: 1u64, site_id: 2u64, callee_id: 200u64 },
+        |sc|::CallSiteTargetRow { machine_id: 2u64, site_id: 1u64, callee_id: 101u64 },
+        |sc|::CallSiteTargetRow { machine_id: 1u64, site_id: 1u64, callee_id: 300u64 },
+        |sc|::CallSiteTargetRow { machine_id: 1u64, site_id: 2u64, callee_id: 201u64 }
+    ];
+    let kept: u64 = |sc|::dedup_keep_last_targets(@mutable targets[..], 5u64);
+    assert_eq_u64(kept, 3u64);
+    assert_eq_u64(targets[0u64].callee_id, 300u64);
+    assert_eq_u64(targets[1u64].callee_id, 201u64);
+    assert_eq_u64(targets[2u64].callee_id, 101u64);
+}
