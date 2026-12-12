@@ -20,6 +20,9 @@ impl Program<'_> {
         entry: MachineId,
         selected: &[SymbolHandle],
     ) -> Checked<()> {
+        if selected.is_empty() {
+            return Ok(());
+        }
         let typed = self.typed;
         for symbol in selected {
             if !self.is_demanded_toolchain_declaration(*symbol) {
@@ -60,11 +63,6 @@ impl Program<'_> {
                 } else {
                     self.applied_boundaries(entry, *symbol)?;
                 }
-            } else if let Some(owner) = typed
-                .trait_definition_by_symbol(*symbol)
-                .filter(|owner| owner.is_boundary)
-            {
-                self.declared_service(entry, owner)?;
             } else if !symbol.is_valid() {
                 return Err(crate::publication::identity(
                     entry,

@@ -88,10 +88,12 @@ impl FamilyRecord {
     /// The type parameter declared at `position`, when that parameter is a
     /// type.
     pub(super) fn type_at(&self, position: usize) -> Option<SymbolHandle> {
-        self.types
-            .iter()
-            .find(|(declared, _)| *declared as usize == position)
-            .map(|(_, symbol)| *symbol)
+        let position = u32::try_from(position).ok()?;
+        let index = self
+            .types
+            .binary_search_by_key(&position, |(declared, _)| *declared)
+            .ok()?;
+        Some(self.types[index].1)
     }
 }
 
