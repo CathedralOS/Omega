@@ -184,3 +184,88 @@ public machine plan_byte_view_field_store(
             }
     }
 }
+
+public const BYTE_LENGTH_ROUTE_INVALID: u64 = 0u64;
+public const BYTE_LENGTH_ROUTE_BOUNDED_CONST: u64 = 1u64;
+public const BYTE_LENGTH_ROUTE_VIEW_ALIAS: u64 = 2u64;
+public const BYTE_LENGTH_ROUTE_VIEW_COPY: u64 = 3u64;
+public const BYTE_LENGTH_ROUTE_PRIMITIVE_READ: u64 = 4u64;
+
+public const BYTE_READ_FORM_INVALID: u64 = 0u64;
+public const BYTE_READ_FORM_LOAD8_INDEXED: u64 = 1u64;
+public const BYTE_READ_FORM_ADDR_LOAD32: u64 = 2u64;
+public const BYTE_READ_FORM_ADDR_LOAD64: u64 = 3u64;
+
+public const BACKING_INDEX_RAW: u64 = 0u64;
+public const BACKING_INDEX_FOLDED_ZERO: u64 = 1u64;
+public const BACKING_INDEX_FOLDED_IMMEDIATE: u64 = 2u64;
+public const BACKING_INDEX_DYNAMIC_ADD: u64 = 3u64;
+
+// Mirrors `byte_views::byte_observation` + `byte_sequence_length_from_view`.
+public machine plan_byte_sequence_length_route(
+    is_bounded_view: bool,
+    is_bounded_owned: bool,
+    length_byte_offset: u64,
+    path_is_empty: bool,
+    has_active_view: bool,
+    can_alias_length: bool
+) -> u64 {
+    match is_bounded_view {
+        true -> BYTE_LENGTH_ROUTE_BOUNDED_CONST,
+        false -> {
+            let expected_offset: u64 = match is_bounded_owned {
+                true -> 0u64,
+                false -> 8u64
+            };
+            match length_byte_offset != expected_offset {
+                true -> BYTE_LENGTH_ROUTE_INVALID,
+                false ->
+                    match path_is_empty && has_active_view {
+                        true ->
+                            match can_alias_length {
+                                true -> BYTE_LENGTH_ROUTE_VIEW_ALIAS,
+                                false -> BYTE_LENGTH_ROUTE_VIEW_COPY
+                            },
+                        false -> BYTE_LENGTH_ROUTE_PRIMITIVE_READ
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `byte_views::byte_sequence_read` unsigned scalar width dispatch.
+public machine classify_byte_sequence_read_form(
+    is_unsigned_integer: bool,
+    bit_width: u64
+) -> u64 {
+    match !is_unsigned_integer {
+        true -> BYTE_READ_FORM_INVALID,
+        false ->
+            match bit_width {
+                8u64 -> BYTE_READ_FORM_LOAD8_INDEXED,
+                32u64 -> BYTE_READ_FORM_ADDR_LOAD32,
+                64u64 -> BYTE_READ_FORM_ADDR_LOAD64,
+                _ -> BYTE_READ_FORM_INVALID
+            }
+    }
+}
+
+// Mirrors `byte_views::backing_index_for_view` subslice offset folding.
+public machine classify_byte_backing_index_mode(
+    has_active_view: bool,
+    has_folded_immediate: bool,
+    folded_immediate: u64
+) -> u64 {
+    match !has_active_view {
+        true -> BACKING_INDEX_RAW,
+        false ->
+            match has_folded_immediate {
+                true ->
+                    match folded_immediate == 0u64 {
+                        true -> BACKING_INDEX_FOLDED_ZERO,
+                        false -> BACKING_INDEX_FOLDED_IMMEDIATE
+                    },
+                false -> BACKING_INDEX_DYNAMIC_ADD
+            }
+    }
+}

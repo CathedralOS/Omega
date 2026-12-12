@@ -171,6 +171,11 @@ pub(crate) fn transport_register(
     )
 }
 
+/// Scale a 64-bit index or count by a constant byte stride or element factor.
+///
+/// Unit stride returns `index_register` directly; power-of-two strides `2^k`
+/// (`1 <= k <= 63`) select `ShiftLeftI64Immediate { shift: k }` instead of
+/// materializing the stride and multiplying.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scale_by_stride_lazy(
     builder: &mut Builder<'_>,
@@ -218,34 +223,9 @@ pub(crate) fn scale_by_stride_lazy(
     Ok(scaled)
 }
 
-/// Scale a 64-bit index or count by a constant byte stride or element factor.
-///
-/// Unit stride returns `index_register` directly; power-of-two strides `2^k`
-/// (`1 <= k <= 63`) select `ShiftLeftI64Immediate { shift: k }` instead of
-/// materializing the stride and multiplying.
-pub(crate) fn scale_by_stride(
-    builder: &mut Builder<'_>,
-    place: PlaceId,
-    byte_offset: u32,
-    index_register: VirtualRegisterId,
-    stride: u64,
-    materialize_provenance: SelectedInstructionProvenance,
-    scale_provenance: SelectedInstructionProvenance,
-) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let pure = scale_provenance.as_data().work.is_empty()
-        && materialize_provenance.as_data().work.is_empty();
-    scale_by_stride_lazy(
-        builder,
-        place,
-        byte_offset,
-        index_register,
-        stride,
-        pure,
-        || materialize_provenance,
-        || scale_provenance,
-    )
-}
-
+/// Compute `base + index_register * stride`, folding power-of-two shifts
+/// directly into a single `AddShiftedLeftI64` instruction when supported by
+/// the target ISA.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_scaled_stride_lazy(
     builder: &mut Builder<'_>,
@@ -295,38 +275,6 @@ pub(crate) fn add_scaled_stride_lazy(
     builder.record_indexed_address(base, scaled, joined);
     builder.record_scaled_address(base, index_register, stride, joined);
     Ok(joined)
-}
-
-/// Compute `base + index_register * stride`, folding power-of-two shifts
-/// directly into a single `AddShiftedLeftI64` instruction when supported by
-/// the target ISA.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn add_scaled_stride(
-    builder: &mut Builder<'_>,
-    place: PlaceId,
-    byte_offset: u32,
-    base: VirtualRegisterId,
-    index_register: VirtualRegisterId,
-    stride: u64,
-    materialize_provenance: SelectedInstructionProvenance,
-    scale_provenance: SelectedInstructionProvenance,
-    join_provenance: SelectedInstructionProvenance,
-) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let pure = materialize_provenance.as_data().work.is_empty()
-        && scale_provenance.as_data().work.is_empty()
-        && join_provenance.as_data().work.is_empty();
-    add_scaled_stride_lazy(
-        builder,
-        place,
-        byte_offset,
-        base,
-        index_register,
-        stride,
-        pure,
-        || materialize_provenance,
-        || scale_provenance,
-        || join_provenance,
-    )
 }
 
 pub(crate) fn scaled_element_index(

@@ -31,12 +31,16 @@ pub(crate) fn write(
     else {
         return Err(invalid());
     };
-    let folded_index =
-        if destination.path.is_empty() && builder.transport.view(destination.place).is_some() {
-            immediate_constants.byte_subslice_index(row)
-        } else {
-            None
-        };
+    let active_view = destination
+        .path
+        .is_empty()
+        .then(|| builder.transport.view(destination.place).copied())
+        .flatten();
+    let folded_index = if active_view.is_some() {
+        immediate_constants.byte_subslice_index(row)
+    } else {
+        None
+    };
     let (index_register, index_type) = if let Some(folded) = &folded_index {
         (None, folded.scalar_type)
     } else {
@@ -74,8 +78,10 @@ pub(crate) fn write(
     {
         return Err(invalid());
     }
-    let pointer = if destination.path.is_empty() {
-        backing_pointer(function, builder, row, destination.place)?
+    let pointer = if let Some(view) = active_view {
+        view.backing_pointer
+    } else if destination.path.is_empty() {
+        backing_pointer_without_active_view(function, builder, row, destination.place)?
     } else {
         crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
             function,
@@ -85,11 +91,12 @@ pub(crate) fn write(
             indices,
         )?
     };
-    let (physical_index, zero_offset_folded) = if destination.path.is_empty() {
-        backing_index(
+    let (physical_index, zero_offset_folded) = if let Some(view) = active_view {
+        backing_index_for_view(
             builder,
             row,
             destination.place,
+            view,
             index_register,
             folded_index.as_ref(),
         )?
@@ -192,8 +199,10 @@ pub(crate) fn byte_observation(
             if *length_byte_offset != expected {
                 return Err(invalid());
             }
-            if source.path.is_empty() && builder.transport.view(source.place).is_some() {
-                byte_sequence_length(builder, row, source.place, *length_byte_offset)
+            if source.path.is_empty()
+                && let Some(view) = builder.transport.view(source.place).copied()
+            {
+                byte_sequence_length_from_view(builder, row, view, *length_byte_offset)
             } else {
                 crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::read(
                     function, builder, row,
@@ -222,7 +231,12 @@ fn byte_sequence_read(
         return Err(invalid());
     };
     let definition = row.result.ok_or_else(|| invalid())?;
-    let folded_index = if source.path.is_empty() && builder.transport.view(source.place).is_some() {
+    let active_view = source
+        .path
+        .is_empty()
+        .then(|| builder.transport.view(source.place).copied())
+        .flatten();
+    let folded_index = if active_view.is_some() {
         immediate_constants.byte_subslice_index(row)
     } else {
         None
@@ -262,8 +276,10 @@ fn byte_sequence_read(
     {
         return Err(invalid());
     }
-    let pointer = if source.path.is_empty() {
-        backing_pointer(function, builder, row, source.place)?
+    let pointer = if let Some(view) = active_view {
+        view.backing_pointer
+    } else if source.path.is_empty() {
+        backing_pointer_without_active_view(function, builder, row, source.place)?
     } else {
         crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
             function,
@@ -273,11 +289,12 @@ fn byte_sequence_read(
             indices,
         )?
     };
-    let (physical_index, zero_offset_folded) = if source.path.is_empty() {
-        backing_index(
+    let (physical_index, zero_offset_folded) = if let Some(view) = active_view {
+        backing_index_for_view(
             builder,
             row,
             source.place,
+            view,
             index_register,
             folded_index.as_ref(),
         )?
@@ -428,10 +445,11 @@ pub(crate) fn unsliced_payload_offset(
     }
 }
 
-fn backing_index<'a>(
+fn backing_index_for_view<'a>(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
     place: PlaceId,
+    view: crate::instruction_selection::selection::byte_view_homes::ByteViewHomes,
     index_register: Option<VirtualRegisterId>,
     folded_index: Option<
         &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::FoldedByteSubsliceIndex<'a>,
@@ -443,9 +461,6 @@ fn backing_index<'a>(
     ),
     SelectedInstructionError,
 > {
-    let Some(view) = builder.transport.view(place).copied() else {
-        return Ok((index_register.ok_or_else(|| invalid())?, None));
-    };
     let (index, length, obligation, accepted_fact) = match row.kind {
         LegalizedScalarInstructionKind::ByteSequenceRead {
             index,
@@ -504,15 +519,12 @@ fn backing_index<'a>(
     Ok((offset, None))
 }
 
-pub(crate) fn backing_pointer(
+fn backing_pointer_without_active_view(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
     source: PlaceId,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    if let Some(view) = builder.transport.view(source) {
-        return Ok(view.backing_pointer);
-    }
     crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
         function,
         builder,
@@ -526,10 +538,22 @@ pub(crate) fn backing_pointer(
     )
 }
 
-fn byte_sequence_length(
+pub(crate) fn backing_pointer(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    source: PlaceId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if let Some(view) = builder.transport.view(source) {
+        return Ok(view.backing_pointer);
+    }
+    backing_pointer_without_active_view(function, builder, row, source)
+}
+
+fn byte_sequence_length_from_view(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    source: PlaceId,
+    view: crate::instruction_selection::selection::byte_view_homes::ByteViewHomes,
     length_byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let result = row.result.ok_or_else(|| invalid())?;
@@ -542,8 +566,8 @@ fn byte_sequence_length(
     {
         return Err(invalid());
     }
-    if let Some(view) = builder.transport.view(source) {
-        let can_reuse_same_type = row.ownership.is_empty()
+    let can_reuse = builder.conversion_alias_plan.can_alias(result.value)
+        || (row.ownership.is_empty()
             && builder
                 .registers
                 .get(view.byte_length.0 as usize)
@@ -554,39 +578,22 @@ fn byte_sequence_length(
                 })
             && builder
                 .conversion_alias_plan
-                .can_alias_same_type(result.value);
-        if builder.conversion_alias_plan.can_alias(result.value) || can_reuse_same_type {
-            builder.pending_provenance.operations.push(row.operation);
-            builder.pending_provenance.values.push(result.value);
-            builder
-                .pending_provenance
-                .work
-                .extend(row.work.iter().copied());
-            return Ok(view.byte_length);
-        }
-        let input = view.byte_length;
-        let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
-        builder.emit_copy_i64(input, output, operation_provenance(row, vec![result.value]))?;
-        return Ok(output);
+                .can_alias_same_type(result.value));
+    if can_reuse {
+        builder.pending_provenance.operations.push(row.operation);
+        builder.pending_provenance.values.push(result.value);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().copied());
+        return Ok(view.byte_length);
     }
-    let input = builder
-        .transport
-        .pointers
-        .iter()
-        .find(|(place, _)| *place == source)
-        .map(|(_, register)| *register)
-        .ok_or_else(|| invalid())?;
     let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
-    memory(
-        builder,
-        row,
-        source,
-        length_byte_offset,
-        8,
-        SelectedMemoryAccessRole::ReadPlace,
+    builder.emit_copy_i64(
+        view.byte_length,
+        output,
+        operation_provenance(row, vec![result.value]),
     )?;
-    let provenance = operation_provenance(row, vec![result.value]);
-    builder.emit_load64(length_byte_offset, input, output, provenance)?;
     Ok(output)
 }
 
