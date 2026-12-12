@@ -19,3 +19,4 @@ offset-too-far	refuse	2	0	take(position + 3, end)
 strict-offset	refuse	2	0	take(position + 2, end)
 offset-wrong-base	refuse	2	0	take(end + 2, end)
 changed-offset-base	refuse	2	0	take(next, end)
+construction-operators	exit	42
