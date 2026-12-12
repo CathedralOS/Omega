@@ -224,11 +224,29 @@ pub(super) fn field_plan(value: &BuildTimeValue) -> Result<LayoutPlacementReport
             .and_then(|(_, value)| super::validation::count(value, name))
     };
     let variant = variant.rsplit("::").next().unwrap_or(variant);
-    match variant {
-        "At" if payload.len() == 1 => Ok(LayoutPlacementReport::At {
+    match (variant, payload.as_slice()) {
+        ("At", [(label, offset)]) if label == "offset" => Ok(LayoutPlacementReport::At {
+            offset: super::validation::count(offset, "offset")?,
+        }),
+        ("At", _) if payload.len() == 1 => Ok(LayoutPlacementReport::At {
             offset: field("offset")?,
         }),
-        "Bits" if payload.len() == 5 => Ok(LayoutPlacementReport::Bits {
+        ("Bits", [(k0, v0), (k1, v1), (k2, v2), (k3, v3), (k4, v4)])
+            if k0 == "container"
+                && k1 == "container_width"
+                && k2 == "destination_lsb"
+                && k3 == "source_lsb"
+                && k4 == "width" =>
+        {
+            Ok(LayoutPlacementReport::Bits {
+                container: super::validation::count(v0, "container")?,
+                container_width: super::validation::count(v1, "container_width")?,
+                destination_lsb: super::validation::count(v2, "destination_lsb")?,
+                source_lsb: super::validation::count(v3, "source_lsb")?,
+                width: super::validation::count(v4, "width")?,
+            })
+        }
+        ("Bits", _) if payload.len() == 5 => Ok(LayoutPlacementReport::Bits {
             container: field("container")?,
             container_width: field("container_width")?,
             destination_lsb: field("destination_lsb")?,
@@ -263,31 +281,17 @@ pub(super) fn close(
     };
     let layout = identity(IndexIdentityArgument::StaticArgument(policy))?;
     let semantic = identity(IndexIdentityArgument::TypeArgument(semantic))?;
-    let mut rows = receipts.iter().collect::<Vec<_>>();
-    if rows.len() > 1
-        && !rows.is_sorted_by_key(|r| {
-            (
-                r.selected_slot.symbol.arena_index(),
-                r.selected_slot.symbol.generation(),
-            )
-        })
-    {
-        rows.sort_unstable_by_key(|r| {
-            (
-                r.selected_slot.symbol.arena_index(),
-                r.selected_slot.symbol.generation(),
-            )
-        });
-    }
-    let mut demands = Vec::with_capacity(rows.len());
-    for group in
-        rows.chunk_by(|left, right| left.selected_slot.symbol == right.selected_slot.symbol)
-    {
-        let slot =
-            typed.private_callback_slot_application(&group[0].selected_slot, owner, sources)?;
+    let mut close_group = |first: &PrivateLayoutPlacementReceipt,
+                           group: &mut dyn Iterator<Item = &PrivateLayoutPlacementReceipt>,
+                           group_len: usize|
+     -> Result<
+        PrivateCallbackLayoutDemandReport<PrivateCallbackSlotApplication>,
+        String,
+    > {
+        let slot = typed.private_callback_slot_application(&first.selected_slot, owner, sources)?;
         let selected = &slot.selection;
         if selected.declaration_identity
-            != accepted.normalized_hermetic_symbol_identity(group[0].selected_slot.symbol)?
+            != accepted.normalized_hermetic_symbol_identity(first.selected_slot.symbol)?
         {
             return Err(
                 "internal compiler error: layout record selects a different source declaration"
@@ -297,7 +301,7 @@ pub(super) fn close(
         if selected.layout_identity != layout || selected.semantic_identity != semantic {
             return Err("private callback slot belongs to another layout or semantic type".into());
         }
-        let mut placements = Vec::with_capacity(group.len());
+        let mut placements = Vec::with_capacity(group_len);
         for receipt in group {
             if receipt.selected_slot.const_literal.is_some()
                 || receipt.selected_slot.evidence_projection.is_some()
@@ -316,7 +320,7 @@ pub(super) fn close(
         {
             placements.sort_unstable_by_key(layout_plans::layout_placement_sort_key);
         }
-        demands.push(PrivateCallbackLayoutDemandReport {
+        Ok(PrivateCallbackLayoutDemandReport {
             slot_identity: format!(
                 "{}#{:016x}",
                 selected.declaration_identity, selected.application_report_fingerprint
@@ -325,7 +329,39 @@ pub(super) fn close(
             callback_requirement_identity: selected.requirement_identity.clone(),
             slot_application: slot,
             placements,
+        })
+    };
+    let mut demands = Vec::with_capacity(receipts.len());
+    if receipts.len() <= 1
+        || receipts.is_sorted_by_key(|r| {
+            (
+                r.selected_slot.symbol.arena_index(),
+                r.selected_slot.symbol.generation(),
+            )
+        })
+    {
+        for group in
+            receipts.chunk_by(|left, right| left.selected_slot.symbol == right.selected_slot.symbol)
+        {
+            demands.push(close_group(&group[0], &mut group.iter(), group.len())?);
+        }
+    } else {
+        let mut rows = receipts.iter().collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|r| {
+            (
+                r.selected_slot.symbol.arena_index(),
+                r.selected_slot.symbol.generation(),
+            )
         });
+        for group in
+            rows.chunk_by(|left, right| left.selected_slot.symbol == right.selected_slot.symbol)
+        {
+            demands.push(close_group(
+                group[0],
+                &mut group.iter().copied(),
+                group.len(),
+            )?);
+        }
     }
     if demands.len() > 1
         && !demands.is_sorted_by(|left, right| left.slot_identity <= right.slot_identity)
