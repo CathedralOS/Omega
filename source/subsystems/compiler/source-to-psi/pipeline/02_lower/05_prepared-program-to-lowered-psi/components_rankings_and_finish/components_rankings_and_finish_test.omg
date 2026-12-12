@@ -1,0 +1,308 @@
+use rankings.omg as rank;
+use finish.omg as fin;
+
+public trait Stage05ComponentsRankingsAndFinishTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_forwarded_inputs_and_reborrowed_slice()
+    satisfies Stage05ComponentsRankingsAndFinishTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: |rank|::RankExprArena = |rank|::empty_arena();
+    let ty_bool: u64 = |rank|::vt_bool();
+    let ty_u32: u64 = |rank|::vt_int(32u64);
+    let ty_u64: u64 = |rank|::vt_int(64u64);
+    let slot0: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: ty_bool });
+    let slot1: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 1u64, a: 1u64, b: 0u64, result: ty_bool });
+
+    mutable sig_one_bool: |rank|::RankSignature = |rank|::empty_signature();
+    sig_one_bool.param_count = 1u64;
+    sig_one_bool.params[0u64] = ty_bool;
+    mutable sig_two_bool: |rank|::RankSignature = |rank|::empty_signature();
+    sig_two_bool.param_count = 2u64;
+    sig_two_bool.params[0u64] = ty_bool;
+    sig_two_bool.params[1u64] = ty_bool;
+
+    // Ambiguous duplicate formal: (slot(0), slot(0)) -> no selected binding.
+    mutable dup_args: [u64; 4];
+    dup_args[0u64] = slot0;
+    dup_args[1u64] = slot0;
+    let amb: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_one_bool, @sig_two_bool, @dup_args, 2u64, @mutable arena);
+    assert_true((amb.count == 1u64) && (|rank|::forwarded_lookup(@amb, 0u64) == 0u64));
+
+    // Permuted formals: (slot(1), slot(0)) -> source 0 maps to target 1, source 1 to target 0.
+    mutable perm_args: [u64; 4];
+    perm_args[0u64] = slot1;
+    perm_args[1u64] = slot0;
+    let perm: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_two_bool, @sig_two_bool, @perm_args, 2u64, @mutable arena);
+    assert_true(perm.count == 2u64);
+    let m0: |rank|::RankExpr = |rank|::arena_get(@arena, |rank|::forwarded_lookup(@perm, 0u64));
+    let m1: |rank|::RankExpr = |rank|::arena_get(@arena, |rank|::forwarded_lookup(@perm, 1u64));
+    assert_true((m0.kind == 1u64) && (m0.a == 1u64) && (m1.kind == 1u64) && (m1.a == 0u64));
+
+    // Type mismatch rejects forwarding.
+    mutable sig_one_u32: |rank|::RankSignature = |rank|::empty_signature();
+    sig_one_u32.param_count = 1u64;
+    sig_one_u32.params[0u64] = ty_u32;
+    mutable one_arg: [u64; 4];
+    one_arg[0u64] = slot0;
+    let mismatch: |rank|::ForwardedTable = |rank|::forwarded_inputs(@sig_one_bool, @sig_one_u32, @one_arg, 1u64, @mutable arena);
+    assert_true(mismatch.count == 0u64);
+
+    // Reborrowed view carries CollectionLength across distinct regions.
+    let view_r1: u64 = |rank|::vt_record(3u64, 0u64, 1u64);
+    let view_r2: u64 = |rank|::vt_record(3u64, 0u64, 2u64);
+    let other_r2: u64 = |rank|::vt_record(4u64, 0u64, 2u64);
+    let formal_view: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: view_r1 });
+    let lent_view: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 10u64, a: formal_view, b: 0u64, result: view_r1 });
+    mutable owner_sig: |rank|::RankSignature = |rank|::empty_signature();
+    owner_sig.param_count = 1u64;
+    owner_sig.params[0u64] = view_r1;
+    mutable helper_sig: |rank|::RankSignature = |rank|::empty_signature();
+    helper_sig.param_count = 1u64;
+    helper_sig.params[0u64] = view_r2;
+    mutable lent_args: [u64; 4];
+    lent_args[0u64] = lent_view;
+    let lent_table: |rank|::ForwardedTable = |rank|::forwarded_inputs(@owner_sig, @helper_sig, @lent_args, 1u64, @mutable arena);
+    assert_true(lent_table.count == 1u64);
+    let carried: |rank|::RankExpr = |rank|::arena_get(@arena, |rank|::forwarded_lookup(@lent_table, 0u64));
+    assert_true((carried.kind == 1u64) && (carried.a == 0u64) && (carried.result == view_r2));
+
+    let len_expr: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 9u64, a: formal_view, b: 0u64, result: ty_u64 });
+    mutable dummy: [u64; 4];
+    let sub_len_id: u64 = |rank|::substitute(@mutable arena, len_expr, @owner_sig, @helper_sig, true, @lent_table, @dummy, 0u64);
+    let sub_len: |rank|::RankExpr = |rank|::arena_get(@arena, sub_len_id);
+    let sub_base: |rank|::RankExpr = |rank|::arena_get(@arena, sub_len.a);
+    assert_true((sub_len.kind == 9u64) && (sub_base.result == view_r2));
+
+    // Different record type is rejected.
+    mutable other_sig: |rank|::RankSignature = |rank|::empty_signature();
+    other_sig.param_count = 1u64;
+    other_sig.params[0u64] = other_r2;
+    let rejected: |rank|::ForwardedTable = |rank|::forwarded_inputs(@owner_sig, @other_sig, @lent_args, 1u64, @mutable arena);
+    assert_true(rejected.count == 0u64);
+}
+
+public machine test_rank_substitution_and_carry_worklist()
+    satisfies Stage05ComponentsRankingsAndFinishTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: |rank|::RankExprArena = |rank|::empty_arena();
+    let ty_u64: u64 = |rank|::vt_int(64u64);
+
+    // Measure on M0: (slot(0) + 1u64), fixed bound: slot(1).
+    let m0_s0: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: ty_u64 });
+    let m0_s1: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 1u64, a: 1u64, b: 0u64, result: ty_u64 });
+    let lit_one: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 2u64, a: 1u64, b: 0u64, result: ty_u64 });
+    let m0_measure: u64 = |rank|::arena_push(@mutable arena, |rank|::RankExpr { kind: 3u64, a: m0_s0, b: lit_one, result: ty_u64 });
+
+    mutable sigs: [|rank|::RankSignature; 4];
+    sigs[0u64] = |rank|::empty_signature();
+    sigs[0u64].param_count = 2u64;
+    sigs[0u64].params[0u64] = ty_u64;
+    sigs[0u64].params[1u64] = ty_u64;
+    sigs[0u64].has_ranking = true;
+    sigs[0u64].measure_root = m0_measure;
+    sigs[0u64].has_fixed_bound = true;
+    sigs[0u64].fixed_bound_root = m0_s1;
+
+    sigs[1u64] = |rank|::empty_signature();
+    sigs[1u64].param_count = 2u64;
+    sigs[1u64].params[0u64] = ty_u64;
+    sigs[1u64].params[1u64] = ty_u64;
+
+    sigs[2u64] = |rank|::empty_signature();
+    sigs[2u64].param_count = 2u64;
+    sigs[2u64].params[0u64] = ty_u64;
+    sigs[2u64].params[1u64] = ty_u64;
+
+    sigs[3u64] = |rank|::empty_signature();
+    sigs[3u64].param_count = 2u64;
+    sigs[3u64].params[0u64] = ty_u64;
+    sigs[3u64].params[1u64] = ty_u64;
+
+    mutable comp_ids: [u64; 4];
+    comp_ids[0u64] = 1u64;
+    comp_ids[1u64] = 1u64;
+    comp_ids[2u64] = 1u64;
+    comp_ids[3u64] = 2u64;
+    mutable in_cycle: [bool; 4];
+    in_cycle[0u64] = true;
+    in_cycle[1u64] = true;
+    in_cycle[2u64] = true;
+    in_cycle[3u64] = true;
+
+    mutable sites: [|rank|::RankCallSite; 4];
+    mutable args_swap: [u64; 4];
+    args_swap[0u64] = m0_s1;
+    args_swap[1u64] = m0_s0;
+    sites[0u64] = |rank|::RankCallSite {
+        caller: 0u64,
+        callee: 1u64,
+        terminal: true,
+        has_required_contract: false,
+        arg_count: 2u64,
+        args: args_swap
+    };
+    mutable args_id: [u64; 4];
+    args_id[0u64] = m0_s0;
+    args_id[1u64] = m0_s1;
+    sites[1u64] = |rank|::RankCallSite {
+        caller: 2u64,
+        callee: 1u64,
+        terminal: true,
+        has_required_contract: false,
+        arg_count: 2u64,
+        args: args_id
+    };
+    sites[2u64] = |rank|::RankCallSite {
+        caller: 3u64,
+        callee: 1u64,
+        terminal: true,
+        has_required_contract: false,
+        arg_count: 2u64,
+        args: args_id
+    };
+
+    let graph: |rank|::RankCarryGraph = |rank|::RankCarryGraph {
+        machine_count: 4u64,
+        component_id: comp_ids,
+        in_cycle: in_cycle,
+        site_count: 3u64,
+        sites: sites
+    };
+    let carried: u64 = |rank|::carry_rankings(@graph, @mutable sigs, @mutable arena);
+    assert_true(carried == 2u64);
+    assert_true(sigs[1u64].has_ranking && sigs[1u64].has_fixed_bound);
+    assert_true(sigs[2u64].has_ranking && sigs[2u64].has_fixed_bound);
+    assert_true(!sigs[3u64].has_ranking);
+
+    let m1_m: |rank|::RankExpr = |rank|::arena_get(@arena, sigs[1u64].measure_root);
+    let m1_left: |rank|::RankExpr = |rank|::arena_get(@arena, m1_m.a);
+    let m1_bound: |rank|::RankExpr = |rank|::arena_get(@arena, sigs[1u64].fixed_bound_root);
+    assert_true((m1_m.kind == 3u64) && (m1_left.kind == 1u64) && (m1_left.a == 1u64));
+    assert_true((m1_bound.kind == 1u64) && (m1_bound.a == 0u64));
+
+    // Borrowed integer formal must be rejected by integer_input.
+    sigs[2u64].borrowed_mask = 1u64;
+    assert_true(!|rank|::integer_input(@arena, m0_s0, @sigs[2u64]));
+}
+
+public machine test_finish_reading_closure_and_stub_retry()
+    satisfies Stage05ComponentsRankingsAndFinishTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable all_state: |fin|::ClosureState = |fin|::empty_closure_state(2u64);
+    all_state.extra_symbols_on_read[0u64] = 1u64;
+    all_state.policy_root_adds = 1u64;
+    all_state.predicate_adds = 1u64;
+    all_state.outer_policy_rounds = 1u64;
+    let all_ok: bool = |fin|::run_finish_closure(@mutable all_state, false);
+    assert_true(all_ok);
+    assert_true((all_state.symbol_count == 6u64) && (all_state.binder_reach_len == 6u64));
+    assert_true((all_state.read_bodies_count == 6u64) && (all_state.stubbed_bodies_count == 0u64));
+    assert_true((all_state.predicates_calls == 2u64) && (all_state.outer_rounds_completed == 2u64));
+
+    mutable stub_state: |fin|::ClosureState = |fin|::empty_closure_state(3u64);
+    stub_state.is_up_to = true;
+    stub_state.last_body = 1u64;
+    stub_state.can_stub[1u64] = true;
+    stub_state.is_prepared_activation[2u64] = true;
+    let stub_ok: bool = |fin|::run_finish_closure(@mutable stub_state, true);
+    assert_true((!stub_ok) && stub_state.retry_without_stubs);
+    assert_true((stub_state.stubbed_bodies_count == 1u64) && (stub_state.prepared_activation_reads == 1u64));
+}
+
+public machine test_finish_publication_fast_paths_and_provisional_providers()
+    satisfies Stage05ComponentsRankingsAndFinishTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable reqs: [u64; 8];
+    mutable req_len: u64 = 0u64;
+    assert_true(|fin|::dedup_requirements(@mutable reqs, @mutable req_len) == 0u64);
+    reqs[0u64] = 9u64;
+    req_len = 1u64;
+    assert_true(|fin|::dedup_requirements(@mutable reqs, @mutable req_len) == 1u64);
+    reqs[0u64] = 7u64;
+    reqs[1u64] = 3u64;
+    reqs[2u64] = 7u64;
+    reqs[3u64] = 5u64;
+    reqs[4u64] = 3u64;
+    req_len = 5u64;
+    let uniq: u64 = |fin|::dedup_requirements(@mutable reqs, @mutable req_len);
+    assert_true((uniq == 3u64) && (req_len == 3u64));
+    assert_true((reqs[0u64] == 3u64) && (reqs[1u64] == 5u64) && (reqs[2u64] == 7u64));
+
+    mutable envs: [|fin|::MachineEnvelopeSlot; 8];
+    envs[0u64] = |fin|::MachineEnvelopeSlot { present: true, machine_id: 2u64 };
+    envs[1u64] = |fin|::MachineEnvelopeSlot { present: true, machine_id: 5u64 };
+    envs[2u64] = |fin|::MachineEnvelopeSlot { present: true, machine_id: 7u64 };
+    envs[3u64] = |fin|::MachineEnvelopeSlot { present: true, machine_id: 9u64 };
+    assert_true(|fin|::clear_requirement_envelopes(@mutable envs, 4u64, @reqs, 0u64) == 0u64);
+    let cleared: u64 = |fin|::clear_requirement_envelopes(@mutable envs, 4u64, @reqs, req_len);
+    assert_true(cleared == 2u64);
+    assert_true(envs[0u64].present && (!envs[1u64].present) && (!envs[2u64].present) && envs[3u64].present);
+
+    mutable reach_rows: [|fin|::ReachApplicationRow; 8];
+    reach_rows[0u64] = |fin|::ReachApplicationRow { caller: 4u64, site: 2u64 };
+    assert_true(!|fin|::sort_reach_applications(@mutable reach_rows, 1u64));
+    reach_rows[1u64] = |fin|::ReachApplicationRow { caller: 2u64, site: 9u64 };
+    reach_rows[2u64] = |fin|::ReachApplicationRow { caller: 4u64, site: 1u64 };
+    assert_true(|fin|::sort_reach_applications(@mutable reach_rows, 3u64));
+    assert_true((reach_rows[0u64].caller == 2u64) && (reach_rows[1u64].site == 1u64) && (reach_rows[2u64].site == 2u64));
+
+    mutable bounds: [|fin|::StaticInterruptBoundary; 4];
+    mutable b0_is_m: [bool; 6];
+    mutable b0_ids: [u64; 6];
+    b0_is_m[0u64] = false;
+    b0_is_m[1u64] = true;
+    b0_ids[1u64] = 10u64;
+    b0_is_m[2u64] = true;
+    b0_ids[2u64] = 20u64;
+    b0_is_m[3u64] = true;
+    b0_ids[3u64] = 30u64;
+    bounds[0u64] = |fin|::StaticInterruptBoundary {
+        boundary_id: 101u64,
+        is_install_intrinsic: true,
+        binding_count: 4u64,
+        binding_is_machine: b0_is_m,
+        binding_work_machine_id: b0_ids
+    };
+    mutable pairs: [|fin|::InterruptInstallPair; 4];
+    let pair_count: u64 = |fin|::collect_static_interrupt_install_work(@bounds, 1u64, @mutable pairs);
+    assert_true((pair_count == 1u64) && (pairs[0u64].boundary_id == 101u64) && (pairs[0u64].work_id == 30u64));
+
+    mutable mod_tables: |fin|::ProvisionalModuleTables = |fin|::ProvisionalModuleTables {
+        identities_count: 10u64,
+        service_schemas_count: 2u64,
+        provider_selections_count: 0u64,
+        provider_exports_count: 0u64,
+        observed_selections_during_body: 0u64
+    };
+    let res_fail: bool = |fin|::with_provisional_provider_selections(@mutable mod_tables, 3u64, false);
+    assert_true((!res_fail) && (mod_tables.observed_selections_during_body == 3u64));
+    assert_true((mod_tables.identities_count == 10u64) && (mod_tables.service_schemas_count == 2u64));
+    assert_true((mod_tables.provider_selections_count == 0u64) && (mod_tables.provider_exports_count == 0u64));
+}
