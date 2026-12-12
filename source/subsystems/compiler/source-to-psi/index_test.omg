@@ -1099,6 +1099,50 @@ machine index_retries_unresolved_applied_field(
     require_true(prog.decls[2].byte_size == 224 && prog.applied_data_layout_count == 2);
 }
 
+machine index_stream_cleanup_bindings(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let source: @[u8] = "data G [linear] dropped by release { id:u64; } machine release(g:G) { let G {id}=g; }";
+    let missing: @[u8] = "data G [linear] dropped by release { id:u64; }";
+    require_true(|index|::scan_file(source, ts, prog) && bound(prog));
+    require_true(batch(source, ts, prog, @declarations, true) && bound(prog));
+    require_true(batch(missing, ts, prog, @declarations, false));
+    require_true(!batch(missing, ts, prog, @declarations, true) && prog.err_kind == |arena|::CHK_DOMAIN_CLEANUP_FAIL);
+
+    machine bound(
+        prog: @|pops|::ProgramArena
+    ) -> bool {
+        prog.decl_count == 2 && prog.decls[1].const_val == 2 && (prog.effects.decl_op_flags[2] & |arena|::EFF_IS_CLEANUP) != 0
+    }
+    machine batch(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex,
+        complete: bool
+    ) -> bool
+        terminates?
+    {
+        let file_id: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 0, 0, src.length, prog);
+        file_id > 0 && src.length > 0 && |index|::scan_stream_item(src, 0, src.length, ts, prog) && |index|::finish_indexed_stream_file_batch(
+            src,
+            file_id,
+            ts,
+            prog,
+            false,
+            declarations,
+            complete
+        )
+    }
+}
+
 machine index_stream_signature_name_visibility(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
