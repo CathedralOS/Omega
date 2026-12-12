@@ -236,10 +236,12 @@ site can expand into many instructions.
 
 ### Comparing observations
 
-Batch interpretation with `omega run --inputs inputs --outputs results build.omg`
+Source batch interpretation with `omega run --inputs inputs --outputs results build.omg`
 adds a program fingerprint and observed conditional edge rows to each
 `*.psi.work.tsv`. A branch row gives machine, Psi block, edge and execution
-count in that order. Use matching fingerprints when looking up sites.
+count in that order. These counts cover successful charges in the root
+program. Component programs and contained saved artifacts do not
+contribute rows. Use matching fingerprints when looking up sites.
 Native and Psi block numbers are independent.
 
 For native timings, run the comparison without measurements first. Copy

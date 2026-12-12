@@ -555,7 +555,7 @@ fn branch_counts_are_local_to_the_executing_machine() {
     fs::copy(Path::new(FIXTURE).join("build.omg"), root.join("build.omg")).unwrap();
     let mut source = String::new();
     for name in ["first", "second", "unused"] {
-        source.push_str(&format!("machine {name}(n: u64) terminates by n {{ transition n == 0 {{ true -> {{}}, false -> {{ {name}(n - 1); }} }} }}\n"));
+        source.push_str(&format!("machine {name}(n: u64) terminates by n {{ transition n == 0 {{ true -> {{}}, false -> {{ {name}(n - 1) }} }} }}\n"));
     }
     source.push_str("machine main() { first(2); second(3); }\n");
     fs::write(root.join("main.omg"), source).unwrap();
