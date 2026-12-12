@@ -95,7 +95,7 @@ public machine is_recovery_candidate(
                     match origin == ORIGIN_INSTRUCTION_SCRATCH {
                         true -> {
                             let fixed_int: bool = scalar_kind == SCALAR_INTEGER && (integer_bits == 8u16 || integer_bits == 16u16 || integer_bits == 32u16
-                                || integer_bits == 64u16 || integer_bits == 128u16 || integer_bits == 256u16);
+                                || integer_bits == 64u16 || integer_bits == 128u16 || integer_bits == 256u16 || integer_bits == 512u16);
                             let float_scratch: bool = scalar_kind == SCALAR_FLOAT && is_scalar_float_scratch_def;
                             fixed_int || float_scratch || is_frame_address_def || is_entry_register
                         },
@@ -299,6 +299,83 @@ public machine collect_sorted_neighbors(
                 }
             },
             _ -> |cb|::OptU64 { some: true, value: written }
+        }
+    }
+}
+
+// 1:1 port of `discount_conditional_cold_call_blocks_csr` in `candidates.rs`:
+// discounts by 1 the loop depth of any loop block containing a call that does
+// not dominate any natural-loop back-edge latch.
+public machine discount_conditional_cold_call_depths(
+    block_count: u64,
+    has_call_mask: u64,
+    latch_mask: u64,
+    dom_masks: @[u64],
+    depths: @mutable [u32]
+)
+    requires block_count <= 64u64 && block_count <= dom_masks.length && block_count <= depths.length
+{
+    match latch_mask == 0u64 {
+        true -> {
+        },
+        false -> scan_blocks(block_count, has_call_mask, latch_mask, dom_masks, depths, 0u64)
+    }
+
+    machine dominates_any_latch(
+        block_count: u64,
+        candidate_block: u64,
+        latch_mask: u64,
+        dom_masks: @[u64],
+        latch_index: u64
+    ) -> bool
+        requires block_count <= 64u64 && candidate_block < block_count && block_count <= dom_masks.length && latch_index <= block_count
+        terminates by block_count - latch_index
+    {
+        transition latch_index < block_count {
+            false -> false,
+            true -> {
+                let is_latch: bool = (latch_mask & (1u64 << latch_index)) != 0u64;
+                let doms_latch: bool = is_latch && (dom_masks[latch_index] & (1u64 << candidate_block)) != 0u64;
+                match doms_latch {
+                    true -> true,
+                    false -> dominates_any_latch(block_count, candidate_block, latch_mask, dom_masks, latch_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        block_count: u64,
+        has_call_mask: u64,
+        latch_mask: u64,
+        dom_masks: @[u64],
+        depths: @mutable [u32],
+        block_index: u64
+    )
+        requires block_count <= 64u64 && block_count <= dom_masks.length && block_count <= depths.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                let cur_depth: u32 = depths[block_index];
+                let block_has_call: bool = (has_call_mask & (1u64 << block_index)) != 0u64;
+                match cur_depth > 0u32 && block_has_call {
+                    true -> {
+                        match !dominates_any_latch(block_count, block_index, latch_mask, dom_masks, 0u64) {
+                            true -> {
+                                depths[block_index] = cur_depth - 1u32;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                scan_blocks(block_count, has_call_mask, latch_mask, dom_masks, depths, block_index + 1u64)
+            }
         }
     }
 }
