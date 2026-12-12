@@ -1646,7 +1646,8 @@ public machine vdotq_u32(
     a: @Uint8x16,
     b: @Uint8x16
 ) -> Uint32x4
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1) || !|arm|::cpu_supports(|arm|::Feature::DotProd)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1))
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::DotProd))
 {
     mutable prod: [u32; 4];
     mutable out: [u32; 4];
@@ -2016,7 +2017,8 @@ public machine vmull_fold_p64(
     acc: @Uint8x16,
     k: @Uint8x16
 ) -> Uint8x16
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq) || !|arm|::cpu_supports(|arm|::Feature::Pmull)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
 {
     mutable out: [u8; 16];
     asm { vclmul_step out, acc.lanes, k.lanes }

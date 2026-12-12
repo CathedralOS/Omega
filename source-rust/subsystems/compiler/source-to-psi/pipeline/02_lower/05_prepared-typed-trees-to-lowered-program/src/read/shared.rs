@@ -415,15 +415,30 @@ impl SharedProgram {
 
 /// Psi shared by several target entries can use a constant only when every
 /// entry agrees on that exact observation.
+fn static_target_cpu_feature_value(
+    policy: TargetCpuFeaturePolicies,
+    feature: CpuFeature,
+) -> Option<bool> {
+    match policy.policy(feature) {
+        Some(language_core::cpu_features::CpuFeaturePolicy::Guaranteed) => Some(true),
+        Some(language_core::cpu_features::CpuFeaturePolicy::Disabled) => Some(false),
+        Some(language_core::cpu_features::CpuFeaturePolicy::Runtime) => None,
+        // A target architecture never supports another architecture's ISA extensions.
+        None => Some(false),
+    }
+}
+
 fn common_cpu_feature_value(
     policies: &[Option<TargetCpuFeaturePolicies>],
     feature: CpuFeature,
 ) -> Option<bool> {
     let (first, remaining) = policies.split_first()?;
-    let value = first.as_ref()?.supports(feature, None)?;
+    let value = static_target_cpu_feature_value((*first)?, feature)?;
     remaining
         .iter()
-        .all(|policy| policy.and_then(|row| row.supports(feature, None)) == Some(value))
+        .all(|policy| {
+            policy.and_then(|row| static_target_cpu_feature_value(row, feature)) == Some(value)
+        })
         .then_some(value)
 }
 
@@ -458,5 +473,34 @@ mod cpu_feature_tests {
             None
         );
         assert_eq!(common_cpu_feature_value(&[guaranteed, None], feature), None);
+
+        let arm_pmull =
+            CpuFeature::Aarch64(language_core::cpu_features::Aarch64TargetFeature::Pmull);
+        let arm_neon = CpuFeature::Aarch64(language_core::cpu_features::Aarch64TargetFeature::Neon);
+        let x86_sse2 = CpuFeature::X86_64(X86TargetFeature::Sse2);
+        let arm_target = Some(TargetCpuFeaturePolicies::Aarch64 {
+            guaranteed: language_core::cpu_features::Aarch64FeatureSet::BASELINE_AARCH64,
+            disabled: language_core::cpu_features::Aarch64FeatureSet::EMPTY,
+        });
+        assert_eq!(
+            common_cpu_feature_value(&[guaranteed], arm_pmull),
+            Some(false)
+        );
+        assert_eq!(
+            common_cpu_feature_value(&[guaranteed], arm_neon),
+            Some(false)
+        );
+        assert_eq!(
+            common_cpu_feature_value(&[arm_target], x86_sse2),
+            Some(false)
+        );
+        assert_eq!(
+            common_cpu_feature_value(&[guaranteed, arm_target], arm_neon),
+            None
+        );
+        assert_eq!(
+            common_cpu_feature_value(&[guaranteed, arm_target], x86_sse2),
+            None
+        );
     }
 }
