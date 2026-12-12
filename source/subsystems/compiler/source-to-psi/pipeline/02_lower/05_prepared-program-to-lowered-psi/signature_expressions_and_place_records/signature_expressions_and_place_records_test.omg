@@ -1,0 +1,219 @@
+use expressions.omg as e;
+use records.omg as r;
+
+public trait Stage05SignatureExpressionsAndRecordsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_body_value_fast_path_and_citations()
+    satisfies Stage05SignatureExpressionsAndRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable before: [|e|::PrefixStatement; 8];
+    mutable slots: [u64; 8];
+    // 1. Empty prefix takes zero-clone fast path.
+    let fast: |e|::BodyValueResult = |e|::evaluate_body_value(@before, 0u64, |e|::tail_stmt_value(), 2u64, @mutable slots);
+    match (fast.status == |e|::sig_ok()) && (fast.citation_clones == 0u64) && (fast.citations_recorded == 0u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 2. Non-citing Bind does not clone citations; citing Eval increments citations & clones once.
+    before[0u64] = |e|::PrefixStatement {
+        kind: |e|::prefix_stmt_bind(),
+        slot: 0u64,
+        states_law: false,
+        names_result: false,
+        expr_term: 42u64
+    };
+    before[1u64] = |e|::PrefixStatement {
+        kind: |e|::prefix_stmt_eval(),
+        slot: 0u64,
+        states_law: true,
+        names_result: false,
+        expr_term: 99u64
+    };
+    let mixed: |e|::BodyValueResult = |e|::evaluate_body_value(@before, 2u64, |e|::tail_stmt_dispatch(), 2u64, @mutable slots);
+    match (mixed.status == |e|::sig_ok()) && (mixed.citation_clones == 1u64) && (mixed.citations_recorded == 1u64) && (mixed.bound_slots_written == 1u64)
+            && (slots[0u64] == 42u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_owed_premises_dedup_and_ranking()
+    satisfies Stage05SignatureExpressionsAndRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable goals: [u64; 8];
+    goals[0u64] = 10u64;
+    goals[1u64] = 20u64;
+    goals[2u64] = 20u64;
+    mutable held: [u64; 8];
+    held[0u64] = 10u64;
+    mutable laws: [|e|::LawRecord; 8];
+    mutable law_count: u64 = 0u64;
+    mutable next_id: u64 = 100u64;
+
+    // Goal 10 is held; goal 20 is added once and reused on second occurrence; all 3 emit proofs when retained.
+    let res: |e|::PremiseCheckResult = |e|::evaluate_owed_premises(
+        false,
+        @goals,
+        3u64,
+        true,
+        false,
+        @held,
+        1u64,
+        true,
+        7u64,
+        @mutable laws,
+        @mutable law_count,
+        @mutable next_id
+    );
+    match (res.status == |e|::sig_ok()) && (res.reused_held_count == 1u64) && (res.new_obligation_count == 1u64) && (res.proof_witness_count == 3u64)
+            && (law_count == 1u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let rank_ok: u64 = |e|::check_ranked_on(|e|::RankingCheckInput {
+        has_ranking: true,
+        measure_count: 1u64,
+        measure_is_slot: true,
+        measure_slot: 1u64,
+        subject_slot: 1u64,
+        required: true
+    });
+    let rank_bad: u64 = |e|::check_ranked_on(|e|::RankingCheckInput {
+        has_ranking: true,
+        measure_count: 1u64,
+        measure_is_slot: true,
+        measure_slot: 2u64,
+        subject_slot: 1u64,
+        required: true
+    });
+    let desc_ok: u64 = |e|::check_nat_descent_eligible(|e|::NatDescentInput {
+        is_data: true,
+        case_count: 2u64,
+        zero_case_found: true,
+        succ_case_found: true,
+        has_payload: false,
+        is_mutual: false,
+        has_valuing: true,
+        measure_in_bounds: true
+    });
+    match (rank_ok == |e|::sig_ok()) && (rank_bad == |e|::sig_reject()) && (desc_ok == |e|::sig_ok()) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_record_owner_merge_and_field_minting()
+    satisfies Stage05SignatureExpressionsAndRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable children: [|r|::ChildOwnerEntry; 8];
+    children[0u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 5u64 };
+    children[1u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: false, owner: 0u64 };
+    children[2u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 5u64 };
+    let ok_merge: |r|::OwnerMergeResult = |r|::merge_children_owners_loop(@children, 3u64, 0u64, false, 0u64);
+    children[2u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 6u64 };
+    let bad_merge: |r|::OwnerMergeResult = |r|::merge_children_owners_loop(@children, 3u64, 0u64, false, 0u64);
+    match (ok_merge.status == |r|::rec_ok()) && ok_merge.has_owner && (ok_merge.owner == 5u64) && (bad_merge.status == |r|::rec_foreign()) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Interleave erased field at position 1 between two declared fields -> IDs 1, 2, 3.
+    mutable decl_syms: [u64; 8];
+    decl_syms[0u64] = 10u64;
+    decl_syms[1u64] = 30u64;
+    mutable erased: [|r|::ErasedFieldInput; 8];
+    erased[0u64] = |r|::ErasedFieldInput {
+        case_valid: false,
+        case_idx: 0u64,
+        position: 1u64,
+        symbol: 20u64
+    };
+    mutable out_rows: [|r|::MintedFieldRow; 16];
+    let minted: |r|::MintResult = |r|::mint_record_fields(@decl_syms, 2u64, @erased, 1u64, 1u64, @mutable out_rows);
+    match (minted.status == |r|::rec_ok()) && (minted.declared_count == 2u64) && (minted.erased_count == 1u64) && (minted.next_field_id == 4u64)
+            && !out_rows[0u64].is_erased && (out_rows[0u64].source_symbol == 10u64) && out_rows[1u64].is_erased && (out_rows[1u64].source_symbol == 20u64)
+            && !out_rows[2u64].is_erased && (out_rows[2u64].source_symbol == 30u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_erased_lifetimes_and_clause_work_fast_paths()
+    satisfies Stage05SignatureExpressionsAndRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable own: [u64; 8];
+    own[0u64] = 1u64;
+    own[1u64] = 2u64;
+    mutable used: [u64; 8];
+    used[0u64] = 1u64;
+    let erased_yes: bool = |r|::detect_erased_lifetimes(@own, 2u64, @used, 1u64);
+    used[1u64] = 2u64;
+    let erased_no: bool = |r|::detect_erased_lifetimes(@own, 2u64, @used, 2u64);
+    match erased_yes && !erased_no {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Plain record with 2 scalar fields, no requires_facts, no cases:
+    // 0 clause_frames, 1 subject scope (fields only), 0 member_type_scans, 0 case pushes.
+    let plain_stats: |r|::RecordClauseWorkStats = |r|::plan_record_clause_work(|r|::RecordClauseWorkPlan {
+        fact_count: 0u64,
+        field_count: 2u64,
+        record_field_count: 0u64,
+        case_count: 0u64,
+        non_empty_case_count: 0u64,
+        has_application: true
+    });
+    // Pure unit enum (3 unit variants, 0 fields, 0 requires_facts): 0 scopes entered at all!
+    let enum_stats: |r|::RecordClauseWorkStats = |r|::plan_record_clause_work(|r|::RecordClauseWorkPlan {
+        fact_count: 0u64,
+        field_count: 0u64,
+        record_field_count: 0u64,
+        case_count: 3u64,
+        non_empty_case_count: 0u64,
+        has_application: false
+    });
+    match (plain_stats.clause_frames_allocated == 0u64) && (plain_stats.subject_scopes_entered == 1u64) && (plain_stats.member_type_scans == 0u64)
+            && (enum_stats.subject_scopes_entered == 0u64) && (enum_stats.case_enclosing_pushes == 0u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
