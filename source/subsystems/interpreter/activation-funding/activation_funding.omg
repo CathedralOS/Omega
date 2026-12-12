@@ -309,23 +309,23 @@ machine include_frame(
 }
 
 // Last-wins frame slot lookup matching `BTreeMap::from_iter` / `FrameTable`.
-machine find_frame_slot_loop(
+// Scans in reverse to return immediately on the final matching slot.
+machine find_frame_slot_rev(
     frames: @[TaskFrameRow],
     target_id: u64,
-    idx: u64,
-    found: SlotOption
+    remaining: u64
 ) -> SlotOption
-    requires idx <= frames.length
-    terminates by frames.length - idx
+    requires remaining <= frames.length
+    terminates by remaining
 {
-    match idx < frames.length {
-        false -> found,
-        true -> {
-            let next_found: SlotOption = match frames[idx].identity == target_id {
+    match remaining == 0u64 {
+        true -> SlotOption { found: false, slot: 0u64 },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match frames[idx].identity == target_id {
                 true -> SlotOption { found: true, slot: idx },
-                false -> found
-            };
-            find_frame_slot_loop(frames, target_id, idx + 1u64, next_found)
+                false -> find_frame_slot_rev(frames, target_id, idx)
+            }
         }
     }
 }
@@ -334,7 +334,99 @@ public machine find_frame_slot(
     frames: @[TaskFrameRow],
     target_id: u64
 ) -> SlotOption {
-    find_frame_slot_loop(frames, target_id, 0u64, SlotOption { found: false, slot: 0u64 })
+    find_frame_slot_rev(frames, target_id, frames.length)
+}
+
+// O(1) empty/endpoint/dense-base + narrowed interior binary search over strictly sorted frame rows,
+// mirroring `FrameTable::slot`.
+public machine find_sorted_frame_slot(
+    frames: @[TaskFrameRow],
+    target_id: u64
+) -> SlotOption {
+    match frames.length == 0u64 {
+        true -> SlotOption { found: false, slot: 0u64 },
+        false -> {
+            let first_id: u64 = frames[0u64].identity;
+            match target_id == first_id {
+                true -> SlotOption { found: true, slot: 0u64 },
+                false ->
+                    match target_id < first_id {
+                        true -> SlotOption { found: false, slot: 0u64 },
+                        false -> {
+                            let last_index: u64 = frames.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> SlotOption { found: false, slot: 0u64 },
+                                false -> {
+                                    let last_id: u64 = frames[last_index].identity;
+                                    match target_id == last_id {
+                                        true -> SlotOption { found: true, slot: last_index },
+                                        false ->
+                                            match target_id > last_id || last_index <= 1u64 {
+                                                true -> SlotOption { found: false, slot: 0u64 },
+                                                false -> {
+                                                    let offset: u64 = target_id - first_id;
+                                                    match last_id >= first_id && last_id - first_id == last_index {
+                                                        true ->
+                                                            match offset < frames.length {
+                                                                true -> SlotOption { found: true, slot: offset },
+                                                                false -> SlotOption { found: false, slot: 0u64 }
+                                                            },
+                                                        false ->
+                                                            match offset < last_index && offset < frames.length {
+                                                                true ->
+                                                                    match frames[offset].identity == target_id {
+                                                                        true -> SlotOption { found: true, slot: offset },
+                                                                        false -> bsearch(frames, target_id, 1u64, last_index)
+                                                                    },
+                                                                false -> bsearch(frames, target_id, 1u64, last_index)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine bsearch(
+        frames: @[TaskFrameRow],
+        target_id: u64,
+        low_index: u64,
+        high_index: u64
+    ) -> SlotOption
+        requires low_index <= high_index && high_index <= frames.length
+        terminates by high_index - low_index
+    {
+        transition low_index < high_index {
+            true -> {
+                let mid: u64 = low_index + ((high_index - low_index) / 2u64);
+                let mid_id: u64 = frames[mid].identity;
+                match mid_id == target_id {
+                    true -> SlotOption { found: true, slot: mid },
+                    false ->
+                        match mid_id < target_id {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> bsearch(frames, target_id, next_low, high_index),
+                                    false -> SlotOption { found: false, slot: 0u64 }
+                                }
+                            },
+                            false ->
+                                match mid - low_index < high_index - low_index {
+                                    true -> bsearch(frames, target_id, low_index, mid),
+                                    false -> SlotOption { found: false, slot: 0u64 }
+                                }
+                        }
+                }
+            },
+            _ -> SlotOption { found: false, slot: 0u64 }
+        }
+    }
 }
 
 data PushCalleesResult [copy] {
