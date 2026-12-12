@@ -225,84 +225,83 @@ machine props_equal_loop(
     stack_a: @mutable [u32],
     stack_b: @mutable [u32],
     top: u32,
-    fuel: u32
+    rem_expansions: u32
 ) -> bool
+    requires top <= 16u32 && rem_expansions <= 64u32
     reaches none
-    terminates by fuel
+    terminates by 17u32 * rem_expansions + top
 {
     match top == 0u32 {
         true -> true,
-        _ ->
-            match fuel == 0u32 {
+        _ -> {
+            let next_top: u32 = top - 1u32;
+            match (next_top as u64) >= stack_a.length || (next_top as u64) >= stack_b.length {
                 true -> false,
                 _ -> {
-                    let next_top: u32 = top - 1u32;
-                    match (next_top as u64) >= stack_a.length || (next_top as u64) >= stack_b.length {
-                        true -> false,
+                    let a: u32 = stack_a[next_top as u64];
+                    let b: u32 = stack_b[next_top as u64];
+                    match a == b {
+                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
                         _ -> {
-                            let a: u32 = stack_a[next_top as u64];
-                            let b: u32 = stack_b[next_top as u64];
-                            match a == b {
-                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, fuel - 1u32),
+                            let a_idx: u64 = a as u64;
+                            let b_idx: u64 = b as u64;
+                            match a_idx >= props.length || b_idx >= props.length {
+                                true -> false,
                                 _ -> {
-                                    let a_idx: u64 = a as u64;
-                                    let b_idx: u64 = b as u64;
-                                    match a_idx >= props.length || b_idx >= props.length {
+                                    let pa: PropDesc = props[a_idx];
+                                    let pb: PropDesc = props[b_idx];
+                                    match pa.kind != pb.kind {
                                         true -> false,
-                                        _ -> {
-                                            let pa: PropDesc = props[a_idx];
-                                            let pb: PropDesc = props[b_idx];
-                                            match pa.kind != pb.kind {
-                                                true -> false,
+                                        _ ->
+                                            match pa.kind {
+                                                0u8 ->
+                                                    match pa.lhs == pb.lhs {
+                                                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                        _ -> false
+                                                    },
+                                                1u8 ->
+                                                    match pa.lhs == pb.lhs && pa.rhs == pb.rhs {
+                                                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                        _ -> false
+                                                    },
+                                                2u8 -> {
+                                                    let t0: u64 = next_top as u64;
+                                                    let t1: u64 = t0 + 1u64;
+                                                    match rem_expansions == 0u32 || t1 >= stack_a.length || t1 >= stack_b.length || next_top + 2u32 > 16u32 {
+                                                        true -> false,
+                                                        _ -> {
+                                                            stack_a[t0] = pa.lhs;
+                                                            stack_b[t0] = pb.lhs;
+                                                            stack_a[t1] = pa.rhs;
+                                                            stack_b[t1] = pb.rhs;
+                                                            let next_rem: u32 = rem_expansions - 1u32;
+                                                            let pushed: u32 = next_top + 2u32;
+                                                            props_equal_loop(props, prop_lists, stack_a, stack_b, pushed, next_rem)
+                                                        }
+                                                    }
+                                                },
                                                 _ ->
-                                                    match pa.kind {
-                                                        0u8 ->
-                                                            match pa.lhs == pb.lhs {
-                                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, fuel - 1u32),
+                                                    match rem_expansions == 0u32 || pa.slice_len != pb.slice_len {
+                                                        true -> false,
+                                                        _ -> {
+                                                            let pushed: u32 = push_prop_pairs(
+                                                                prop_lists,
+                                                                pa.slice_start,
+                                                                pb.slice_start,
+                                                                pa.slice_len,
+                                                                0u32,
+                                                                stack_a,
+                                                                stack_b,
+                                                                next_top
+                                                            );
+                                                            let next_rem: u32 = rem_expansions - 1u32;
+                                                            match pushed <= 16u32 && 17u32 * next_rem + pushed < 17u32 * rem_expansions + top {
+                                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, pushed, next_rem),
                                                                 _ -> false
-                                                            },
-                                                        1u8 ->
-                                                            match pa.lhs == pb.lhs && pa.rhs == pb.rhs {
-                                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, fuel - 1u32),
-                                                                _ -> false
-                                                            },
-                                                        2u8 -> {
-                                                            let t0: u64 = next_top as u64;
-                                                            let t1: u64 = t0 + 1u64;
-                                                            match t1 >= stack_a.length || t1 >= stack_b.length || next_top > 65536u32 {
-                                                                true -> false,
-                                                                _ -> {
-                                                                    stack_a[t0] = pa.lhs;
-                                                                    stack_b[t0] = pb.lhs;
-                                                                    stack_a[t1] = pa.rhs;
-                                                                    stack_b[t1] = pb.rhs;
-                                                                    props_equal_loop(props, prop_lists, stack_a, stack_b, next_top + 2u32, fuel - 1u32)
-                                                                }
                                                             }
-                                                        },
-                                                        _ ->
-                                                            match pa.slice_len != pb.slice_len {
-                                                                true -> false,
-                                                                _ -> {
-                                                                    let pushed: u32 = push_prop_pairs(
-                                                                        prop_lists,
-                                                                        pa.slice_start,
-                                                                        pb.slice_start,
-                                                                        pa.slice_len,
-                                                                        0u32,
-                                                                        stack_a,
-                                                                        stack_b,
-                                                                        next_top
-                                                                    );
-                                                                    match pushed == INVALID_TERM {
-                                                                        true -> false,
-                                                                        _ -> props_equal_loop(props, prop_lists, stack_a, stack_b, pushed, fuel - 1u32)
-                                                                    }
-                                                                }
-                                                            }
+                                                        }
                                                     }
                                             }
-                                        }
                                     }
                                 }
                             }
@@ -310,6 +309,7 @@ machine props_equal_loop(
                     }
                 }
             }
+        }
     }
 }
 

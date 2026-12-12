@@ -6,18 +6,14 @@ public data BitwisePrefixImage [copy] {
 
 machine bit_length_u64_step(
     x: u64,
-    acc: u8,
-    fuel: u8
+    acc: u8
 ) -> u8
-    terminates by fuel
+    requires acc <= 64u8
+    terminates by 64u8 - acc
 {
-    match fuel == 0u8 || x == 0u64 {
+    match x == 0u64 || acc >= 64u8 {
         true -> acc,
-        false ->
-            match acc < 64u8 {
-                true -> bit_length_u64_step(x >> 1u8, acc + 1u8, fuel - 1u8),
-                false -> acc
-            }
+        false -> bit_length_u64_step(x >> 1u8, acc + 1u8)
     }
 }
 
@@ -31,7 +27,7 @@ public machine bitwise_prefix_image(
         true -> BitwisePrefixImage { valid: false, lower: 0u64, upper: 0u64 },
         false -> {
             let diff: u64 = lower ^ upper;
-            let differing_bits: u8 = bit_length_u64_step(diff, 0u8, 65u8);
+            let differing_bits: u8 = bit_length_u64_step(diff, 0u8);
             let low: u64 = match differing_bits >= 64u8 {
                 true -> 18446744073709551615u64,
                 false -> (1u64 << differing_bits) - 1u64

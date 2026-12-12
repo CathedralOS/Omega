@@ -64,29 +64,29 @@ public data ChainCheck [copy] {
 
 machine bit_length_u64_loop(
     v: u64,
-    bits: u32,
-    fuel: u32
+    bits: u32
 ) -> u32
+    requires bits <= 64u32
     reaches none
-    terminates by fuel
+    terminates by 64u32 - bits
 {
-    match fuel == 0u32 || v == 0u64 {
+    match bits == 64u32 || v == 0u64 {
         true -> bits,
-        _ -> bit_length_u64_loop(v >> 1u64, bits +% 1u32, fuel - 1u32)
+        _ -> bit_length_u64_loop(v >> 1u64, bits + 1u32)
     }
 }
 
 machine trailing_zeros_u64_loop(
     v: u64,
-    tz: u32,
-    fuel: u32
+    tz: u32
 ) -> u32
+    requires tz <= 64u32
     reaches none
-    terminates by fuel
+    terminates by 64u32 - tz
 {
-    match fuel == 0u32 || (v & 1u64) != 0u64 {
+    match tz == 64u32 || (v & 1u64) != 0u64 {
         true -> tz,
-        _ -> trailing_zeros_u64_loop(v >> 1u64, tz +% 1u32, fuel - 1u32)
+        _ -> trailing_zeros_u64_loop(v >> 1u64, tz + 1u32)
     }
 }
 
@@ -95,7 +95,7 @@ public machine bit_length_u64(
 ) -> u32
     reaches none
 {
-    bit_length_u64_loop(v, 0u32, 64u32)
+    bit_length_u64_loop(v, 0u32)
 }
 
 public machine trailing_zeros_u64(
@@ -105,7 +105,7 @@ public machine trailing_zeros_u64(
 {
     match v == 0u64 {
         true -> 64u32,
-        _ -> trailing_zeros_u64_loop(v, 0u32, 64u32)
+        _ -> trailing_zeros_u64_loop(v, 0u32)
     }
 }
 
