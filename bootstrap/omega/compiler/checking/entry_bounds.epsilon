@@ -1132,7 +1132,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             true -> proved_order(index, self.prove_sum_ceiling_at(source, state_index, before,
                 argument, bound.offset, bound.field,
                 self.parser.call_arguments[first_argument + other], bound.right_offset, bound.right_field,
-                bound.maximum, guard, truth))
+                bound.maximum, bound.ceiling_high, guard, truth))
             _ -> unsupported()
         }
     }
