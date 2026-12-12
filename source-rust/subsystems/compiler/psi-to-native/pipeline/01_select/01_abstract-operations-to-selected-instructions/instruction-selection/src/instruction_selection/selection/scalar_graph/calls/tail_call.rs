@@ -175,6 +175,83 @@ fn attach_relocated_provenance(
     updated.work_settles_only_claimed_sites().then_some(updated)
 }
 
+fn has_candidate_tail_call(function: &SelectedFunction) -> bool {
+    for block in &function.blocks {
+        let SelectedTerminator::Return { instruction, .. } = &block.terminator else {
+            continue;
+        };
+        let insts = &block.instructions;
+        if insts.is_empty() {
+            continue;
+        }
+        match instruction.kind {
+            SelectedInstructionKind::ReturnUnit => {
+                if matches!(
+                    insts[insts.len() - 1].kind,
+                    SelectedInstructionKind::CallUnit {
+                        target: SelectedCallTarget::Machine(_)
+                    }
+                ) {
+                    return true;
+                }
+            }
+            SelectedInstructionKind::ReturnScalar => {
+                let [ret_op] = instruction.operands.as_slice() else {
+                    continue;
+                };
+                let mut current_register = ret_op.virtual_register;
+                let mut cursor = insts.len();
+                while cursor > 0 {
+                    let prev = &insts[cursor - 1];
+                    if is_pure_identity_copy(prev)
+                        && prev.operands[1].virtual_register == current_register
+                    {
+                        current_register = prev.operands[0].virtual_register;
+                        cursor -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                if cursor > 0 {
+                    let call_inst = &insts[cursor - 1];
+                    if matches!(
+                        call_inst.kind,
+                        SelectedInstructionKind::CallScalar {
+                            target: SelectedCallTarget::Machine(_)
+                        }
+                    ) && call_inst.operands.last().is_some_and(|op| {
+                        op.access == RegisterOperandAccess::Def
+                            && op.virtual_register == current_register
+                    }) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn collect_sorted_foreign_call_ops(function: &SelectedFunction) -> Vec<OperationId> {
+    let mut foreign_call_ops = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) {
+                foreign_call_ops.extend(inst.provenance.operations.iter().copied());
+            }
+        }
+    }
+    if foreign_call_ops.len() > 1 {
+        foreign_call_ops.sort_unstable();
+        foreign_call_ops.dedup();
+    }
+    foreign_call_ops
+}
+
 pub(crate) fn promote(
     function: &mut SelectedFunction,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -183,6 +260,7 @@ pub(crate) fn promote(
 ) -> Result<(), SelectedInstructionError> {
     if hardware_entry.is_some()
         || !function.local_storage_slots.is_empty()
+        || function.calls.is_empty()
         || source
             .structural
             .as_ref()
@@ -201,34 +279,30 @@ pub(crate) fn promote(
     {
         return Ok(());
     }
+    if !has_candidate_tail_call(function) {
+        return Ok(());
+    }
 
     let catalog = environment.constraints();
     let physical = environment.physical();
     let use_counts = count_vreg_uses(function);
-    let max_inst_id = function
-        .instructions_and_terminators()
-        .map(|inst| inst.id.0 as usize)
-        .max()
-        .unwrap_or(0);
-    let mut has_mem_access = vec![false; max_inst_id + 1];
-    for access in &function.memory_accesses {
-        if let Some(flag) = has_mem_access.get_mut(access.instruction.0 as usize) {
-            *flag = true;
-        }
-    }
-    let mut foreign_call_ops = Vec::new();
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            ) {
-                foreign_call_ops.extend(inst.provenance.operations.iter().copied());
+    let has_mem_access = if function.memory_accesses.is_empty() {
+        Vec::new()
+    } else {
+        let max_inst_id = function
+            .instructions_and_terminators()
+            .map(|inst| inst.id.0 as usize)
+            .max()
+            .unwrap_or(0);
+        let mut flags = vec![false; max_inst_id + 1];
+        for access in &function.memory_accesses {
+            if let Some(flag) = flags.get_mut(access.instruction.0 as usize) {
+                *flag = true;
             }
         }
-    }
-    foreign_call_ops.sort_unstable();
-    foreign_call_ops.dedup();
+        flags
+    };
+    let mut foreign_call_ops: Option<Vec<OperationId>> = None;
 
     let mut any_changed = false;
     for block_index in 0..function.blocks.len() {
@@ -236,7 +310,7 @@ pub(crate) fn promote(
             SelectedTerminator::Return {
                 instruction,
                 psi_return_edge,
-            } => (instruction.clone(), *psi_return_edge),
+            } => (instruction, *psi_return_edge),
             _ => continue,
         };
         if has_mem_access
@@ -367,13 +441,20 @@ pub(crate) fn promote(
                             | SelectedInstructionKind::SaveFloatingControl { .. }
                             | SelectedInstructionKind::RestoreFloatingControl { .. }
                     )
-                    || prev
+                {
+                    continue;
+                }
+                if !prev.provenance.operations.is_empty() {
+                    let sorted_foreign_call_ops = foreign_call_ops
+                        .get_or_insert_with(|| collect_sorted_foreign_call_ops(function));
+                    if prev
                         .provenance
                         .operations
                         .iter()
-                        .any(|op| foreign_call_ops.binary_search(op).is_ok())
-                {
-                    continue;
+                        .any(|op| sorted_foreign_call_ops.binary_search(op).is_ok())
+                    {
+                        continue;
+                    }
                 }
                 let Some(updated) = attach_relocated_provenance(
                     &prev.provenance,
