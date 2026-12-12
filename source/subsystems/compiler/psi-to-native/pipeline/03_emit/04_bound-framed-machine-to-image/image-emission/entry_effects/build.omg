@@ -1,0 +1,8 @@
+use entry_effects_test.omg as eetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_entry_effects" };
+    _ = builder.tests.group::<|eetest|::EntryEffectsTests::run>();
+}

@@ -64,6 +64,12 @@ fn lookup_closing(
     )],
     block: selected_instructions::SelectedBlockId,
 ) -> Option<FixedPrecoloredSourceSegmentHome> {
+    let direct = block.0 as usize;
+    if let Some(&(candidate, home)) = closing.get(direct)
+        && candidate == block
+    {
+        return Some(home);
+    }
     closing
         .binary_search_by_key(&block, |&(b, _)| b)
         .ok()
@@ -78,7 +84,7 @@ fn upsert_closing(
     block: selected_instructions::SelectedBlockId,
     home: FixedPrecoloredSourceSegmentHome,
 ) {
-    if closing.last().is_some_and(|&(last, _)| last < block) {
+    if closing.last().is_none_or(|&(last, _)| last < block) {
         closing.push((block, home));
         return;
     }
