@@ -284,6 +284,14 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub(super) fn insert(&mut self, key: K, value: V) {
+        if self
+            .entries
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < key)
+        {
+            self.entries.push((key, value));
+            return;
+        }
         match self.entries.binary_search_by(|(k, _)| k.cmp(&key)) {
             Ok(i) => self.entries[i].1 = value,
             Err(i) => self.entries.insert(i, (key, value)),
@@ -291,7 +299,15 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub(super) fn entry(&mut self, key: K) -> FlatMapEntry<'_, K, V> {
-        let pos = self.entries.binary_search_by(|(k, _)| k.cmp(&key));
+        let pos = if self
+            .entries
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < key)
+        {
+            Err(self.entries.len())
+        } else {
+            self.entries.binary_search_by(|(k, _)| k.cmp(&key))
+        };
         FlatMapEntry {
             entries: &mut self.entries,
             key,
@@ -332,11 +348,24 @@ impl<K: Ord, V> FlatMap<K, V> {
 
 impl<K: Ord, V> FromIterator<(K, V)> for FlatMap<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
-        let mut map = Self::new();
-        for (k, v) in iter {
-            map.insert(k, v);
+        let mut entries: Vec<(K, V)> = iter.into_iter().collect();
+        if entries.len() > 1 && !entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+                entries.sort_by(|left, right| left.0.cmp(&right.0));
+            }
+            let mut compacted: Vec<(K, V)> = Vec::with_capacity(entries.len());
+            for (key, value) in entries {
+                if let Some(last) = compacted.last_mut()
+                    && last.0 == key
+                {
+                    last.1 = value;
+                } else {
+                    compacted.push((key, value));
+                }
+            }
+            entries = compacted;
         }
-        map
+        Self { entries }
     }
 }
 
@@ -375,6 +404,10 @@ impl<K: Ord> FlatSet<K> {
     }
 
     pub(super) fn insert(&mut self, key: K) -> bool {
+        if self.entries.last().is_none_or(|last_key| *last_key < key) {
+            self.entries.push(key);
+            return true;
+        }
         match self.entries.binary_search(&key) {
             Ok(_) => false,
             Err(i) => {
@@ -390,16 +423,24 @@ impl<K: Ord> FlatSet<K> {
 
     pub(super) fn extend<I: IntoIterator<Item = K>>(&mut self, iter: I) {
         self.entries.extend(iter);
-        self.entries.sort();
-        self.entries.dedup();
+        if self.entries.len() > 1 {
+            if !self.entries.is_sorted() {
+                self.entries.sort_unstable();
+            }
+            self.entries.dedup();
+        }
     }
 }
 
 impl<K: Ord> FromIterator<K> for FlatSet<K> {
     fn from_iter<I: IntoIterator<Item = K>>(iter: I) -> Self {
         let mut entries: Vec<K> = iter.into_iter().collect();
-        entries.sort();
-        entries.dedup();
+        if entries.len() > 1 {
+            if !entries.is_sorted() {
+                entries.sort_unstable();
+            }
+            entries.dedup();
+        }
         Self { entries }
     }
 }

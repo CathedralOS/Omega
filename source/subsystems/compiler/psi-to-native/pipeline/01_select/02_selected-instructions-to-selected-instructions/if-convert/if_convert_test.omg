@@ -118,3 +118,101 @@ public machine test_arm_safety_chains_and_mdefs()
     require_true(a1.admitted && a1.shared_count == 3u64 && a1.asymmetric_count == 2u64);
     require_true(!a2.admitted && a2.shared_count == 3u64 && a2.asymmetric_count == 2u64);
 }
+
+public machine test_trailing_flag_group_hoisting()
+    satisfies IfConvertTests::run
+    crashes? Trap
+{
+    let empty_defs: [u32; 1] = [0u32];
+    let empty_reads: [u32; 1] = [0u32];
+
+    // 1. Compare at the end of header (no trailing consumers): found at last index.
+    let tail_compare: [|ic|::TrailingHeaderInstruction; 2] = [
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: false,
+            can_step_past: false,
+            defined_register_start: 0u64,
+            defined_register_count: 0u64
+        },
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: true,
+            can_step_past: false,
+            defined_register_start: 0u64,
+            defined_register_count: 0u64
+        }
+    ];
+    let direct: |ic|::TrailingFlagGroupResult = |ic|::find_trailing_flag_group_start(@tail_compare[..], 2u64, @empty_defs[..], @empty_reads[..], 0u64);
+    require_true(direct.found && direct.start_index == 1u64);
+
+    // 2. Compare followed by MaterializeBoolean (defines v10) and CopyI64 (defines v11).
+    // Arm reads only v3 and v4 -> safe to hoist before index 1.
+    let header_with_consumers: [|ic|::TrailingHeaderInstruction; 4] = [
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: false,
+            can_step_past: false,
+            defined_register_start: 0u64,
+            defined_register_count: 0u64
+        },
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: true,
+            can_step_past: false,
+            defined_register_start: 0u64,
+            defined_register_count: 0u64
+        },
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: false,
+            can_step_past: true,
+            defined_register_start: 0u64,
+            defined_register_count: 1u64
+        },
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: false,
+            can_step_past: true,
+            defined_register_start: 1u64,
+            defined_register_count: 1u64
+        }
+    ];
+    let consumer_defs: [u32; 2] = [10u32, 11u32];
+    let disjoint_arm_reads: [u32; 2] = [3u32, 4u32];
+    let hoisted: |ic|::TrailingFlagGroupResult = |ic|::find_trailing_flag_group_start(
+        @header_with_consumers[..],
+        4u64,
+        @consumer_defs[..],
+        @disjoint_arm_reads[..],
+        2u64
+    );
+    require_true(hoisted.found && hoisted.start_index == 1u64);
+
+    // 3. Negative case: arm reads v10 (materialized boolean from trailing tail) -> rejected.
+    let conflicting_arm_reads: [u32; 2] = [3u32, 10u32];
+    let rejected_dep: |ic|::TrailingFlagGroupResult = |ic|::find_trailing_flag_group_start(
+        @header_with_consumers[..],
+        4u64,
+        @consumer_defs[..],
+        @conflicting_arm_reads[..],
+        2u64
+    );
+    require_true(!rejected_dep.found);
+
+    // 4. Negative case: trailing instruction cannot be stepped past (e.g. flag-clobbering ALU / call).
+    let blocked_tail: [|ic|::TrailingHeaderInstruction; 2] = [
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: true,
+            can_step_past: false,
+            defined_register_start: 0u64,
+            defined_register_count: 0u64
+        },
+        |ic|::TrailingHeaderInstruction {
+            defines_all_condition_flags: false,
+            can_step_past: false,
+            defined_register_start: 0u64,
+            defined_register_count: 0u64
+        }
+    ];
+    let rejected_tail: |ic|::TrailingFlagGroupResult = |ic|::find_trailing_flag_group_start(@blocked_tail[..], 2u64, @empty_defs[..], @empty_reads[..], 0u64);
+    require_true(!rejected_tail.found);
+
+    // 5. Empty header -> rejected.
+    let empty_res: |ic|::TrailingFlagGroupResult = |ic|::find_trailing_flag_group_start(@blocked_tail[..], 0u64, @empty_defs[..], @empty_reads[..], 0u64);
+    require_true(!empty_res.found);
+}

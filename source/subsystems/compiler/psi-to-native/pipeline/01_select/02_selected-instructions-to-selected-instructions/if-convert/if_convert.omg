@@ -54,6 +54,18 @@ public data MdefAudit [copy] {
     asymmetric_count: u64;
 }
 
+public data TrailingHeaderInstruction [copy] {
+    defines_all_condition_flags: bool;
+    can_step_past: bool;
+    defined_register_start: u64;
+    defined_register_count: u64;
+}
+
+public data TrailingFlagGroupResult [copy] {
+    found: bool;
+    start_index: u64;
+}
+
 // Mirrors `if_convert.rs::local_frame_load_matches`.
 public machine local_frame_load_matches(
     store_slot: u32,
@@ -361,6 +373,165 @@ public machine audit_diamond_mdefs(
                     asymmetric_count: asym
                 }
             }
+        }
+    }
+}
+
+// Mirrors `if_convert.rs::find_trailing_flag_group_start`.
+// Walks backwards from the end of `header_instructions[0..header_count]` past
+// trailing pure, non-flag-clobbering instructions (`MaterializeBoolean*`,
+// `SelectI64`, `CopyI64`, `MaterializeI64`, `AddressOffset`) to locate the
+// defining pure condition-flag setter, rejecting if any arm read touches a
+// virtual register defined in that trailing tail.
+public machine find_trailing_flag_group_start(
+    header_instructions: @[TrailingHeaderInstruction],
+    header_count: u64,
+    header_defined_registers: @[u32],
+    arm_read_registers: @[u32],
+    arm_read_count: u64
+) -> TrailingFlagGroupResult
+    requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length
+{
+    scan_header(header_instructions, header_count, header_defined_registers, arm_read_registers, arm_read_count, header_count, false)
+
+    machine scan_header(
+        header_instructions: @[TrailingHeaderInstruction],
+        header_count: u64,
+        header_defined_registers: @[u32],
+        arm_read_registers: @[u32],
+        arm_read_count: u64,
+        remaining: u64,
+        tail_has_defs: bool
+    ) -> TrailingFlagGroupResult
+        requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && remaining <= header_count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let instruction_index: u64 = remaining - 1u64;
+                let row: TrailingHeaderInstruction = header_instructions[instruction_index];
+                transition row.defines_all_condition_flags {
+                    true -> {
+                        transition !tail_has_defs {
+                            true -> TrailingFlagGroupResult { found: true, start_index: instruction_index },
+                            _ -> {
+                                let conflict: bool = tail_conflicts_with_arms(
+                                    header_instructions,
+                                    instruction_index + 1u64,
+                                    header_count,
+                                    header_defined_registers,
+                                    arm_read_registers,
+                                    arm_read_count
+                                );
+                                match conflict {
+                                    true -> TrailingFlagGroupResult { found: false, start_index: 0u64 },
+                                    _ -> TrailingFlagGroupResult { found: true, start_index: instruction_index }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition !row.can_step_past {
+                            true -> TrailingFlagGroupResult { found: false, start_index: 0u64 },
+                            _ ->
+                                scan_header(
+                                    header_instructions,
+                                    header_count,
+                                    header_defined_registers,
+                                    arm_read_registers,
+                                    arm_read_count,
+                                    instruction_index,
+                                    tail_has_defs || row.defined_register_count > 0u64
+                                )
+                        }
+                    }
+                }
+            },
+            _ -> TrailingFlagGroupResult { found: false, start_index: 0u64 }
+        }
+    }
+
+    machine tail_conflicts_with_arms(
+        header_instructions: @[TrailingHeaderInstruction],
+        tail_index: u64,
+        header_count: u64,
+        header_defined_registers: @[u32],
+        arm_read_registers: @[u32],
+        arm_read_count: u64
+    ) -> bool
+        requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && tail_index <= header_count
+        terminates by header_count - tail_index
+    {
+        transition tail_index < header_count {
+            true -> {
+                let row: TrailingHeaderInstruction = header_instructions[tail_index];
+                let range_valid: bool = row.defined_register_start <= header_defined_registers.length && row.defined_register_count <= header_defined_registers.length - row.defined_register_start;
+                let row_conflicts: bool = match range_valid {
+                    true ->
+                        instruction_defs_conflict(
+                            header_defined_registers,
+                            row.defined_register_start,
+                            row.defined_register_start + row.defined_register_count,
+                            arm_read_registers,
+                            arm_read_count
+                        ),
+                    _ -> false
+                };
+                transition row_conflicts {
+                    true -> true,
+                    _ ->
+                        tail_conflicts_with_arms(
+                            header_instructions,
+                            tail_index + 1u64,
+                            header_count,
+                            header_defined_registers,
+                            arm_read_registers,
+                            arm_read_count
+                        )
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine instruction_defs_conflict(
+        header_defined_registers: @[u32],
+        def_index: u64,
+        def_end: u64,
+        arm_read_registers: @[u32],
+        arm_read_count: u64
+    ) -> bool
+        requires def_end <= header_defined_registers.length && def_index <= def_end && arm_read_count <= arm_read_registers.length
+        terminates by def_end - def_index
+    {
+        transition def_index < def_end {
+            true -> {
+                transition arm_reads_register(arm_read_registers, 0u64, arm_read_count, header_defined_registers[def_index]) {
+                    true -> true,
+                    _ -> instruction_defs_conflict(header_defined_registers, def_index + 1u64, def_end, arm_read_registers, arm_read_count)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine arm_reads_register(
+        arm_read_registers: @[u32],
+        read_index: u64,
+        arm_read_count: u64,
+        target_register: u32
+    ) -> bool
+        requires arm_read_count <= arm_read_registers.length && read_index <= arm_read_count
+        terminates by arm_read_count - read_index
+    {
+        transition read_index < arm_read_count {
+            true -> {
+                transition arm_read_registers[read_index] == target_register {
+                    true -> true,
+                    _ -> arm_reads_register(arm_read_registers, read_index + 1u64, arm_read_count, target_register)
+                }
+            },
+            _ -> false
         }
     }
 }
