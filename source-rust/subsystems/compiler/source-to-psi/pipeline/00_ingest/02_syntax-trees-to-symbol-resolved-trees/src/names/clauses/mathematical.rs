@@ -33,20 +33,24 @@ pub(in crate::names) fn local_arrow_binders(
     parameters: &arena::RetainedArena<MathematicalParameter>,
     types: &arena::RetainedArena<MathematicalType>,
 ) -> Vec<MathematicalTypeHandle> {
-    let mut pending = vec![definition.result];
-    pending.extend(
-        parameters
-            .span_or_empty(definition.parameters)
-            .iter()
-            .map(|param| param.ty),
-    );
+    let mut pending = Vec::new();
+    let push_if_compound = |handle: MathematicalTypeHandle,
+                            pending: &mut Vec<MathematicalTypeHandle>| {
+        if !matches!(types.get(handle), MathematicalType::Ordinary(_)) {
+            pending.push(handle);
+        }
+    };
+    push_if_compound(definition.result, &mut pending);
+    for param in parameters.span_or_empty(definition.parameters) {
+        push_if_compound(param.ty, &mut pending);
+    }
     if let MathematicalBody::DependentArrow { binders, .. } = definition.body {
-        pending.extend(
-            parameters
-                .span_or_empty(binders)
-                .iter()
-                .map(|param| param.ty),
-        );
+        for param in parameters.span_or_empty(binders) {
+            push_if_compound(param.ty, &mut pending);
+        }
+    }
+    if pending.is_empty() {
+        return Vec::new();
     }
     let mut result = Vec::new();
     collect_arrow_binders(pending, types, &mut result);
@@ -57,6 +61,9 @@ pub(in crate::names) fn local_arrow_binders_in_type(
     root: MathematicalTypeHandle,
     types: &arena::RetainedArena<MathematicalType>,
 ) -> Vec<MathematicalTypeHandle> {
+    if matches!(types.get(root), MathematicalType::Ordinary(_)) {
+        return Vec::new();
+    }
     let mut result = Vec::new();
     collect_arrow_binders(vec![root], types, &mut result);
     result
@@ -373,7 +380,6 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
     };
 
     let mut local_type_parameters = Vec::new();
-    let mut body_type_parameters = Vec::new();
     for definition in definitions {
         local_type_parameters.clear();
         for binder in data_type_parameters.span_mut_or_empty(definition.binders) {
@@ -416,31 +422,8 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
             });
         }
         // A return type can mention every preceding formal but no body-local binder.
-        let (arrow_binders, term) = match definition.body {
-            MathematicalBody::Definition(term) => (arena::HandleSpan::empty(), Some(term)),
-            MathematicalBody::DependentArrow { binders, body } => (binders, Some(body)),
-            MathematicalBody::Assumption => (arena::HandleSpan::empty(), None),
-        };
-        if !arrow_binders.is_empty() {
-            body_type_parameters.clear();
-            body_type_parameters.extend(local_type_parameters.iter().cloned());
-            for parameter in mathematical_parameters.span_or_empty(arrow_binders) {
-                resolve_mathematical_type(
-                    definition.symbol,
-                    parameter.ty,
-                    &mut body_type_parameters,
-                    expressions,
-                    child_type_references,
-                    mathematical_types,
-                );
-                body_type_parameters.push(TypeParameter {
-                    name: parameter.name.clone(),
-                    symbol: parameter.symbol,
-                    kind: TypeParameterKind::Type,
-                    bounds: Default::default(),
-                });
-            }
-        }
+        // Resolve it before appending `arrow_binders` in place so the body reuses
+        // `local_type_parameters` without cloning the scope vector.
         resolve_mathematical_type(
             definition.symbol,
             definition.result,
@@ -449,19 +432,37 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
             child_type_references,
             mathematical_types,
         );
-        let Some(term) = term else { continue };
-        let term_scope = if arrow_binders.is_empty() {
-            &local_type_parameters
-        } else {
-            &body_type_parameters
+        let (arrow_binders, term) = match definition.body {
+            MathematicalBody::Definition(term) => (arena::HandleSpan::empty(), Some(term)),
+            MathematicalBody::DependentArrow { binders, body } => (binders, Some(body)),
+            MathematicalBody::Assumption => (arena::HandleSpan::empty(), None),
         };
+        let Some(term) = term else { continue };
+        if !arrow_binders.is_empty() {
+            for parameter in mathematical_parameters.span_or_empty(arrow_binders) {
+                resolve_mathematical_type(
+                    definition.symbol,
+                    parameter.ty,
+                    &mut local_type_parameters,
+                    expressions,
+                    child_type_references,
+                    mathematical_types,
+                );
+                local_type_parameters.push(TypeParameter {
+                    name: parameter.name.clone(),
+                    symbol: parameter.symbol,
+                    kind: TypeParameterKind::Type,
+                    bounds: Default::default(),
+                });
+            }
+        }
         assign_expression_symbols(
             expressions,
             child_type_references,
             type_constraints,
             symbols,
             definition.symbol,
-            term_scope,
+            &local_type_parameters,
             term,
         );
     }
@@ -472,15 +473,15 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
     if has_data_math_fields {
         for data in &program.roots.data_definitions {
             let members = data_members.span_or_empty(data.members);
-            if !members.iter().any(|member| {
+            let Some(last_math_member) = members.iter().rposition(|member| {
                 matches!(
                     member,
                     crate::source_resolved::data::DataMember::Field(field)
                         if field.mathematical_type.is_some()
                 )
-            }) {
+            }) else {
                 continue;
-            }
+            };
             scope.clear();
             scope.extend(
                 data_type_parameters
@@ -488,7 +489,7 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                     .iter()
                     .cloned(),
             );
-            for member in members {
+            for (index, member) in members[..=last_math_member].iter().enumerate() {
                 if let crate::source_resolved::data::DataMember::Field(field) = member {
                     if let Some(root) = field.mathematical_type {
                         resolve_mathematical_type(
@@ -500,12 +501,14 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                             mathematical_types,
                         );
                     }
-                    scope.push(TypeParameter {
-                        name: field.name.clone(),
-                        symbol: field.symbol,
-                        kind: TypeParameterKind::Type,
-                        bounds: Default::default(),
-                    });
+                    if index < last_math_member {
+                        scope.push(TypeParameter {
+                            name: field.name.clone(),
+                            symbol: field.symbol,
+                            kind: TypeParameterKind::Type,
+                            bounds: Default::default(),
+                        });
+                    }
                 }
             }
         }
@@ -515,9 +518,12 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
         let trait_machine_signatures = &program.tables.declarations.trait_machine_signatures;
         for trait_definition in &program.roots.traits {
             let fields = trait_fields.span_or_empty(trait_definition.fields);
-            if !fields.iter().any(|field| field.mathematical_type.is_some()) {
+            let Some(last_math_field) = fields
+                .iter()
+                .rposition(|field| field.mathematical_type.is_some())
+            else {
                 continue;
-            }
+            };
             scope.clear();
             scope.extend(
                 data_type_parameters
@@ -533,7 +539,7 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                     bounds: Default::default(),
                 });
             }
-            for field in fields {
+            for (index, field) in fields[..=last_math_field].iter().enumerate() {
                 if let Some(root) = field.mathematical_type {
                     resolve_mathematical_type(
                         trait_definition.symbol,
@@ -544,12 +550,14 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                         mathematical_types,
                     );
                 }
-                scope.push(TypeParameter {
-                    name: field.name.clone(),
-                    symbol: field.symbol,
-                    kind: TypeParameterKind::Type,
-                    bounds: Default::default(),
-                });
+                if index < last_math_field {
+                    scope.push(TypeParameter {
+                        name: field.name.clone(),
+                        symbol: field.symbol,
+                        kind: TypeParameterKind::Type,
+                        bounds: Default::default(),
+                    });
+                }
             }
         }
     }
