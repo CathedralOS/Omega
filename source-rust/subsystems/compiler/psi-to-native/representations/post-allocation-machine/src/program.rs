@@ -82,20 +82,47 @@ impl PostAllocationMachineProgram {
     /// hashed: every record that meets them shares them and compares them
     /// directly.
     pub fn recomputed_identity(&self) -> [u8; 32] {
-        let mut digest =
-            crate::digest_encoder::DomainDigestEncoder::new(b"omega.physical-machine-program.v5\0");
-        digest.raw(self.psi.program_fingerprint.as_bytes());
-        digest.raw(&self.psi.vocabulary_marker.get().to_le_bytes());
-        digest.raw(&self.work_schedule.marker().to_le_bytes());
-        digest.raw(&self.entry.get().to_le_bytes());
-        digest.raw(&self.contracts.identity_bytes());
-        digest.raw(&self.environment.identity().bytes());
-        digest.raw(&self.physical().identity().bytes());
-        digest.raw(&self.phase.complete_selection().bytes());
-        digest.raw(&self.phase.phase_selections().bytes());
-        digest.u64(self.functions.len() as u64);
-        digest.finish()
+        recompute_program_identity_bytes(
+            self.psi.program_fingerprint.as_bytes(),
+            self.psi.vocabulary_marker.get(),
+            self.work_schedule.marker(),
+            self.entry.get(),
+            &self.contracts.identity_bytes(),
+            &self.environment.identity().bytes(),
+            &self.physical().identity().bytes(),
+            &self.phase.complete_selection().bytes(),
+            &self.phase.phase_selections().bytes(),
+            self.functions.len() as u64,
+        )
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recompute_program_identity_bytes(
+    psi_fingerprint: &[u8; 32],
+    psi_vocabulary_marker: u16,
+    work_schedule_marker: u32,
+    entry_machine_id: u64,
+    contracts_identity: &[u8; 32],
+    environment_identity: &[u8; 32],
+    physical_model_identity: &[u8; 32],
+    complete_selection: &[u8; 32],
+    phase_selections: &[u8; 32],
+    function_count: u64,
+) -> [u8; 32] {
+    let mut digest =
+        crate::digest_encoder::DomainDigestEncoder::new(b"omega.physical-machine-program.v5\0");
+    digest.raw(psi_fingerprint);
+    digest.raw(&psi_vocabulary_marker.to_le_bytes());
+    digest.raw(&work_schedule_marker.to_le_bytes());
+    digest.raw(&entry_machine_id.to_le_bytes());
+    digest.raw(contracts_identity);
+    digest.raw(environment_identity);
+    digest.raw(physical_model_identity);
+    digest.raw(complete_selection);
+    digest.raw(phase_selections);
+    digest.u64(function_count);
+    digest.finish()
 }
 
 impl std::ops::Deref for PostAllocationMachineProgram {
@@ -103,5 +130,60 @@ impl std::ops::Deref for PostAllocationMachineProgram {
 
     fn deref(&self) -> &Self::Target {
         &self.machine
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seeded_digest(seed: u8) -> [u8; 32] {
+        std::array::from_fn(|byte_index| seed.wrapping_add(byte_index as u8))
+    }
+
+    #[test]
+    fn recomputed_identity_encodes_four_byte_work_schedule_marker_matching_omega() {
+        let digest = recompute_program_identity_bytes(
+            &seeded_digest(0x20),
+            1u16,
+            1u32,
+            1u64,
+            &seeded_digest(0x10),
+            &seeded_digest(0x30),
+            &seeded_digest(0x40),
+            &seeded_digest(0x80),
+            &seeded_digest(0x90),
+            1u64,
+        );
+        let different_schedule = recompute_program_identity_bytes(
+            &seeded_digest(0x20),
+            1u16,
+            2u32,
+            1u64,
+            &seeded_digest(0x10),
+            &seeded_digest(0x30),
+            &seeded_digest(0x40),
+            &seeded_digest(0x80),
+            &seeded_digest(0x90),
+            1u64,
+        );
+        assert_ne!(digest, different_schedule);
+        // Verify against explicit flat byte stream (domain + 4-byte work_schedule_marker).
+        let mut expected_stream = Vec::new();
+        expected_stream.extend_from_slice(b"omega.physical-machine-program.v5\0");
+        expected_stream.extend_from_slice(&seeded_digest(0x20));
+        expected_stream.extend_from_slice(&1u16.to_le_bytes());
+        expected_stream.extend_from_slice(&1u32.to_le_bytes());
+        expected_stream.extend_from_slice(&1u64.to_le_bytes());
+        expected_stream.extend_from_slice(&seeded_digest(0x10));
+        expected_stream.extend_from_slice(&seeded_digest(0x30));
+        expected_stream.extend_from_slice(&seeded_digest(0x40));
+        expected_stream.extend_from_slice(&seeded_digest(0x80));
+        expected_stream.extend_from_slice(&seeded_digest(0x90));
+        expected_stream.extend_from_slice(&1u64.to_le_bytes());
+        assert_eq!(
+            digest,
+            crate::digest_encoder::content_identity(&expected_stream)
+        );
     }
 }
