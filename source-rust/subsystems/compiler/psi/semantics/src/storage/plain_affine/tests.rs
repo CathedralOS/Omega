@@ -2490,6 +2490,61 @@ fn reconvergence_scopes_keep_reverse_declaration_order_across_regions() {
 }
 
 #[test]
+fn direct_array_moves_keep_high_indices_and_reverse_order() {
+    use terminal_psi::{ArrayExtent, StructuralPathSegment as Path, StructuralTypeShape};
+    let mut types = reconvergence_types();
+    let element = StructuralTypeId::new(2).unwrap();
+    types[0].shape = StructuralTypeShape::FixedArray {
+        element,
+        length: ArrayExtent::Literal(64),
+    };
+    let root = StructuralTypeId::new(1).unwrap();
+    let moved = [vec![Path::FixedIndex(1)]];
+    let scope = [0, 1, 2, 63].map(|index| vec![Path::FixedIndex(index)]);
+    let expected = [63, 2, 0].map(|index| (vec![Path::FixedIndex(index)], element));
+    let partition =
+        |limit| crate::partial_affine_residuals_in_regions(&types, root, &moved, &scope, limit);
+    assert_eq!(partition(3).unwrap(), expected);
+    assert!(partition(2).is_none());
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved, &moved, 0)
+            .unwrap()
+            .is_empty()
+    );
+    let remaining = crate::partial_affine_residuals(&types, root, &moved, 63).unwrap();
+    assert_eq!(remaining.len(), 63);
+    assert_eq!(remaining[0], expected[0]);
+    assert_eq!(remaining[62], expected[2]);
+}
+
+#[test]
+fn nested_array_moves_preserve_the_prefix_and_whole_sibling() {
+    use terminal_psi::{ArrayExtent, StructuralPathSegment as Path, StructuralTypeShape};
+    let mut types = reconvergence_types();
+    let root = types[0].id;
+    let inner = types[1].id;
+    let element = types[2].id;
+    types[0].shape = StructuralTypeShape::FixedArray {
+        element: inner,
+        length: ArrayExtent::Literal(2),
+    };
+    types[1].shape = StructuralTypeShape::FixedArray {
+        element,
+        length: ArrayExtent::Literal(3),
+    };
+    let moved = [vec![Path::FixedIndex(0), Path::FixedIndex(1)]];
+    assert_eq!(
+        crate::partial_affine_residuals(&types, root, &moved, 3).unwrap(),
+        [
+            (vec![Path::FixedIndex(1)], inner),
+            (vec![Path::FixedIndex(0), Path::FixedIndex(2)], element),
+            (vec![Path::FixedIndex(0), Path::FixedIndex(0)], element),
+        ]
+    );
+    assert!(crate::partial_affine_residuals(&types, root, &moved, 2).is_none());
+}
+
+#[test]
 fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
     use terminal_psi::{
         ArrayExtent, StructuralPathSegment as Path, StructuralTypeShape,

@@ -226,6 +226,31 @@ fn partition_slices(
     (emitted == count && residuals.len() == count).then_some(residuals)
 }
 
+// A direct move or cleanup scope names a whole element. Nested paths and
+// wider arrays still need the typed walk.
+fn direct_array_mask(
+    length: u64,
+    moved: &[&[StructuralPathSegment]],
+    regions: Option<&[&[StructuralPathSegment]]>,
+) -> Option<u64> {
+    if !(1..=64).contains(&length) {
+        return None;
+    }
+    let mask = |paths: &[&[StructuralPathSegment]]| {
+        paths.iter().try_fold(0u64, |bits, path| match *path {
+            [StructuralPathSegment::FixedIndex(index)] if *index < length => {
+                Some(bits | (1u64 << index))
+            }
+            _ => None,
+        })
+    };
+    let requested = match regions {
+        Some(paths) => mask(paths)?,
+        None => u64::MAX >> (64 - length),
+    };
+    Some(requested & !mask(moved)?)
+}
+
 fn visit(
     types: &[StructuralTypeDeclaration],
     current: StructuralTypeId,
@@ -263,6 +288,26 @@ fn visit(
             element,
             length: terminal_psi::ArrayExtent::Literal(length),
         } if *length != 0 => {
+            if let Some(mut remaining) = direct_array_mask(*length, moved, regions) {
+                count = remaining.count_ones() as usize;
+                if count > max_residuals {
+                    return None;
+                }
+                if emit {
+                    if residuals.len().checked_add(count)? > max_residuals {
+                        return None;
+                    }
+                    while remaining != 0 {
+                        let index = 63 - remaining.leading_zeros();
+                        remaining ^= 1u64 << index;
+                        let mut path = Vec::with_capacity(prefix.len() + 1);
+                        path.extend_from_slice(prefix);
+                        path.push(StructuralPathSegment::FixedIndex(u64::from(index)));
+                        residuals.push((path, *element));
+                    }
+                }
+                return Some(count);
+            }
             let mut touched = moved
                 .iter()
                 .map(|path| match path.first()? {

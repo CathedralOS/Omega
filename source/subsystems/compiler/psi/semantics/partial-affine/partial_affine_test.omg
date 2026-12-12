@@ -147,6 +147,24 @@ public machine test_record_and_array_residuals()
     require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
 }
 
+public machine test_array_residual_mask_boundaries()
+    satisfies PartialAffineTests::run
+    crashes? Trap
+{
+    mutable output: [|pa|::ResidualItem; 3];
+    let high: u64 = |pa|::bit_u64(63u64);
+    let scope: u64 = high | 7u64;
+    let selected: |pa|::ResidualResult = |pa|::fixed_array_residuals(64u64, 77u64, 2u64, true, scope, 3u64, @mutable output[..]);
+    require_true(selected.status == |pa|::PART_OK && selected.count == 3u64);
+    require_true(output[0].seg_id == 63u64 && output[1].seg_id == 2u64 && output[2].seg_id == 0u64);
+    let limited: |pa|::ResidualResult = |pa|::fixed_array_residuals(3u64, 77u64, 2u64, true, scope, 1u64, @mutable output[..]);
+    require_true(limited.status == |pa|::PART_ERR_LIMIT && limited.count == 1u64 && output[0].seg_id == 2u64);
+    let vacant: |pa|::ResidualResult = |pa|::fixed_array_residuals(64u64, 77u64, high, true, high, 0u64, @mutable output[..]);
+    require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
+    let invalid: |pa|::ResidualResult = |pa|::fixed_array_residuals(0u64, 77u64, 0u64, false, 0u64, 0u64, @mutable output[..]);
+    require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
+}
+
 public machine test_vacancy_preflight_and_sum_mixed_residuals()
     satisfies PartialAffineTests::run
     crashes? Trap
