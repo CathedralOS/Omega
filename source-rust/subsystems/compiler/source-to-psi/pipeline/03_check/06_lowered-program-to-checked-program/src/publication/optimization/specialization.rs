@@ -1,0 +1,223 @@
+//! Specialize integer comparisons whose truth is fixed for a whole state or
+//! representation. The only change is to the comparison's defining operation.
+//! Leave calls, edges, scalar identities and any operand evaluation in place.
+use super::{block_index, protected_values};
+use arena::{IdSet, IdTable};
+use semantic_vocabulary::{BlockId, IntegerType, IntegerValue, ScalarQualificationSetId, ValueId};
+use terminal_check_tables::MachineTables;
+use terminal_psi::{
+    OperationKind, ScalarQualificationCatalog, TerminalMachine, Terminator, ValueDeclaration,
+};
+
+pub(super) enum Mode {
+    State,
+    Representation,
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    carrier: IntegerType,
+    minimum: IntegerValue,
+    maximum: IntegerValue,
+}
+
+fn integer(value: &ValueDeclaration) -> Option<IntegerType> {
+    let carrier = value.scalar_type.as_integer()?;
+    (value.qualifications == ScalarQualificationSetId::ZERO
+        && carrier.is_computational()
+        && matches!(carrier.bits(), Some(1..=128)))
+    .then_some(carrier)
+}
+
+impl Bounds {
+    fn representation(carrier: IntegerType) -> Option<Self> {
+        Some(Self {
+            carrier,
+            minimum: carrier.minimum_value()?,
+            maximum: carrier.maximum_value()?,
+        })
+    }
+
+    fn compare(self, comparison: &OperationKind, other: Self) -> Option<bool> {
+        // Compare the two extreme pairs in mathematical integer order. Equality
+        // needs separate treatment because its truth is not monotone.
+        let least = self
+            .carrier
+            .compare_with(self.minimum, other.carrier, other.maximum)?;
+        let greatest = self
+            .carrier
+            .compare_with(self.maximum, other.carrier, other.minimum)?;
+        match comparison {
+            OperationKind::IntegerLessThan { .. } if greatest.is_lt() => Some(true),
+            OperationKind::IntegerLessThan { .. } if least.is_ge() => Some(false),
+            OperationKind::IntegerLessOrEqual { .. } if greatest.is_le() => Some(true),
+            OperationKind::IntegerLessOrEqual { .. } if least.is_gt() => Some(false),
+            OperationKind::IntegerEqual { .. } if greatest.is_lt() || least.is_gt() => Some(false),
+            OperationKind::IntegerEqual { .. } if greatest.is_eq() && least.is_eq() => Some(true),
+            _ => None,
+        }
+    }
+}
+
+type Ranges = IdTable<ValueId, Option<Bounds>>;
+
+/// A single unknown arrival invalidates that parameter for the whole state.
+/// Read only literal actuals so a partial fact on a loop is never its own proof.
+fn state_ranges(machine: &TerminalMachine, literals: &IdSet<ValueId>, ranges: &mut Ranges) {
+    let mut unknown = IdSet::default();
+    let mut arrive = |target: BlockId, arguments: &[ValueId]| {
+        if target == machine.entry {
+            return;
+        }
+        for (position, formal) in machine.blocks[block_index(target)]
+            .parameters
+            .iter()
+            .enumerate()
+        {
+            if unknown.contains(formal.id) {
+                continue;
+            }
+            let incoming = arguments
+                .get(position)
+                .filter(|actual| literals.contains(**actual))
+                .and_then(|actual| ranges.get(*actual).copied().flatten())
+                .filter(|bounds| Some(bounds.carrier) == integer(formal));
+            let slot = ranges.get_mut(formal.id).expect("checked block parameter");
+            match (slot.as_mut(), incoming) {
+                (Some(current), Some(next)) => {
+                    // Both endpoints have the formal's exact type and sign.
+                    current.minimum = current.minimum.min(next.minimum);
+                    current.maximum = current.maximum.max(next.maximum);
+                }
+                (None, Some(next)) => *slot = Some(next),
+                (_, None) => {
+                    unknown.insert(formal.id);
+                    *slot = None;
+                }
+            }
+        }
+    };
+    for block in &machine.blocks {
+        match &block.terminator {
+            Terminator::Jump {
+                target, arguments, ..
+            } => arrive(*target, arguments),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                arrive(when_true.target, &when_true.arguments);
+                arrive(when_false.target, &when_false.arguments);
+            }
+            other => {
+                for target in other.successor_target_iter() {
+                    arrive(target, &[]);
+                }
+            }
+        }
+    }
+}
+
+fn comparison_operands(kind: &OperationKind) -> Option<(ValueId, ValueId)> {
+    match *kind {
+        OperationKind::IntegerLessThan { left, right }
+        | OperationKind::IntegerLessOrEqual { left, right }
+        | OperationKind::IntegerEqual { left, right } => Some((left, right)),
+        _ => None,
+    }
+}
+
+pub(super) fn apply(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    qualifications: &ScalarQualificationCatalog,
+    mode: Mode,
+) {
+    if matches!(mode, Mode::State)
+        && !machine
+            .block_parameters()
+            .any(|formal| integer(formal).is_some())
+    {
+        return;
+    }
+    if !machine
+        .operations()
+        .any(|operation| comparison_operands(&operation.kind).is_some())
+    {
+        return;
+    }
+    let mut ranges: Ranges = tables.values.map(|_, _| None);
+    let mut literals = IdSet::default();
+    if matches!(mode, Mode::Representation) {
+        for value in machine.scalar_values() {
+            if let Some(carrier) = integer(value) {
+                *ranges.get_mut(value.id).expect("checked scalar") =
+                    Bounds::representation(carrier);
+            }
+        }
+    }
+    for operation in machine.operations() {
+        let Some(result) = operation.result.scalar_ref() else {
+            continue;
+        };
+        let Some(carrier) = integer(result) else {
+            continue;
+        };
+        let bounds = match operation.kind {
+            OperationKind::IntegerConstant { value } => {
+                literals.insert(result.id);
+                Bounds {
+                    carrier,
+                    minimum: value,
+                    maximum: value,
+                }
+            }
+            OperationKind::IntegerWiden { operand } if matches!(mode, Mode::Representation) => {
+                // Lowering already selected IntegerWiden for a total conversion.
+                // Carry its original mathematical range through unchanged. The
+                // typed comparison handles unlike signs without another cast.
+                let Some(source) = ranges.get(operand).copied().flatten() else {
+                    continue;
+                };
+                source
+            }
+            _ => continue,
+        };
+        *ranges.get_mut(result.id).expect("checked scalar") = Some(bounds);
+    }
+    if matches!(mode, Mode::State) {
+        state_ranges(machine, &literals, &mut ranges);
+    }
+
+    let protected = protected_values(machine, tables, qualifications);
+    for block in &mut machine.blocks {
+        if block.assembly_exit.is_some() {
+            continue;
+        }
+        for operation in &mut block.operations {
+            let Some((left, right)) = comparison_operands(&operation.kind) else {
+                continue;
+            };
+            let Some(result) = operation.result.scalar_ref() else {
+                continue;
+            };
+            if (literals.contains(left) && literals.contains(right))
+                || result.qualifications != ScalarQualificationSetId::ZERO
+                || protected.contains(result.id)
+                || operation.static_reach_binding.is_some()
+                || operation.required_contract.is_some()
+                || operation.suspension_crossing.is_some()
+            {
+                continue;
+            }
+            let (Some(Some(left)), Some(Some(right))) = (ranges.get(left), ranges.get(right))
+            else {
+                continue;
+            };
+            if let Some(value) = left.compare(&operation.kind, *right) {
+                operation.kind = OperationKind::BooleanConstant { value };
+            }
+        }
+    }
+}
