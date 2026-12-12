@@ -36,7 +36,8 @@ impl ConversionAliasPlan {
         let idx = value.get() as usize;
         if idx < self.states.len() {
             self.states[idx] &= !ALIAS_CROSS_TYPE_BIT;
-        } else if idx >= DENSE_ALIAS_LIMIT
+        } else if !self.overflow.is_empty()
+            && idx >= DENSE_ALIAS_LIMIT
             && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
         {
             self.overflow[slot].1 &= !ALIAS_CROSS_TYPE_BIT;
@@ -44,14 +45,21 @@ impl ConversionAliasPlan {
     }
 
     #[inline]
-    fn reject_both(&mut self, value: ValueId) {
+    fn reject_both(&mut self, value: ValueId) -> bool {
         let idx = value.get() as usize;
         if idx < self.states.len() {
+            let previous = self.states[idx];
             self.states[idx] = 0;
-        } else if idx >= DENSE_ALIAS_LIMIT
+            previous != 0
+        } else if !self.overflow.is_empty()
+            && idx >= DENSE_ALIAS_LIMIT
             && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
         {
+            let previous = self.overflow[slot].1;
             self.overflow[slot].1 = 0;
+            previous != 0
+        } else {
+            false
         }
     }
 
@@ -61,7 +69,7 @@ impl ConversionAliasPlan {
         required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
     ) -> Self {
         let mut plan = Self::default();
-        let mut any_candidate = false;
+        let mut remaining_aliasable: usize = 0;
         for block in &source.blocks {
             for row in &block.instructions {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
@@ -107,11 +115,13 @@ impl ConversionAliasPlan {
                         continue;
                     }
                 }
-                any_candidate = true;
                 let idx = result.value.get() as usize;
                 if idx < DENSE_ALIAS_LIMIT {
                     if idx >= plan.states.len() {
                         plan.states.resize(idx + 1, 0);
+                    }
+                    if plan.states[idx] == 0 {
+                        remaining_aliasable += 1;
                     }
                     plan.states[idx] = ALIAS_BOTH_BITS;
                 } else {
@@ -119,16 +129,24 @@ impl ConversionAliasPlan {
                 }
             }
         }
-        if !any_candidate {
-            return plan;
-        }
         if !plan.overflow.is_empty() {
-            plan.overflow.sort_unstable_by_key(|(id, _)| *id);
+            if !plan.overflow.is_sorted_by_key(|(id, _)| *id) {
+                plan.overflow.sort_unstable_by_key(|(id, _)| *id);
+            }
             plan.overflow.dedup_by_key(|(id, _)| *id);
+            remaining_aliasable += plan.overflow.len();
+        }
+        if remaining_aliasable == 0 {
+            return plan;
         }
 
         for &value in pinned_values {
-            plan.reject_both(value);
+            if plan.reject_both(value) {
+                remaining_aliasable -= 1;
+                if remaining_aliasable == 0 {
+                    return plan;
+                }
+            }
         }
         for block in &source.blocks {
             for instruction in &block.instructions {
@@ -197,14 +215,24 @@ impl ConversionAliasPlan {
                     // interrupt ops, etc.) rejects all aliased scalar operands.
                     _ => {
                         instruction.visit_scalar_operands(&mut |v| {
-                            plan.reject_both(v);
+                            if plan.reject_both(v) {
+                                remaining_aliasable -= 1;
+                            }
                         });
+                        if remaining_aliasable == 0 {
+                            return plan;
+                        }
                     }
                 }
             }
             super::integer_arithmetic::visit_terminator_values(&block.terminator, &mut |v| {
-                plan.reject_both(v);
+                if plan.reject_both(v) {
+                    remaining_aliasable -= 1;
+                }
             });
+            if remaining_aliasable == 0 {
+                return plan;
+            }
         }
         plan
     }
@@ -214,7 +242,8 @@ impl ConversionAliasPlan {
         let idx = value.get() as usize;
         if idx < self.states.len() {
             self.states[idx]
-        } else if idx >= DENSE_ALIAS_LIMIT
+        } else if !self.overflow.is_empty()
+            && idx >= DENSE_ALIAS_LIMIT
             && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
         {
             self.overflow[slot].1

@@ -1,5 +1,6 @@
 use arithmetic_policies_and_shifts.omg as aps;
 use immediate_folding.omg as imf;
+use conversion_alias_plan.omg as cap;
 
 public trait ArithmeticPoliciesAndShiftsTests {
     machine run()
@@ -315,4 +316,92 @@ public machine test_immediate_folding_decoders_and_matchers()
     mutable folded: [u64; 3] = [0u64, 0u64, 0u64];
     let folded_count: u64 = |imf|::select_single_use_folded_constants(@cands[..], @mutable folded[..], 3u64);
     assert_true(folded_count == 1u64 && folded[0u64] == 100u64);
+}
+
+public machine test_conversion_alias_plan_analysis()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    let t_u8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 8u64 };
+    let t_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
+
+    // Candidates:
+    // - v1: IntegerWiden u8 -> u64, used only by pure ALU -> BOTH aliasable
+    // - v2: ByteSequenceLength (empty path), passed to a Call -> SAME_TYPE only (cross-type rejected)
+    // - v3: IntegerWiden u8 -> u64, returned by terminator -> NONE (both rejected)
+    // - v4: IntegerExactCast u64 -> u8, pinned by assembly -> NONE (both rejected)
+    let defs: [|cap|::AliasDefinitionRow; 4] = [
+        |cap|::AliasDefinitionRow {
+            is_dead_elidable_scalar: false,
+            has_ownership_events: false,
+            has_result: true,
+            result_value_id: 1u64,
+            definition_kind: |cap|::DEF_KIND_INTEGER_WIDEN,
+            has_empty_path_or_indices: true,
+            has_case_filter: false,
+            source_type: t_u8,
+            result_type: t_u64
+        },
+        |cap|::AliasDefinitionRow {
+            is_dead_elidable_scalar: false,
+            has_ownership_events: false,
+            has_result: true,
+            result_value_id: 2u64,
+            definition_kind: |cap|::DEF_KIND_DIRECT_LENGTH_OR_READ,
+            has_empty_path_or_indices: true,
+            has_case_filter: false,
+            source_type: t_u64,
+            result_type: t_u64
+        },
+        |cap|::AliasDefinitionRow {
+            is_dead_elidable_scalar: false,
+            has_ownership_events: false,
+            has_result: true,
+            result_value_id: 3u64,
+            definition_kind: |cap|::DEF_KIND_INTEGER_WIDEN,
+            has_empty_path_or_indices: true,
+            has_case_filter: false,
+            source_type: t_u8,
+            result_type: t_u64
+        },
+        |cap|::AliasDefinitionRow {
+            is_dead_elidable_scalar: false,
+            has_ownership_events: false,
+            has_result: true,
+            result_value_id: 4u64,
+            definition_kind: |cap|::DEF_KIND_INTEGER_EXACT_CAST,
+            has_empty_path_or_indices: true,
+            has_case_filter: false,
+            source_type: t_u64,
+            result_type: t_u8
+        }
+    ];
+    let pinned: [u64; 1] = [4u64];
+    let operand_pool: [u64; 2] = [1u64, 2u64];
+    let consumers: [|cap|::AliasConsumerRow; 2] = [
+        // Pure ALU reading v1 -> allows both.
+        |cap|::AliasConsumerRow {
+            is_dead_elidable_scalar: false,
+            consumer_policy: |cap|::CONSUMER_ALLOW_BOTH,
+            stored_value_id: 0u64,
+            operand_start: 0u64,
+            operand_count: 1u64
+        },
+        // Call reading v2 -> rejects cross-type, preserves same-type.
+        |cap|::AliasConsumerRow {
+            is_dead_elidable_scalar: false,
+            consumer_policy: |cap|::CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS,
+            stored_value_id: 0u64,
+            operand_start: 1u64,
+            operand_count: 1u64
+        }
+    ];
+    let terminators: [u64; 1] = [3u64];
+    mutable states: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let remaining: u64 = |cap|::analyze_conversion_alias_plan(@defs[..], @pinned[..], @consumers[..], @operand_pool[..], @terminators[..], @mutable states[..]);
+    assert_true(remaining == 2u64);
+    assert_true(|cap|::can_alias(@states[..], 1u64) && |cap|::can_alias_same_type(@states[..], 1u64));
+    assert_true(!|cap|::can_alias(@states[..], 2u64) && |cap|::can_alias_same_type(@states[..], 2u64));
+    assert_true(!|cap|::can_alias(@states[..], 3u64) && !|cap|::can_alias_same_type(@states[..], 3u64));
+    assert_true(!|cap|::can_alias(@states[..], 4u64) && !|cap|::can_alias_same_type(@states[..], 4u64));
 }
