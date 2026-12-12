@@ -175,7 +175,7 @@ impl TypedTrees {
                 .service_reach_scope(id)
                 .ok_or("an applied service lost its checked boundary")?;
             let identity = scope
-                .portable_application_identity(self)
+                .canonical_service_application_identity(self)
                 .filter(|&identity| self.type_identities.text(identity).is_some())
                 .ok_or("an applied service lost its normalized identity")?;
             let symbol = scope.declaration.symbol;
@@ -225,14 +225,14 @@ impl TypedTrees {
             .ok_or("service substitution lost its checked declaration")?;
         let symbol = scope.declaration.symbol;
         let identity = scope
-            .portable_application_identity(self)
+            .canonical_service_application_identity(self)
             .filter(|&identity| self.type_identities.text(identity).is_some())
             .ok_or("substituted service lacks a portable application identity")?;
         if let Some((id, _)) = self.service_reaches.all_definitions().find(|(id, row)| {
             row.symbol == symbol
                 && self
                     .service_reach_scope(*id)
-                    .and_then(|existing| existing.portable_application_identity(self))
+                    .and_then(|existing| existing.canonical_service_application_identity(self))
                     == Some(identity)
         }) {
             return Ok(id);
@@ -259,7 +259,7 @@ impl TypedTrees {
     ) -> Option<String> {
         let identity = self
             .service_reach_scope(id)?
-            .portable_application_identity(self)?;
+            .canonical_service_application_identity(self)?;
         self.type_identity_text(identity)
     }
 }

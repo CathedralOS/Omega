@@ -169,7 +169,7 @@ impl<'t> Program<'t> {
         }
         let existing = self.services.iter().find_map(|(service, (known, _))| {
             known
-                .same_application(self.typed, &scope)
+                .same_service_application(self.typed, &scope)
                 .then_some(service)
         });
         if let Some(service) = existing {
@@ -185,7 +185,10 @@ impl<'t> Program<'t> {
                 "cyclic applied service parent declarations",
             ));
         }
-        if scope.portable_application_identity(self.typed).is_none() {
+        if scope
+            .canonical_service_application_identity(self.typed)
+            .is_none()
+        {
             return Err(defect("service has no complete exact application identity"));
         }
         self.resolving_services.push(scope.declaration.symbol);

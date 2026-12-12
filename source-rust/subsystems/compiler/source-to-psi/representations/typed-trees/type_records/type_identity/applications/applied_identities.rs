@@ -67,6 +67,7 @@ pub fn applied_type_identity(
         scopes,
         TypeIdentityQualification::Ordinary,
         &[],
+        None,
     )
 }
 
@@ -86,6 +87,7 @@ pub fn applied_type_identity_in_region_scope(
         scopes,
         TypeIdentityQualification::Ordinary,
         resolved_lifetimes,
+        None,
     )
 }
 
@@ -113,7 +115,65 @@ pub(crate) fn applied_index_identity_with_records(
         TypeIdentityQualification::Ordinary,
         &[],
         operation_records,
+        None,
     )
+}
+
+use super::identity_context::SignatureRegion;
+
+/// Canonicalize captured lifetimes encountered while encoding a boundary
+/// service application to sequential schema binders (`region(owner(schema), ordinal(k))`)
+/// in encounter order. Different callers supplying their own lifetime
+/// parameters produce one canonical service identity while preserving
+/// equality vs distinctness of region positions (`Pair<'a, 'a>` vs `Pair<'a, 'b>`).
+pub(crate) struct CanonicalServiceRegions {
+    captured: std::cell::RefCell<Vec<LifetimeParameterIdentity>>,
+}
+
+impl CanonicalServiceRegions {
+    pub(crate) fn new() -> Self {
+        Self {
+            captured: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn project_application(&self, region: SignatureRegion) -> SignatureRegion {
+        match region {
+            SignatureRegion::Captured(identity) => {
+                let mut captured = self.captured.borrow_mut();
+                let ordinal = match captured.iter().position(|existing| *existing == identity) {
+                    Some(ordinal) => ordinal,
+                    None => {
+                        let ordinal = captured.len();
+                        captured.push(identity);
+                        ordinal
+                    }
+                };
+                SignatureRegion::Bound(ordinal)
+            }
+            other => other,
+        }
+    }
+
+    /// Project regions for a requirement signature inside a canonical service
+    /// schema: captured service regions keep ordinals `0..K`, while the
+    /// method's own lifetime binders and elided regions shift to `K..` so they
+    /// never collide with captured service regions.
+    pub(crate) fn project_method(&self, region: SignatureRegion) -> SignatureRegion {
+        let captured = self.captured.borrow();
+        let captured_count = captured.len();
+        match region {
+            SignatureRegion::Bound(ordinal) => SignatureRegion::Bound(ordinal + captured_count),
+            SignatureRegion::Captured(identity) => {
+                if let Some(ordinal) = captured.iter().position(|existing| *existing == identity) {
+                    SignatureRegion::Bound(ordinal)
+                } else {
+                    SignatureRegion::Captured(identity)
+                }
+            }
+            other => other,
+        }
+    }
 }
 
 pub fn portable_applied_index_identity(
@@ -121,6 +181,22 @@ pub fn portable_applied_index_identity(
     argument: IndexIdentityArgument<'_>,
     lexical_owner: SymbolHandle,
     scopes: &[AppliedTypeIdentityScope<'_>],
+) -> Option<NormalizedTypeIdentity> {
+    portable_applied_index_identity_with_region_projection(
+        program,
+        argument,
+        lexical_owner,
+        scopes,
+        None,
+    )
+}
+
+pub(crate) fn portable_applied_index_identity_with_region_projection(
+    program: &TypedTrees,
+    argument: IndexIdentityArgument<'_>,
+    lexical_owner: SymbolHandle,
+    scopes: &[AppliedTypeIdentityScope<'_>],
+    signature_region_projection: Option<&dyn Fn(SignatureRegion) -> SignatureRegion>,
 ) -> Option<NormalizedTypeIdentity> {
     qualified_applied_index_identity(
         program,
@@ -130,9 +206,11 @@ pub fn portable_applied_index_identity(
         TypeIdentityQualification::PackageQualified,
         &[],
         None,
+        signature_region_projection,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn qualified_applied_index_identity(
     program: &TypedTrees,
     argument: IndexIdentityArgument<'_>,
@@ -141,6 +219,7 @@ fn qualified_applied_index_identity(
     qualification: TypeIdentityQualification,
     resolved_lifetimes: &[(LifetimeParameterIdentity, LifetimeParameterIdentity)],
     operation_records: Option<&super::OperationRecordTable>,
+    signature_region_projection: Option<&dyn Fn(SignatureRegion) -> SignatureRegion>,
 ) -> Option<NormalizedTypeIdentity> {
     let invalid = Cell::new(false);
     let identity = substitution::index_argument(
@@ -150,6 +229,7 @@ fn qualified_applied_index_identity(
             operation_records,
             application_scopes: scopes,
             resolved_lifetimes,
+            signature_region_projection,
             application_owner: lexical_owner,
             qualification,
             invalid_application: Some(&invalid),
@@ -167,6 +247,22 @@ pub fn portable_applied_type_identity(
     lexical_owner: SymbolHandle,
     scopes: &[AppliedTypeIdentityScope<'_>],
 ) -> Option<NormalizedTypeIdentity> {
+    portable_applied_type_identity_with_region_projection(
+        program,
+        reference,
+        lexical_owner,
+        scopes,
+        None,
+    )
+}
+
+pub(crate) fn portable_applied_type_identity_with_region_projection(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    lexical_owner: SymbolHandle,
+    scopes: &[AppliedTypeIdentityScope<'_>],
+    signature_region_projection: Option<&dyn Fn(SignatureRegion) -> SignatureRegion>,
+) -> Option<NormalizedTypeIdentity> {
     qualified_applied_type_identity(
         program,
         reference,
@@ -175,6 +271,7 @@ pub fn portable_applied_type_identity(
         scopes,
         TypeIdentityQualification::PackageQualified,
         &[],
+        signature_region_projection,
     )
 }
 
@@ -247,6 +344,7 @@ pub fn descriptive_type_identity_in_region_scope(
     (!invalid.get()).then_some(identity)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn qualified_applied_type_identity(
     program: &TypedTrees,
     reference: TypeReferenceHandle,
@@ -255,6 +353,7 @@ fn qualified_applied_type_identity(
     scopes: &[AppliedTypeIdentityScope<'_>],
     qualification: TypeIdentityQualification,
     resolved_lifetimes: &[(LifetimeParameterIdentity, LifetimeParameterIdentity)],
+    signature_region_projection: Option<&dyn Fn(SignatureRegion) -> SignatureRegion>,
 ) -> Option<NormalizedTypeIdentity> {
     let invalid = Cell::new(false);
     let identity = normalize_type_identity(
@@ -263,6 +362,7 @@ fn qualified_applied_type_identity(
         &TypeIdentityContext {
             application_scopes: scopes,
             resolved_lifetimes,
+            signature_region_projection,
             application_owner: lexical_owner,
             application_argument_owner: argument_owner,
             qualification,
@@ -287,6 +387,7 @@ pub fn applied_lifetime_identity(
         lexical_owner,
         scopes,
         TypeIdentityQualification::Ordinary,
+        None,
     )
 }
 
@@ -296,12 +397,29 @@ pub fn portable_applied_lifetime_identity(
     lexical_owner: SymbolHandle,
     scopes: &[AppliedTypeIdentityScope<'_>],
 ) -> Option<NormalizedTypeIdentity> {
+    portable_applied_lifetime_identity_with_region_projection(
+        program,
+        name,
+        lexical_owner,
+        scopes,
+        None,
+    )
+}
+
+pub(crate) fn portable_applied_lifetime_identity_with_region_projection(
+    program: &TypedTrees,
+    name: &str,
+    lexical_owner: SymbolHandle,
+    scopes: &[AppliedTypeIdentityScope<'_>],
+    signature_region_projection: Option<&dyn Fn(SignatureRegion) -> SignatureRegion>,
+) -> Option<NormalizedTypeIdentity> {
     qualified_applied_lifetime_identity(
         program,
         name,
         lexical_owner,
         scopes,
         TypeIdentityQualification::PackageQualified,
+        signature_region_projection,
     )
 }
 
@@ -311,10 +429,12 @@ fn qualified_applied_lifetime_identity(
     lexical_owner: SymbolHandle,
     scopes: &[AppliedTypeIdentityScope<'_>],
     qualification: TypeIdentityQualification,
+    signature_region_projection: Option<&dyn Fn(SignatureRegion) -> SignatureRegion>,
 ) -> Option<NormalizedTypeIdentity> {
     let invalid = Cell::new(false);
     let identity = TypeIdentityContext {
         application_scopes: scopes,
+        signature_region_projection,
         application_owner: lexical_owner,
         qualification,
         invalid_application: Some(&invalid),

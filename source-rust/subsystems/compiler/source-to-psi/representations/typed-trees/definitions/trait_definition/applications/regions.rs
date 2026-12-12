@@ -7,8 +7,7 @@ use crate::source_state::type_identity::lifetime_parameter_identity;
 use crate::source_state::type_identity::{
     AppliedTypeIdentityScope, IndexIdentityArgument, NormalizedTypeIdentity,
     applied_index_identity, applied_lifetime_identity, applied_type_identity,
-    local_trait_application_identity, portable_applied_index_identity,
-    portable_applied_lifetime_identity, portable_applied_type_identity,
+    local_trait_application_identity,
 };
 use symbols::SymbolHandle;
 
@@ -217,6 +216,42 @@ impl AppliedTraitScope<'_> {
         &self,
         program: &TypedTrees,
     ) -> Option<NormalizedTypeIdentity> {
+        self.portable_application_identity_with_region_projection(program, None)
+    }
+
+    /// Canonical service identity for `reaches`, `invokes`, and the published
+    /// service namespace. Captured caller lifetimes are alpha-canonicalized in
+    /// encounter order to `region(owner(schema), ordinal(k))` so callers and
+    /// callees naming the same lifetime-bearing service (such as
+    /// `StaticInterruptWorkWithState<Context, WorkState<'ram>>`) share one
+    /// `ServiceId` while keeping distinct lifetime relationships distinct.
+    pub fn canonical_service_application_identity(
+        &self,
+        program: &TypedTrees,
+    ) -> Option<NormalizedTypeIdentity> {
+        let canonical = crate::source_state::type_identity::CanonicalServiceRegions::new();
+        let project = |region| canonical.project_application(region);
+        self.portable_application_identity_with_region_projection(program, Some(&project))
+    }
+
+    pub fn same_service_application(&self, program: &TypedTrees, other: &Self) -> bool {
+        self.declaration.symbol == other.declaration.symbol
+            && self
+                .canonical_service_application_identity(program)
+                .zip(other.canonical_service_application_identity(program))
+                .is_some_and(|(left, right)| left == right)
+    }
+
+    pub(crate) fn portable_application_identity_with_region_projection(
+        &self,
+        program: &TypedTrees,
+        region_projection: Option<
+            &dyn Fn(
+                crate::source_state::type_identity::identity_context::SignatureRegion,
+            )
+                -> crate::source_state::type_identity::identity_context::SignatureRegion,
+        >,
+    ) -> Option<NormalizedTypeIdentity> {
         if program.trait_type_parameters(self.declaration).is_empty()
             && self.declaration.lifetime_parameters.is_empty()
         {
@@ -228,7 +263,13 @@ impl AppliedTraitScope<'_> {
             );
         }
         self.with_identity_scopes(program, |scopes| {
-            self.portable_application_identity_in_scopes(program, self.argument_owner, scopes, 0)
+            self.portable_application_identity_in_scopes(
+                program,
+                self.argument_owner,
+                scopes,
+                0,
+                region_projection,
+            )
         })
     }
 
@@ -238,6 +279,12 @@ impl AppliedTraitScope<'_> {
         argument_owner: SymbolHandle,
         scopes: &[AppliedTypeIdentityScope<'_>],
         preceding: usize,
+        region_projection: Option<
+            &dyn Fn(
+                crate::source_state::type_identity::identity_context::SignatureRegion,
+            )
+                -> crate::source_state::type_identity::identity_context::SignatureRegion,
+        >,
     ) -> Option<NormalizedTypeIdentity> {
         let arguments = program
             .trait_type_parameters(self.declaration)
@@ -246,14 +293,21 @@ impl AppliedTraitScope<'_> {
                 let (reference, outer) = self.parameter_application(parameter.symbol)?;
                 let supplying = &scopes[..outer + preceding];
                 if program.trait_argument_uses_index_value(&parameter.kind, reference) {
-                    portable_applied_index_identity(
+                    crate::source_state::type_identity::portable_applied_index_identity_with_region_projection(
                         program,
                         IndexIdentityArgument::TypeReference(reference),
                         argument_owner,
                         supplying,
+                        region_projection,
                     )
                 } else {
-                    portable_applied_type_identity(program, reference, argument_owner, supplying)
+                    crate::source_state::type_identity::portable_applied_type_identity_with_region_projection(
+                        program,
+                        reference,
+                        argument_owner,
+                        supplying,
+                        region_projection,
+                    )
                 }
             })
             .collect::<Option<Vec<_>>>()?;
@@ -262,11 +316,12 @@ impl AppliedTraitScope<'_> {
             .lifetime_parameters
             .iter()
             .map(|parameter| {
-                portable_applied_lifetime_identity(
+                crate::source_state::type_identity::portable_applied_lifetime_identity_with_region_projection(
                     program,
                     parameter.as_str(),
                     self.declaration.symbol,
                     scopes,
+                    region_projection,
                 )
             })
             .collect::<Option<Vec<_>>>()?;
@@ -283,6 +338,20 @@ impl AppliedTraitScope<'_> {
         program: &TypedTrees,
         parameter: SymbolHandle,
     ) -> Option<NormalizedTypeIdentity> {
+        self.portable_parameter_identity_with_region_projection(program, parameter, None)
+    }
+
+    pub(crate) fn portable_parameter_identity_with_region_projection(
+        &self,
+        program: &TypedTrees,
+        parameter: SymbolHandle,
+        region_projection: Option<
+            &dyn Fn(
+                crate::source_state::type_identity::identity_context::SignatureRegion,
+            )
+                -> crate::source_state::type_identity::identity_context::SignatureRegion,
+        >,
+    ) -> Option<NormalizedTypeIdentity> {
         let (reference, outer) = self.parameter_application(parameter)?;
         let binder = program
             .trait_type_parameters(self.declaration)
@@ -290,18 +359,20 @@ impl AppliedTraitScope<'_> {
             .find(|binder| binder.symbol == parameter)?;
         self.with_identity_scopes(program, |scopes| {
             if program.trait_argument_uses_index_value(&binder.kind, reference) {
-                portable_applied_index_identity(
+                crate::source_state::type_identity::portable_applied_index_identity_with_region_projection(
                     program,
                     IndexIdentityArgument::TypeReference(reference),
                     self.argument_owner,
                     &scopes[..outer],
+                    region_projection,
                 )
             } else {
-                portable_applied_type_identity(
+                crate::source_state::type_identity::portable_applied_type_identity_with_region_projection(
                     program,
                     reference,
                     self.argument_owner,
                     &scopes[..outer],
+                    region_projection,
                 )
             }
         })
@@ -311,6 +382,19 @@ impl AppliedTraitScope<'_> {
         &self,
         program: &TypedTrees,
     ) -> Option<Vec<NormalizedTypeIdentity>> {
+        self.portable_lifetime_arguments_with_region_projection(program, None)
+    }
+
+    pub(crate) fn portable_lifetime_arguments_with_region_projection(
+        &self,
+        program: &TypedTrees,
+        region_projection: Option<
+            &dyn Fn(
+                crate::source_state::type_identity::identity_context::SignatureRegion,
+            )
+                -> crate::source_state::type_identity::identity_context::SignatureRegion,
+        >,
+    ) -> Option<Vec<NormalizedTypeIdentity>> {
         if self.declaration.lifetime_parameters.is_empty() {
             return Some(Vec::new());
         }
@@ -319,11 +403,12 @@ impl AppliedTraitScope<'_> {
                 .lifetime_parameters
                 .iter()
                 .map(|parameter| {
-                    portable_applied_lifetime_identity(
+                    crate::source_state::type_identity::portable_applied_lifetime_identity_with_region_projection(
                         program,
                         parameter.as_str(),
                         self.declaration.symbol,
                         scopes,
+                        region_projection,
                     )
                 })
                 .collect()

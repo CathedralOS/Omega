@@ -469,29 +469,45 @@ impl TypedTrees {
         application
     }
 
-    pub fn apply_copied_callable_headers<'state>(
+    pub fn apply_copied_callable_headers(
         &mut self,
-        entries: impl IntoIterator<
-            Item = (
-                SymbolHandle,
-                &'state mut crate::source_state::machine::Machine,
-                &'state mut crate::source_state::state::State,
-            ),
-        >,
+        entries: impl IntoIterator<Item = (SymbolHandle, usize)>,
         symbols: crate::source_state::SymbolRebinding<'_>,
         substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
     ) -> Result<(), &'static str> {
         let mut application = self.copied_callable_application(symbols, substitutions);
-        for (declaration, machine, state) in entries {
+        for (declaration, machine_position) in entries {
             application.region_scope = declaration;
-            machine.service_reach_row =
-                application.applied_reach_row(self, machine.service_reach_row)?;
-            application.copy_authored_reach(self, declaration, machine.symbol)?;
-            machine.invokes = application.invocations(self, machine.invokes)?;
-            if !machine.satisfies.is_empty() {
+            let (
+                machine_symbol,
+                service_reach_row,
+                invokes,
+                satisfies_span,
+                equations_span,
+                state_handle,
+            ) = {
+                let machine = self.machine_mut(machine_position);
+                let state_handle = machine.states.handles().next().ok_or(
+                    "copied specialized machine lost its entry state before header substitution",
+                )?;
+                (
+                    machine.symbol,
+                    machine.service_reach_row,
+                    machine.invokes,
+                    machine.satisfies,
+                    machine.declared_type_equations,
+                    state_handle,
+                )
+            };
+            let new_reach = application.applied_reach_row(self, service_reach_row)?;
+            self.machine_mut(machine_position).service_reach_row = new_reach;
+            application.copy_authored_reach(self, declaration, machine_symbol)?;
+            let new_invokes = application.invocations(self, invokes)?;
+            self.machine_mut(machine_position).invokes = new_invokes;
+            if !satisfies_span.is_empty() {
                 let original = self
                     .machine_trait_conformances
-                    .span_or_empty(machine.satisfies)
+                    .span_or_empty(satisfies_span)
                     .to_vec();
                 let mut satisfies = Vec::with_capacity(original.len());
                 for mut edge in original {
@@ -508,14 +524,15 @@ impl TypedTrees {
                         .insert_type_reference_handles(applied);
                     satisfies.push(edge);
                 }
-                machine.satisfies = self.machine_trait_conformances.insert_many(satisfies);
+                let new_satisfies = self.machine_trait_conformances.insert_many(satisfies);
+                self.machine_mut(machine_position).satisfies = new_satisfies;
             }
             // Definitions belong to the copied declaration just like its
             // written contract. Apply both sides through the same type copier.
-            if !machine.declared_type_equations.is_empty() {
+            if !equations_span.is_empty() {
                 let original = self
                     .declared_type_equations
-                    .span_or_empty(machine.declared_type_equations)
+                    .span_or_empty(equations_span)
                     .to_vec();
                 let mut equations = Vec::with_capacity(original.len());
                 for equation in original {
@@ -524,11 +541,16 @@ impl TypedTrees {
                         definition: application.type_reference(self, equation.definition)?,
                     });
                 }
-                machine.declared_type_equations =
-                    self.declared_type_equations.insert_many(equations);
+                let new_equations = self.declared_type_equations.insert_many(equations);
+                self.machine_mut(machine_position).declared_type_equations = new_equations;
             }
-            state.return_type = application.type_reference(self, state.return_type)?;
-            for parameter in state.parameters.handles() {
+            let (return_type, parameters) = {
+                let state = self.machine_states.get(state_handle);
+                (state.return_type, state.parameters)
+            };
+            let new_return = application.type_reference(self, return_type)?;
+            self.machine_states.get_mut(state_handle).return_type = new_return;
+            for parameter in parameters.handles() {
                 let original = self.state_parameters.get(parameter).type_reference;
                 let applied = application.type_reference(self, original)?;
                 self.state_parameters.get_mut(parameter).type_reference = applied;

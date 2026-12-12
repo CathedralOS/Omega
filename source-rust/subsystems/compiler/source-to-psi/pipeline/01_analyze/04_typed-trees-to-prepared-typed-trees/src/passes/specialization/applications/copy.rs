@@ -1011,18 +1011,14 @@ fn copy_declarations_with_region_binders(
         select_requirements(program, body, &selections);
         substitute_arguments(program, body, machine.symbol, operands, &substitutions)?;
     }
-    let header_entries = copied
-        .iter_mut()
-        .zip(&part_meta)
-        .map(|((machine, state, _), &(source_symbol, _, _))| (source_symbol, machine, state));
-    program
-        .apply_copied_callable_headers(header_entries, symbols, &substitutions)
-        .map_err(Stop::Defect)?;
+    let mut header_positions = Vec::with_capacity(copied.len());
     let mut bodies = Vec::with_capacity(copied.len());
     for ((mut machine, state, body), &(source_symbol, _, _)) in copied.into_iter().zip(&part_meta) {
         let copied_machine = machine.symbol;
+        let position = program.roots.machines.len();
         program.push_machine_state(&mut machine, state);
         program.push_machine(machine);
+        header_positions.push((source_symbol, position));
         bodies.push((source_symbol, copied_machine, body));
     }
     if let Some(application) = specialization_application {
@@ -1068,6 +1064,9 @@ fn copy_declarations_with_region_binders(
             });
         }
     }
+    program
+        .apply_copied_callable_headers(header_positions, symbols, &substitutions)
+        .map_err(Stop::Defect)?;
     let body_entries = bodies
         .iter()
         .map(|(source, copied_machine, body)| (*source, *copied_machine, body));

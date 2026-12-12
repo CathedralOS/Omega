@@ -81,7 +81,7 @@ impl ServiceMap {
                 }
             }
             let identity_text = scope
-                .portable_application_identity(typed)
+                .canonical_service_application_identity(typed)
                 .and_then(|identity| typed.type_identity_text(identity))
                 .filter(|identity| !identity.is_empty())
                 .ok_or_else(|| {
