@@ -44,6 +44,7 @@ impl Expansion<'_, '_> {
             if !reference.is_valid() || self.supplied.contains(&reference) {
                 return Ok(());
             }
+            let mut cached_head_info = None;
             if !self.nested_data {
                 match syntax.type_references.type_reference(reference) {
                     TypeReferenceNode::Reference { referee, .. } => {
@@ -55,8 +56,10 @@ impl Expansion<'_, '_> {
                         reference = *element_type;
                         continue;
                     }
+                    TypeReferenceNode::SomeOpening(_) => return Ok(()),
                     TypeReferenceNode::Named(name) => {
-                        if bound.iter().any(|b| b == name.as_str(syntax)) {
+                        let name_str = name.as_str(syntax);
+                        if bound.iter().any(|b| b == name_str) {
                             return Ok(());
                         }
                         let (declaration, parameters) =
@@ -65,6 +68,7 @@ impl Expansion<'_, '_> {
                         if declaration.is_none() && parameters.is_none() {
                             return Ok(());
                         }
+                        cached_head_info = Some((declaration, parameters));
                     }
                     _ => {}
                 }
@@ -109,19 +113,27 @@ impl Expansion<'_, '_> {
                 } => (
                     Some(base_name.clone()),
                     lifetime_arguments.clone(),
-                    syntax
-                        .type_references
-                        .type_reference_handles(*arguments)
-                        .to_vec(),
+                    if arguments.is_empty() {
+                        Vec::new()
+                    } else {
+                        syntax
+                            .type_references
+                            .type_reference_handles(*arguments)
+                            .to_vec()
+                    },
                 ),
                 _ => (None, Vec::new(), Vec::new()),
             };
-            if let Some(head) =
-                head.filter(|head| !bound.iter().any(|name| name == head.as_str(syntax)))
-            {
-                let (declaration, parameters) =
+            if let Some(head) = head.filter(|head| {
+                cached_head_info.is_some() || {
+                    let head_str = head.as_str(syntax);
+                    !bound.iter().any(|name| name == head_str)
+                }
+            }) {
+                let (declaration, parameters) = cached_head_info.unwrap_or_else(|| {
                     self.selection
-                        .type_reference_head_info(syntax, &self.headers, &head);
+                        .type_reference_head_info(syntax, &self.headers, &head)
+                });
                 if let Some(parameters) = parameters {
                     let public = parameters
                         .iter()
@@ -196,22 +208,25 @@ impl Expansion<'_, '_> {
                     constraints,
                 } => {
                     self.reference(syntax, base_type, bound)?;
-                    let constraints = syntax.type_references.constraints(constraints).to_vec();
-                    for constraint in constraints {
-                        if let syntax_trees::types::TypeConstraintNode::Domain(domain) = constraint
-                            && !domain.arguments.is_empty()
-                        {
-                            let arguments = syntax
-                                .type_references
-                                .type_reference_handles(domain.arguments)
-                                .to_vec();
-                            self.domain_arguments(
-                                syntax,
-                                base_type,
-                                &domain.name,
-                                &arguments,
-                                bound,
-                            )?;
+                    if !constraints.is_empty() {
+                        let constraints = syntax.type_references.constraints(constraints).to_vec();
+                        for constraint in constraints {
+                            if let syntax_trees::types::TypeConstraintNode::Domain(domain) =
+                                constraint
+                                && !domain.arguments.is_empty()
+                            {
+                                let arguments = syntax
+                                    .type_references
+                                    .type_reference_handles(domain.arguments)
+                                    .to_vec();
+                                self.domain_arguments(
+                                    syntax,
+                                    base_type,
+                                    &domain.name,
+                                    &arguments,
+                                    bound,
+                                )?;
+                            }
                         }
                     }
                 }
@@ -384,13 +399,16 @@ fn definition_reference_spans(
             } => Some(name),
             _ => None,
         };
-        if let Some(name) = name
-            && !parameters
+        if let Some(name) = name {
+            let name_str = name.as_str(forest);
+            let span = name.source_span();
+            if !parameters
                 .iter()
-                .any(|parameter| parameter.name.as_str(forest) == name.as_str(forest))
-            && !references.contains(&name.source_span())
-        {
-            references.push(name.source_span());
+                .any(|parameter| parameter.name.as_str(forest) == name_str)
+                && !references.contains(&span)
+            {
+                references.push(span);
+            }
         }
     }
     references
@@ -510,15 +528,15 @@ fn needs_normalization(syntax: &SyntaxTrees, selection: &ConstantSelection<'_>) 
 
 fn mark_header_references(syntax: &mut SyntaxTrees, root: TypeReferenceHandle) {
     let mut pending = vec![root];
-    let mut seen = Vec::new();
+    let mut seen = crate::tables::HandleSet::new();
+    let mut references = Vec::new();
     while let Some(root) = pending.pop() {
-        if seen.contains(&root) {
+        if !seen.insert(root) {
             continue;
         }
-        seen.push(root);
-        let mut references = Vec::new();
+        references.clear();
         super::generic_data::collect_type_positions(syntax, root, &mut references, true);
-        for reference in references {
+        for &reference in &references {
             pending.extend(
                 syntax
                     .type_references
@@ -541,19 +559,28 @@ fn only_proof_binders(
     syntax: &SyntaxTrees,
     signature: &syntax_trees::item::StateSignature,
 ) -> Result<(), Diagnostic> {
-    let has_requires = syntax
-        .items
-        .capability_contracts(signature.contracts)
-        .iter()
-        .any(|contract| contract.kind == syntax_trees::item::CapabilityContractKind::Requires);
+    if signature.type_parameters.is_empty() {
+        return Ok(());
+    }
+    let mut has_requires = None;
     for parameter in syntax.items.type_parameters(signature.type_parameters) {
-        if matches!(parameter.kind, TypeParameterKind::Value { .. }) && !has_requires {
-            return Err(Diagnostic::error(format!(
-                "a callable signature's own binder `{}` must name a logical contract alias; write `const {}: Type` for a static value",
-                parameter.name.as_str(syntax),
-                parameter.name.as_str(syntax),
-            ))
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::CallableTypeInvalid));
+        if matches!(parameter.kind, TypeParameterKind::Value { .. }) {
+            let admitted = *has_requires.get_or_insert_with(|| {
+                syntax
+                    .items
+                    .capability_contracts(signature.contracts)
+                    .iter()
+                    .any(|contract| {
+                        contract.kind == syntax_trees::item::CapabilityContractKind::Requires
+                    })
+            });
+            if !admitted {
+                let name = parameter.name.as_str(syntax);
+                return Err(Diagnostic::error(format!(
+                    "a callable signature's own binder `{name}` must name a logical contract alias; write `const {name}: Type` for a static value",
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::CallableTypeInvalid));
+            }
         }
     }
     Ok(())
@@ -567,9 +594,13 @@ impl Expansion<'_, '_> {
         inherited: &[String],
         callable_header: bool,
     ) -> Result<Vec<String>, Diagnostic> {
+        if parameters.is_empty() {
+            return Ok(inherited.to_vec());
+        }
         let parameter_span = parameters;
         let parameters = syntax.items.type_parameters(parameters).to_vec();
-        let mut bound = inherited.to_vec();
+        let mut bound = Vec::with_capacity(inherited.len() + parameters.len());
+        bound.extend_from_slice(inherited);
         bound.extend(
             parameters
                 .iter()
@@ -642,33 +673,49 @@ impl Expansion<'_, '_> {
         inherited: &[String],
     ) -> Result<(), Diagnostic> {
         let mut bound = self.parameters(syntax, signature.type_parameters, inherited, true)?;
-        let parameters = syntax.items.state_parameters(signature.parameters).to_vec();
-        for parameter in parameters {
-            let reference = syntax.items.state_parameter(parameter).type_reference;
-            self.reference(syntax, reference, &bound)?;
-            Self::retain_opening_names(syntax, reference, &mut bound);
+        if !signature.parameters.is_empty() {
+            let parameters = syntax.items.state_parameters(signature.parameters).to_vec();
+            for parameter in parameters {
+                let reference = syntax.items.state_parameter(parameter).type_reference;
+                self.reference(syntax, reference, &bound)?;
+                Self::retain_opening_names(syntax, reference, &mut bound);
+            }
         }
         self.reference(syntax, signature.return_type, &bound)?;
-        let mut expression_bound = bound.clone();
-        expression_bound.extend(
-            syntax
-                .items
-                .state_parameters(signature.parameters)
-                .iter()
-                .map(|handle| {
+        let has_contracts = !signature.contracts.is_empty();
+        let has_body_statements = signature
+            .default_body
+            .is_some_and(|body| !body.statements.is_empty());
+        if has_contracts || has_body_statements {
+            let mut expression_bound = bound.clone();
+            if !signature.parameters.is_empty() {
+                expression_bound.extend(
                     syntax
                         .items
-                        .state_parameter(*handle)
-                        .name
-                        .as_str(syntax)
-                        .to_owned()
-                }),
-        );
-        Self::retain_contract_bindings(syntax, signature.contracts, &mut expression_bound);
-        self.contract_static_operands(syntax, signature.contracts, &expression_bound)?;
+                        .state_parameters(signature.parameters)
+                        .iter()
+                        .map(|handle| {
+                            syntax
+                                .items
+                                .state_parameter(*handle)
+                                .name
+                                .as_str(syntax)
+                                .to_owned()
+                        }),
+                );
+            }
+            if has_contracts {
+                Self::retain_contract_bindings(syntax, signature.contracts, &mut expression_bound);
+                self.contract_static_operands(syntax, signature.contracts, &expression_bound)?;
+            }
+            if let Some(body) = signature.default_body
+                && !body.statements.is_empty()
+            {
+                let statements = syntax.items.statements(body.statements).to_vec();
+                self.statements(syntax, &statements, &expression_bound)?;
+            }
+        }
         if let Some(body) = signature.default_body {
-            let statements = syntax.items.statements(body.statements).to_vec();
-            self.statements(syntax, &statements, &expression_bound)?;
             self.nested_machines(syntax, body.nested_machines, &bound)?;
         }
         Ok(())
@@ -680,6 +727,9 @@ impl Expansion<'_, '_> {
         statements: &[syntax_trees::statement::StatementHandle],
         bound: &[String],
     ) -> Result<(), Diagnostic> {
+        if statements.is_empty() {
+            return Ok(());
+        }
         let mut bound = bound.to_vec();
         for statement in statements {
             if let syntax_trees::statement::StatementNode::Assembly(handle) =
@@ -704,16 +754,22 @@ impl Expansion<'_, '_> {
                         .assembly_instructions(block.instructions)
                         .to_vec();
                     self.statements(syntax, &instructions, &bound)?;
-                    let mut completed_bound = bound.clone();
-                    for instruction in instructions {
-                        Self::retain_statement_bindings(syntax, instruction, &mut completed_bound);
-                    }
-                    let ensures = syntax
-                        .statements
-                        .assembly_expressions(block.ensures)
-                        .to_vec();
-                    for expression in ensures {
-                        self.expression_static_operands(syntax, expression, &completed_bound)?;
+                    if !block.ensures.is_empty() {
+                        let mut completed_bound = bound.clone();
+                        for instruction in instructions {
+                            Self::retain_statement_bindings(
+                                syntax,
+                                instruction,
+                                &mut completed_bound,
+                            );
+                        }
+                        let ensures = syntax
+                            .statements
+                            .assembly_expressions(block.ensures)
+                            .to_vec();
+                        for expression in ensures {
+                            self.expression_static_operands(syntax, expression, &completed_bound)?;
+                        }
                     }
                 }
                 continue;
@@ -735,49 +791,68 @@ impl Expansion<'_, '_> {
     ) -> Result<(), Diagnostic> {
         let mut bound = self.parameters(syntax, machine.type_parameters, inherited, true)?;
         Self::retain_contract_bindings(syntax, machine.contracts, &mut bound);
-        let states = syntax.items.state_handles(machine.states).to_vec();
-        let mut entry_bound = bound.clone();
-        if let Some(entry) = states.first() {
-            entry_bound.extend(
-                syntax
-                    .items
-                    .state_parameters(syntax.items.state(*entry).parameters)
-                    .iter()
-                    .map(|handle| {
-                        syntax
-                            .items
-                            .state_parameter(*handle)
-                            .name
-                            .as_str(syntax)
-                            .to_owned()
-                    }),
-            );
+        let states = if machine.states.is_empty() {
+            Vec::new()
+        } else {
+            syntax.items.state_handles(machine.states).to_vec()
+        };
+        if !machine.contracts.is_empty() {
+            let mut entry_bound = bound.clone();
+            if let Some(entry) = states.first() {
+                let entry_parameters = syntax.items.state(*entry).parameters;
+                if !entry_parameters.is_empty() {
+                    entry_bound.extend(syntax.items.state_parameters(entry_parameters).iter().map(
+                        |handle| {
+                            syntax
+                                .items
+                                .state_parameter(*handle)
+                                .name
+                                .as_str(syntax)
+                                .to_owned()
+                        },
+                    ));
+                }
+            }
+            self.contract_static_operands(syntax, machine.contracts, &entry_bound)?;
         }
-        self.contract_static_operands(syntax, machine.contracts, &entry_bound)?;
         for handle in states {
             let state = syntax.items.state(handle).clone();
             let mut expression_bound = bound.clone();
-            let parameters = syntax.items.state_parameters(state.parameters).to_vec();
-            for parameter in parameters {
-                let reference = syntax.items.state_parameter(parameter).type_reference;
-                self.reference(syntax, reference, &expression_bound)?;
-                Self::retain_opening_names(syntax, reference, &mut expression_bound);
+            if !state.parameters.is_empty() {
+                let parameters = syntax.items.state_parameters(state.parameters).to_vec();
+                for parameter in parameters {
+                    let reference = syntax.items.state_parameter(parameter).type_reference;
+                    self.reference(syntax, reference, &expression_bound)?;
+                    Self::retain_opening_names(syntax, reference, &mut expression_bound);
+                }
             }
             self.reference(syntax, state.return_type, &expression_bound)?;
-            expression_bound.extend(syntax.items.state_parameters(state.parameters).iter().map(
-                |handle| {
-                    syntax
-                        .items
-                        .state_parameter(*handle)
-                        .name
-                        .as_str(syntax)
-                        .to_owned()
-                },
-            ));
-            Self::retain_contract_bindings(syntax, state.contracts, &mut expression_bound);
-            self.contract_static_operands(syntax, state.contracts, &expression_bound)?;
-            let statements = syntax.items.statements(state.statements).to_vec();
-            self.statements(syntax, &statements, &expression_bound)?;
+            if !state.contracts.is_empty() || !state.statements.is_empty() {
+                if !state.parameters.is_empty() {
+                    expression_bound.extend(
+                        syntax
+                            .items
+                            .state_parameters(state.parameters)
+                            .iter()
+                            .map(|handle| {
+                                syntax
+                                    .items
+                                    .state_parameter(*handle)
+                                    .name
+                                    .as_str(syntax)
+                                    .to_owned()
+                            }),
+                    );
+                }
+                if !state.contracts.is_empty() {
+                    Self::retain_contract_bindings(syntax, state.contracts, &mut expression_bound);
+                    self.contract_static_operands(syntax, state.contracts, &expression_bound)?;
+                }
+                if !state.statements.is_empty() {
+                    let statements = syntax.items.statements(state.statements).to_vec();
+                    self.statements(syntax, &statements, &expression_bound)?;
+                }
+            }
         }
         self.nested_machines(syntax, machine.nested_machines, &bound)
     }
@@ -819,19 +894,24 @@ impl Expansion<'_, '_> {
             }
             Item::Data(data) => {
                 let bound = self.parameters(syntax, data.type_parameters, inherited, false)?;
-                let members = syntax.items.data_members(data.members).to_vec();
-                for member in members {
-                    match member {
-                        DataMember::Field(field) => {
-                            self.reference(syntax, field.type_reference, &bound)?
-                        }
-                        DataMember::Variant(variant) => {
-                            let fields = syntax.items.data_payload_fields(variant.payload).to_vec();
-                            for field in fields {
-                                self.reference(syntax, field.type_reference, &bound)?;
+                if !data.members.is_empty() {
+                    let members = syntax.items.data_members(data.members).to_vec();
+                    for member in members {
+                        match member {
+                            DataMember::Field(field) => {
+                                self.reference(syntax, field.type_reference, &bound)?
                             }
+                            DataMember::Variant(variant) => {
+                                if !variant.payload.is_empty() {
+                                    let fields =
+                                        syntax.items.data_payload_fields(variant.payload).to_vec();
+                                    for field in fields {
+                                        self.reference(syntax, field.type_reference, &bound)?;
+                                    }
+                                }
+                            }
+                            DataMember::Retired(_) => {}
                         }
-                        DataMember::Retired(_) => {}
                     }
                 }
             }
@@ -839,111 +919,129 @@ impl Expansion<'_, '_> {
             Item::Trait(definition) => {
                 let bound =
                     self.parameters(syntax, definition.type_parameters, inherited, false)?;
-                let mut definition = definition.clone();
-                let mut added_bounds = false;
-                let parameter_entries = syntax
-                    .items
-                    .type_parameters(definition.type_parameters)
-                    .to_vec();
-                for (index, parameter) in parameter_entries.into_iter().enumerate() {
-                    let TypeParameterKind::Const { type_reference } = parameter.kind else {
-                        continue;
-                    };
-                    let trait_bound = match syntax
-                        .type_references
-                        .type_reference(type_reference)
-                        .clone()
-                    {
-                        TypeReferenceNode::Named(name)
-                            if !bound.iter().any(|b| {
-                                b == name.as_str(syntax).split("::").next().unwrap_or_default()
-                            }) && self.selection.type_declaration_kind(syntax, &name)?
-                                == Some(SymbolKind::Trait) =>
+                let mut added_trait_bounds = Vec::new();
+                if !definition.type_parameters.is_empty() {
+                    let parameter_entries = syntax
+                        .items
+                        .type_parameters(definition.type_parameters)
+                        .to_vec();
+                    for (index, parameter) in parameter_entries.into_iter().enumerate() {
+                        let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                            continue;
+                        };
+                        let trait_bound = match syntax
+                            .type_references
+                            .type_reference(type_reference)
+                            .clone()
                         {
-                            Some(syntax_trees::item::GenericConformanceBound {
-                                binder: parameter.name,
-                                trait_name: name,
-                                lifetime_arguments: Vec::new(),
-                                arguments: HandleSpan::empty(),
-                            })
-                        }
-                        TypeReferenceNode::Generic {
-                            base_name,
-                            lifetime_arguments,
-                            arguments,
-                        } if !bound.iter().any(|b| {
-                            b == base_name
-                                .as_str(syntax)
-                                .split("::")
-                                .next()
-                                .unwrap_or_default()
-                        }) && self.selection.type_declaration_kind(syntax, &base_name)?
-                            == Some(SymbolKind::Trait) =>
-                        {
-                            Some(syntax_trees::item::GenericConformanceBound {
-                                binder: parameter.name,
-                                trait_name: base_name,
+                            TypeReferenceNode::Named(name) => {
+                                let head =
+                                    name.as_str(syntax).split("::").next().unwrap_or_default();
+                                if !bound.iter().any(|b| b == head)
+                                    && self.selection.type_declaration_kind(syntax, &name)?
+                                        == Some(SymbolKind::Trait)
+                                {
+                                    Some(syntax_trees::item::GenericConformanceBound {
+                                        binder: parameter.name,
+                                        trait_name: name,
+                                        lifetime_arguments: Vec::new(),
+                                        arguments: HandleSpan::empty(),
+                                    })
+                                } else {
+                                    None
+                                }
+                            }
+                            TypeReferenceNode::Generic {
+                                base_name,
                                 lifetime_arguments,
                                 arguments,
-                            })
+                            } => {
+                                let head = base_name
+                                    .as_str(syntax)
+                                    .split("::")
+                                    .next()
+                                    .unwrap_or_default();
+                                if !bound.iter().any(|b| b == head)
+                                    && self.selection.type_declaration_kind(syntax, &base_name)?
+                                        == Some(SymbolKind::Trait)
+                                {
+                                    Some(syntax_trees::item::GenericConformanceBound {
+                                        binder: parameter.name,
+                                        trait_name: base_name,
+                                        lifetime_arguments,
+                                        arguments,
+                                    })
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        };
+                        if let Some(trait_bound) = trait_bound {
+                            syntax.items.type_parameters_mut(definition.type_parameters)[index]
+                                .kind = TypeParameterKind::Implementation;
+                            added_trait_bounds.push(trait_bound);
                         }
-                        _ => None,
-                    };
-                    if let Some(trait_bound) = trait_bound {
-                        syntax.items.type_parameters_mut(definition.type_parameters)[index].kind =
-                            TypeParameterKind::Implementation;
-                        definition.conformance_bounds.push(trait_bound);
-                        added_bounds = true;
                     }
                 }
-                if added_bounds {
-                    syntax
-                        .items
-                        .replace_item(handle, Item::Trait(definition.clone()));
+                if !added_trait_bounds.is_empty() {
+                    let mut updated = definition.clone();
+                    updated.conformance_bounds.extend(added_trait_bounds);
+                    syntax.items.replace_item(handle, Item::Trait(updated));
                 }
-                let parents = syntax
-                    .type_references
-                    .type_reference_handles(definition.parents)
-                    .to_vec();
-                for parent in parents {
-                    self.reference(syntax, parent, &bound)?;
+                if !definition.parents.is_empty() {
+                    let parents = syntax
+                        .type_references
+                        .type_reference_handles(definition.parents)
+                        .to_vec();
+                    for parent in parents {
+                        self.reference(syntax, parent, &bound)?;
+                    }
                 }
                 if let Some(reference) = definition.refines {
                     self.reference(syntax, reference, &bound)?;
                 }
-                let signatures = syntax.items.state_signatures(definition.machines).to_vec();
-                for signature in signatures {
-                    let signature = syntax.items.state_signature(signature).clone();
-                    self.signature(syntax, &signature, &bound)?;
+                if !definition.machines.is_empty() {
+                    let signatures = syntax.items.state_signatures(definition.machines).to_vec();
+                    for signature in signatures {
+                        let signature = syntax.items.state_signature(signature).clone();
+                        self.signature(syntax, &signature, &bound)?;
+                    }
                 }
-                let fields = syntax.items.trait_fields(definition.fields).to_vec();
-                for field in fields {
-                    self.reference(syntax, field.type_reference, &bound)?;
+                if !definition.fields.is_empty() {
+                    let fields = syntax.items.trait_fields(definition.fields).to_vec();
+                    for field in fields {
+                        self.reference(syntax, field.type_reference, &bound)?;
+                    }
                 }
             }
             Item::Conformance(definition) => {
                 let bound =
                     self.parameters(syntax, definition.type_parameters, inherited, false)?;
-                let arguments = syntax
-                    .type_references
-                    .type_reference_handles(definition.trait_arguments)
-                    .to_vec();
-                for argument in arguments {
-                    self.reference(syntax, argument, &bound)?;
+                if !definition.trait_arguments.is_empty() {
+                    let arguments = syntax
+                        .type_references
+                        .type_reference_handles(definition.trait_arguments)
+                        .to_vec();
+                    for argument in arguments {
+                        self.reference(syntax, argument, &bound)?;
+                    }
                 }
-                let members = syntax
-                    .items
-                    .conformance_members(definition.members)
-                    .to_vec();
-                for member in members {
-                    let (ConformanceMember::Machine(machine)
-                    | ConformanceMember::Synthesized(machine)
-                    | ConformanceMember::TraitDefault { machine, .. }) = member
-                    else {
-                        // A selection row names an existing machine and has no body.
-                        continue;
-                    };
-                    self.machine(syntax, &machine, &bound)?;
+                if !definition.members.is_empty() {
+                    let members = syntax
+                        .items
+                        .conformance_members(definition.members)
+                        .to_vec();
+                    for member in members {
+                        let (ConformanceMember::Machine(machine)
+                        | ConformanceMember::Synthesized(machine)
+                        | ConformanceMember::TraitDefault { machine, .. }) = member
+                        else {
+                            // A selection row names an existing machine and has no body.
+                            continue;
+                        };
+                        self.machine(syntax, &machine, &bound)?;
+                    }
                 }
             }
             Item::Const(definition) => {

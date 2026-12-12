@@ -1,0 +1,613 @@
+/*
+    Declaration-owned type normalization rules for stage 02:
+    alias application arity/cycle checks, package opening witness validation,
+    structural callable binder checks, header-reference transitive marking with
+    O(log N) visited tracking, alias instantiation binding classification, and
+    static operand / applied-case eligibility guards.
+*/
+
+public data GenericParamRole [copy] {
+    case TypeParam;
+    case ConstParam;
+    case ValueParam;
+    case PackageWitness;
+}
+
+public data TypeArgKind [copy] {
+    case OrdinaryType;
+    case ConstExpr;
+    case SomeOpening;
+}
+
+public data AliasCheckOutcome [copy] {
+    case Valid;
+    case IncompleteTelescope;
+    case RecursiveCycle;
+    case PackageArgCountMismatch;
+}
+
+public data ContractKind [copy] {
+    case Requires;
+    case Ensures;
+    case Other;
+}
+
+public data BinderKind [copy] {
+    case TypeBinder;
+    case ConstBinder;
+    case ValueBinder;
+    case ProofBinder;
+}
+
+public data StaticOperandDecision [copy] {
+    case SkipBoundOrNoAliases;
+    case PreserveDeclarationOperand;
+    case DirectPayloadFreeCase;
+    case AliasMediatedCase;
+    case LeaveUnchanged;
+}
+
+public data BindingUseKind [copy] {
+    case IgnoredShadowed;
+    case ConstFormalUse;
+    case UnresolvedOperand;
+    case DeclarationReference;
+}
+
+public data TypeRefNode [copy] {
+    has_primary: bool;
+    primary_child: u64;
+    has_secondary: bool;
+    secondary_child: u64;
+    has_alias_origin: bool;
+    alias_origin: u64;
+}
+
+public data SourcePathSpan [copy] {
+    source_id: u32;
+    start: u64;
+    end: u64;
+}
+
+public data JoinedSpanResult [copy] {
+    valid: bool;
+    source_id: u32;
+    start: u64;
+    end: u64;
+}
+
+machine contains_u64_step(
+    values: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx >= values.length {
+        true -> false,
+        false -> {
+            match values[idx] == target {
+                true -> true,
+                false -> contains_u64_step(values, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine contains_u64(
+    values: @[u64],
+    target: u64
+) -> bool {
+    contains_u64_step(values, target, 0u64)
+}
+
+machine binary_search_u64_step(
+    sorted: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi && hi <= limit && limit <= sorted.length
+    ensures result <= limit
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> lo,
+        false -> {
+            match lo >= hi {
+                true -> lo,
+                false -> {
+                    let span: u64 = hi - lo;
+                    let half: u64 = span / 2u64;
+                    match half < span {
+                        false -> lo,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            match sorted[mid] < target {
+                                true -> binary_search_u64_step(sorted, target, mid + 1u64, hi, limit, steps - 1u64),
+                                false -> binary_search_u64_step(sorted, target, lo, mid, limit, steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lower_bound_u64(
+    sorted: @[u64],
+    len: u64,
+    target: u64
+) -> u64
+    requires len <= sorted.length
+    ensures result <= len
+{
+    binary_search_u64_step(sorted, target, 0u64, len, len, 65u64)
+}
+
+machine shift_right_step(
+    buf: @mutable [u64],
+    pos: u64,
+    cursor: u64
+) -> u64
+    requires pos <= cursor && cursor < buf.length
+    terminates by cursor - pos
+{
+    match cursor <= pos {
+        true -> pos,
+        false -> {
+            let prev: u64 = cursor - 1u64;
+            buf[cursor] = buf[prev];
+            shift_right_step(buf, pos, prev)
+        }
+    }
+}
+
+/*
+    Inserts `value` into sorted prefix `buf[0..len]` if absent.
+    Returns the new length (unchanged if already present or capacity reached).
+*/
+public machine insert_sorted_unique(
+    buf: @mutable [u64],
+    len: u64,
+    value: u64
+) -> u64
+    requires len <= buf.length
+    ensures result <= buf.length
+{
+    let pos: u64 = lower_bound_u64(buf, len, value);
+    let already_present: bool = match pos < len {
+        true -> buf[pos] == value,
+        false -> false
+    };
+    match already_present {
+        true -> len,
+        false -> {
+            match len < buf.length {
+                false -> len,
+                true -> {
+                    let _: u64 = shift_right_step(buf, pos, len);
+                    buf[pos] = value;
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine count_public_roles_step(
+    roles: @[GenericParamRole],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= roles.length && acc <= idx
+    ensures result <= roles.length
+    terminates by roles.length - idx
+{
+    match idx >= roles.length {
+        true -> acc,
+        false -> {
+            let role: GenericParamRole = roles[idx];
+            let next_acc: u64 = match role {
+                GenericParamRole::PackageWitness -> acc,
+                _ -> acc + 1u64
+            };
+            count_public_roles_step(roles, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine has_opening_arg_step(
+    args: @[TypeArgKind],
+    idx: u64
+) -> bool
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx >= args.length {
+        true -> false,
+        false -> {
+            let kind: TypeArgKind = args[idx];
+            let is_open: bool = match kind {
+                TypeArgKind::SomeOpening -> true,
+                _ -> false
+            };
+            match is_open {
+                true -> true,
+                false -> has_opening_arg_step(args, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine count_non_opening_args_step(
+    args: @[TypeArgKind],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= args.length && acc <= idx
+    ensures result <= args.length
+    terminates by args.length - idx
+{
+    match idx >= args.length {
+        true -> acc,
+        false -> {
+            let kind: TypeArgKind = args[idx];
+            let next_acc: u64 = match kind {
+                TypeArgKind::SomeOpening -> acc,
+                _ -> acc + 1u64
+            };
+            count_non_opening_args_step(args, idx + 1u64, next_acc)
+        }
+    }
+}
+
+/*
+    Validates package witness rules, telescope arity, and recursive cycle
+    guards before instantiating a transparent type alias.
+*/
+public machine validate_alias_application(
+    declared_lifetimes: u64,
+    supplied_lifetimes: u64,
+    roles: @[GenericParamRole],
+    args: @[TypeArgKind],
+    declaration_id: u64,
+    active_decls: @[u64]
+) -> AliasCheckOutcome {
+    let public_count: u64 = count_public_roles_step(roles, 0u64, 0u64);
+    let has_witness: bool = public_count < roles.length;
+    let has_opening: bool = has_opening_arg_step(args, 0u64);
+    let effective_arg_count: u64 = match has_opening {
+        true -> count_non_opening_args_step(args, 0u64, 0u64),
+        false -> args.length
+    };
+    let witness_mismatch: bool = match has_opening {
+        true -> false,
+        false -> {
+            match has_witness {
+                true -> args.length != public_count,
+                false -> false
+            }
+        }
+    };
+    match witness_mismatch {
+        true -> AliasCheckOutcome::PackageArgCountMismatch,
+        false -> {
+            match declared_lifetimes != supplied_lifetimes {
+                true -> AliasCheckOutcome::IncompleteTelescope,
+                false -> {
+                    match effective_arg_count != public_count {
+                        true -> AliasCheckOutcome::IncompleteTelescope,
+                        false -> {
+                            match contains_u64(active_decls, declaration_id) {
+                                true -> AliasCheckOutcome::RecursiveCycle,
+                                false -> AliasCheckOutcome::Valid
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_requires_contract_step(
+    contracts: @[ContractKind],
+    idx: u64
+) -> bool
+    requires idx <= contracts.length
+    terminates by contracts.length - idx
+{
+    match idx >= contracts.length {
+        true -> false,
+        false -> {
+            let kind: ContractKind = contracts[idx];
+            let is_req: bool = match kind {
+                ContractKind::Requires -> true,
+                _ -> false
+            };
+            match is_req {
+                true -> true,
+                false -> has_requires_contract_step(contracts, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_value_binder_step(
+    binders: @[BinderKind],
+    idx: u64
+) -> bool
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx >= binders.length {
+        true -> false,
+        false -> {
+            let kind: BinderKind = binders[idx];
+            let is_val: bool = match kind {
+                BinderKind::ValueBinder -> true,
+                _ -> false
+            };
+            match is_val {
+                true -> true,
+                false -> has_value_binder_step(binders, idx + 1u64)
+            }
+        }
+    }
+}
+
+/*
+    Structural callable signatures reject Value binders unless a `requires`
+    contract constrains the finite family. Lazily avoids scanning contracts
+    when no Value binder is present.
+*/
+public machine admit_callable_binders(
+    binders: @[BinderKind],
+    contracts: @[ContractKind]
+) -> bool {
+    match has_value_binder_step(binders, 0u64) {
+        false -> true,
+        true -> has_requires_contract_step(contracts, 0u64)
+    }
+}
+
+machine push_if_present(
+    pending: @mutable [u64],
+    len: u64,
+    present: bool,
+    value: u64
+) -> u64
+    requires len <= pending.length
+    ensures result <= pending.length
+{
+    match present {
+        false -> len,
+        true -> {
+            match len < pending.length {
+                true -> {
+                    pending[len] = value;
+                    len + 1u64
+                },
+                false -> len
+            }
+        }
+    }
+}
+
+machine mark_header_worklist_step(
+    nodes: @[TypeRefNode],
+    pending: @mutable [u64],
+    pending_len: u64,
+    seen: @mutable [u64],
+    seen_len: u64,
+    marked: @mutable [bool],
+    budget: u64
+) -> u64
+    requires pending_len <= pending.length && seen_len <= seen.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> seen_len,
+        false -> {
+            match pending_len == 0u64 {
+                true -> seen_len,
+                false -> {
+                    let top_idx: u64 = pending_len - 1u64;
+                    let node_id: u64 = pending[top_idx];
+                    match node_id < nodes.length {
+                        false -> mark_header_worklist_step(nodes, pending, top_idx, seen, seen_len, marked, budget - 1u64),
+                        true -> {
+                            let new_seen_len: u64 = insert_sorted_unique(seen, seen_len, node_id);
+                            match new_seen_len == seen_len {
+                                true -> mark_header_worklist_step(nodes, pending, top_idx, seen, seen_len, marked, budget - 1u64),
+                                false -> {
+                                    match node_id < marked.length {
+                                        true -> {
+                                            marked[node_id] = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    let node: TypeRefNode = nodes[node_id];
+                                    let p1: u64 = push_if_present(pending, top_idx, node.has_primary, node.primary_child);
+                                    let p2: u64 = push_if_present(pending, p1, node.has_secondary, node.secondary_child);
+                                    let p3: u64 = push_if_present(pending, p2, node.has_alias_origin, node.alias_origin);
+                                    mark_header_worklist_step(nodes, pending, p3, seen, new_seen_len, marked, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Transitively marks type references reachable from `root_id` (including
+    retained alias-application origins), using an O(log N) sorted `seen` buffer
+    instead of linear containment checks. Returns the count of distinct nodes visited.
+*/
+public machine mark_header_references(
+    nodes: @[TypeRefNode],
+    root_id: u64,
+    pending: @mutable [u64],
+    seen: @mutable [u64],
+    marked: @mutable [bool]
+) -> u64 {
+    match pending.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            match nodes.length <= 1000000u64 {
+                false -> 0u64,
+                true -> {
+                    pending[0u64] = root_id;
+                    let budget: u64 = nodes.length * 4u64 + 1u64;
+                    mark_header_worklist_step(nodes, pending, 1u64, seen, 0u64, marked, budget)
+                }
+            }
+        }
+    }
+}
+
+/*
+    Classifies an expression name/call inside a transparent alias expansion
+    against callable-scope shadowing, proof bindings, and alias formal parameters.
+*/
+public machine classify_alias_expression_use(
+    in_callable_scope: bool,
+    is_result_name: bool,
+    hidden_by_callable: bool,
+    is_proof_binding: bool,
+    matches_alias_param: bool,
+    single_segment_name: bool,
+    param_is_const: bool
+) -> BindingUseKind {
+    let shadowed_in_callable: bool = match in_callable_scope {
+        false -> false,
+        true -> {
+            match is_proof_binding {
+                true -> true,
+                false -> {
+                    match is_result_name {
+                        true -> true,
+                        false -> hidden_by_callable
+                    }
+                }
+            }
+        }
+    };
+    match shadowed_in_callable {
+        true -> BindingUseKind::IgnoredShadowed,
+        false -> {
+            match matches_alias_param {
+                true -> {
+                    let valid_const_formal: bool = match is_proof_binding {
+                        true -> false,
+                        false -> {
+                            match single_segment_name {
+                                true -> param_is_const,
+                                false -> false
+                            }
+                        }
+                    };
+                    match valid_const_formal {
+                        true -> BindingUseKind::ConstFormalUse,
+                        false -> BindingUseKind::UnresolvedOperand
+                    }
+                },
+                false -> {
+                    match is_proof_binding {
+                        true -> BindingUseKind::UnresolvedOperand,
+                        false -> BindingUseKind::DeclarationReference
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Decides whether a static applied-name expression should be rewritten into
+    a payload-free case literal, preserved as a declaration-describing operand,
+    or left untouched.
+*/
+public machine classify_static_operand(
+    is_declaration_operand: bool,
+    has_member: bool,
+    root_is_bound: bool,
+    direct_payload_free_case: bool,
+    prefix_is_alias: bool,
+    expanded_payload_free_case: bool
+) -> StaticOperandDecision {
+    match is_declaration_operand {
+        true -> StaticOperandDecision::PreserveDeclarationOperand,
+        false -> {
+            match has_member {
+                false -> StaticOperandDecision::LeaveUnchanged,
+                true -> {
+                    match root_is_bound {
+                        true -> StaticOperandDecision::SkipBoundOrNoAliases,
+                        false -> {
+                            match direct_payload_free_case {
+                                true -> StaticOperandDecision::DirectPayloadFreeCase,
+                                false -> {
+                                    let alias_case: bool = match prefix_is_alias {
+                                        true -> expanded_payload_free_case,
+                                        false -> false
+                                    };
+                                    match alias_case {
+                                        true -> StaticOperandDecision::AliasMediatedCase,
+                                        false -> StaticOperandDecision::LeaveUnchanged
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine join_source_spans_step(
+    segments: @[SourcePathSpan],
+    idx: u64,
+    source_id: u32,
+    start: u64,
+    end: u64
+) -> JoinedSpanResult
+    requires idx <= segments.length
+    terminates by segments.length - idx
+{
+    match idx >= segments.length {
+        true -> JoinedSpanResult { valid: true, source_id: source_id, start: start, end: end },
+        false -> {
+            let seg: SourcePathSpan = segments[idx];
+            match seg.source_id != source_id {
+                true -> JoinedSpanResult { valid: false, source_id: source_id, start: start, end: end },
+                false -> join_source_spans_step(segments, idx + 1u64, source_id, start, seg.end)
+            }
+        }
+    }
+}
+
+/*
+    Joins a static alias path's segment spans while rejecting cross-source paths.
+*/
+public machine join_static_path_spans(
+    segments: @[SourcePathSpan]
+) -> JoinedSpanResult {
+    match segments.length == 0u64 {
+        true -> JoinedSpanResult { valid: false, source_id: 0u32, start: 0u64, end: 0u64 },
+        false -> {
+            let first: SourcePathSpan = segments[0u64];
+            join_source_spans_step(segments, 1u64, first.source_id, first.start, first.end)
+        }
+    }
+}

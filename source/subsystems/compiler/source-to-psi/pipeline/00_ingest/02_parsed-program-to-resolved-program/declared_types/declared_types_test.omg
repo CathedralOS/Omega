@@ -1,0 +1,253 @@
+use declared_types.omg as dt;
+
+public trait DeclaredTypesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_alias_application_and_binders()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    let roles: [|dt|::GenericParamRole; 3] = [
+        |dt|::GenericParamRole::TypeParam,
+        |dt|::GenericParamRole::PackageWitness,
+        |dt|::GenericParamRole::ConstParam
+    ];
+    let ok_args: [|dt|::TypeArgKind; 2] = [|dt|::TypeArgKind::OrdinaryType, |dt|::TypeArgKind::ConstExpr];
+    let active: [u64; 2] = [10u64, 20u64];
+
+    assert_true(
+        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
+            |dt|::AliasCheckOutcome::Valid -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 20u64, @active[..]) {
+            |dt|::AliasCheckOutcome::RecursiveCycle -> true,
+            _ -> false
+        }
+    );
+
+    let bad_args: [|dt|::TypeArgKind; 3] = [
+        |dt|::TypeArgKind::OrdinaryType,
+        |dt|::TypeArgKind::OrdinaryType,
+        |dt|::TypeArgKind::ConstExpr
+    ];
+    assert_true(
+        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @bad_args[..], 30u64, @active[..]) {
+            |dt|::AliasCheckOutcome::PackageArgCountMismatch -> true,
+            _ -> false
+        }
+    );
+
+    let open_args: [|dt|::TypeArgKind; 3] = [
+        |dt|::TypeArgKind::OrdinaryType,
+        |dt|::TypeArgKind::SomeOpening,
+        |dt|::TypeArgKind::ConstExpr
+    ];
+    assert_true(
+        match |dt|::validate_alias_application(1u64, 1u64, @roles[..], @open_args[..], 30u64, @active[..]) {
+            |dt|::AliasCheckOutcome::Valid -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |dt|::validate_alias_application(2u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
+            |dt|::AliasCheckOutcome::IncompleteTelescope -> true,
+            _ -> false
+        }
+    );
+
+    let binders_no_val: [|dt|::BinderKind; 2] = [|dt|::BinderKind::TypeBinder, |dt|::BinderKind::ConstBinder];
+    let contracts_none: [|dt|::ContractKind; 1] = [|dt|::ContractKind::Ensures];
+    assert_true(|dt|::admit_callable_binders(@binders_no_val[..], @contracts_none[..]));
+
+    let binders_with_val: [|dt|::BinderKind; 2] = [|dt|::BinderKind::TypeBinder, |dt|::BinderKind::ValueBinder];
+    assert_true(!|dt|::admit_callable_binders(@binders_with_val[..], @contracts_none[..]));
+
+    let contracts_req: [|dt|::ContractKind; 2] = [|dt|::ContractKind::Ensures, |dt|::ContractKind::Requires];
+    assert_true(|dt|::admit_callable_binders(@binders_with_val[..], @contracts_req[..]));
+}
+
+public machine test_header_reference_marking()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    // Cyclic graph with alias origin back-edge: 0 -> (1, 2), 1 -> (3, origin 4), 4 -> (0)
+    let nodes: [|dt|::TypeRefNode; 6] = [
+        |dt|::TypeRefNode {
+            has_primary: true,
+            primary_child: 1u64,
+            has_secondary: true,
+            secondary_child: 2u64,
+            has_alias_origin: false,
+            alias_origin: 0u64
+        },
+        |dt|::TypeRefNode {
+            has_primary: true,
+            primary_child: 3u64,
+            has_secondary: false,
+            secondary_child: 0u64,
+            has_alias_origin: true,
+            alias_origin: 4u64
+        },
+        |dt|::TypeRefNode {
+            has_primary: false,
+            primary_child: 0u64,
+            has_secondary: false,
+            secondary_child: 0u64,
+            has_alias_origin: false,
+            alias_origin: 0u64
+        },
+        |dt|::TypeRefNode {
+            has_primary: false,
+            primary_child: 0u64,
+            has_secondary: false,
+            secondary_child: 0u64,
+            has_alias_origin: false,
+            alias_origin: 0u64
+        },
+        |dt|::TypeRefNode {
+            has_primary: true,
+            primary_child: 0u64,
+            has_secondary: false,
+            secondary_child: 0u64,
+            has_alias_origin: false,
+            alias_origin: 0u64
+        },
+        |dt|::TypeRefNode {
+            has_primary: false,
+            primary_child: 0u64,
+            has_secondary: false,
+            secondary_child: 0u64,
+            has_alias_origin: false,
+            alias_origin: 0u64
+        }
+    ];
+    mutable pending: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable seen: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable marked: [bool; 6] = [false, false, false, false, false, false];
+
+    let visited: u64 = |dt|::mark_header_references(@nodes[..], 0u64, @mutable pending[..], @mutable seen[..], @mutable marked[..]);
+    assert_true(visited == 5u64);
+    assert_true(marked[0u64]);
+    assert_true(marked[1u64]);
+    assert_true(marked[2u64]);
+    assert_true(marked[3u64]);
+    assert_true(marked[4u64]);
+    assert_true(!marked[5u64]);
+    // Verify `seen` stayed strictly sorted: [0, 1, 2, 3, 4]
+    assert_true(seen[0u64] == 0u64);
+    assert_true(seen[1u64] == 1u64);
+    assert_true(seen[4u64] == 4u64);
+}
+
+public machine test_bindings_and_static_operands()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    assert_true(
+        match |dt|::classify_alias_expression_use(true, true, false, false, true, true, true) {
+            |dt|::BindingUseKind::IgnoredShadowed -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |dt|::classify_alias_expression_use(false, false, false, false, true, true, true) {
+            |dt|::BindingUseKind::ConstFormalUse -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |dt|::classify_alias_expression_use(false, false, false, false, true, false, true) {
+            |dt|::BindingUseKind::UnresolvedOperand -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |dt|::classify_alias_expression_use(false, false, false, false, false, true, false) {
+            |dt|::BindingUseKind::DeclarationReference -> true,
+            _ -> false
+        }
+    );
+
+    assert_true(
+        match |dt|::classify_static_operand(true, true, false, true, false, false) {
+            |dt|::StaticOperandDecision::PreserveDeclarationOperand -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |dt|::classify_static_operand(false, true, false, false, true, true) {
+            |dt|::StaticOperandDecision::AliasMediatedCase -> true,
+            _ -> false
+        }
+    );
+
+    let good_path: [|dt|::SourcePathSpan; 2] = [
+        |dt|::SourcePathSpan { source_id: 7u32, start: 10u64, end: 15u64 },
+        |dt|::SourcePathSpan { source_id: 7u32, start: 17u64, end: 24u64 }
+    ];
+    let joined: |dt|::JoinedSpanResult = |dt|::join_static_path_spans(@good_path[..]);
+    assert_true(joined.valid);
+    assert_true(joined.start == 10u64);
+    assert_true(joined.end == 24u64);
+
+    let mixed_path: [|dt|::SourcePathSpan; 2] = [
+        |dt|::SourcePathSpan { source_id: 7u32, start: 10u64, end: 15u64 },
+        |dt|::SourcePathSpan { source_id: 8u32, start: 17u64, end: 24u64 }
+    ];
+    let rejected: |dt|::JoinedSpanResult = |dt|::join_static_path_spans(@mixed_path[..]);
+    assert_true(!rejected.valid);
+}

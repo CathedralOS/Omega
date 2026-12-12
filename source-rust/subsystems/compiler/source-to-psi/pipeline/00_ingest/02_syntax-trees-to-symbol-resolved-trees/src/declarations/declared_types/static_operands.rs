@@ -26,27 +26,30 @@ impl Expansion<'_, '_> {
         collect_statement_expression_handles(syntax, statement, &mut expressions);
         if let StatementNode::Transition(transition) = syntax.statements.statement(statement) {
             let transition = *transition;
-            let patterns = syntax
-                .statements
-                .transition_patterns(transition.patterns)
-                .iter()
-                .map(|row| row.pattern)
-                .filter(|pattern| pattern.application_type.is_valid())
-                .collect::<Vec<_>>();
-            for pattern in patterns {
-                self.reference(syntax, pattern.application_type, bound)?;
-                super::super::constructor_aliases::expand_pattern_head(
-                    syntax,
-                    self.selection,
-                    &pattern,
-                );
+            if !transition.patterns.is_empty() {
+                let patterns = syntax
+                    .statements
+                    .transition_patterns(transition.patterns)
+                    .iter()
+                    .map(|row| row.pattern)
+                    .filter(|pattern| pattern.application_type.is_valid())
+                    .collect::<Vec<_>>();
+                for pattern in patterns {
+                    self.reference(syntax, pattern.application_type, bound)?;
+                    super::super::constructor_aliases::expand_pattern_head(
+                        syntax,
+                        self.selection,
+                        &pattern,
+                    );
+                }
             }
             let selectors = syntax
                 .statements
                 .outcome_proof_selectors(transition.proof_selectors);
             if !selectors.is_empty() {
                 let mut target_expressions = crate::tables::HandleSet::new();
-                let mut target_bound = bound.to_vec();
+                let mut target_bound = Vec::with_capacity(bound.len() + selectors.len());
+                target_bound.extend_from_slice(bound);
                 target_bound.extend(
                     selectors
                         .iter()
@@ -81,6 +84,9 @@ impl Expansion<'_, '_> {
         expressions: crate::tables::HandleSet<ExpressionNode>,
         bound: &[String],
     ) -> Result<(), Diagnostic> {
+        if expressions.is_empty() {
+            return Ok(());
+        }
         let proof_scopes = proof_bindings(syntax, &expressions);
         // An applied case path may also be written as a value. Preserve the path
         // when the enclosing call will describe its declaration and application.
@@ -106,17 +112,25 @@ impl Expansion<'_, '_> {
             })
             .collect::<crate::tables::HandleSet<ExpressionNode>>();
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();
-        expressions
-            .sort_unstable_by_key(|expression| (expression.arena_index(), expression.generation()));
+        if expressions.len() > 1 {
+            expressions.sort_unstable_by_key(|expression| {
+                (expression.arena_index(), expression.generation())
+            });
+        }
         let mut references = Vec::new();
         for expression in expressions {
-            let scoped_bound = proof_scopes.get(&expression).map(|proofs| {
-                let mut scoped = bound.to_vec();
-                scoped.extend(proofs.iter().cloned());
-                scoped
-            });
+            let scoped_bound = if proof_scopes.is_empty() {
+                None
+            } else {
+                proof_scopes.get(&expression).map(|proofs| {
+                    let mut scoped = Vec::with_capacity(bound.len() + proofs.len());
+                    scoped.extend_from_slice(bound);
+                    scoped.extend(proofs.iter().cloned());
+                    scoped
+                })
+            };
             let bound = scoped_bound.as_deref().unwrap_or(bound);
-            if !declaration_operands.contains(&expression) {
+            if declaration_operands.is_empty() || !declaration_operands.contains(&expression) {
                 self.applied_case_value(syntax, expression, bound)?;
             }
             let equal_operands = match syntax.expressions.expression(expression) {
@@ -150,7 +164,9 @@ impl Expansion<'_, '_> {
             for &reference in &references {
                 self.reference(syntax, reference, bound)?;
             }
-            if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
+            if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression)
+                && !dispatch.arms.is_empty()
+            {
                 let patterns = syntax
                     .expressions
                     .match_arms(dispatch.arms)
@@ -206,10 +222,10 @@ impl Expansion<'_, '_> {
             .application
             .as_ref()
             .is_some_and(|app| app.member.is_valid())
-            || path
-                .path
-                .first()
-                .is_none_or(|root| bound.iter().any(|name| name == root.as_str(syntax)))
+            || path.path.first().is_none_or(|root| {
+                let root_str = root.as_str(syntax);
+                bound.iter().any(|name| name == root_str)
+            })
         {
             return Ok(());
         }
@@ -334,18 +350,18 @@ impl Expansion<'_, '_> {
         match action {
             Action::Name(members, path_application) => {
                 let path = syntax.expressions.identifier_path_members(members).to_vec();
-                let Some(first) = path.first() else {
+                if path.is_empty() {
                     return Ok(());
-                };
+                }
                 let argument = StaticMachineArgument {
-                    path: path.clone().into_boxed_slice(),
+                    path: path.into_boxed_slice(),
                     application: path_application,
                     ..Default::default()
                 };
+                let first = &argument.path[0];
                 let name = argument_name(syntax, &argument, first)?;
-                if bound
-                    .iter()
-                    .any(|parameter| parameter == name.as_str(syntax))
+                let name_str = name.as_str(syntax);
+                if bound.iter().any(|parameter| parameter == name_str)
                     || self.selection.type_alias_source(syntax, &name).is_none()
                 {
                     return Ok(());
@@ -369,6 +385,9 @@ impl Expansion<'_, '_> {
         contracts: arena::HandleSpan<syntax_trees::item::CapabilityContract>,
         bound: &mut Vec<String>,
     ) {
+        if contracts.is_empty() {
+            return;
+        }
         bound.extend(
             syntax
                 .items
@@ -436,8 +455,14 @@ impl Expansion<'_, '_> {
         contracts: arena::HandleSpan<syntax_trees::item::CapabilityContract>,
         bound: &[String],
     ) -> Result<(), Diagnostic> {
+        if contracts.is_empty() {
+            return Ok(());
+        }
         let contracts = syntax.items.capability_contracts(contracts).to_vec();
         for contract in contracts {
+            if contract.facts.is_empty() {
+                continue;
+            }
             let facts = syntax.items.proof_facts(contract.facts).to_vec();
             for fact in facts {
                 match fact {
@@ -446,12 +471,14 @@ impl Expansion<'_, '_> {
                     }
                     syntax_trees::item::ProofFact::Membership(membership) => {
                         self.expression_static_operands(syntax, membership.value, bound)?;
-                        let arguments = syntax
-                            .type_references
-                            .type_reference_handles(membership.domain_arguments)
-                            .to_vec();
-                        for reference in arguments {
-                            self.reference(syntax, reference, bound)?;
+                        if !membership.domain_arguments.is_empty() {
+                            let arguments = syntax
+                                .type_references
+                                .type_reference_handles(membership.domain_arguments)
+                                .to_vec();
+                            for reference in arguments {
+                                self.reference(syntax, reference, bound)?;
+                            }
                         }
                     }
                 }
@@ -504,9 +531,8 @@ impl Expansion<'_, '_> {
                 continue;
             };
             let name = argument_name(syntax, argument, first)?;
-            if bound
-                .iter()
-                .any(|parameter| parameter == name.as_str(syntax))
+            let name_str = name.as_str(syntax);
+            if bound.iter().any(|parameter| parameter == name_str)
                 || self.selection.type_alias_source(syntax, &name).is_none()
             {
                 continue;
@@ -620,8 +646,11 @@ fn argument_name(
     argument: &StaticMachineArgument,
     first: &Identifier,
 ) -> Result<Identifier, Diagnostic> {
+    if argument.path.len() == 1 {
+        return Ok(first.clone());
+    }
     let mut span = first.source_span();
-    for member in &argument.path {
+    for member in &argument.path[1..] {
         let member_span = member.source_span();
         if member_span.source_id != span.source_id {
             return Err(
