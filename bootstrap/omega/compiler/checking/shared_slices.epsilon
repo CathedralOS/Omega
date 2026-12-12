@@ -1468,40 +1468,40 @@ machine OmegaScalarCompiler::derived_scalar_order(
             OmegaCheckedValueKind::Place -> rf_place(self.place_roots[left], self.place_fields[left])
             OmegaCheckedValueKind::Call -> rf_call(-1, self.value_payloads[left],
                 self.parser.call_expressions[self.parser.expressions[left].payload0])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> rf_right_entry()
         }
     }
     machine rf_place(root: i32, fld: i32) {
         transition ((fld >= 0) || ((fld < 0) && (self.place_offsets[left] == 0))) &&
             (self.place_indirect[left] == 0) && (root >= 16384) && (root < 32768) {
             true -> rf_local(fld, self.parser.local_data_statements[root - 16384])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> rf_right_entry()
         }
     }
     machine rf_local(fld: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
             true -> rf_init_kind(fld, decl.initial_value)
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> rf_right_entry()
         }
     }
     machine rf_init_kind(fld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
             OmegaCheckedValueKind::Call -> rf_call(fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> rf_right_entry()
         }
     }
     machine rf_call(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < 16384) {
             true -> rf_scan(fld, callee, crow, 0)
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> rf_right_entry()
         }
     }
     machine rf_scan(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
         transition offset < self.result_field_bound_count[callee] {
             true -> rf_bound(fld, callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
-            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+            _ -> rf_right_entry()
         }
     }
     machine rf_bound(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
@@ -1529,6 +1529,80 @@ machine OmegaScalarCompiler::derived_scalar_order(
              (self.prove_actual_scalar_order(source, state_index, before, arg, right, guard, truth, need_strict) == 1)) {
             true -> return 1
             _ -> rf_scan(fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_right_entry() {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::Place -> rf_right_place(self.place_roots[right], self.place_fields[right])
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+        }
+    }
+    machine rf_right_place(rroot: i32, rfld: i32) {
+        transition (rfld >= 0) && (self.place_indirect[right] == 0) && (rroot >= 16384) && (rroot < 32768) {
+            true -> rf_right_local(rroot, rfld, self.parser.local_data_statements[rroot - 16384])
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+        }
+    }
+    machine rf_right_local(rroot: i32, rfld: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
+            true -> rf_right_init(rroot, rfld, decl.initial_value)
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+        }
+    }
+    machine rf_right_init(rroot: i32, rfld: i32, init_expr: i32) {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::Call -> rf_right_call(rroot, rfld, self.value_payloads[init_expr],
+                self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+        }
+    }
+    machine rf_right_call(rroot: i32, rfld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) {
+            true -> rf_right_left_field(rroot, rfld, callee, crow)
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+        }
+    }
+    machine rf_right_left_field(rroot: i32, rfld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Place -> rf_right_pair_root(rroot, rfld, callee, crow)
+            _ -> rf_right_scan(rfld, -1, callee, crow, 0)
+        }
+    }
+    machine rf_right_pair_root(rroot: i32, rfld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (self.place_roots[left] == rroot) && (self.place_indirect[left] == 0) && (self.place_fields[left] >= 0) {
+            true -> rf_right_scan(rfld, self.place_fields[left], callee, crow, 0)
+            _ -> rf_right_scan(rfld, -1, callee, crow, 0)
+        }
+    }
+    machine rf_right_scan(rfld: i32, lfld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> rf_right_bound(rfld, lfld, callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+        }
+    }
+    machine rf_right_bound(rfld: i32, lfld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (lfld >= 0) && (b.is_slice_len == 4) && (b.field == lfld) &&
+            (b.param_offset == rfld) && (b.strict >= strict) {
+            true -> return 1
+            _ -> rf_right_lower(rfld, lfld, callee, crow, offset, b)
+        }
+    }
+    machine rf_right_lower(rfld: i32, lfld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 3) && (b.field == rfld) && (b.param_offset < crow.argument_count) {
+            true -> rf_right_lower_check(rfld, lfld, callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_right_scan(rfld, lfld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_right_lower_check(rfld: i32, lfld: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+        offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        let need_strict: i32 = (strict == 1) && (b.strict == 0);
+        transition (self.stable_predicate(state_index, arg) == 1) &&
+            (((need_strict == 0) && (self.same_unsigned_value(left, arg) == 1)) ||
+             (self.prove_actual_scalar_order(source, state_index, before, left, arg, guard, truth, need_strict) == 1)) {
+            true -> return 1
+            _ -> rf_right_scan(rfld, lfld, callee, crow, offset + 1)
         }
     }
 }
