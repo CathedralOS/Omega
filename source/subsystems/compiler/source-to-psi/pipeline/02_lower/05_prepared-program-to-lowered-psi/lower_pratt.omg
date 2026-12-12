@@ -2177,9 +2177,9 @@ public machine lower_qualified_atom(
                             name_len: 0,
                             byte_offset: 0,
                             check_slot: 0,
-                            field_count: 1
+                            field_count: 4
                         },
-                        8,
+                        24,
                         8,
                         pos
                     ),
@@ -2294,8 +2294,55 @@ public machine lower_qualified_atom(
             transition skip {
                 true -> unroll_rv_fields(src, prog, mono, ddid, dfid, fm, mc, k + 1, next_leaf, vis_tpl, vmode, subj_pid, ctx_p, fi_p, pos, ir),
                 _ ->
-                    emit_rv_one(src, prog, mono, ddid, dfid, fm, mc, k, leaf_acc, next_leaf, m.byte_offset, fty, vis_tpl, vmode, subj_pid, ctx_p, fi_p, pos, ir)
+                    emit_rv_one(
+                        src,
+                        prog,
+                        mono,
+                        ddid,
+                        dfid,
+                        fm,
+                        mc,
+                        k,
+                        slot,
+                        leaf_acc,
+                        next_leaf,
+                        m.byte_offset,
+                        fty,
+                        vis_tpl,
+                        vmode,
+                        subj_pid,
+                        ctx_p,
+                        fi_p,
+                        pos,
+                        ir
+                    )
             }
+        }
+        machine store_description(
+            body: @mutable |psi|::TerminalMachine,
+            place: u64,
+            carrier: u16,
+            slot: u64,
+            offset: u64,
+            bits: u64,
+            position: u64
+        ) -> bool
+            terminates?
+        {
+            let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, carrier, 0, 0, bits, position, body);
+            value > 0 && |psi|::push_inst(
+                body,
+                |psi|::Inst {
+                    op: |psi|::OP_FIELD_WRITE,
+                    type_id: carrier,
+                    dst: place,
+                    arg0: value,
+                    arg1: slot,
+                    imm: offset,
+                    src_tok: position
+                },
+                position
+            ) > 0
         }
         machine emit_rv_one(
             src: @[u8],
@@ -2306,6 +2353,7 @@ public machine lower_qualified_atom(
             fm: u64,
             mc: u64,
             k: u64,
+            member_slot: u64,
             leaf_slot: u64,
             next_leaf: u64,
             byte_off: u64,
@@ -2318,7 +2366,7 @@ public machine lower_qualified_atom(
             pos: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> bool
-            requires ddid < |arena|::MAX_DECLS, vis_tpl < |arena|::MAX_DECLS, k < |arena|::MAX_MEMBERS
+            requires ddid < |arena|::MAX_DECLS, vis_tpl < |arena|::MAX_DECLS, k < |arena|::MAX_MEMBERS, member_slot < |arena|::MAX_MEMBERS
             terminates?
         {
             let is_gen: bool = (prog.decls[vis_tpl].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
@@ -2358,7 +2406,23 @@ public machine lower_qualified_atom(
                 _ -> 0
             };
             ir.has_borrow = 1;
-            let fi_br: u64 = match st_fi > 0 {
+            let present: u64 = match prog.layout_plans.member_has_stable_id[member_slot] != 0 {
+                true -> 1,
+                _ -> 0
+            };
+            let number: u64 = match present != 0 {
+                true -> prog.layout_plans.member_stable_id[member_slot],
+                _ -> 0
+            };
+            let fi_br: u64 = match st_fi > 0 && store_description(ir, fi_p, |psi|::TY_BOOL, 2, 8, present, pos) && store_description(
+                    ir,
+                    fi_p,
+                    |psi|::TY_U64,
+                    3,
+                    16,
+                    number,
+                    pos
+                ) {
                 true -> |lcor|::emit_val_inst_local(|psi|::OP_BORROW, |psi|::TY_BORROW, fi_p, 0, |psi|::ACCESS_SHARED, pos, ir),
                 _ -> 0
             };

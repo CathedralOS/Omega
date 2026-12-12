@@ -3442,8 +3442,18 @@ public machine lower_borrow_expr(
             !case_ok || (indexed && (array || is_sl_full || is_sl_rng)) -> |lcor|::err_expr_d(ir, 125, pos),
             is_sl_rng && fp.next_tok < 4090 && borrowed_array_type_index > 0 && borrowed_array_type_index < |arena|::MAX_TYPES && prog.types[borrowed_array_type_index].kind == |arena|::TYK_ARRAY && access == |psi|::ACCESS_SHARED ->
                 emit_shared_borrowed_array_element(src, prog, ts, fp, pid, is_rb, fidx, borrowed_array_type_index, pos, base, ir),
-            fp.next_tok < 4092 && is_sl_full && fp.type_id == |psi|::TY_SLICE && access == |psi|::ACCESS_SHARED ->
-                emit_shared_slice_field_view(src, prog, fp.next_tok + 3, pid, is_rb, fp, pos, ir),
+            fp.next_tok < 4092 && is_sl_full && fp.type_id == |psi|::TY_SLICE -> {
+                let writable: bool = match is_rb {
+                    true -> |psi|::strip_domains(prog, p.type_id) == |psi|::TY_BORROW_MUT,
+                    _ -> p.mutable_flag != 0
+                };
+                let mutable_field: bool = member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_SLICE
+                    && (prog.types[member_type_index].flags & |arena|::TYF_MUT) != 0;
+                transition access == |psi|::ACCESS_SHARED || (access == |psi|::ACCESS_MUT && writable && mutable_field) {
+                    true -> emit_slice_field_view(src, prog, fp.next_tok + 3, pid, is_rb, fp, access == |psi|::ACCESS_MUT, pos, ir),
+                    _ -> |lcor|::err_expr_d(ir, 125, pos)
+                }
+            },
             fp.next_tok < 4092 && is_sl_full && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
                 emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
@@ -3721,13 +3731,14 @@ public machine lower_borrow_expr(
         }
     }
 
-    machine emit_shared_slice_field_view(
+    machine emit_slice_field_view(
         source: @[u8],
         program: @|pops|::ProgramArena,
         next_token: u64,
         receiver_place: u64,
         through_reference: bool,
         field: |lcor|::FieldPathResult,
+        mutable_view: bool,
         position: u64,
         body: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
@@ -3742,7 +3753,14 @@ public machine lower_borrow_expr(
                         kind: |psi|::PLACE_LOCAL,
                         type_id: |psi|::TY_SLICE,
                         elem_type: backing.elem_ty,
-                        copy_kind: |arena|::COPY_COPY,
+                        mutable_flag: match mutable_view {
+                            true -> 1,
+                            _ -> 0
+                        },
+                        copy_kind: match mutable_view {
+                            true -> |arena|::COPY_AFFINE,
+                            _ -> |arena|::COPY_COPY
+                        },
                         field_count: 2,
                         ..
                     },

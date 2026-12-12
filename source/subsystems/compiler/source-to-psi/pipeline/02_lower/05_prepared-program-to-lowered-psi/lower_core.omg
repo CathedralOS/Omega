@@ -4042,8 +4042,15 @@ public machine emit_field_info_scalar(
         true -> |psi|::OP_DEREF_FIELD_READ,
         false -> |psi|::OP_FIELD_READ
     };
-    let value: u64 = match selector > 0 && carrier != |psi|::TY_NONE && (expected == |psi|::TY_NONE || expected == carrier) {
-        true -> emit_val_inst_local(operation, carrier, place, selector - 1, 0, position, body),
+    // The visitor receives a borrow of a descriptor followed by the optional
+    // stable number. Only the packed first word can travel as a scalar.
+    let offset: u64 = match selector {
+        |psi|::FIELD_INFO_HAS_STABLE_NUMBER -> 8,
+        |psi|::FIELD_INFO_STABLE_NUMBER -> 16,
+        _ -> 0
+    };
+    let value: u64 = match selector > 0 && carrier != |psi|::TY_NONE && (expected == |psi|::TY_NONE || expected == carrier) && (offset == 0 || dereference) {
+        true -> emit_val_inst_local(operation, carrier, place, selector - 1, offset, position, body),
         false -> 0
     };
     transition value > 0 {

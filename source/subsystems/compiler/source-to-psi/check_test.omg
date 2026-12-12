@@ -5626,6 +5626,46 @@ machine check_named_boolean_constants(
     require_true(!compile_and_check_mono(@not_boolean[..], ts, prog, mono, ir, cs) && ir.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
 }
 
+machine check_closed_boolean_procedures(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let computed: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} machine choose() -> bool { let count: i64 = 3; smaller(2u64, count) } machine smaller(left: u64, right: i64) -> bool { left < right }";
+    require_true(check_record_caller(computed, tokens, program, mono, body, state) && program.decls[1].const_val == 1 && program.const_eval.const_work[1] > 0);
+    let reversed: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} machine choose() -> bool { let count: i64 = 0 - 3; smaller(2u64, count) } machine smaller(left: u64, right: i64) -> bool { left < right }";
+    require_true(!check_record_caller(reversed, tokens, program, mono, body, state) && program.decls[1].const_val == 0 && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrong_carrier: @[u8] = "const READY: bool = choose(); machine caller() -> bool { READY } machine choose() -> u64 { let count: u64 = 1; count }";
+    require_true(!check_record_caller(wrong_carrier, tokens, program, mono, body, state) && body.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+    let bad_call: @[u8] = "const READY: bool = choose(); machine caller() -> bool { READY } machine choose() -> bool { test(false) } machine test(value: bool) -> bool requires value { true }";
+    require_true(!check_record_caller(bad_call, tokens, program, mono, body, state) && body.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+    let partial: @[u8] = "const READY: bool = choose(); machine caller() -> bool { READY } machine choose() -> bool { let count: i64 = 2; test(count) } machine test(value: i64) -> bool terminates? { value == 2 }";
+    require_true(!check_record_caller(partial, tokens, program, mono, body, state) && body.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+}
+
+machine check_closed_reflection(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let numbered: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet { #51 count: u32; } data Capture { valid: bool; } machine choose() -> bool { mutable capture: Capture; |reflect|::inspect_record_fields::<Packet, observe>(@mutable capture); capture.valid } machine observe<Kind>(capture: @mutable Capture, info: @|reflect|::FieldInfo) { capture.valid = info.has_stable_number && !info.is_erased && info.stable_number == 51u64 && info.declaration_position == 0u64; }";
+    require_true(check_record_caller(numbered, tokens, program, mono, body, state) && program.decls[1].const_val == 1);
+    let changed: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet { #52 count: u32; } data Capture { valid: bool; } machine choose() -> bool { mutable capture: Capture; |reflect|::inspect_record_fields::<Packet, observe>(@mutable capture); capture.valid } machine observe<Kind>(capture: @mutable Capture, info: @|reflect|::FieldInfo) { capture.valid = info.has_stable_number && !info.is_erased && info.stable_number == 51u64 && info.declaration_position == 0u64; }";
+    require_true(!check_record_caller(changed, tokens, program, mono, body, state) && program.decls[1].const_val == 0 && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_type_equality_clause_boundaries(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

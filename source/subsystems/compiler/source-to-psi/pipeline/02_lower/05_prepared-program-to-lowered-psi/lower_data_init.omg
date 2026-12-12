@@ -994,7 +994,7 @@ public machine evaluate_closed_integer_observation(
     eval_extent_body(source, program, providers, 0, declaration_id, 0, result_type, true)
 }
 
-machine is_closed_observation_signature(
+public machine is_closed_observation_signature(
     program: @|pops|::ProgramArena,
     declaration_id: u64
 ) -> bool
