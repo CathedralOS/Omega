@@ -72,50 +72,48 @@ impl<'flow> RankTable<'flow> {
     }
 }
 
-/// Dense bitset over topological ranks `0..order.len()` supporting O(1)
-/// insertion/dedup and O(words) `pop_last` without `BTreeSet` node allocations.
-struct PendingRanks {
-    words: Vec<u64>,
-    max_word: usize,
+/// Pending bits drain between passes. Normal exits stay fixed for the machine.
+#[derive(Clone, Copy, Default)]
+struct RankWord {
+    pending: u64,
+    normal_exits: u64,
 }
 
-impl PendingRanks {
-    fn with_len(len: usize) -> Self {
-        Self {
-            words: vec![0; len.div_ceil(64)],
-            max_word: 0,
-        }
+struct PendingRanks<'a> {
+    words: &'a mut [RankWord],
+    /// Exclusive upper bound on words that may still have pending bits.
+    active_words: usize,
+}
+
+impl PendingRanks<'_> {
+    fn mark_normal_exit(&mut self, rank: usize) {
+        self.words[rank / 64].normal_exits |= 1u64 << (rank % 64);
     }
 
     #[inline]
     fn insert(&mut self, rank: usize) {
-        let word = rank / 64;
-        self.words[word] |= 1u64 << (rank % 64);
-        if word > self.max_word {
-            self.max_word = word;
-        }
+        let word_index = rank / 64;
+        self.words[word_index].pending |= 1u64 << (rank % 64);
+        self.active_words = self.active_words.max(word_index + 1);
     }
 
     #[inline]
-    fn pop_last(&mut self) -> Option<usize> {
-        if self.words.is_empty() {
-            return None;
-        }
-        for word_index in (0..=self.max_word).rev() {
-            let word = self.words[word_index];
-            if word != 0 {
-                let bit = 63 - word.leading_zeros() as usize;
-                let remaining = word & !(1u64 << bit);
-                self.words[word_index] = remaining;
-                self.max_word = if remaining != 0 {
-                    word_index
-                } else {
-                    word_index.saturating_sub(1)
-                };
-                return Some(word_index * 64 + bit);
+    fn pop_last(&mut self) -> Option<(usize, bool)> {
+        while self.active_words != 0 {
+            let word_index = self.active_words - 1;
+            let word = &mut self.words[word_index];
+            if word.pending == 0 {
+                self.active_words = word_index;
+                continue;
             }
+            let bit = 63 - word.pending.leading_zeros() as usize;
+            let mask = 1u64 << bit;
+            word.pending &= !mask;
+            if word.pending == 0 {
+                self.active_words = word_index;
+            }
+            return Some((word_index * 64 + bit, word.normal_exits & mask != 0));
         }
-        self.max_word = 0;
         None
     }
 }
@@ -264,10 +262,22 @@ impl<'a> DescriptorDataflow<'a> {
         let mut arrivals_by_rank: Vec<Option<State>> = vec![None; order.len()];
         let mut normal_exits_by_rank: Vec<Option<State>> = vec![None; order.len()];
         states_by_rank[entry_rank] = Some(self.initial(machine)?);
-        let mut is_normal_exit = vec![false; order.len()];
+        let word_count = order.len().div_ceil(64);
+        let mut inline = [RankWord::default(); 2];
+        let mut larger;
+        let words = if word_count <= inline.len() {
+            &mut inline[..word_count]
+        } else {
+            larger = vec![RankWord::default(); word_count].into_boxed_slice();
+            &mut larger[..]
+        };
+        let mut pending = PendingRanks {
+            words,
+            active_words: 0,
+        };
         for exit in &machine.normal_exits {
             if let Some(rank) = ranks.get(exit) {
-                is_normal_exit[rank] = true;
+                pending.mark_normal_exit(rank);
             }
         }
         let has_unresolved_writes = !machine.unresolved_contents_writes.is_empty();
@@ -283,10 +293,9 @@ impl<'a> DescriptorDataflow<'a> {
                 .as_ref()
                 .is_some_and(|inputs| inputs.machine == machine.id);
         let visit_bound = machine.flow.len().saturating_mul(4096).max(4096);
-        let mut pending = PendingRanks::with_len(order.len());
         pending.insert(entry_rank);
         let mut visits = 0usize;
-        while let Some(rank) = pending.pop_last() {
+        while let Some((rank, is_normal_exit)) = pending.pop_last() {
             let (position, step) = ranks.at(rank);
             *failure = incomplete(
                 Some(position),
@@ -477,7 +486,7 @@ impl<'a> DescriptorDataflow<'a> {
             }
             let successor_count = step.successors.len();
             let mut remaining_after = Some(after);
-            if is_normal_exit[rank] {
+            if is_normal_exit {
                 let Ok(exit_cleanups) = CleanupCalls::for_exit(calls_at_position) else {
                     return None;
                 };
@@ -642,7 +651,7 @@ impl<'a> DescriptorDataflow<'a> {
         let pruned_before = self.analyze_pruned_case_arms(
             machine,
             &ranks,
-            &is_normal_exit,
+            &mut pending,
             &states,
             pruned_edges,
             depth,
@@ -689,11 +698,11 @@ impl<'a> DescriptorDataflow<'a> {
     /// body returns only one variant). Never mutates `reachable` or
     /// `normal_exits`, so summaries, frames, and reachable joins stay exact.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn analyze_pruned_case_arms(
+    fn analyze_pruned_case_arms(
         &mut self,
         machine: &DescriptorMachine,
         ranks: &RankTable<'_>,
-        is_normal_exit: &[bool],
+        pending: &mut PendingRanks<'_>,
         reachable: &States,
         pruned_edges: Vec<((DescriptorPosition, usize), State)>,
         depth: usize,
@@ -712,7 +721,7 @@ impl<'a> DescriptorDataflow<'a> {
         let has_originations = !machine.originations.is_empty();
         let has_case_successors = !machine.case_successors.is_empty();
         let mut pruned = States::new();
-        let mut pending = PendingRanks::with_len(ranks.links.len());
+        debug_assert_eq!(pending.active_words, 0);
         for ((position, ordinal), mut selected) in pruned_edges {
             let Some(rank) = ranks.get(&position) else {
                 continue;
@@ -807,7 +816,7 @@ impl<'a> DescriptorDataflow<'a> {
         }
         let mut visits = 0usize;
         let visit_bound = machine.flow.len().saturating_mul(64).max(256);
-        while let Some(rank) = pending.pop_last() {
+        while let Some((rank, is_normal_exit)) = pending.pop_last() {
             let (position, step) = ranks.at(rank);
             if reachable.contains_key(&position) {
                 continue;
@@ -964,8 +973,7 @@ impl<'a> DescriptorDataflow<'a> {
             }) {
                 arrivals_by_rank[rank] = Some(after.clone());
             }
-            if is_normal_exit[rank]
-                && let Ok(Some(cleanups)) = CleanupCalls::for_exit(calls_at_position)
+            if is_normal_exit && let Ok(Some(cleanups)) = CleanupCalls::for_exit(calls_at_position)
             {
                 let _ = self.apply_cleanup_calls(
                     machine,
@@ -1191,6 +1199,42 @@ fn cleanup_selection_borrows_from_the_first_matching_action() {
 mod rank_tests {
     use super::*;
     use semantic_vocabulary::BlockId;
+
+    #[test]
+    fn pending_ranks_preserve_normal_exits_across_passes() {
+        let mut words = [RankWord::default(); 5];
+        let mut pending = PendingRanks {
+            words: &mut words,
+            active_words: 0,
+        };
+        assert_eq!(pending.pop_last(), None);
+        for rank in [0, 64, 256] {
+            pending.mark_normal_exit(rank);
+        }
+        for rank in [5, 70, 127, 70, 63, 64, 256, 0] {
+            pending.insert(rank);
+        }
+        for expected in [
+            (256, true),
+            (127, false),
+            (70, false),
+            (64, true),
+            (63, false),
+            (5, false),
+            (0, true),
+        ] {
+            assert_eq!(pending.pop_last(), Some(expected));
+        }
+        assert_eq!(pending.pop_last(), None);
+        assert_eq!(pending.active_words, 0);
+
+        pending.insert(64);
+        pending.insert(256);
+        assert_eq!(pending.pop_last(), Some((256, true)));
+        assert_eq!(pending.pop_last(), Some((64, true)));
+        assert_eq!(pending.pop_last(), None);
+        assert_eq!(pending.active_words, 0);
+    }
 
     #[test]
     fn sparse_flow_ranks_round_trip_and_require_a_permutation() {

@@ -24,27 +24,57 @@ public machine test_pending_ranks_bitset_with_high_water()
     satisfies DescriptorDataflowStatesSummariesTests::run
     crashes? Trap
 {
-    let r0: |pre|::PendingRanks = |pre|::pending_ranks_empty();
-    let p_empty: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(r0);
-    assert_true(!p_empty.found && p_empty.next.max_word == 0u64);
+    let empty: |pre|::RankWord = |pre|::RankWord { pending: 0u64, normal_exits: 0u64 };
+    mutable words: [|pre|::RankWord; 5] = [empty, empty, empty, empty, empty];
+    let initial: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(@mutable words[..0u64], 0u64);
+    assert_true(initial.rank_handle == 0u64 && initial.active_words == 0u64);
 
-    // Insert across both 64-bit words: ranks 5, 70, 127, duplicate 70
-    let r1: |pre|::PendingRanks = |pre|::pending_ranks_insert(r0, 5u64);
-    assert_true(r1.max_word == 0u64);
-    let r2: |pre|::PendingRanks = |pre|::pending_ranks_insert(r1, 70u64);
-    assert_true(r2.max_word == 1u64);
-    let r3: |pre|::PendingRanks = |pre|::pending_ranks_insert(r2, 127u64);
-    let r4: |pre|::PendingRanks = |pre|::pending_ranks_insert(r3, 70u64);
+    |pre|::mark_normal_exit(@mutable words[..], 0u64);
+    |pre|::mark_normal_exit(@mutable words[..], 64u64);
+    |pre|::mark_normal_exit(@mutable words[..], 256u64);
+    mutable active: u64 = |pre|::pending_ranks_insert(@mutable words[..], 0u64, 5u64);
+    assert_true(active == 1u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 70u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 127u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 70u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 63u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 64u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 256u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 0u64);
+    assert_true(active == 5u64);
 
-    // Pop in descending order: 127, 70 (drops max_word back to 0!), 5, empty
-    let p1: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(r4);
-    assert_true(p1.found && p1.rank == 127u64 && p1.next.max_word == 1u64);
-    let p2: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(p1.next);
-    assert_true(p2.found && p2.rank == 70u64 && p2.next.max_word == 0u64);
-    let p3: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(p2.next);
-    assert_true(p3.found && p3.rank == 5u64 && p3.next.max_word == 0u64);
-    let p4: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(p3.next);
-    assert_true(!p4.found);
+    active = expect_rank(@mutable words[..], active, 256u64, true);
+    active = expect_rank(@mutable words[..], active, 127u64, false);
+    active = expect_rank(@mutable words[..], active, 70u64, false);
+    active = expect_rank(@mutable words[..], active, 64u64, true);
+    assert_true(active == 1u64);
+    active = expect_rank(@mutable words[..], active, 63u64, false);
+    active = expect_rank(@mutable words[..], active, 5u64, false);
+    active = expect_rank(@mutable words[..], active, 0u64, true);
+    assert_true(active == 0u64);
+
+    // A second pass reuses the same storage and exit marks.
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 64u64);
+    active = |pre|::pending_ranks_insert(@mutable words[..], active, 256u64);
+    active = expect_rank(@mutable words[..], active, 256u64, true);
+    active = expect_rank(@mutable words[..], active, 64u64, true);
+    let drained: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(@mutable words[..], active);
+    assert_true(drained.rank_handle == 0u64 && drained.active_words == 0u64);
+
+    machine expect_rank(
+        words: @mutable [|pre|::RankWord],
+        active: u64,
+        rank: u64,
+        normal_exit: bool
+    ) -> u64
+        requires words.length == 5u64 && active <= words.length && rank < 320u64
+        ensures result <= words.length
+        crashes? Trap
+    {
+        let popped: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(words, active);
+        assert_true(popped.rank_handle == rank + 1u64 && popped.is_normal_exit == normal_exit);
+        popped.active_words
+    }
 }
 
 public machine test_edge_cleanup_and_passthrough_classification()

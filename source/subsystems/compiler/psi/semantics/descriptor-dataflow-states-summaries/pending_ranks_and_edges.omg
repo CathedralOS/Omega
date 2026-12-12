@@ -1,123 +1,92 @@
 // Pending ranks, passthrough classification and normal-exit cleanup selection
 // mirror descriptors/dataflow/engine/states.rs.
-// 2-word (128-rank) dense bitset mirroring `PendingRanks`.
-public data PendingRanks [copy] {
-    words: [u64; 2];
-    max_word: u64;
+use {omega}/language/core/numeric/integer.omg;
+
+// Start with zeroed scratch. Draining the worklist preserves normal exits.
+public data RankWord [copy] {
+    pending: u64;
+    normal_exits: u64;
 }
 
 public data PopRankResult [copy] {
-    found: bool;
-    rank: u64;
-    next: PendingRanks;
+    // One-based like RankLink. Zero means that no rank was pending.
+    rank_handle: u64;
+    is_normal_exit: bool;
+    active_words: u64;
 }
 
-public machine pending_ranks_empty(
-) -> PendingRanks
-    ensures result.max_word == 0u64
-{
-    PendingRanks { words: [0u64, 0u64], max_word: 0u64 }
-}
-
-machine highest_set_bit_loop(
-    word: u64,
-    cursor: u64
-) -> u64
-    requires cursor < 64u64
-    ensures result < 64u64
-    terminates by cursor
-{
-    let mask: u64 = 1u64 << cursor;
-    transition ((word & mask) != 0u64) {
-        true -> cursor,
-        false -> {
-            transition (cursor == 0u64) {
-                true -> 0u64,
-                false -> highest_set_bit_loop(word, cursor - 1u64)
-            }
-        }
-    }
-}
-
-public machine pending_ranks_insert(
-    ranks: PendingRanks,
+public machine mark_normal_exit(
+    words: @mutable [RankWord],
     rank: u64
-) -> PendingRanks
-    requires ranks.max_word <= 1u64
-    requires rank < 128u64
-    ensures result.max_word <= 1u64
+)
+    requires rank / 64u64 < words.length
 {
-    transition (rank < 64u64) {
-        true -> {
-            let bit: u64 = 1u64 << rank;
-            PendingRanks {
-                words: [ranks.words[0u64] | bit, ranks.words[1u64]],
-                max_word: ranks.max_word
-            }
-        },
-        false -> {
-            let bit: u64 = 1u64 << (rank - 64u64);
-            PendingRanks {
-                words: [ranks.words[0u64], ranks.words[1u64] | bit],
-                max_word: 1u64
+    let index: u64 = rank / 64u64;
+    words[index].normal_exits = words[index].normal_exits | (1u64 << (rank % 64u64));
+}
+
+// active_words bounds the prefix that may contain pending bits.
+public machine pending_ranks_insert(
+    words: @mutable [RankWord],
+    active_words: u64,
+    rank: u64
+) -> u64
+    requires active_words <= words.length
+    requires rank / 64u64 < words.length
+    ensures result <= words.length
+{
+    insert_word(words, active_words, rank / 64u64, 1u64 << (rank % 64u64))
+
+    machine insert_word(
+        words: @mutable [RankWord],
+        active_words: u64,
+        index: u64,
+        mask: u64
+    ) -> u64
+        requires active_words <= words.length && index < words.length
+        ensures result <= words.length
+    {
+        words[index].pending = words[index].pending | mask;
+        transition index < active_words {
+            true -> active_words,
+            false -> {
+                index + 1u64
             }
         }
     }
 }
 
 public machine pending_ranks_pop_last(
-    ranks: PendingRanks
+    words: @mutable [RankWord],
+    active_words: u64
 ) -> PopRankResult
-    requires ranks.max_word <= 1u64
-    ensures result.next.max_word <= 1u64
+    requires active_words <= words.length
+    requires words.length <= 18446744073709551615u64 / 64u64
+    ensures result.active_words <= active_words
+    terminates by active_words
 {
-    transition (ranks.max_word == 1u64) {
-        true -> {
-            let w1: u64 = ranks.words[1u64];
-            transition (w1 != 0u64) {
-                true -> {
-                    let b: u64 = highest_set_bit_loop(w1, 63u64);
-                    let mask: u64 = 1u64 << b;
-                    let rem: u64 = w1 ^ mask;
-                    transition (rem != 0u64) {
-                        true -> PopRankResult {
-                                found: true,
-                                rank: 64u64 + b,
-                                next: PendingRanks { words: [ranks.words[0u64], rem], max_word: 1u64 }
-                            },
-                        false -> PopRankResult {
-                                found: true,
-                                rank: 64u64 + b,
-                                next: PendingRanks { words: [ranks.words[0u64], 0u64], max_word: 0u64 }
-                            }
+    transition active_words == 0u64 {
+        true -> PopRankResult { rank_handle: 0u64, is_normal_exit: false, active_words: 0u64 },
+        false -> {
+            let index: u64 = active_words - 1u64;
+            let pending: u64 = words[index].pending;
+            transition pending == 0u64 {
+                true -> pending_ranks_pop_last(words, index),
+                false -> {
+                    let bit: u64 = 63u64 - (|integer|::leading_zeros_u64(pending) % 64u64);
+                    let mask: u64 = 1u64 << bit;
+                    let remaining: u64 = pending ^ mask;
+                    words[index].pending = remaining;
+                    let next: u64 = match remaining == 0u64 {
+                        true -> index,
+                        false -> active_words
+                    };
+                    PopRankResult {
+                        rank_handle: index * 64u64 + bit + 1u64,
+                        is_normal_exit: (words[index].normal_exits & mask) != 0u64,
+                        active_words: next
                     }
-                },
-                false -> pop_word0(ranks.words[0u64])
-            }
-        },
-        false -> pop_word0(ranks.words[0u64])
-    }
-}
-
-machine pop_word0(
-    w0: u64
-) -> PopRankResult
-    ensures result.next.max_word <= 1u64
-{
-    transition (w0 != 0u64) {
-        false -> PopRankResult {
-                found: false,
-                rank: 0u64,
-                next: PendingRanks { words: [0u64, 0u64], max_word: 0u64 }
-            },
-        true -> {
-            let b: u64 = highest_set_bit_loop(w0, 63u64);
-            let mask: u64 = 1u64 << b;
-            let rem: u64 = w0 ^ mask;
-            PopRankResult {
-                found: true,
-                rank: b,
-                next: PendingRanks { words: [rem, 0u64], max_word: 0u64 }
+                }
             }
         }
     }
