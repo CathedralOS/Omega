@@ -36,12 +36,14 @@ pub fn validate_claim_transfers<'held, 'rows>(
             ))
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
-    if arguments.len() > 1 {
+    if arguments.len() > 1 && !arguments.is_sorted() {
         arguments.sort_unstable();
     }
     let mut held = held.into_iter().collect::<Vec<_>>();
     if held.len() > 1 {
-        held.sort_unstable_by_key(|(identity, _, _)| *identity);
+        if !held.is_sorted_by_key(|(identity, _, _)| *identity) {
+            held.sort_unstable_by_key(|(identity, _, _)| *identity);
+        }
         if held.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("current claim frontier repeats an identity");
         }
@@ -138,12 +140,14 @@ fn intrinsic_claim_root(
     if !intrinsic_claim_required(row.multiplicity, &row.shape, false) {
         return Ok(false);
     }
-    for child in child_types(row) {
+    let mut child_has_claim = false;
+    try_for_each_child_type(row, |child| {
         if complete_claims::contains_claim(child, possible)? {
-            return Ok(false);
+            child_has_claim = true;
         }
-    }
-    Ok(true)
+        Ok(())
+    })?;
+    Ok(!child_has_claim)
 }
 
 pub fn validate_intrinsic_claim_roots(
@@ -221,7 +225,9 @@ pub fn claim_catalogue(
         }
     }
     if paths.len() > 1 && !paths.windows(2).all(|pair| pair[0] < pair[1]) {
-        paths.sort();
+        if !paths.is_sorted() {
+            paths.sort_unstable();
+        }
         if paths.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("claim catalogue omits or repeats an intrinsic leaf");
         }
@@ -240,13 +246,23 @@ pub fn zero_establishes_linear_claim(
     if !complete_claims::contains_claim(root, possible)? {
         return Ok(false);
     }
-    let mut visited = Vec::new();
+    let mut visited: Vec<StructuralTypeId> = Vec::new();
     let mut pending = vec![root];
     while let Some(current) = pending.pop() {
-        if visited.contains(&current) {
-            continue;
+        if let Some(&last) = visited.last() {
+            if current > last {
+                visited.push(current);
+            } else if current == last {
+                continue;
+            } else {
+                match visited.binary_search(&current) {
+                    Ok(_) => continue,
+                    Err(slot) => visited.insert(slot, current),
+                }
+            }
+        } else {
+            visited.push(current);
         }
-        visited.push(current);
         if !complete_claims::contains_claim(current, possible)? {
             continue;
         }
@@ -294,18 +310,22 @@ pub fn zero_establishes_linear_claim(
     Ok(false)
 }
 
-fn child_types(declaration: &StructuralTypeDeclaration) -> Vec<StructuralTypeId> {
-    let mut children = Vec::new();
-    let mut fields = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
-        children.extend(
-            fields
-                .iter()
-                .filter(|field| !field.relevance.is_erased())
-                .filter_map(|field| field.field_type.as_structural()),
-        );
+pub(super) fn try_for_each_child_type<E>(
+    declaration: &StructuralTypeDeclaration,
+    mut visit: impl FnMut(StructuralTypeId) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut visit_fields = |fields: &[terminal_psi::StructuralFieldDeclaration]| -> Result<(), E> {
+        for field in fields {
+            if !field.relevance.is_erased()
+                && let Some(child) = field.field_type.as_structural()
+            {
+                visit(child)?;
+            }
+        }
+        Ok(())
     };
     match &declaration.shape {
-        StructuralTypeShape::Record { fields: common, .. } => fields(common),
+        StructuralTypeShape::Record { fields: common, .. } => visit_fields(common)?,
         StructuralTypeShape::Mixed {
             fields: common,
             cases,
@@ -315,22 +335,22 @@ fn child_types(declaration: &StructuralTypeDeclaration) -> Vec<StructuralTypeId>
             cases,
             ..
         } => {
-            fields(common);
+            visit_fields(common)?;
             for case in cases {
-                fields(&case.fields);
+                visit_fields(&case.fields)?;
             }
         }
         StructuralTypeShape::Sum { cases } => {
             for case in cases {
-                fields(&case.fields);
+                visit_fields(&case.fields)?;
             }
         }
         StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
-            children.push(*element)
+            visit(*element)?;
         }
         _ => {}
     }
-    children
+    Ok(())
 }
 
 fn type_row<'a>(
@@ -362,10 +382,14 @@ pub(crate) fn contains_owned_boundary(
     let declaration = type_row(types, structural_type)?;
     active.push(structural_type);
     let mut result = false;
-    for child in child_types(declaration) {
-        result |= contains_owned_boundary(types, boundaries, cache, active, child)?;
-    }
+    let outcome: Result<(), ()> = try_for_each_child_type(declaration, |child| {
+        let child_has_boundary =
+            contains_owned_boundary(types, boundaries, cache, active, child).ok_or(())?;
+        result |= child_has_boundary;
+        Ok(())
+    });
     active.pop();
+    outcome.ok()?;
     if let Err(index) = cache.binary_search_by_key(&structural_type, |(id, _)| *id) {
         cache.insert(index, (structural_type, result));
     }
@@ -380,6 +404,7 @@ pub fn validate_accounted_descendants(
     accounted: &[Vec<StructuralPathSegment>],
     selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Result<(), &'static str> {
+    #[allow(clippy::too_many_arguments)]
     fn visit(
         types: &[(StructuralTypeId, &StructuralTypeDeclaration)],
         boundaries: &[StructuralTypeId],
@@ -389,6 +414,7 @@ pub fn validate_accounted_descendants(
         selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
         cache: &mut Vec<(StructuralTypeId, bool)>,
         active: &mut Vec<StructuralTypeId>,
+        scratch_active: &mut Vec<StructuralTypeId>,
     ) -> Result<(), &'static str> {
         let declaration =
             type_row(types, current).ok_or("owned descendant declaration is absent")?;
@@ -401,13 +427,18 @@ pub fn validate_accounted_descendants(
             return Err("owned descendant graph is cyclic");
         }
         active.push(current);
-        let mut scratch_active = Vec::new();
         let mut relevant = false;
-        for child in child_types(declaration) {
+        let relevance_outcome = try_for_each_child_type(declaration, |child| {
             scratch_active.clear();
-            relevant |=
-                contains_owned_boundary(types, boundaries, cache, &mut scratch_active, child)
+            let child_relevant =
+                contains_owned_boundary(types, boundaries, cache, scratch_active, child)
                     .ok_or("owned descendant graph is unresolved")?;
+            relevant |= child_relevant;
+            Ok(())
+        });
+        if let Err(error) = relevance_outcome {
+            active.pop();
+            return Err(error);
         }
         if relevant {
             if let StructuralTypeShape::FixedArray { element, length } = declaration.shape {
@@ -415,7 +446,7 @@ pub fn validate_accounted_descendants(
                     .literal()
                     .ok_or("owned descendant accounting requires a closed array extent")?;
                 scratch_active.clear();
-                if contains_owned_boundary(types, boundaries, cache, &mut scratch_active, element)
+                if contains_owned_boundary(types, boundaries, cache, scratch_active, element)
                     .ok_or("owned descendant graph is unresolved")?
                 {
                     let mut child_path = path.to_vec();
@@ -433,6 +464,7 @@ pub fn validate_accounted_descendants(
                             selected,
                             cache,
                             active,
+                            scratch_active,
                         )?;
                     }
                 }
@@ -450,7 +482,7 @@ pub fn validate_accounted_descendants(
                             types,
                             boundaries,
                             cache,
-                            &mut scratch_active,
+                            scratch_active,
                             child,
                         )
                         .ok_or("owned descendant graph is unresolved")?;
@@ -467,7 +499,7 @@ pub fn validate_accounted_descendants(
                 .ok_or("owned descendant occurrence or active case is unresolved")?;
                 for (child_path, child) in children {
                     scratch_active.clear();
-                    if contains_owned_boundary(types, boundaries, cache, &mut scratch_active, child)
+                    if contains_owned_boundary(types, boundaries, cache, scratch_active, child)
                         .ok_or("owned descendant graph is unresolved")?
                     {
                         visit(
@@ -479,6 +511,7 @@ pub fn validate_accounted_descendants(
                             selected,
                             cache,
                             active,
+                            scratch_active,
                         )?;
                     }
                 }
@@ -494,6 +527,7 @@ pub fn validate_accounted_descendants(
         path,
         accounted,
         selected,
+        &mut Vec::new(),
         &mut Vec::new(),
         &mut Vec::new(),
     )
@@ -520,9 +554,13 @@ pub fn validate_owned_claim_frontier(
         }
         remaining.push(claim);
     }
-    remaining.sort();
-    if remaining.windows(2).any(|w| w[0] == w[1]) {
-        return Err("owned value claims overlap an ancestor or repeat a path");
+    if remaining.len() > 1 {
+        if !remaining.is_sorted() {
+            remaining.sort_unstable();
+        }
+        if remaining.windows(2).any(|w| w[0] == w[1]) {
+            return Err("owned value claims overlap an ancestor or repeat a path");
+        }
     }
     let mut matched = vec![false; remaining.len()];
     let mut matched_count = 0usize;

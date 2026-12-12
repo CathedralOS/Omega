@@ -1,4 +1,3 @@
-use super::child_types;
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
 use terminal_psi::{StructuralPathSegment as Path, StructuralTypeDeclaration, StructuralTypeShape};
@@ -15,7 +14,9 @@ pub fn validate_complete_claim_frontier<'a>(
         .filter(|path| path.starts_with(region) || region.starts_with(path))
         .collect();
     if held.len() > 1 {
-        held.sort_unstable();
+        if !held.is_sorted() {
+            held.sort_unstable();
+        }
         if held.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("complete value repeats a live claim path");
         }
@@ -51,7 +52,7 @@ impl ClaimRoster {
         declarations: impl IntoIterator<Item = &'types StructuralTypeDeclaration>,
     ) -> Result<Self, &'static str> {
         let mut declarations = declarations.into_iter().collect::<Vec<_>>();
-        if declarations.len() > 1 {
+        if declarations.len() > 1 && !declarations.is_sorted_by_key(|row| row.id) {
             declarations.sort_unstable_by_key(|row| row.id);
         }
         Self::prepare_sorted(&declarations)
@@ -66,7 +67,7 @@ impl ClaimRoster {
         let mut states = vec![ClaimState::Unknown; declarations.len()];
         for slot in 0..declarations.len() {
             if matches!(states[slot], ClaimState::Unknown) {
-                compute_claim(declarations[slot].id, declarations, &mut states)?;
+                compute_claim_slot(slot, declarations, &mut states)?;
             }
         }
         Ok(Self {
@@ -79,6 +80,18 @@ impl ClaimRoster {
     }
 
     fn present(&self, identity: StructuralTypeId) -> Option<bool> {
+        let first = self.present.first()?.0.get();
+        let last = self.present.last()?.0.get();
+        let raw = identity.get();
+        if raw < first || raw > last {
+            return None;
+        }
+        if let Some(offset) = raw.checked_sub(first).and_then(|d| usize::try_from(d).ok())
+            && let Some(&(entry_id, has_claim)) = self.present.get(offset)
+            && entry_id == identity
+        {
+            return Some(has_claim);
+        }
         self.present
             .binary_search_by_key(&identity, |(id, _)| *id)
             .ok()
@@ -107,7 +120,7 @@ impl<'types> ClaimTypes<'types> {
         declarations: impl IntoIterator<Item = &'types StructuralTypeDeclaration>,
     ) -> Result<Self, &'static str> {
         let mut rows = declarations.into_iter().collect::<Vec<_>>();
-        if rows.len() > 1 {
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.id) {
             rows.sort_unstable_by_key(|row| row.id);
         }
         Self::from_sorted_unique(rows)
@@ -142,23 +155,53 @@ impl<'types> ClaimTypes<'types> {
         identity: StructuralTypeId,
     ) -> Option<&'types StructuralTypeDeclaration> {
         match &self.declarations {
-            ClaimDeclarations::Rows(rows) => rows
-                .binary_search_by_key(&identity, |row| row.id)
-                .ok()
-                .map(|slot| rows[slot]),
+            ClaimDeclarations::Rows(rows) => {
+                let first = rows.first()?.id.get();
+                let last = rows.last()?.id.get();
+                let raw = identity.get();
+                if raw < first || raw > last {
+                    return None;
+                }
+                if let Some(offset) = raw.checked_sub(first).and_then(|d| usize::try_from(d).ok())
+                    && let Some(&row) = rows.get(offset)
+                    && row.id == identity
+                {
+                    return Some(row);
+                }
+                rows.binary_search_by_key(&identity, |row| row.id)
+                    .ok()
+                    .map(|slot| rows[slot])
+            }
             ClaimDeclarations::Lookup(lookup) => lookup(identity),
         }
     }
 }
 
-fn compute_claim(
-    current: StructuralTypeId,
+fn lookup_declaration_slot(
+    declarations: &[&StructuralTypeDeclaration],
+    target: StructuralTypeId,
+) -> Option<usize> {
+    let first = declarations.first()?.id.get();
+    let last = declarations.last()?.id.get();
+    let raw = target.get();
+    if raw < first || raw > last {
+        return None;
+    }
+    if let Some(offset) = raw.checked_sub(first).and_then(|d| usize::try_from(d).ok())
+        && declarations.get(offset).is_some_and(|row| row.id == target)
+    {
+        return Some(offset);
+    }
+    declarations
+        .binary_search_by_key(&target, |row| row.id)
+        .ok()
+}
+
+fn compute_claim_slot(
+    slot: usize,
     declarations: &[&StructuralTypeDeclaration],
     states: &mut [ClaimState],
 ) -> Result<bool, &'static str> {
-    let slot = declarations
-        .binary_search_by_key(&current, |row| row.id)
-        .map_err(|_| "complete value type is absent")?;
     let row = declarations[slot];
     if row.owns_linear_claim || super::unknown_owned_claims(row) {
         return Ok(true);
@@ -171,14 +214,15 @@ fn compute_claim(
     }
     states[slot] = ClaimState::Active;
     let mut found = false;
-    for child in child_types(row) {
-        match compute_claim(child, declarations, states) {
-            Ok(child_found) => found |= child_found,
-            Err(error) => {
-                states[slot] = ClaimState::Unknown;
-                return Err(error);
-            }
-        }
+    let outcome = super::try_for_each_child_type(row, |child| {
+        let child_slot =
+            lookup_declaration_slot(declarations, child).ok_or("complete value type is absent")?;
+        found |= compute_claim_slot(child_slot, declarations, states)?;
+        Ok(())
+    });
+    if let Err(error) = outcome {
+        states[slot] = ClaimState::Unknown;
+        return Err(error);
     }
     states[slot] = if found {
         ClaimState::Present
