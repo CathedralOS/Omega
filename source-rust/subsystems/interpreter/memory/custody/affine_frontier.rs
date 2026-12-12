@@ -148,7 +148,7 @@ pub(crate) fn exclude_linear_regions<'a>(
                 }
                 places
             });
-            roots.binary_search(&place).is_ok()
+            contains_sorted_place(roots, place)
         };
         if !place_is_affine {
             continue;
@@ -169,6 +169,33 @@ pub(crate) fn exclude_linear_regions<'a>(
         )?;
     }
     Ok(())
+}
+
+fn contains_sorted_place(roots: &[PlaceId], target: PlaceId) -> bool {
+    let Some(&first) = roots.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let Some(&last) = roots.last() else {
+        return false;
+    };
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    if let Ok(offset) = usize::try_from(target.get() - first.get())
+        && roots.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    roots.binary_search(&target).is_ok()
 }
 
 /// The constructor has a storage slot for each member. Only occupied slots

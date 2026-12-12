@@ -309,19 +309,39 @@ pub(crate) mod activation_claims {
             self.live.iter()
         }
 
+        fn live_index(&self, id: ActivationClaimId) -> Option<usize> {
+            let last_index = self.live.len().checked_sub(1)?;
+            let last = &self.live[last_index];
+            if id > last.id {
+                return None;
+            }
+            if id == last.id {
+                return Some(last_index);
+            }
+            let first = &self.live[0];
+            if id < first.id {
+                return None;
+            }
+            if id == first.id {
+                return Some(0);
+            }
+            if let Ok(offset) = usize::try_from(id.0 - first.id.0)
+                && let Some(candidate) = self.live.get(offset)
+                && candidate.id == id
+            {
+                return Some(offset);
+            }
+            self.live.binary_search_by_key(&id, |claim| claim.id).ok()
+        }
+
         pub fn claim(&self, id: ActivationClaimId) -> Option<&ActivationClaim> {
-            self.live
-                .binary_search_by_key(&id, |claim| claim.id)
-                .ok()
-                .map(|index| &self.live[index])
+            self.live_index(id).map(|index| &self.live[index])
         }
 
         fn live_position(&self, id: ActivationClaimId) -> Result<usize, ExtentDiagnostic> {
-            self.live
-                .binary_search_by_key(&id, |claim| claim.id)
-                .map_err(|_| {
-                    ExtentDiagnostic(format!("claim {} is not live in this activation", id.0))
-                })
+            self.live_index(id).ok_or_else(|| {
+                ExtentDiagnostic(format!("claim {} is not live in this activation", id.0))
+            })
         }
 
         pub fn establish(

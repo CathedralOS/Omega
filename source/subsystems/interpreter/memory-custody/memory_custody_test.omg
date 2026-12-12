@@ -40,9 +40,13 @@ machine test_affine_frontier_root_and_projected_claims()
     let z: |af|::FrontierEntry = |af|::empty_frontier_entry();
     let table: |af|::FrontierTable = |af|::FrontierTable { count: 3u64, entries: [e0, e1, e2, z, z, z, z, z] };
 
+    let r_below: |af|::RemoveRootResult = |af|::remove_affine_root(table, 0u64);
     let r_miss: |af|::RemoveRootResult = |af|::remove_affine_root(table, 1u64);
     let r_hit: |af|::RemoveRootResult = |af|::remove_affine_root(table, 3u64);
+    let r_above: |af|::RemoveRootResult = |af|::remove_affine_root(table, 9u64);
+    assert_true(!r_below.removed && r_below.table.count == 3u64);
     assert_true(!r_miss.removed && r_miss.table.count == 3u64);
+    assert_true(!r_above.removed && r_above.table.count == 3u64);
     assert_true(r_hit.removed && r_hit.table.count == 2u64 && r_hit.table.entries[1u64].place == 5u64);
 
     let c0: |af|::ClaimEntry = |af|::ClaimEntry {
