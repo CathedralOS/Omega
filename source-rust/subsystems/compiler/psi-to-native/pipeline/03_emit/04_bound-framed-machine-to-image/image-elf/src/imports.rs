@@ -153,7 +153,9 @@ pub(crate) fn canonical_referenced_imports(
     }
 
     if normalized_imports.len() > 1 {
-        normalized_imports.sort_by_key(|&(identity, _, _)| identity);
+        if !normalized_imports.is_sorted_by_key(|&(identity, _, _)| identity) {
+            normalized_imports.sort_by_key(|&(identity, _, _)| identity);
+        }
         for pair in normalized_imports.windows(2) {
             let (identity, earlier_handle, earlier_locator) = pair[0];
             let (next_identity, later_handle, later_locator) = pair[1];

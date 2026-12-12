@@ -199,14 +199,16 @@ public machine build_sysv_hash(
             let ccount: u64 = names.length + 1u64;
             out.bucket_count = bcount as u32;
             out.chain_count = ccount as u32;
-            zero_buckets(out, 0u64, bcount);
+            mutable tails: [u32; 32];
+            zero_buckets(out, @mutable tails, 0u64, bcount);
             zero_chains(out, 0u64, ccount);
-            insert_all(out, pool, names, 0u64, bcount)
+            insert_all(out, @mutable tails, pool, names, 0u64, bcount)
         }
     }
 
     machine zero_buckets(
         out: @mutable ElfSysvHash,
+        tails: @mutable [u32; 32],
         i: u64,
         n: u64
     )
@@ -216,7 +218,8 @@ public machine build_sysv_hash(
         transition i < n {
             true -> {
                 out.buckets[i] = 0u32;
-                zero_buckets(out, i + 1u64, n)
+                tails[i] = 0u32;
+                zero_buckets(out, tails, i + 1u64, n)
             },
             _ -> {
             }
@@ -241,36 +244,9 @@ public machine build_sysv_hash(
         }
     }
 
-    machine append_chain(
-        out: @mutable ElfSysvHash,
-        chain_idx: u64,
-        sym_idx: u32,
-        rem: u64
-    ) -> bool
-        requires chain_idx < MAX_HASH_CHAINS
-        terminates by rem
-    {
-        transition rem > 0u64 {
-            true -> {
-                let next: u32 = out.chains[chain_idx];
-                match next == 0u32 {
-                    true -> {
-                        out.chains[chain_idx] = sym_idx;
-                        true
-                    },
-                    _ ->
-                        match (next as u64) < MAX_HASH_CHAINS {
-                            true -> append_chain(out, next as u64, sym_idx, rem - 1u64),
-                            _ -> false
-                        }
-                }
-            },
-            _ -> false
-        }
-    }
-
     machine insert_all(
         out: @mutable ElfSysvHash,
+        tails: @mutable [u32; 32],
         pool: @[u8],
         names: @[NameSpan],
         i: u64,
@@ -289,20 +265,25 @@ public machine build_sysv_hash(
                         let h: u32 = elf_hash(@pool[sp.start..end]);
                         let bucket_idx: u64 = (h as u64) % bcount;
                         let sym_idx: u32 = (i + 1u64) as u32;
-                        let head: u32 = out.buckets[bucket_idx];
-                        let ok: bool = match head == 0u32 {
+                        let tail: u32 = tails[bucket_idx];
+                        let ok: bool = match tail == 0u32 {
                             true -> {
                                 out.buckets[bucket_idx] = sym_idx;
+                                tails[bucket_idx] = sym_idx;
                                 true
                             },
                             _ ->
-                                match (head as u64) < MAX_HASH_CHAINS {
-                                    true -> append_chain(out, head as u64, sym_idx, MAX_HASH_CHAINS),
+                                match (tail as u64) < MAX_HASH_CHAINS {
+                                    true -> {
+                                        out.chains[tail as u64] = sym_idx;
+                                        tails[bucket_idx] = sym_idx;
+                                        true
+                                    },
                                     _ -> false
                                 }
                         };
                         match ok {
-                            true -> insert_all(out, pool, names, i + 1u64, bcount),
+                            true -> insert_all(out, tails, pool, names, i + 1u64, bcount),
                             _ -> false
                         }
                     }
@@ -830,13 +811,38 @@ public machine require_disjoint_fragments(
 ) -> bool {
     match frags.length > MAX_FRAGMENTS {
         true -> false,
-        _ -> {
-            mutable sorted: [FileFragment; 32];
-            let ok_ins: bool = insert_all(@mutable sorted, frags, 0u64);
-            match !ok_ins {
-                true -> false,
-                _ -> check_adjacent(@sorted, 0u64, frags.length)
+        _ ->
+            match already_sorted_disjoint(frags, 0u64, false, 0u64) {
+                true -> true,
+                _ -> {
+                    mutable sorted: [FileFragment; 32];
+                    let ok_ins: bool = insert_all(@mutable sorted, frags, 0u64);
+                    match !ok_ins {
+                        true -> false,
+                        _ -> check_adjacent(@sorted, 0u64, frags.length)
+                    }
+                }
             }
+    }
+
+    machine already_sorted_disjoint(
+        frags: @[FileFragment],
+        i: u64,
+        has_prev: bool,
+        prev_end: u64
+    ) -> bool
+        requires i <= frags.length
+        terminates by frags.length - i
+    {
+        transition i < frags.length {
+            true -> {
+                let f: FileFragment = frags[i];
+                match f.start <= f.end && (!has_prev || prev_end <= f.start) {
+                    true -> already_sorted_disjoint(frags, i + 1u64, true, f.end),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 
