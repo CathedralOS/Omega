@@ -1,0 +1,63 @@
+// The inner record belongs to a boundary result. The other record has
+// an explicit layout consumer. Neither field list is freely reorderable.
+use {omega}/language/core/memory/c_layout.omg;
+
+public data Packet [copy] {
+    tag: u8;
+    low: u64;
+    code: u8;
+    middle: u64;
+    flag: u8;
+    high: u64;
+}
+
+public data Envelope [copy] {
+    payload: Packet;
+}
+
+public boundary trait Reader {
+    machine receive(
+    ) -> Envelope
+        reaches none;
+}
+
+data Header [copy] {
+    tag: u8;
+    low: u64;
+    code: u8;
+    middle: u64;
+    flag: u8;
+    high: u64;
+}
+
+machine main()
+    reaches Reader
+{
+    let incoming: Envelope = Reader::receive();
+    let header: Header = Header {
+        tag: 1u8,
+        low: 1u64,
+        code: 2u8,
+        middle: 2u64,
+        flag: 3u8,
+        high: 3u64
+    };
+    let extent: u64 = size_of::<|c_layout|::CLayout<Header>>();
+    let observed: u64 = incoming.payload.low;
+}
+
+Loopback satisfies Reader {
+    machine receive(
+    ) -> Envelope {
+        Envelope {
+            payload: Packet {
+                tag: 1u8,
+                low: 1u64,
+                code: 2u8,
+                middle: 2u64,
+                flag: 3u8,
+                high: 3u64
+            }
+        }
+    }
+}

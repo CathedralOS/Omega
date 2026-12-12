@@ -1,5 +1,7 @@
 // Console adapters that translate parsed CLI requests into orchestration or package-manager calls and format their results.
 
+#[path = "analyze/analyze.rs"]
+pub(crate) mod analyze;
 pub(crate) mod compile;
 pub(crate) mod inspect;
 #[path = "packages/packages.rs"]

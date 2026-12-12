@@ -1,0 +1,54 @@
+use {allocation}/bump/bump.omg;
+use {allocation}/container.omg as slots;
+
+public machine retry(
+    strategy: @mutable |bump|::Bump,
+    container: |slots|::BumpContainer,
+    retry_allowed: bool
+) -> |slots|::BumpGrowOutcome
+    terminates?
+    requires container.length <= 16
+{
+    transition {
+        _ -> step(strategy, container, retry_allowed)
+    }
+    machine step(
+        strategy: @mutable |bump|::Bump,
+        container: |slots|::BumpContainer,
+        retry_allowed: bool
+    ) -> |slots|::BumpGrowOutcome
+        terminates?
+        requires container.length <= 16
+    {
+        let attempt: |slots|::BumpGrowOutcome = |slots|::try_grow_with_bump(container, strategy, 16);
+        transition attempt {
+            |slots|::BumpGrowOutcome::Exhausted { container as kept } -> check(strategy, kept, retry_allowed),
+            |slots|::BumpGrowOutcome::Grown { container as grown, retired_storage } ->
+                |slots|::BumpGrowOutcome::Grown { container: grown, retired_storage: retired_storage }
+        }
+    }
+    machine check(
+        strategy: @mutable |bump|::Bump,
+        container: |slots|::BumpContainer,
+        retry_allowed: bool
+    ) -> |slots|::BumpGrowOutcome
+        terminates?
+    {
+        transition retry_allowed {
+            true -> retry_if_small(strategy, container, false),
+            _ -> |slots|::BumpGrowOutcome::Exhausted { container: container }
+        }
+    }
+    machine retry_if_small(
+        strategy: @mutable |bump|::Bump,
+        container: |slots|::BumpContainer,
+        retry_allowed: bool
+    ) -> |slots|::BumpGrowOutcome
+        terminates?
+    {
+        transition container.length <= 16 {
+            true -> step(strategy, container, retry_allowed),
+            _ -> |slots|::BumpGrowOutcome::Exhausted { container: container }
+        }
+    }
+}

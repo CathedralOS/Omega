@@ -1,0 +1,52 @@
+use {omega}/language/core/concurrency/activation.omg;
+
+machine scratch(
+    size: u64
+) -> bool {
+    match |activation|::Activation::try_claim::<256>(size) {
+        |activation|::ActivationClaimAttempt::Established { claim } -> {
+            |activation|::ActivationClaim::release(claim);
+            true
+        },
+        |activation|::ActivationClaimAttempt::Rejected -> false
+    }
+}
+
+machine main() {
+    transition {
+        _ -> step(10)
+    }
+
+    machine step(
+        remaining: u64
+    )
+        requires remaining <= 10, remaining > 0
+        terminates by remaining
+    {
+        let accepted: bool = match |activation|::Activation::try_claim::<128>(64) {
+            |activation|::ActivationClaimAttempt::Established { claim } -> {
+                |activation|::ActivationClaim::release(claim);
+                true
+            },
+            |activation|::ActivationClaimAttempt::Rejected -> false
+        };
+        transition remaining > 1 && accepted {
+            true -> more(remaining - 1),
+            false -> finish()
+        }
+    }
+
+    machine more(
+        remaining: u64
+    )
+        requires remaining <= 10, remaining > 0
+        terminates by remaining
+    {
+        transition scratch(96) {
+            true -> step(remaining),
+            false -> finish()
+        }
+    }
+    machine finish() {
+    }
+}

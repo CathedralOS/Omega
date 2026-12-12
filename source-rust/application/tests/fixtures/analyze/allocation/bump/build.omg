@@ -1,0 +1,6 @@
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "allocate_checks" };
+    _ = Build::dependency(builder, Source::Bundled { name: "allocation_bump" });
+}

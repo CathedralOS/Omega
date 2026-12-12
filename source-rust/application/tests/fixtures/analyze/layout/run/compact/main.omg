@@ -1,0 +1,21 @@
+// All five trailing bytes are forced by alignment.
+data Reading [copy] {
+    low: u64;
+    middle: u64;
+    high: u64;
+    first: u8;
+    second: u8;
+    third: u8;
+}
+
+machine main() {
+    let reading: Reading = Reading {
+        low: 1u64,
+        middle: 2u64,
+        high: 3u64,
+        first: 1u8,
+        second: 2u8,
+        third: 3u8
+    };
+    let observed: u64 = reading.high;
+}

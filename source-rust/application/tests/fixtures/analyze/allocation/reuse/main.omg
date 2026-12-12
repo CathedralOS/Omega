@@ -1,0 +1,36 @@
+use {omega}/language/core/concurrency/activation.omg;
+
+machine allocate(
+    count: u64
+) -> u64 {
+    count
+}
+
+machine main() {
+    let accepted: bool = match |activation|::Activation::try_claim::<128>(64) {
+        |activation|::ActivationClaimAttempt::Established { claim } -> {
+            |activation|::ActivationClaim::release(claim);
+            true
+        },
+        |activation|::ActivationClaimAttempt::Rejected -> false
+    };
+    transition accepted {
+        true -> step(10),
+        false -> finish()
+    }
+
+    machine step(
+        remaining: u64
+    )
+        requires remaining > 0
+        terminates by remaining
+    {
+        let observed: u64 = allocate(remaining);
+        transition remaining > 1 && observed > 1 {
+            true -> step(remaining - 1),
+            false -> finish()
+        }
+    }
+    machine finish() {
+    }
+}

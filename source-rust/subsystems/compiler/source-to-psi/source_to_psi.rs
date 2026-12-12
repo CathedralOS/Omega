@@ -5,6 +5,7 @@
 
 #[path = "driver/driver.rs"]
 mod driver;
+mod inspection;
 
 pub use compile_product::ProductDeclarations;
 pub use driver::compile_build::{
@@ -24,6 +25,7 @@ pub use driver::parse_source_batch::{
 };
 pub use driver::stage_sources::ParsedStageSources;
 pub use driver::{compile_product, compile_time_invocations, registered_tests};
+pub use inspection::{InspectionLocation, SourceInspection, inspect_with_origins};
 pub use representations::{PublishedTargetProgram, RuntimePermissionDeclarations, publication};
 
 pub mod representations;
@@ -139,15 +141,22 @@ pub fn compile_with_timings(
     timings: &mut CompileTimings,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
     let publication = publish_product_source(source, advisories, declaration_usage, timings)?;
-    if !publication.unavailable.is_empty() {
-        return Err(publication
-            .unavailable
+    admit_portable(&publication.checked, publication.unavailable)?;
+    Ok(publication.artifact)
+}
+
+#[inline]
+fn admit_portable(
+    checked: &compile_product::CompletedProductSource,
+    unavailable: Vec<(String, Vec<Diagnostic>)>,
+) -> Result<(), Vec<Diagnostic>> {
+    if !unavailable.is_empty() {
+        return Err(unavailable
             .into_iter()
             .flat_map(|(_, errors)| errors)
             .collect());
     }
-    publication.checked.admit_dependency_uses()?;
-    Ok(publication.artifact)
+    checked.admit_dependency_uses()
 }
 
 pub fn compile_for_target(

@@ -1425,11 +1425,14 @@ name = "omega-source"
 version = "0.1.0"
 dependencies = [
  "application-identity",
+ "calling-conventions",
  "semantic-vocabulary",
  "source-syntax",
+ "target",
  "terminal-psi",
  "terminal-semantics",
  "terminal-work",
+ "wire",
 ]
 
 [[package]]

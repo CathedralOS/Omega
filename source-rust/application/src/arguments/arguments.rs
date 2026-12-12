@@ -40,6 +40,7 @@ disjoint from compiler verdicts.
 
 */
 
+pub(crate) mod analyze;
 pub(crate) mod audit;
 mod build_grants;
 pub(crate) mod compile;
@@ -79,6 +80,7 @@ pub(crate) enum Invocation {
         paths: Vec<std::path::PathBuf>,
         check: bool,
     },
+    Analyze(analyze::Request),
     Complexity(source::ComplexityArguments),
     RewriteSource(RewriteSourceArguments),
     InspectTerminal(InspectTerminalArguments),

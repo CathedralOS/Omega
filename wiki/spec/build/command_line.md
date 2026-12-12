@@ -18,6 +18,7 @@ omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-
 omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-argument>...]
 omega source parse [--] <file>
 omega source format [--check] [--] <path>...
+omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--wire <new-file>] ...
 omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <revision>]
 omega packages audit [--project <directory>] [--target <name>]... [--details] ...
@@ -30,6 +31,8 @@ omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]
 These forms show command routing rather than an exhaustive list of options. `omega build` and `omega run` share [initial entry selection](#build-first-entry-selection). `--allow Network` lets the root Build use an admitted live network provider; without it, the root stays offline. For the fixed UDP provider, `--network-peer <ip:port>` sets the numeric destination and `--network-max-datagram <bytes>` caps each datagram. Each dependency Build needs explicit [delegation at registration](scoped_execution.md#live-networking-in-a-build). `--allow ProgramLaunch` lets the root Build invoke the [specific program bindings](program_launch.md#grant-and-delegation) supplied by the caller. `omega build --compare-tests` runs [native/Psi comparison of registered tests](testing.md#comparing-native-and-psi-tests).
 
 `--emit-psi` writes the compiled Psi artifact within the destination's capacity. Pass `--max-psi-output-bytes` to set an inclusive output byte limit, and pass `--max-psi-input-bytes` on the receiving host to set an inclusive input byte limit when it [loads the artifact](embedding.md#loading-and-preparation). Both flags take a nonnegative decimal byte count; omitting a flag leaves that limit uncapped.
+
+`omega source analyze` inspects a checked product or a saved Psi module. Source input runs the usual Build and compile-time evaluations without invoking the application. Findings are advisory. A source or portable publication refusal retains its compiler diagnostic and exit status. Target-only checks performed during native admission still require a native build. The default lists up to three examples per selected rule. Use `--summary` for counts, `--details` for every finding or `--finding <number>` for one. The optional `--wire` file always contains the complete selected report. See the [analysis guide](../../../source-rust/subsystems/source/analysis/README.md) for thresholds, coverage and binary encoding.
 
 `omega source parse` checks the syntax of the entire file. It exits silently with status 0 on success, writes file-read, lexer, and parser errors to stderr with status 1 (including path, one-based line and byte column, and byte range), and exits with status 2 on invalid usage. Pass `--` before a filename starting with a dash.
 

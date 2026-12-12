@@ -9,6 +9,9 @@ publish = false
 path = "source.rs"
 
 [dependencies]
+calling-conventions = { path = "../compiler/psi-to-native/targets/calling-conventions", optional = true }
+target = { path = "../compiler/psi-to-native/targets/target", optional = true }
+wire = { path = "../../foundation/wire", optional = true }
 application-identity = { path = "../compiler/psi/identities/applications", optional = true }
 terminal-semantics = { path = "../compiler/psi/semantics", optional = true }
 source-syntax = { path = "../compiler/source-to-psi/source-syntax" }
@@ -17,4 +20,5 @@ terminal-psi = { path = "../compiler/psi", optional = true }
 terminal-work = { path = "../compiler/psi/semantics/work", optional = true }
 
 [features]
+analysis = ["dep:application-identity", "dep:terminal-semantics", "dep:semantic-vocabulary", "dep:terminal-psi", "dep:calling-conventions", "dep:target", "dep:wire"]
 complexity = ["dep:application-identity", "dep:terminal-semantics", "dep:semantic-vocabulary", "dep:terminal-psi", "dep:terminal-work"]
