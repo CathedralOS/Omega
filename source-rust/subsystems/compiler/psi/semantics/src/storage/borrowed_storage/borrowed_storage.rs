@@ -794,6 +794,37 @@ enum AddressStep {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CapturedAddressShape {
+    Finite,
+    TrailingWindows,
+    InteriorWindow,
+}
+
+// Validation borrows the capture records. Only a reader that needs a
+// contiguous path spanning several records pays to join their segments.
+struct ValidatedAddress<'address> {
+    steps: &'address [AddressStep],
+    shape: CapturedAddressShape,
+    first_path: &'address [StructuralPathSegment],
+    segment_count: usize,
+}
+
+impl<'address> ValidatedAddress<'address> {
+    fn segments(&self) -> std::borrow::Cow<'address, [StructuralPathSegment]> {
+        if self.segment_count == self.first_path.len() {
+            return std::borrow::Cow::Borrowed(self.first_path);
+        }
+        let mut path = Vec::with_capacity(self.segment_count);
+        for step in self.steps {
+            if let AddressStep::Path(segments, _) = step {
+                path.extend_from_slice(segments);
+            }
+        }
+        std::borrow::Cow::Owned(path)
+    }
+}
+
 fn fixed_byte_array_length(
     types: &[terminal_psi::StructuralTypeDeclaration],
     root_type: semantic_vocabulary::StructuralTypeId,
@@ -1070,8 +1101,7 @@ impl Projection {
         {
             return None;
         }
-        self.validate_captured_storage_address(position_exists)
-            .ok()?;
+        self.validated_address(position_exists).ok()?;
         let (path, depth) = self.captured_window_carrier_path()?;
         let (backing, presented) = path.split_at(depth);
         let (
@@ -1165,8 +1195,7 @@ impl Projection {
         {
             return None;
         }
-        self.validate_captured_storage_address(position_exists)
-            .ok()?;
+        self.validated_address(position_exists).ok()?;
         let (path, depth) = self.captured_window_carrier_path()?;
         let (backing, presented) = path.split_at(depth);
         let (
@@ -1264,6 +1293,70 @@ impl Projection {
         Some((backing.to_vec(), false))
     }
 
+    fn validated_address(
+        &self,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Result<ValidatedAddress<'_>, &'static str> {
+        use CapturedAddressShape::{Finite, InteriorWindow, TrailingWindows};
+        let steps = self
+            .address
+            .as_deref()
+            .ok_or("captured storage address was forgotten")?;
+        let mut shape = Finite;
+        let mut first_path: &[StructuralPathSegment] = &[];
+        let mut segment_count = 0usize;
+        for step in steps {
+            match step {
+                AddressStep::Path(segments, at) => {
+                    if at.is_none()
+                        && segments
+                            .iter()
+                            .any(|segment| segment.runtime_index().is_some())
+                    {
+                        return Err("captured storage selector has no formation position");
+                    }
+                    if at.is_some_and(|position| !position_exists(position)) {
+                        return Err("captured storage selector formation position is stale");
+                    }
+                    if shape == TrailingWindows {
+                        shape = InteriorWindow;
+                    }
+                    if first_path.is_empty() {
+                        first_path = segments;
+                    }
+                    segment_count = segment_count
+                        .checked_add(segments.len())
+                        .ok_or("captured storage address is too long")?;
+                }
+                AddressStep::Window { at, .. } if !position_exists(*at) => {
+                    return Err("captured storage window formation position is stale");
+                }
+                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. } => {
+                    if shape == Finite {
+                        shape = TrailingWindows;
+                    }
+                }
+                AddressStep::ErasedElement { .. } => {
+                    return Err("captured storage address has an erased element selector");
+                }
+            }
+        }
+        Ok(ValidatedAddress {
+            steps,
+            shape,
+            first_path,
+            segment_count,
+        })
+    }
+
+    pub(crate) fn finite_captured_path(
+        &self,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Result<Option<std::borrow::Cow<'_, [StructuralPathSegment]>>, &'static str> {
+        let address = self.validated_address(position_exists)?;
+        Ok((address.shape == CapturedAddressShape::Finite).then(|| address.segments()))
+    }
+
     /// Validate the complete retained address without erasing dynamic
     /// capture coordinates. A window is complete but not a single path. An
     /// erased window is one too: it lies in the storage named before it,
@@ -1271,38 +1364,11 @@ impl Projection {
     /// address never forms a complete storage family.
     pub fn validate_captured_storage_address(
         &self,
-        mut position_exists: impl FnMut(Position) -> bool,
+        position_exists: impl FnMut(Position) -> bool,
     ) -> Result<Option<Vec<StructuralPathSegment>>, &'static str> {
-        let steps = self
-            .address
-            .as_ref()
-            .ok_or("captured storage address was forgotten")?;
-        let mut path = Vec::new();
-        let mut window = false;
-        for step in steps {
-            match step {
-                AddressStep::Path(segments, at) => {
-                    if segments.iter().any(|step| step.runtime_index().is_some()) && at.is_none() {
-                        return Err("captured storage selector has no formation position");
-                    }
-                    if at.is_some_and(|at| !position_exists(at)) {
-                        return Err("captured storage selector formation position is stale");
-                    }
-                    path.extend_from_slice(segments);
-                }
-                AddressStep::Window { at, .. } => {
-                    if !position_exists(*at) {
-                        return Err("captured storage window formation position is stale");
-                    }
-                    window = true;
-                }
-                AddressStep::ErasedWindow { .. } => window = true,
-                AddressStep::ErasedElement { .. } => {
-                    return Err("captured storage address has an erased element selector");
-                }
-            }
-        }
-        Ok((!window).then_some(path))
+        Ok(self
+            .finite_captured_path(position_exists)?
+            .map(std::borrow::Cow::into_owned))
     }
 
     /// Validate a captured path optionally narrowed by trailing windows on that
@@ -1312,7 +1378,7 @@ impl Projection {
     /// validating the complete address.
     pub(crate) fn captured_window_or_storage_address(
         &self,
-        mut position_exists: impl FnMut(Position) -> bool,
+        position_exists: impl FnMut(Position) -> bool,
     ) -> Option<std::borrow::Cow<'_, [StructuralPathSegment]>> {
         if self.indirect
             || self.native_enclosing_storage
@@ -1321,44 +1387,8 @@ impl Projection {
         {
             return None;
         }
-        let steps = self.address.as_ref()?;
-        let mut first_path: &[StructuralPathSegment] = &[];
-        let mut segment_count = 0usize;
-        let mut in_window = false;
-        for step in steps {
-            match step {
-                AddressStep::Path(segments, at) if !in_window => {
-                    if segments.iter().any(|step| step.runtime_index().is_some()) && at.is_none() {
-                        return None;
-                    }
-                    if at.is_some_and(|at| !position_exists(at)) {
-                        return None;
-                    }
-                    if first_path.is_empty() {
-                        first_path = segments;
-                    }
-                    segment_count = segment_count.checked_add(segments.len())?;
-                }
-                AddressStep::Window { at, .. } => {
-                    if !position_exists(*at) {
-                        return None;
-                    }
-                    in_window = true;
-                }
-                AddressStep::ErasedWindow { .. } => in_window = true,
-                AddressStep::Path(..) | AddressStep::ErasedElement { .. } => return None,
-            }
-        }
-        if segment_count == first_path.len() {
-            return Some(std::borrow::Cow::Borrowed(first_path));
-        }
-        let mut path = Vec::with_capacity(segment_count);
-        for step in steps {
-            if let AddressStep::Path(segments, _) = step {
-                path.extend_from_slice(segments);
-            }
-        }
-        Some(std::borrow::Cow::Owned(path))
+        let address = self.validated_address(position_exists).ok()?;
+        (address.shape != CapturedAddressShape::InteriorWindow).then(|| address.segments())
     }
 
     /// A window into an indexed inline field is still backed by that
@@ -1398,8 +1428,8 @@ impl Projection {
     /// overlap-oriented `indirect` flag intentionally skips a leading
     /// Referent and cannot authenticate that descriptor's entry identity.
     pub(crate) fn has_captured_reference_crossing(&self) -> Result<bool, &'static str> {
-        self.validate_captured_storage_address(|_| true)?;
-        Ok(self.address.as_ref().ok_or("captured storage address was forgotten")?.iter().any(|step| {
+        let address = self.validated_address(|_| true)?;
+        Ok(address.steps.iter().any(|step| {
             matches!(step, AddressStep::Path(path, _) if path.contains(&StructuralPathSegment::Referent))
         }))
     }

@@ -38,14 +38,35 @@ public data ViewAddressStep [copy] {
     case ErasedWindow;
 }
 
-// Accept only trailing windows on an inline backing. Return the usable
-// prefix of the original segments after validating every capture.
+public data CapturedAddressShape [copy] {
+    case Invalid;
+    case Finite;
+    case TrailingWindows;
+    case InteriorWindow;
+}
+
+// A window followed by another selection can name a complete address.
+// It cannot supply a single inline backing for the whole view.
 public machine captured_view_backing(
     path: @[PathSegment],
     steps: @[ViewAddressStep],
     live_positions: @[bool]
 ) -> CollapsedPath {
-    scan(path, steps, live_positions, 0u64, 0u64, false)
+    let shape: CapturedAddressShape = captured_address_shape(path, steps, live_positions);
+    transition shape == CapturedAddressShape::Finite || shape == CapturedAddressShape::TrailingWindows {
+        true -> CollapsedPath::Ready { count: view_backing_length(path) },
+        false -> CollapsedPath::Invalid
+    }
+}
+
+// Validate all positions, including selections and windows after the first
+// window. The caller already owns the packed segments.
+public machine captured_address_shape(
+    path: @[PathSegment],
+    steps: @[ViewAddressStep],
+    live_positions: @[bool]
+) -> CapturedAddressShape {
+    scan(path, steps, live_positions, 0u64, 0u64, CapturedAddressShape::Finite)
 
     machine scan(
         path: @[PathSegment],
@@ -53,35 +74,50 @@ public machine captured_view_backing(
         live_positions: @[bool],
         index: u64,
         start: u64,
-        in_window: bool
-    ) -> CollapsedPath
+        shape: CapturedAddressShape
+    ) -> CapturedAddressShape
         requires index <= steps.length && start <= path.length
         terminates by steps.length - index
     {
         transition {
-            index == steps.length && start == path.length -> CollapsedPath::Ready { count: view_backing_length(path) },
-            index == steps.length -> CollapsedPath::Invalid,
+            index == steps.length && start == path.length -> shape,
+            index == steps.length -> CapturedAddressShape::Invalid,
             _ -> {
                 let step: ViewAddressStep = steps[index];
                 match step {
-                    ViewAddressStep::Invalid -> CollapsedPath::Invalid,
+                    ViewAddressStep::Invalid -> CapturedAddressShape::Invalid,
                     ViewAddressStep::Path { end as end, position as position } -> {
                         transition {
-                            in_window || end < start || end > path.length -> CollapsedPath::Invalid,
-                            position == 0u64 && has_runtime_index(path[start..end], 0u64) -> CollapsedPath::Invalid,
-                            position != 0u64 && !live(live_positions, position) -> CollapsedPath::Invalid,
-                            _ -> scan(path, steps, live_positions, index + 1u64, end, false)
+                            end < start || end > path.length -> CapturedAddressShape::Invalid,
+                            position == 0u64 && has_runtime_index(path[start..end], 0u64) -> CapturedAddressShape::Invalid,
+                            position != 0u64 && !live(live_positions, position) -> CapturedAddressShape::Invalid,
+                            _ -> {
+                                let next: CapturedAddressShape = match shape == CapturedAddressShape::Finite {
+                                    true -> shape,
+                                    false -> CapturedAddressShape::InteriorWindow
+                                };
+                                scan(path, steps, live_positions, index + 1u64, end, next)
+                            }
                         }
                     },
                     ViewAddressStep::Window { position as position } -> {
                         transition live(live_positions, position) {
-                            true -> scan(path, steps, live_positions, index + 1u64, start, true),
-                            false -> CollapsedPath::Invalid
+                            true -> scan(path, steps, live_positions, index + 1u64, start, after_window(shape)),
+                            false -> CapturedAddressShape::Invalid
                         }
                     },
-                    ViewAddressStep::ErasedWindow -> scan(path, steps, live_positions, index + 1u64, start, true)
+                    ViewAddressStep::ErasedWindow -> scan(path, steps, live_positions, index + 1u64, start, after_window(shape))
                 }
             }
+        }
+    }
+
+    machine after_window(
+        shape: CapturedAddressShape
+    ) -> CapturedAddressShape {
+        transition shape == CapturedAddressShape::Finite {
+            true -> CapturedAddressShape::TrailingWindows,
+            false -> shape
         }
     }
 
