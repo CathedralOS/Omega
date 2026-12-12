@@ -129,10 +129,9 @@ impl BuildProviderScope {
             reach_policy.edges.extend(child.edges);
             reach_policy.enabled_unsafe.extend(child.enabled_unsafe);
             if let Some(handoff) = &dependency.generated {
-                reach_policy.enabled_unsafe.insert(
-                    Some(handoff.package()),
-                    handoff.enabled_unsafe_atoms().clone(),
-                );
+                reach_policy
+                    .enabled_unsafe
+                    .insert(Some(handoff.package()), *handoff.enabled_unsafe_atoms());
             }
         }
         Self {
@@ -148,7 +147,7 @@ impl BuildProviderScope {
 
     pub(crate) fn admit_prepared_unsafe_atoms(
         &mut self,
-        atoms: std::collections::BTreeSet<semantic_vocabulary::dependency_reach::UnsafeAtom>,
+        atoms: semantic_vocabulary::dependency_reach::UnsafeAtomSet,
     ) {
         self.reach_policy.enabled_unsafe.insert(self.owner, atoms);
     }

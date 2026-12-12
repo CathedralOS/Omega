@@ -56,8 +56,7 @@ impl ExecutedBuildEntry {
 
 #[derive(Clone)]
 pub struct ComputedBuildConfig {
-    pub enabled_unsafe_atoms:
-        std::collections::BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+    pub enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     /// Published programs in execution order. Review can read their checked
     /// contracts without keeping the compiler's source trees alive.
     pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>,

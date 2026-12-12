@@ -40,7 +40,7 @@ struct PackageBuildHandoffContents {
     provider_selections: Arc<[RetainedProviderSelection]>,
     selection_observation: Option<[u8; 32]>,
     native: super::native_bindings::NativeBuildOutputs,
-    enabled_unsafe_atoms: BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+    enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     deferred_services: Vec<(String, Vec<String>)>,
 }
 
@@ -87,19 +87,19 @@ impl PackageBuildHandoff {
                 provider_selections: Arc::from([]),
                 selection_observation: None,
                 native: Default::default(),
-                enabled_unsafe_atoms: BTreeSet::new(),
+                enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet::new(),
                 deferred_services: Vec::new(),
             }),
         }
     }
 
-    pub fn enabled_unsafe_atoms(&self) -> &BTreeSet<language_core::core_vocabulary::UnsafeAtom> {
+    pub fn enabled_unsafe_atoms(&self) -> &language_core::core_vocabulary::UnsafeAtomSet {
         &self.contents.enabled_unsafe_atoms
     }
 
     pub fn with_enabled_unsafe_atoms(
         mut self,
-        atoms: BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+        atoms: language_core::core_vocabulary::UnsafeAtomSet,
     ) -> Self {
         Arc::make_mut(&mut self.contents).enabled_unsafe_atoms = atoms;
         self
@@ -363,12 +363,7 @@ impl PackageCompilationInputs {
             edges,
             enabled_unsafe: purpose_handoffs
                 .into_iter()
-                .map(|handoff| {
-                    (
-                        Some(handoff.package()),
-                        handoff.enabled_unsafe_atoms().clone(),
-                    )
-                })
+                .map(|handoff| (Some(handoff.package()), *handoff.enabled_unsafe_atoms()))
                 .collect(),
         }
     }

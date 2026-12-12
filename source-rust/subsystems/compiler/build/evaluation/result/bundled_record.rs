@@ -9,7 +9,7 @@ use build_consent::build_output::PackageGeneratedSource;
 use build_model::behavior_exclusions::{AuthoredBehaviorExclusion, AuthoredBehaviorExclusionKind};
 use build_model::contracts::BuildEvaluationUsage;
 use build_model::receipts::{DependencyPreparations, NativeBuildEvaluation};
-use language_core::core_vocabulary::UnsafeAtom;
+use language_core::core_vocabulary::UnsafeAtomSet;
 use numeric_literals::EvaluatedConstant;
 use package_compilation::BuildObservationSummary;
 use package_compilation::build_declarations::{
@@ -48,7 +48,7 @@ use source_declarations::source_selections::{
     RootBinding, ServiceAuditRegistration, TestGroupRegistration, WireCompatibilityDemand,
 };
 use source_text::SourceSpan;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
@@ -723,7 +723,7 @@ fn read_computed_config<Context>(
     input: &mut RecordReader<'_, Context>,
 ) -> Result<ComputedBuildConfig, RecordError> {
     input.record(|input| {
-        let enabled_unsafe_atoms = BTreeSet::<UnsafeAtom>::read(input)?;
+        let enabled_unsafe_atoms = UnsafeAtomSet::read(input)?;
         let dependency_preparations = Arc::<DependencyPreparations>::read(input)?;
         let config = read_build_config(input)?;
         let root_binding_requests = read_vec_with(input, read_root_binding)?;

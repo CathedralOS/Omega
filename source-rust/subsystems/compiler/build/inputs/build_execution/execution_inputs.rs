@@ -41,8 +41,7 @@ pub struct BuildExecutionInputs {
     pub programs: super::BuildProgramInvocation,
     pub network: BuildNetworkInvocation,
     /// Product policy issued by the Build that returned this interpreted entry.
-    pub prepared_unsafe_atoms:
-        std::collections::BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
+    pub prepared_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     pub interpreter_providers: crate::InterpretedProviderSelections,
     pub profile: Option<TargetProfile>, // Compilation requests default to the host, independently of Product target.
     pub directory: Option<PathBuf>, // Writable staging, separate from immutable source snapshots.

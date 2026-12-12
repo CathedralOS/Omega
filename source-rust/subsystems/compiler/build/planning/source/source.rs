@@ -236,7 +236,7 @@ impl PlannedProduct {
             subject.source_consumption_commitment(),
             build.generated_sources.clone(),
         )
-        .with_enabled_unsafe_atoms(build.enabled_unsafe_atoms.clone());
+        .with_enabled_unsafe_atoms(build.enabled_unsafe_atoms);
         if build.declared_product_selections.is_empty()
             && build.product_selection_requests.is_empty()
             && build.native_formations.is_empty()
