@@ -1,0 +1,648 @@
+// Self-host Omega port of `aarch64_bitops_pack.rs`:
+// Folds AArch64 packed XOR / AND / CmpEq(x, x) chains into
+// `PackedBitSelectI16x8Reg` (BSL) and `PackedBitAndNotI16x8Reg` (BIC).
+
+public const BITOPS_KIND_OTHER: u8 = 0u8;
+public const BITOPS_KIND_XOR_U32X4: u8 = 1u8;
+public const BITOPS_KIND_XOR_U64X2: u8 = 2u8;
+public const BITOPS_KIND_AND_I16X8: u8 = 3u8;
+public const BITOPS_KIND_AND_U32X4: u8 = 4u8;
+public const BITOPS_KIND_AND_U8X16: u8 = 5u8;
+public const BITOPS_KIND_CMPEQ_I16X8: u8 = 6u8;
+public const BITOPS_KIND_CMPEQ_U8X16: u8 = 7u8;
+public const BITOPS_KIND_CMPEQ_U32X4: u8 = 8u8;
+public const BITOPS_KIND_CMPEQ_U64X2: u8 = 9u8;
+public const BITOPS_KIND_BIT_SELECT_I16X8: u8 = 10u8;
+public const BITOPS_KIND_BIT_ANDNOT_I16X8: u8 = 11u8;
+
+public data BitopsPackInst [copy] {
+    kind: u8;
+    operand_count: u8;
+    operand_0_vreg: u32;
+    operand_1_vreg: u32;
+    operand_2_vreg: u32;
+    operand_3_vreg: u32;
+    constraint_key: u32;
+    has_provenance_edges: bool;
+}
+
+public data BitopsPackKeys [copy] {
+    has_bit_select_i16x8_reg: bool;
+    bit_select_i16x8_reg_key: u32;
+    has_bit_andnot_i16x8_reg: bool;
+    bit_andnot_i16x8_reg_key: u32;
+}
+
+public data BitopsBinaryProducer [copy] {
+    is_present: bool;
+    instruction_index: u64;
+    left_vreg: u32;
+    right_vreg: u32;
+}
+
+public data BitopsTransferRecord [copy] {
+    source_instruction_index: u64;
+    target_instruction_index: u64;
+}
+
+public data BitopsBslMatch [copy] {
+    matched: bool;
+    xor_instruction_index: u64;
+    and_instruction_index: u64;
+    mask_vreg: u32;
+    true_vreg: u32;
+    false_vreg: u32;
+}
+
+public data BitopsBicMatch [copy] {
+    matched: bool;
+    xor_instruction_index: u64;
+    mask_vreg: u32;
+    value_vreg: u32;
+}
+
+public data BitopsPackSummary [copy] {
+    bsl_folds: u64;
+    bic_folds: u64;
+    transfer_count: u64;
+}
+
+public machine blank_binary_producer(
+) -> BitopsBinaryProducer {
+    BitopsBinaryProducer {
+        is_present: false,
+        instruction_index: 0u64,
+        left_vreg: 0u32,
+        right_vreg: 0u32
+    }
+}
+
+public machine no_bsl_match(
+) -> BitopsBslMatch {
+    BitopsBslMatch {
+        matched: false,
+        xor_instruction_index: 0u64,
+        and_instruction_index: 0u64,
+        mask_vreg: 0u32,
+        true_vreg: 0u32,
+        false_vreg: 0u32
+    }
+}
+
+public machine no_bic_match(
+) -> BitopsBicMatch {
+    BitopsBicMatch {
+        matched: false,
+        xor_instruction_index: 0u64,
+        mask_vreg: 0u32,
+        value_vreg: 0u32
+    }
+}
+
+public machine is_bitops_xor_kind(
+    kind: u8
+) -> bool {
+    kind == BITOPS_KIND_XOR_U32X4 || kind == BITOPS_KIND_XOR_U64X2
+}
+
+public machine is_bitops_and_kind(
+    kind: u8
+) -> bool {
+    kind == BITOPS_KIND_AND_I16X8 || kind == BITOPS_KIND_AND_U32X4 || kind == BITOPS_KIND_AND_U8X16
+}
+
+public machine is_bitops_cmpeq_kind(
+    kind: u8
+) -> bool {
+    kind == BITOPS_KIND_CMPEQ_I16X8 || kind == BITOPS_KIND_CMPEQ_U8X16 || kind == BITOPS_KIND_CMPEQ_U32X4 || kind == BITOPS_KIND_CMPEQ_U64X2
+}
+
+machine binary_other_matches(
+    producer: BitopsBinaryProducer,
+    operand_vreg: u32
+) -> bool {
+    operand_vreg == producer.left_vreg || operand_vreg == producer.right_vreg
+}
+
+machine binary_other_vreg(
+    producer: BitopsBinaryProducer,
+    operand_vreg: u32
+) -> u32 {
+    match operand_vreg == producer.left_vreg {
+        true -> producer.right_vreg,
+        false -> producer.left_vreg
+    }
+}
+
+machine try_match_bsl_diff_mask(
+    and_prod: BitopsBinaryProducer,
+    diff_vreg: u32,
+    mask_vreg: u32,
+    base_vreg: u32,
+    xors: @[BitopsBinaryProducer]
+) -> BitopsBslMatch {
+    let diff_slot: u64 = diff_vreg as u64;
+    match diff_slot < xors.length {
+        false -> no_bsl_match(),
+        true -> {
+            let xor_prod: BitopsBinaryProducer = xors[diff_slot];
+            match xor_prod.is_present && binary_other_matches(xor_prod, base_vreg) {
+                true ->
+                    BitopsBslMatch {
+                        matched: true,
+                        xor_instruction_index: xor_prod.instruction_index,
+                        and_instruction_index: and_prod.instruction_index,
+                        mask_vreg: mask_vreg,
+                        true_vreg: binary_other_vreg(xor_prod, base_vreg),
+                        false_vreg: base_vreg
+                    },
+                false -> no_bsl_match()
+            }
+        }
+    }
+}
+
+machine try_match_bsl_order(
+    masked_vreg: u32,
+    base_vreg: u32,
+    xors: @[BitopsBinaryProducer],
+    ands: @[BitopsBinaryProducer]
+) -> BitopsBslMatch {
+    let masked_slot: u64 = masked_vreg as u64;
+    match masked_slot < ands.length {
+        false -> no_bsl_match(),
+        true -> {
+            let and_prod: BitopsBinaryProducer = ands[masked_slot];
+            match and_prod.is_present {
+                false -> no_bsl_match(),
+                true -> {
+                    let left_try: BitopsBslMatch = try_match_bsl_diff_mask(and_prod, and_prod.left_vreg, and_prod.right_vreg, base_vreg, xors);
+                    match left_try.matched {
+                        true -> left_try,
+                        false -> try_match_bsl_diff_mask(and_prod, and_prod.right_vreg, and_prod.left_vreg, base_vreg, xors)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_match_bic_side(
+    xor_prod: BitopsBinaryProducer,
+    ones_candidate: u32,
+    mask_candidate: u32,
+    value_vreg: u32,
+    ones: @[bool]
+) -> BitopsBicMatch {
+    let slot: u64 = ones_candidate as u64;
+    match slot < ones.length {
+        false -> no_bic_match(),
+        true ->
+            match ones[slot] {
+                true -> BitopsBicMatch {
+                        matched: true,
+                        xor_instruction_index: xor_prod.instruction_index,
+                        mask_vreg: mask_candidate,
+                        value_vreg: value_vreg
+                    },
+                false -> no_bic_match()
+            }
+    }
+}
+
+machine try_match_bic_order(
+    inverted_vreg: u32,
+    value_vreg: u32,
+    xors: @[BitopsBinaryProducer],
+    ones: @[bool]
+) -> BitopsBicMatch {
+    let inv_slot: u64 = inverted_vreg as u64;
+    match inv_slot < xors.length {
+        false -> no_bic_match(),
+        true -> {
+            let xor_prod: BitopsBinaryProducer = xors[inv_slot];
+            match xor_prod.is_present {
+                false -> no_bic_match(),
+                true -> {
+                    let left_try: BitopsBicMatch = try_match_bic_side(xor_prod, xor_prod.left_vreg, xor_prod.right_vreg, value_vreg, ones);
+                    match left_try.matched {
+                        true -> left_try,
+                        false -> try_match_bic_side(xor_prod, xor_prod.right_vreg, xor_prod.left_vreg, value_vreg, ones)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_has_xor_and(
+    instructions: @[BitopsPackInst],
+    instruction_count: u64,
+    scan_index: u64,
+    has_xor: bool,
+    has_and: bool
+) -> bool
+    requires instruction_count <= instructions.length
+    requires scan_index <= instruction_count
+    terminates by instruction_count - scan_index
+{
+    transition (has_xor && has_and) {
+        true -> true,
+        false -> {
+            transition (scan_index < instruction_count) {
+                false -> false,
+                true -> {
+                    let kind: u8 = instructions[scan_index].kind;
+                    let next_xor: bool = has_xor || is_bitops_xor_kind(kind);
+                    let next_and: bool = has_and || is_bitops_and_kind(kind);
+                    scan_has_xor_and(instructions, instruction_count, scan_index + 1u64, next_xor, next_and)
+                }
+            }
+        }
+    }
+}
+
+machine reset_bitops_scratch(
+    xors_scratch: @mutable [BitopsBinaryProducer],
+    ands_scratch: @mutable [BitopsBinaryProducer],
+    ones_scratch: @mutable [bool],
+    scratch_len: u64,
+    clear_index: u64
+)
+    requires scratch_len <= xors_scratch.length
+    requires scratch_len <= ands_scratch.length
+    requires scratch_len <= ones_scratch.length
+    requires clear_index <= scratch_len
+    terminates by scratch_len - clear_index
+{
+    transition (clear_index < scratch_len) {
+        false -> done(),
+        true -> {
+            xors_scratch[clear_index] = blank_binary_producer();
+            ands_scratch[clear_index] = blank_binary_producer();
+            ones_scratch[clear_index] = false;
+            reset_bitops_scratch(xors_scratch, ands_scratch, ones_scratch, scratch_len, clear_index + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine vreg_is_multi_def(
+    multi_def_vregs: @[bool],
+    vreg: u32
+) -> bool {
+    let slot: u64 = vreg as u64;
+    match slot < multi_def_vregs.length {
+        true -> multi_def_vregs[slot],
+        false -> false
+    }
+}
+
+machine vreg_has_single_use(
+    use_counts: @[u64],
+    vreg: u32
+) -> bool {
+    let slot: u64 = vreg as u64;
+    match slot < use_counts.length {
+        true -> use_counts[slot] == 1u64,
+        false -> false
+    }
+}
+
+machine append_transfer(
+    transfers_out: @mutable [BitopsTransferRecord],
+    transfer_count: u64,
+    source_instruction_index: u64,
+    target_instruction_index: u64
+) -> u64
+    requires transfer_count <= transfers_out.length
+    ensures result <= transfers_out.length
+{
+    match transfer_count < transfers_out.length {
+        true -> {
+            transfers_out[transfer_count] = BitopsTransferRecord {
+                source_instruction_index: source_instruction_index,
+                target_instruction_index: target_instruction_index
+            };
+            transfer_count + 1u64
+        },
+        false -> transfer_count
+    }
+}
+
+machine fold_aarch64_bitops_step(
+    instructions: @mutable [BitopsPackInst],
+    instruction_count: u64,
+    keys: BitopsPackKeys,
+    use_counts: @[u64],
+    multi_def_vregs: @[bool],
+    xors_scratch: @mutable [BitopsBinaryProducer],
+    ands_scratch: @mutable [BitopsBinaryProducer],
+    ones_scratch: @mutable [bool],
+    transfers_out: @mutable [BitopsTransferRecord],
+    inst_index: u64,
+    has_tracked_xor: bool,
+    has_tracked_and: bool,
+    has_tracked_ones: bool,
+    bsl_folds: u64,
+    bic_folds: u64,
+    transfer_count: u64
+) -> BitopsPackSummary
+    requires instruction_count <= instructions.length
+    requires inst_index <= instruction_count
+    requires transfer_count <= transfers_out.length
+    terminates by instruction_count - inst_index
+{
+    transition (inst_index < instruction_count) {
+        false -> BitopsPackSummary {
+                bsl_folds: bsl_folds,
+                bic_folds: bic_folds,
+                transfer_count: transfer_count
+            },
+        true -> {
+            let current_inst: BitopsPackInst = instructions[inst_index];
+            let left_vreg: u32 = current_inst.operand_0_vreg;
+            let right_vreg: u32 = current_inst.operand_1_vreg;
+            let dst_vreg: u32 = current_inst.operand_2_vreg;
+            let any_multi: bool = vreg_is_multi_def(multi_def_vregs, left_vreg) || vreg_is_multi_def(multi_def_vregs, right_vreg) || vreg_is_multi_def(
+                multi_def_vregs,
+                dst_vreg
+            );
+
+            transition (current_inst.operand_count == 3u8 && !any_multi) {
+                false ->
+                    fold_aarch64_bitops_step(
+                        instructions,
+                        instruction_count,
+                        keys,
+                        use_counts,
+                        multi_def_vregs,
+                        xors_scratch,
+                        ands_scratch,
+                        ones_scratch,
+                        transfers_out,
+                        inst_index + 1u64,
+                        has_tracked_xor,
+                        has_tracked_and,
+                        has_tracked_ones,
+                        bsl_folds,
+                        bic_folds,
+                        transfer_count
+                    ),
+                true -> {
+                    let track: bool = vreg_has_single_use(use_counts, dst_vreg) && !current_inst.has_provenance_edges;
+                    let dst_slot: u64 = dst_vreg as u64;
+                    let producer: BitopsBinaryProducer = BitopsBinaryProducer {
+                        is_present: true,
+                        instruction_index: inst_index,
+                        left_vreg: left_vreg,
+                        right_vreg: right_vreg
+                    };
+
+                    transition is_bitops_xor_kind(current_inst.kind) {
+                        true -> {
+                            let first_bsl: BitopsBslMatch = match keys.has_bit_select_i16x8_reg && has_tracked_and && has_tracked_xor {
+                                true -> try_match_bsl_order(left_vreg, right_vreg, xors_scratch, ands_scratch),
+                                false -> no_bsl_match()
+                            };
+                            let blend: BitopsBslMatch = match first_bsl.matched {
+                                true -> first_bsl,
+                                false ->
+                                    match keys.has_bit_select_i16x8_reg && has_tracked_and && has_tracked_xor {
+                                        true -> try_match_bsl_order(right_vreg, left_vreg, xors_scratch, ands_scratch),
+                                        false -> no_bsl_match()
+                                    }
+                            };
+                            transition blend.matched {
+                                true -> {
+                                    instructions[inst_index] = BitopsPackInst {
+                                        kind: BITOPS_KIND_BIT_SELECT_I16X8,
+                                        operand_count: 4u8,
+                                        operand_0_vreg: blend.mask_vreg,
+                                        operand_1_vreg: blend.true_vreg,
+                                        operand_2_vreg: blend.false_vreg,
+                                        operand_3_vreg: dst_vreg,
+                                        constraint_key: keys.bit_select_i16x8_reg_key,
+                                        has_provenance_edges: current_inst.has_provenance_edges
+                                    };
+                                    let next_bsl: u64 = match bsl_folds < 18446744073709551615u64 {
+                                        true -> bsl_folds + 1u64,
+                                        false -> bsl_folds
+                                    };
+                                    let t1: u64 = append_transfer(transfers_out, transfer_count, blend.xor_instruction_index, inst_index);
+                                    let t2: u64 = append_transfer(transfers_out, t1, blend.and_instruction_index, inst_index);
+                                    fold_aarch64_bitops_step(
+                                        instructions,
+                                        instruction_count,
+                                        keys,
+                                        use_counts,
+                                        multi_def_vregs,
+                                        xors_scratch,
+                                        ands_scratch,
+                                        ones_scratch,
+                                        transfers_out,
+                                        inst_index + 1u64,
+                                        has_tracked_xor,
+                                        has_tracked_and,
+                                        has_tracked_ones,
+                                        next_bsl,
+                                        bic_folds,
+                                        t2
+                                    )
+                                },
+                                false -> {
+                                    let next_has_xor: bool = match track && dst_slot < xors_scratch.length {
+                                        true -> {
+                                            xors_scratch[dst_slot] = producer;
+                                            true
+                                        },
+                                        false -> has_tracked_xor
+                                    };
+                                    fold_aarch64_bitops_step(
+                                        instructions,
+                                        instruction_count,
+                                        keys,
+                                        use_counts,
+                                        multi_def_vregs,
+                                        xors_scratch,
+                                        ands_scratch,
+                                        ones_scratch,
+                                        transfers_out,
+                                        inst_index + 1u64,
+                                        next_has_xor,
+                                        has_tracked_and,
+                                        has_tracked_ones,
+                                        bsl_folds,
+                                        bic_folds,
+                                        transfer_count
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            transition is_bitops_and_kind(current_inst.kind) {
+                                true -> {
+                                    let first_bic: BitopsBicMatch = match keys.has_bit_andnot_i16x8_reg && has_tracked_xor && has_tracked_ones {
+                                        true -> try_match_bic_order(left_vreg, right_vreg, xors_scratch, ones_scratch),
+                                        false -> no_bic_match()
+                                    };
+                                    let clear: BitopsBicMatch = match first_bic.matched {
+                                        true -> first_bic,
+                                        false ->
+                                            match keys.has_bit_andnot_i16x8_reg && has_tracked_xor && has_tracked_ones {
+                                                true -> try_match_bic_order(right_vreg, left_vreg, xors_scratch, ones_scratch),
+                                                false -> no_bic_match()
+                                            }
+                                    };
+                                    transition clear.matched {
+                                        true -> {
+                                            instructions[inst_index] = BitopsPackInst {
+                                                kind: BITOPS_KIND_BIT_ANDNOT_I16X8,
+                                                operand_count: 3u8,
+                                                operand_0_vreg: clear.mask_vreg,
+                                                operand_1_vreg: clear.value_vreg,
+                                                operand_2_vreg: dst_vreg,
+                                                operand_3_vreg: 0u32,
+                                                constraint_key: keys.bit_andnot_i16x8_reg_key,
+                                                has_provenance_edges: current_inst.has_provenance_edges
+                                            };
+                                            let next_bic: u64 = match bic_folds < 18446744073709551615u64 {
+                                                true -> bic_folds + 1u64,
+                                                false -> bic_folds
+                                            };
+                                            let t1: u64 = append_transfer(transfers_out, transfer_count, clear.xor_instruction_index, inst_index);
+                                            fold_aarch64_bitops_step(
+                                                instructions,
+                                                instruction_count,
+                                                keys,
+                                                use_counts,
+                                                multi_def_vregs,
+                                                xors_scratch,
+                                                ands_scratch,
+                                                ones_scratch,
+                                                transfers_out,
+                                                inst_index + 1u64,
+                                                has_tracked_xor,
+                                                has_tracked_and,
+                                                has_tracked_ones,
+                                                bsl_folds,
+                                                next_bic,
+                                                t1
+                                            )
+                                        },
+                                        false -> {
+                                            let next_has_and: bool = match track && keys.has_bit_select_i16x8_reg && dst_slot < ands_scratch.length {
+                                                true -> {
+                                                    ands_scratch[dst_slot] = producer;
+                                                    true
+                                                },
+                                                false -> has_tracked_and
+                                            };
+                                            fold_aarch64_bitops_step(
+                                                instructions,
+                                                instruction_count,
+                                                keys,
+                                                use_counts,
+                                                multi_def_vregs,
+                                                xors_scratch,
+                                                ands_scratch,
+                                                ones_scratch,
+                                                transfers_out,
+                                                inst_index + 1u64,
+                                                has_tracked_xor,
+                                                next_has_and,
+                                                has_tracked_ones,
+                                                bsl_folds,
+                                                bic_folds,
+                                                transfer_count
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let next_has_ones: bool = match is_bitops_cmpeq_kind(current_inst.kind) && left_vreg == right_vreg && keys.has_bit_andnot_i16x8_reg
+                                            && dst_slot < ones_scratch.length {
+                                        true -> {
+                                            ones_scratch[dst_slot] = true;
+                                            true
+                                        },
+                                        false -> has_tracked_ones
+                                    };
+                                    fold_aarch64_bitops_step(
+                                        instructions,
+                                        instruction_count,
+                                        keys,
+                                        use_counts,
+                                        multi_def_vregs,
+                                        xors_scratch,
+                                        ands_scratch,
+                                        ones_scratch,
+                                        transfers_out,
+                                        inst_index + 1u64,
+                                        has_tracked_xor,
+                                        has_tracked_and,
+                                        next_has_ones,
+                                        bsl_folds,
+                                        bic_folds,
+                                        transfer_count
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fold_aarch64_bitops_block(
+    instructions: @mutable [BitopsPackInst],
+    instruction_count: u64,
+    keys: BitopsPackKeys,
+    use_counts: @[u64],
+    multi_def_vregs: @[bool],
+    xors_scratch: @mutable [BitopsBinaryProducer],
+    ands_scratch: @mutable [BitopsBinaryProducer],
+    ones_scratch: @mutable [bool],
+    transfers_out: @mutable [BitopsTransferRecord]
+) -> BitopsPackSummary
+    requires instruction_count <= instructions.length
+    requires xors_scratch.length == ands_scratch.length
+    requires xors_scratch.length == ones_scratch.length
+{
+    let empty_summary: BitopsPackSummary = BitopsPackSummary { bsl_folds: 0u64, bic_folds: 0u64, transfer_count: 0u64 };
+    transition (instruction_count < 2u64 || (!keys.has_bit_select_i16x8_reg && !keys.has_bit_andnot_i16x8_reg)) {
+        true -> empty_summary,
+        false -> {
+            let has_both: bool = scan_has_xor_and(instructions, instruction_count, 0u64, false, false);
+            transition has_both {
+                false -> empty_summary,
+                true -> {
+                    let scratch_len: u64 = xors_scratch.length;
+                    reset_bitops_scratch(xors_scratch, ands_scratch, ones_scratch, scratch_len, 0u64);
+                    fold_aarch64_bitops_step(
+                        instructions,
+                        instruction_count,
+                        keys,
+                        use_counts,
+                        multi_def_vregs,
+                        xors_scratch,
+                        ands_scratch,
+                        ones_scratch,
+                        transfers_out,
+                        0u64,
+                        false,
+                        false,
+                        false,
+                        0u64,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+}

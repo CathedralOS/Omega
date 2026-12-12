@@ -1,0 +1,8 @@
+use packed_inst_promotion_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "packed_inst_promotion" };
+    _ = builder.tests.group::<|test|::PackedInstPromotionTests::run>();
+}

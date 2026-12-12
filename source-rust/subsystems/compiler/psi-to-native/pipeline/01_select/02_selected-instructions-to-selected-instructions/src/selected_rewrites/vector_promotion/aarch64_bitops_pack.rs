@@ -29,16 +29,42 @@ pub(super) fn fold_block(
     mut transfer: impl FnMut(usize, usize),
 ) {
     use SelectedInstructionKind as K;
-    if !block
-        .instructions
-        .iter()
-        .any(|inst| matches!(inst.kind, K::PackedBitXorU32x4Reg | K::PackedBitXorU64x2Reg))
-    {
+    if block.instructions.len() < 2 {
+        return;
+    }
+    let bsl_target = keys
+        .bit_select_i16x8_reg
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
+    let bic_target = environment
+        .constraint(keys.bit_andnot_i16x8_reg)
+        .map(|row| (keys.bit_andnot_i16x8_reg, row));
+    if bsl_target.is_none() && bic_target.is_none() {
+        return;
+    }
+    let mut has_xor = false;
+    let mut has_and = false;
+    for inst in &block.instructions {
+        if matches!(inst.kind, K::PackedBitXorU32x4Reg | K::PackedBitXorU64x2Reg) {
+            has_xor = true;
+        } else if matches!(
+            inst.kind,
+            K::PackedBitAndI16x8Reg | K::PackedBitAndU32x4Reg | K::PackedBitAndU8x16Reg
+        ) {
+            has_and = true;
+        }
+        if has_xor && has_and {
+            break;
+        }
+    }
+    if !has_xor || !has_and {
         return;
     }
     let mut xors = StampMap::<Binary>::new();
     let mut ands = StampMap::<Binary>::new();
     let mut ones = StampMap::<()>::new();
+    let mut has_tracked_xor = false;
+    let mut has_tracked_and = false;
+    let mut has_tracked_ones = false;
     for (index, inst) in block.instructions.iter_mut().enumerate() {
         let [lhs, rhs, result] = inst.operands.as_slice() else {
             continue;
@@ -48,7 +74,7 @@ pub(super) fn fold_block(
             rhs.virtual_register,
             result.virtual_register,
         );
-        if [left, right, dst].into_iter().any(multi_def) {
+        if multi_def(left) || multi_def(right) || multi_def(dst) {
             continue;
         }
         let producer = Binary { index, left, right };
@@ -58,18 +84,21 @@ pub(super) fn fold_block(
         // Other operations cannot establish these bitwise identities.
         match inst.kind {
             K::PackedBitXorU32x4Reg | K::PackedBitXorU64x2Reg => {
-                let blend = orders.into_iter().find_map(|(masked, base)| {
-                    let and = *ands.get(masked.0)?;
-                    [(and.left, and.right), (and.right, and.left)]
-                        .into_iter()
-                        .find_map(|(diff, mask)| {
-                            let xor = *xors.get(diff.0)?;
-                            Some((xor.index, and.index, mask, xor.other(base)?, base))
-                        })
-                });
+                let blend = if bsl_target.is_some() && has_tracked_and && has_tracked_xor {
+                    orders.into_iter().find_map(|(masked, base)| {
+                        let and = *ands.get(masked.0)?;
+                        [(and.left, and.right), (and.right, and.left)]
+                            .into_iter()
+                            .find_map(|(diff, mask)| {
+                                let xor = *xors.get(diff.0)?;
+                                Some((xor.index, and.index, mask, xor.other(base)?, base))
+                            })
+                    })
+                } else {
+                    None
+                };
                 if let Some((xor, and, mask, a, b)) = blend
-                    && let Some(key) = keys.bit_select_i16x8_reg
-                    && let Some(row) = environment.constraint(key)
+                    && let Some((key, row)) = bsl_target
                 {
                     inst.kind = K::PackedBitSelectI16x8Reg;
                     replace_operands(inst, key, row, &[mask, a, b, dst]);
@@ -77,34 +106,40 @@ pub(super) fn fold_block(
                     transfer(and, index);
                 } else if track {
                     xors.insert(dst.0, producer);
+                    has_tracked_xor = true;
                 }
             }
             K::PackedBitAndI16x8Reg | K::PackedBitAndU32x4Reg | K::PackedBitAndU8x16Reg => {
-                let clear = orders.into_iter().find_map(|(inverted, value)| {
-                    let xor = *xors.get(inverted.0)?;
-                    [xor.left, xor.right].into_iter().find_map(|v| {
-                        ones.get(v.0)?;
-                        Some((xor.index, xor.other(v)?, value))
+                let clear = if bic_target.is_some() && has_tracked_xor && has_tracked_ones {
+                    orders.into_iter().find_map(|(inverted, value)| {
+                        let xor = *xors.get(inverted.0)?;
+                        [xor.left, xor.right].into_iter().find_map(|v| {
+                            ones.get(v.0)?;
+                            Some((xor.index, xor.other(v)?, value))
+                        })
                     })
-                });
-                let key = keys.bit_andnot_i16x8_reg;
+                } else {
+                    None
+                };
                 if let Some((xor, mask, value)) = clear
-                    && let Some(row) = environment.constraint(key)
+                    && let Some((key, row)) = bic_target
                 {
                     inst.kind = K::PackedBitAndNotI16x8Reg;
                     replace_operands(inst, key, row, &[mask, value, dst]);
                     transfer(xor, index);
-                } else if track {
+                } else if track && bsl_target.is_some() {
                     ands.insert(dst.0, producer);
+                    has_tracked_and = true;
                 }
             }
             K::PackedCmpEqI16x8Reg
             | K::PackedCmpEqU8x16Reg
             | K::PackedCmpEqU32x4Reg
             | K::PackedCmpEqU64x2Reg
-                if left == right =>
+                if left == right && bic_target.is_some() =>
             {
                 ones.insert(dst.0, ());
+                has_tracked_ones = true;
             }
             _ => {}
         }
