@@ -5,6 +5,8 @@ use super::byte_placement::{CopyBytes, vector_result};
 use super::byte_report::Report;
 use std::io::{BufRead, BufReader};
 
+mod width;
+
 fn bytes(field: &str) -> Option<u32> {
     (field != "?").then(|| field.parse().expect("bad byte count"))
 }
@@ -586,6 +588,8 @@ impl Corpus {
         let mut nontrivial = 0;
         let mut missed = 0;
         let mut cover_counts = [(0usize, 0usize); 8];
+        let mut widths = [(0usize, 0usize); 4];
+        let mut peak_rows = 0;
         for group in self.visits.chunk_by(|left, right| left.key == right.key) {
             let key = &group[0].key;
             let mut graph = graph(key);
@@ -611,6 +615,20 @@ impl Corpus {
             };
             cover_counts[category].0 += 1;
             cover_counts[category].1 += group.len();
+            if alternative {
+                let mut category = 3;
+                if matches!(&best, Ok(_) | Err("budget"))
+                    && let Some(proof) = width::certificate(&graph, true)
+                {
+                    if let Ok(answer) = &best {
+                        assert_eq!(proof.bytes, answer.bytes, "{key}");
+                    }
+                    category = proof.width;
+                    peak_rows = peak_rows.max(proof.peak);
+                }
+                widths[category].0 += 1;
+                widths[category].1 += group.len();
+            }
             let mut costs = Vec::with_capacity(group.len());
             for same in group.chunk_by(|left, right| left.plan == right.plan) {
                 let encoded = &same[0].plan;
@@ -665,6 +683,10 @@ impl Corpus {
             cover_counts[6],
             cover_counts[7],
             self.uncaptured
+        );
+        eprintln!(
+            "DAG width {arch} choices (keys,visits) independent={:?} forest={:?} two={:?} unsupported={:?} peak_rows={peak_rows}",
+            widths[0], widths[1], widths[2], widths[3]
         );
         report.finish(&format!("proposal {arch}"), self.uncaptured, enforce);
         regions.finish(&format!("relaxed {arch}"), self.uncaptured, false);
