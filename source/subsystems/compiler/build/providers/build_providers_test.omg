@@ -812,6 +812,94 @@ public machine test_sorted_subset_and_installation_reach_lookup(
     require_true(hit_unique_fallback.status == |sel|::REACH_RESOLVED && hit_unique_fallback.row_index == 2u64);
     let hit_missing: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 300u64, 11u64);
     require_true(hit_missing.status == |sel|::REACH_ERR_UNRESOLVED);
+
+    // Strictly-ascending fast paths and endpoint/range guards in plan validation & lookups.
+    let asc_methods: [|sel|::SchemaMethodSummary; 3] = [
+        |sel|::SchemaMethodSummary {
+            requirement_id: 10u64,
+            is_template: false,
+            has_calling_commitment: true
+        },
+        |sel|::SchemaMethodSummary {
+            requirement_id: 20u64,
+            is_template: false,
+            has_calling_commitment: true
+        },
+        |sel|::SchemaMethodSummary {
+            requirement_id: 30u64,
+            is_template: true,
+            has_calling_commitment: true
+        }
+    ];
+    let asc_rows: [|sel|::PlanRowSummary; 2] = [
+        |sel|::PlanRowSummary {
+            requirement_id: 10u64,
+            declared_requirement_id: 10u64,
+            binding_kind: |sel|::BINDING_IMPORT,
+            has_calling_signature: true,
+            numeric_arg: 0i64,
+            machine_id: 0u64,
+            machine_pkg_id: 1u64
+        },
+        |sel|::PlanRowSummary {
+            requirement_id: 20u64,
+            declared_requirement_id: 20u64,
+            binding_kind: |sel|::BINDING_IMPORT,
+            has_calling_signature: true,
+            numeric_arg: 0i64,
+            machine_id: 0u64,
+            machine_pkg_id: 1u64
+        }
+    ];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @asc_rows[..]) == |sel|::PLAN_OK);
+    let dup_rows: [|sel|::PlanRowSummary; 2] = [asc_rows[0u64], asc_rows[0u64]];
+    require_true(|sel|::validate_provider_plan_rows(1u64, 1u64, 1u64, true, @asc_methods[..], @dup_rows[..]) == |sel|::PLAN_ERR_DUPLICATE_ROW_REQ);
+
+    let specs: [|sel|::SpecializedRequirementRow; 3] = [
+        |sel|::SpecializedRequirementRow {
+            requirement_id: 10u64,
+            selected_requirement_id: 10u64,
+            plan_fingerprint: 11u64,
+            machine_id: 1u64
+        },
+        |sel|::SpecializedRequirementRow {
+            requirement_id: 20u64,
+            selected_requirement_id: 20u64,
+            plan_fingerprint: 11u64,
+            machine_id: 2u64
+        },
+        |sel|::SpecializedRequirementRow {
+            requirement_id: 30u64,
+            selected_requirement_id: 30u64,
+            plan_fingerprint: 11u64,
+            machine_id: 3u64
+        }
+    ];
+    require_true(|sel|::lookup_specialized_requirement(@specs[..], 5u64) == 3u64);
+    require_true(|sel|::lookup_specialized_requirement(@specs[..], 10u64) == 0u64);
+    require_true(|sel|::lookup_specialized_requirement(@specs[..], 20u64) == 1u64);
+    require_true(|sel|::lookup_specialized_requirement(@specs[..], 30u64) == 2u64);
+    require_true(|sel|::lookup_specialized_requirement(@specs[..], 35u64) == 3u64);
+
+    let exts: [|sel|::ExternalRequirementRow; 2] = [
+        |sel|::ExternalRequirementRow {
+            requirement_id: 100u64,
+            selected_requirement_id: 10u64,
+            plan_fingerprint: 11u64,
+            selected_is_import: true
+        },
+        |sel|::ExternalRequirementRow {
+            requirement_id: 200u64,
+            selected_requirement_id: 20u64,
+            plan_fingerprint: 11u64,
+            selected_is_import: true
+        }
+    ];
+    require_true(|sel|::lookup_external_requirement(@exts[..], 50u64) == 2u64);
+    require_true(|sel|::lookup_external_requirement(@exts[..], 100u64) == 0u64);
+    require_true(|sel|::lookup_external_requirement(@exts[..], 150u64) == 2u64);
+    require_true(|sel|::lookup_external_requirement(@exts[..], 200u64) == 1u64);
+    require_true(|sel|::lookup_external_requirement(@exts[..], 250u64) == 2u64);
 }
 
 public machine test_root_service_reach_and_earliest_duplicate(
