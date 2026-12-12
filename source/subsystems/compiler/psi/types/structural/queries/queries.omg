@@ -618,35 +618,43 @@ machine walk_loop(
     fields: @[|f|::StructuralFieldDecl],
     mode: u8,
     scratch: @mutable WalkScratch,
-    fuel: u64
+    rem_unvisited: u64,
+    sp: u64
 ) -> bool
     requires types_len <= types.length
-    terminates by fuel
+    requires rem_unvisited <= 64u64
+    requires sp <= 64u64
+    terminates by 65u64 * rem_unvisited + sp
 {
-    let pending_length: u64 = scratch.pending_len;
-    transition fuel == 0u64 || pending_length == 0u64 {
+    transition sp == 0u64 {
         true -> false,
         false -> {
-            transition pending_length <= 64u64 {
-                false -> false,
-                true -> {
-                    let top_index: u64 = pending_length - 1u64;
-                    let current: u64 = scratch.pending[top_index];
-                    scratch.pending_len = top_index;
-                    transition !scratch_mark_visited(scratch, current) {
-                        true -> walk_loop(types, types_len, cases, fields, mode, scratch, fuel - 1u64),
+            let top_index: u64 = sp - 1u64;
+            let current: u64 = scratch.pending[top_index];
+            scratch.pending_len = top_index;
+            transition !scratch_mark_visited(scratch, current) {
+                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited, top_index),
+                false -> {
+                    let found: u64 = find_structural_type(types, types_len, current);
+                    transition found < types_len {
                         false -> {
-                            let found: u64 = find_structural_type(types, types_len, current);
-                            transition found < types_len {
-                                false -> walk_loop(types, types_len, cases, fields, mode, scratch, fuel - 1u64),
-                                true -> {
-                                    let decl: |f|::StructuralTypeDecl = types[found];
-                                    transition decl_matches_mode(decl, mode) {
+                            transition rem_unvisited > 0u64 && 65u64 * (rem_unvisited - 1u64) + top_index < 65u64 * rem_unvisited + sp {
+                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, top_index),
+                                false -> false
+                            }
+                        },
+                        true -> {
+                            let decl: |f|::StructuralTypeDecl = types[found];
+                            transition decl_matches_mode(decl, mode) {
+                                true -> true,
+                                false -> {
+                                    transition step_decl_children(decl, cases, fields, mode, scratch) {
                                         true -> true,
                                         false -> {
-                                            transition step_decl_children(decl, cases, fields, mode, scratch) {
-                                                true -> true,
-                                                false -> walk_loop(types, types_len, cases, fields, mode, scratch, fuel - 1u64)
+                                            let next_sp: u64 = scratch.pending_len;
+                                            transition rem_unvisited > 0u64 && next_sp <= 64u64 && 65u64 * (rem_unvisited - 1u64) + next_sp < 65u64 * rem_unvisited + sp {
+                                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, next_sp),
+                                                false -> false
                                             }
                                         }
                                     }
@@ -682,11 +690,12 @@ machine walk_structural_type(
                     transition step_decl_children(root_decl, cases, fields, mode, @mutable scratch) {
                         true -> true,
                         false -> {
-                            transition scratch.pending_len == 0u64 {
+                            let init_sp: u64 = scratch.pending_len;
+                            transition init_sp == 0u64 || init_sp > 64u64 {
                                 true -> false,
                                 false -> {
                                     _ = scratch_mark_visited(@mutable scratch, root);
-                                    walk_loop(types, types_len, cases, fields, mode, @mutable scratch, 256u64)
+                                    walk_loop(types, types_len, cases, fields, mode, @mutable scratch, 64u64, init_sp)
                                 }
                             }
                         }

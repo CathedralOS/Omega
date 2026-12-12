@@ -256,46 +256,60 @@ machine atomic_proves_nonzero(
     }
 }
 
+machine proposition_proves_nonzero_unguarded(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64
+) -> bool {
+    transition prop_idx >= props.length {
+        true -> false,
+        false -> {
+            let p: PropNode = props[prop_idx];
+            transition p.kind == PROP_CONJUNCTION {
+                true -> {
+                    let c0: bool = p.child_len >= 1u64 && atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash);
+                    let c1: bool = p.child_len >= 2u64 && atomic_proves_nonzero(props, p.child1, target_is_subject, target_path_hash);
+                    c0 || c1
+                },
+                false -> {
+                    transition p.kind == PROP_DISJUNCTION {
+                        true -> {
+                            transition p.child_len == 1u64 {
+                                true -> atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash),
+                                false -> {
+                                    p.child_len == 2u64 && atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash) && atomic_proves_nonzero(
+                                        props,
+                                        p.child1,
+                                        target_is_subject,
+                                        target_path_hash
+                                    )
+                                }
+                            }
+                        },
+                        false -> atomic_proves_nonzero(props, prop_idx, target_is_subject, target_path_hash)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine proposition_proves_nonzero(
     props: @[PropNode],
     prop_idx: u64,
     target_is_subject: bool,
     target_path_hash: u64,
     has_case_guard: bool,
-    case_guard: u32,
-    fuel: u64
-) -> bool
-    terminates by fuel
-{
-    transition fuel == 0u64 || prop_idx >= props.length {
+    case_guard: u32
+) -> bool {
+    transition prop_idx >= props.length {
         true -> false,
         false -> {
             let p: PropNode = props[prop_idx];
             transition p.kind == PROP_IMPLICATION && has_case_guard && is_case_membership(props, p.child0, case_guard) {
-                true -> proposition_proves_nonzero(props, p.child1, target_is_subject, target_path_hash, false, 0u32, fuel - 1u64),
-                false -> {
-                    transition p.kind == PROP_CONJUNCTION {
-                        true -> {
-                            let c0: bool = p.child_len >= 1u64 && atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash);
-                            let c1: bool = p.child_len >= 2u64 && atomic_proves_nonzero(props, p.child1, target_is_subject, target_path_hash);
-                            c0 || c1
-                        },
-                        false -> {
-                            transition p.kind == PROP_DISJUNCTION {
-                                true -> {
-                                    transition p.child_len == 1u64 {
-                                        true -> atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash),
-                                        false -> {
-                                            p.child_len == 2u64 && atomic_proves_nonzero(props, p.child0, target_is_subject, target_path_hash)
-                                                && atomic_proves_nonzero(props, p.child1, target_is_subject, target_path_hash)
-                                        }
-                                    }
-                                },
-                                false -> atomic_proves_nonzero(props, prop_idx, target_is_subject, target_path_hash)
-                            }
-                        }
-                    }
-                }
+                true -> proposition_proves_nonzero_unguarded(props, p.child1, target_is_subject, target_path_hash),
+                false -> proposition_proves_nonzero_unguarded(props, prop_idx, target_is_subject, target_path_hash)
             }
         }
     }
@@ -333,30 +347,20 @@ machine is_gt_zero(
     }
 }
 
-public machine proposition_is_exact_nonzero(
+machine proposition_is_exact_nonzero_unguarded(
     props: @[PropNode],
     prop_idx: u64,
     target_is_subject: bool,
     target_path_hash: u64,
-    is_signed: bool,
-    has_case_guard: bool,
-    case_guard: u32,
-    fuel: u64
-) -> bool
-    terminates by fuel
-{
-    transition fuel == 0u64 || prop_idx >= props.length {
+    is_signed: bool
+) -> bool {
+    transition prop_idx >= props.length {
         true -> false,
         false -> {
             let p: PropNode = props[prop_idx];
             transition p.kind == PROP_IMPLICATION {
                 true -> {
-                    transition has_case_guard && is_case_membership(props, p.child0, case_guard) {
-                        true -> proposition_is_exact_nonzero(props, p.child1, target_is_subject, target_path_hash, is_signed, false, 0u32, fuel - 1u64),
-                        false -> {
-                            is_falsehood(props, p.child1) && is_equality_to_zero(props, p.child0, target_is_subject, target_path_hash)
-                        }
-                    }
+                    is_falsehood(props, p.child1) && is_equality_to_zero(props, p.child0, target_is_subject, target_path_hash)
                 },
                 false -> {
                     transition p.kind == PROP_DISJUNCTION && p.child_len == 2u64 {
@@ -396,6 +400,27 @@ public machine proposition_is_exact_nonzero(
     }
 }
 
+public machine proposition_is_exact_nonzero(
+    props: @[PropNode],
+    prop_idx: u64,
+    target_is_subject: bool,
+    target_path_hash: u64,
+    is_signed: bool,
+    has_case_guard: bool,
+    case_guard: u32
+) -> bool {
+    transition prop_idx >= props.length {
+        true -> false,
+        false -> {
+            let p: PropNode = props[prop_idx];
+            transition p.kind == PROP_IMPLICATION && has_case_guard && is_case_membership(props, p.child0, case_guard) {
+                true -> proposition_is_exact_nonzero_unguarded(props, p.child1, target_is_subject, target_path_hash, is_signed),
+                false -> proposition_is_exact_nonzero_unguarded(props, prop_idx, target_is_subject, target_path_hash, is_signed)
+            }
+        }
+    }
+}
+
 machine any_requires_proves_step(
     props: @[PropNode],
     req_start: u64,
@@ -413,7 +438,7 @@ machine any_requires_proves_step(
     transition clause_index == req_len {
         true -> false,
         false -> {
-            transition proposition_proves_nonzero(props, req_start + clause_index, false, target_path_hash, has_case_guard, case_guard, 8u64) {
+            transition proposition_proves_nonzero(props, req_start + clause_index, false, target_path_hash, has_case_guard, case_guard) {
                 true -> true,
                 false -> any_requires_proves_step(props, req_start, clause_index + 1u64, req_len, target_path_hash, has_case_guard, case_guard)
             }
@@ -445,7 +470,7 @@ machine exact_single_require(
     case_guard: u32
 ) -> bool {
     transition req_len == 1u64 && req_start < props.length {
-        true -> proposition_is_exact_nonzero(props, req_start, false, target_path_hash, is_signed, has_case_guard, case_guard, 8u64),
+        true -> proposition_is_exact_nonzero(props, req_start, false, target_path_hash, is_signed, has_case_guard, case_guard),
         false -> false
     }
 }
@@ -616,7 +641,7 @@ machine field_nonzero_info(
                             transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) {
                                 true -> not_eligible(),
                                 false -> {
-                                    transition !proposition_proves_nonzero(props, field.refinement_prop, true, 0u64, false, 0u32, 8u64) {
+                                    transition !proposition_proves_nonzero(props, field.refinement_prop, true, 0u64, false, 0u32) {
                                         true -> not_eligible(),
                                         false -> {
                                             let tot: bool = total_allowed && sum_req_len == 0u64 && proposition_is_exact_nonzero(
@@ -626,8 +651,7 @@ machine field_nonzero_info(
                                                 0u64,
                                                 field.is_signed,
                                                 false,
-                                                0u32,
-                                                8u64
+                                                0u32
                                             );
                                             ZeroSentinelSumInfo {
                                                 eligible: true,

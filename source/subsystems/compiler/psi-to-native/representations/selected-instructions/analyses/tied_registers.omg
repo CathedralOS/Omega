@@ -261,17 +261,17 @@ machine init_components_loop(
     }
 }
 
-machine find_root_bounded(
+machine find_root_by_size(
     comps: @mutable [TiedComponent],
     len: u64,
     idx: u64,
-    fuel: u64
+    cur_size: u64
 ) -> u64
-    requires len <= comps.length && idx < len
-    terminates by fuel
+    requires len <= comps.length && idx < len && cur_size <= 1000000u64
+    terminates by 1000000u64 - cur_size
 {
     let parent: u64 = comps[idx].root;
-    transition (parent == idx || parent >= len || fuel == 0u64) {
+    transition (parent == idx || parent >= len) {
         true -> idx,
         false -> {
             let grand: u64 = comps[parent].root;
@@ -284,8 +284,26 @@ machine find_root_bounded(
                 size: comps[idx].size,
                 early_definitions: comps[idx].early_definitions
             };
-            find_root_bounded(comps, len, next, fuel - 1u64)
+            let next_size: u64 = comps[next].size;
+            transition (next_size > cur_size && next_size <= 1000000u64 && 1000000u64 - next_size < 1000000u64 - cur_size) {
+                true -> find_root_by_size(comps, len, next, next_size),
+                false -> next
+            }
         }
+    }
+}
+
+machine find_root(
+    comps: @mutable [TiedComponent],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= comps.length && idx < len
+{
+    let init_size: u64 = comps[idx].size;
+    transition init_size <= 1000000u64 {
+        true -> find_root_by_size(comps, len, idx, init_size),
+        false -> idx
     }
 }
 
@@ -297,8 +315,8 @@ machine union_pair(
 )
     requires len <= comps.length && a < len && b < len
 {
-    let ra: u64 = find_root_bounded(comps, len, a, len);
-    let rb: u64 = find_root_bounded(comps, len, b, len);
+    let ra: u64 = find_root(comps, len, a);
+    let rb: u64 = find_root(comps, len, b);
     transition (ra == rb || ra >= len || rb >= len) {
         true -> {
         },
@@ -380,7 +398,7 @@ machine flatten_roots_loop(
         true -> {
         },
         false -> {
-            let r: u64 = find_root_bounded(comps, len, idx, len);
+            let r: u64 = find_root(comps, len, idx);
             let cur: TiedComponent = comps[idx];
             comps[idx] = TiedComponent {
                 root: r,

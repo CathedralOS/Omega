@@ -175,151 +175,148 @@ machine walk_step(
     pruned: @[u64],
     pruned_len: u64,
     state: @mutable WalkState,
-    fuel: u64
+    rem_nodes: u64,
+    sp: u64
 ) -> bool
     requires rows_len <= rows.length
     requires pruned_len <= pruned.length
-    terminates by fuel
+    requires rem_nodes <= 32u64
+    requires sp <= 64u64
+    terminates by 65u64 * rem_nodes + sp
 {
-    let pending_length: u64 = state.pending_len;
-    transition pending_length == 0u64 {
+    transition sp == 0u64 {
         true -> true,
         false -> {
-            transition fuel == 0u64 {
-                true -> false,
-                false -> {
-                    transition pending_length <= 64u64 {
+            let top: u64 = sp - 1u64;
+            let domain: u64 = state.pending_dom[top];
+            let completed: bool = state.pending_done[top];
+            state.pending_len = top;
+            transition completed {
+                true -> {
+                    let active_length: u64 = state.active_len;
+                    transition active_length >= 1u64 {
                         false -> false,
                         true -> {
-                            let top: u64 = pending_length - 1u64;
-                            let domain: u64 = state.pending_dom[top];
-                            let completed: bool = state.pending_done[top];
-                            state.pending_len = top;
-                            transition completed {
+                            transition active_length <= 32u64 {
+                                false -> false,
                                 true -> {
-                                    let active_length: u64 = state.active_len;
-                                    transition active_length >= 1u64 {
+                                    let active_top: u64 = active_length - 1u64;
+                                    transition state.active[active_top] == domain {
                                         false -> false,
                                         true -> {
-                                            transition active_length <= 32u64 {
+                                            state.active_len = active_top;
+                                            let visited_length: u64 = state.visited_len;
+                                            transition visited_length < 32u64 {
                                                 false -> false,
                                                 true -> {
-                                                    let active_top: u64 = active_length - 1u64;
-                                                    transition state.active[active_top] == domain {
-                                                        false -> false,
-                                                        true -> {
-                                                            state.active_len = active_top;
-                                                            let visited_length: u64 = state.visited_len;
-                                                            transition visited_length < 32u64 {
-                                                                false -> false,
-                                                                true -> {
-                                                                    state.visited[visited_length] = domain;
-                                                                    state.visited_len = visited_length + 1u64;
-                                                                    walk_step(rows, rows_len, required_pool, carrier, pruned, pruned_len, state, fuel - 1u64)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                                                    state.visited[visited_length] = domain;
+                                                    state.visited_len = visited_length + 1u64;
+                                                    walk_step(rows, rows_len, required_pool, carrier, pruned, pruned_len, state, rem_nodes, top)
                                                 }
                                             }
                                         }
                                     }
-                                },
-                                false -> {
-                                    transition contains_u64_step(pruned, 0u64, pruned_len, domain) {
-                                        true -> walk_step(rows, rows_len, required_pool, carrier, pruned, pruned_len, state, fuel - 1u64),
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition contains_u64_step(pruned, 0u64, pruned_len, domain) {
+                        true -> walk_step(rows, rows_len, required_pool, carrier, pruned, pruned_len, state, rem_nodes, top),
+                        false -> {
+                            let active_length: u64 = state.active_len;
+                            let visited_length: u64 = state.visited_len;
+                            transition active_length <= 32u64 {
+                                false -> false,
+                                true -> {
+                                    transition contains_u64_step(@state.active[..], 0u64, active_length, domain) {
+                                        true -> false,
                                         false -> {
-                                            let active_length: u64 = state.active_len;
-                                            let visited_length: u64 = state.visited_len;
-                                            transition active_length <= 32u64 {
+                                            transition visited_length <= 32u64 {
                                                 false -> false,
                                                 true -> {
-                                                    transition contains_u64_step(@state.active[..], 0u64, active_length, domain) {
-                                                        true -> false,
+                                                    transition contains_u64_step(@state.visited[..], 0u64, visited_length, domain) {
+                                                        true -> walk_step(rows, rows_len, required_pool, carrier, pruned, pruned_len, state, rem_nodes, top),
                                                         false -> {
-                                                            transition visited_length <= 32u64 {
+                                                            let found: u64 = resolve_domain(rows, rows_len, domain, carrier);
+                                                            transition found < rows_len {
                                                                 false -> false,
                                                                 true -> {
-                                                                    transition contains_u64_step(@state.visited[..], 0u64, visited_length, domain) {
-                                                                        true ->
-                                                                            walk_step(
-                                                                                rows,
-                                                                                rows_len,
-                                                                                required_pool,
-                                                                                carrier,
-                                                                                pruned,
-                                                                                pruned_len,
-                                                                                state,
-                                                                                fuel - 1u64
-                                                                            ),
-                                                                        false -> {
-                                                                            let found: u64 = resolve_domain(rows, rows_len, domain, carrier);
-                                                                            transition found < rows_len {
-                                                                                false -> false,
+                                                                    let row: |q|::StructuralDomainDecl = rows[found];
+                                                                    let node_length: u64 = state.nodes_len;
+                                                                    let current_pending: u64 = state.pending_len;
+                                                                    transition node_length < 32u64 && active_length < 32u64 && current_pending < 64u64
+                                                                            && rem_nodes > 0u64 {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            state.nodes[node_length] = domain;
+                                                                            state.nodes_len = node_length + 1u64;
+                                                                            state.active[active_length] = domain;
+                                                                            state.active_len = active_length + 1u64;
+                                                                            state.pending_dom[current_pending] = domain;
+                                                                            state.pending_done[current_pending] = true;
+                                                                            state.pending_len = current_pending + 1u64;
+                                                                            transition !row.has_required_memberships {
                                                                                 true -> {
-                                                                                    let row: |q|::StructuralDomainDecl = rows[found];
-                                                                                    let node_length: u64 = state.nodes_len;
-                                                                                    let current_pending: u64 = state.pending_len;
-                                                                                    transition node_length < 32u64 && active_length < 32u64 && current_pending < 64u64 {
+                                                                                    state.complete = false;
+                                                                                    let next_sp: u64 = state.pending_len;
+                                                                                    transition next_sp <= 64u64 && 65u64 * (rem_nodes - 1u64) + next_sp < 65u64 * rem_nodes + sp {
+                                                                                        true ->
+                                                                                            walk_step(
+                                                                                                rows,
+                                                                                                rows_len,
+                                                                                                required_pool,
+                                                                                                carrier,
+                                                                                                pruned,
+                                                                                                pruned_len,
+                                                                                                state,
+                                                                                                rem_nodes - 1u64,
+                                                                                                next_sp
+                                                                                            ),
+                                                                                        false -> false
+                                                                                    }
+                                                                                },
+                                                                                false -> {
+                                                                                    let required_start: u64 = row.required_start;
+                                                                                    let required_length: u64 = row.required_len;
+                                                                                    transition required_is_strictly_ascending(
+                                                                                            required_pool,
+                                                                                            required_start,
+                                                                                            required_length
+                                                                                        ) {
                                                                                         false -> false,
                                                                                         true -> {
-                                                                                            state.nodes[node_length] = domain;
-                                                                                            state.nodes_len = node_length + 1u64;
-                                                                                            state.active[active_length] = domain;
-                                                                                            state.active_len = active_length + 1u64;
-                                                                                            state.pending_dom[current_pending] = domain;
-                                                                                            state.pending_done[current_pending] = true;
-                                                                                            state.pending_len = current_pending + 1u64;
-                                                                                            transition !row.has_required_memberships {
+                                                                                            transition required_start <= required_pool.length {
+                                                                                                false -> false,
                                                                                                 true -> {
-                                                                                                    state.complete = false;
-                                                                                                    walk_step(
-                                                                                                        rows,
-                                                                                                        rows_len,
-                                                                                                        required_pool,
-                                                                                                        carrier,
-                                                                                                        pruned,
-                                                                                                        pruned_len,
-                                                                                                        state,
-                                                                                                        fuel - 1u64
-                                                                                                    )
-                                                                                                },
-                                                                                                false -> {
-                                                                                                    let required_start: u64 = row.required_start;
-                                                                                                    let required_length: u64 = row.required_len;
-                                                                                                    transition required_is_strictly_ascending(
-                                                                                                            required_pool,
-                                                                                                            required_start,
-                                                                                                            required_length
-                                                                                                        ) {
+                                                                                                    transition required_length <= required_pool.length - required_start {
                                                                                                         false -> false,
                                                                                                         true -> {
-                                                                                                            transition required_start <= required_pool.length {
+                                                                                                            transition push_pending_rev_step(
+                                                                                                                    required_pool,
+                                                                                                                    required_start,
+                                                                                                                    required_length,
+                                                                                                                    state
+                                                                                                                ) {
                                                                                                                 false -> false,
                                                                                                                 true -> {
-                                                                                                                    transition required_length <= required_pool.length - required_start {
-                                                                                                                        false -> false,
-                                                                                                                        true -> {
-                                                                                                                            transition push_pending_rev_step(
-                                                                                                                                    required_pool,
-                                                                                                                                    required_start,
-                                                                                                                                    required_length,
-                                                                                                                                    state
-                                                                                                                                ) {
-                                                                                                                                false -> false,
-                                                                                                                                true ->
-                                                                                                                                    walk_step(
-                                                                                                                                        rows,
-                                                                                                                                        rows_len,
-                                                                                                                                        required_pool,
-                                                                                                                                        carrier,
-                                                                                                                                        pruned,
-                                                                                                                                        pruned_len,
-                                                                                                                                        state,
-                                                                                                                                        fuel - 1u64
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
+                                                                                                                    let next_sp: u64 = state.pending_len;
+                                                                                                                    transition next_sp <= 64u64
+                                                                                                                            && 65u64 * (rem_nodes - 1u64) + next_sp < 65u64 * rem_nodes + sp {
+                                                                                                                        true ->
+                                                                                                                            walk_step(
+                                                                                                                                rows,
+                                                                                                                                rows_len,
+                                                                                                                                required_pool,
+                                                                                                                                carrier,
+                                                                                                                                pruned,
+                                                                                                                                pruned_len,
+                                                                                                                                state,
+                                                                                                                                rem_nodes - 1u64,
+                                                                                                                                next_sp
+                                                                                                                            ),
+                                                                                                                        false -> false
                                                                                                                     }
                                                                                                                 }
                                                                                                             }
@@ -367,7 +364,7 @@ public machine domain_closure(
     state.pending_done[0u64] = false;
     state.pending_len = 1u64;
     state.complete = true;
-    let ok: bool = walk_step(rows, rows_len, required_pool, root.carrier, pruned, pruned_len, @mutable state, 256u64);
+    let ok: bool = walk_step(rows, rows_len, required_pool, root.carrier, pruned, pruned_len, @mutable state, 32u64, 1u64);
     ClosureResult {
         ok: ok,
         complete: ok && state.complete,
