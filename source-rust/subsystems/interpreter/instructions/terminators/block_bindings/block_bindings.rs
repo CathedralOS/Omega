@@ -559,7 +559,8 @@ impl TerminalExecution<'_> {
         if key < first_key {
             return Ok(value);
         }
-        let last_change = &changes[changes.len() - 1];
+        let last_index = changes.len() - 1;
+        let last_change = &changes[last_index];
         let last_key = (
             last_change.machine,
             last_change.edge,
@@ -573,8 +574,18 @@ impl TerminalExecution<'_> {
         // index or a repeated walk over every cast in the program.
         let at = if key == first_key {
             0
+        } else if key == last_key {
+            if last_index > 0 {
+                let prev = &changes[last_index - 1];
+                if (prev.machine, prev.edge, prev.argument_ordinal) == key {
+                    return Err(malformed());
+                }
+            }
+            last_index
+        } else if last_index <= 1 {
+            return Ok(value);
         } else {
-            changes.partition_point(|change| {
+            1 + changes[1..last_index].partition_point(|change| {
                 (change.machine, change.edge, change.argument_ordinal) < key
             })
         };

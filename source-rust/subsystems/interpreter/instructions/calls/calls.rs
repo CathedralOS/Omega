@@ -503,17 +503,24 @@ impl<'artifact> TerminalExecution<'artifact> {
                         0
                     } else {
                         let last_index = opaque_positions.len() - 1;
+                        if last_index == 0 {
+                            return None;
+                        }
                         let last = opaque_positions[last_index];
                         if index > last {
                             return None;
                         } else if index == last {
                             last_index
+                        } else if last_index <= 1 {
+                            return None;
+                        } else if last - first == last_index {
+                            index - first
                         } else if let Some(&candidate) = opaque_positions.get(index - first)
                             && candidate == index
                         {
                             index - first
                         } else {
-                            opaque_positions.binary_search(&index).ok()?
+                            1 + opaque_positions[1..last_index].binary_search(&index).ok()?
                         }
                     };
                     args.values.get(position)

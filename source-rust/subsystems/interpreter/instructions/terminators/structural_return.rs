@@ -217,17 +217,19 @@ impl TerminalExecution<'_> {
                             &row.path,
                         )? {
                             let present = if projected_sorted {
+                                let last_index =
+                                    value.projected_qualifications.len().saturating_sub(1);
                                 match (
                                     value.projected_qualifications.first(),
-                                    value.projected_qualifications.last(),
+                                    value.projected_qualifications.get(last_index),
                                 ) {
                                     (Some(first), Some(last)) if row >= first && row <= last => {
                                         row == first
                                             || row == last
-                                            || value
-                                                .projected_qualifications
-                                                .binary_search(row)
-                                                .is_ok()
+                                            || (last_index > 1
+                                                && value.projected_qualifications[1..last_index]
+                                                    .binary_search(row)
+                                                    .is_ok())
                                     }
                                     _ => false,
                                 }
