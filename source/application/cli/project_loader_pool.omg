@@ -28,7 +28,8 @@ const PRELUDE_IMAGE_CAP: u64 = POOL_CAP + 1024;
 public const STREAM_READ_CHUNK: u64 = 65536;
 public const STREAM_WIN_CHUNK_LIMIT: u64 = STREAM_WIN_CAP - STREAM_READ_CHUNK;
 public const MAX_PKG_ROOTS: u64 = 32;
-public const MAX_LOADED_FILES: u64 = 256;
+public const MAX_LOADED_FILES: u64 = 512;
+const FILE_WORDS: u64 = (MAX_LOADED_FILES + 63) / 64;
 public const MAX_BUILD_CHAIN_DEPTH: u64 = 128;
 public const PATH_BUF_CAP: u64 = 512;
 public const PATH_BUF_ERR: u64 = PATH_BUF_CAP + 1;
@@ -123,14 +124,14 @@ public data ProjectPool {
 
     // Loaded files (0..file_count-1), deduplicated by (pkg_id, logical_path)
     file_count: u64;
-    file_pkg: [u16; 256];
-    file_path_start: [u64; 256];
-    file_path_len: [u64; 256];
-    file_src_start: [u64; 256];
-    file_src_len: [u64; 256];
-    file_prog_fid: [u64; 256];
-    file_deps: [u64; 1024]; // 4 x u64 (256-bit dependency bitmask per file)
-    file_scanned: [u8; 256]; // 0=queued, 1=scanned into ProgramArena, 2=verified-only bundled, 3=read-waiting-scan, 4=bundled index pending
+    file_pkg: [u16; MAX_LOADED_FILES];
+    file_path_start: [u64; MAX_LOADED_FILES];
+    file_path_len: [u64; MAX_LOADED_FILES];
+    file_src_start: [u64; MAX_LOADED_FILES];
+    file_src_len: [u64; MAX_LOADED_FILES];
+    file_prog_fid: [u64; MAX_LOADED_FILES];
+    file_deps: [FileSet; MAX_LOADED_FILES];
+    file_scanned: [u8; MAX_LOADED_FILES]; // 0=queued, 1=scanned into ProgramArena, 2=verified-only bundled, 3=read-waiting-scan, 4=bundled index pending
 
     // Resolved project entry metadata
     is_build: bool;
@@ -194,11 +195,8 @@ public data ParsedUseList {
     rel_l: [u64; 64];
 }
 
-public data DoneMask256 [copy] {
-    w0: u64;
-    w1: u64;
-    w2: u64;
-    w3: u64;
+public data FileSet [copy] {
+    words: [u64; FILE_WORDS];
 }
 
 public data BuildParseInfo [copy] {
@@ -1937,30 +1935,36 @@ public machine is_emittable_bundled_rel(
     ) || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "entry_shapes.omg")
 }
 
-// --- Build Disk Path for `(pkg_id, rel_path)` ---
-
+// A row of the import graph and the set of completed files share the same
+// indexing. Only the loader owns the conversion from file number to bit.
 public machine done_mask_zero(
-) -> DoneMask256
-    terminates?
-{
-    DoneMask256 { w0: 0, w1: 0, w2: 0, w3: 0 }
+) -> FileSet {
+    mutable empty: FileSet;
+    empty
 }
 
 public machine done_mask_set(
-    m: DoneMask256,
+    files: FileSet,
     idx: u64
-) -> DoneMask256
-    terminates?
-{
-    let bit: u64 = 1u64 << (idx & 63);
-    let w: u64 = idx >> 6;
-    transition w {
-        0 -> DoneMask256 { w0: m.w0 | bit, w1: m.w1, w2: m.w2, w3: m.w3 },
-        1 -> DoneMask256 { w0: m.w0, w1: m.w1 | bit, w2: m.w2, w3: m.w3 },
-        2 -> DoneMask256 { w0: m.w0, w1: m.w1, w2: m.w2 | bit, w3: m.w3 },
-        3 -> DoneMask256 { w0: m.w0, w1: m.w1, w2: m.w2, w3: m.w3 | bit },
-        _ -> m
-    }
+) -> FileSet {
+    mutable updated: FileSet = files;
+    let word: u64 = idx >> 6;
+    match idx < MAX_LOADED_FILES && word < FILE_WORDS {
+        true -> {
+            updated.words[word] = files.words[word] | (1u64 << (idx & 63));
+        },
+        _ -> {
+        }
+    };
+    updated
+}
+
+public machine done_mask_has(
+    files: FileSet,
+    idx: u64
+) -> bool {
+    let word: u64 = idx >> 6;
+    idx < MAX_LOADED_FILES && word < FILE_WORDS && (files.words[word] & (1u64 << (idx & 63))) != 0
 }
 
 public machine file_deps_clear(
@@ -1968,13 +1972,8 @@ public machine file_deps_clear(
     fidx: u64
 )
     requires fidx < MAX_LOADED_FILES
-    terminates?
 {
-    let base: u64 = fidx * 4;
-    pool.file_deps[base] = 0;
-    pool.file_deps[base + 1] = 0;
-    pool.file_deps[base + 2] = 0;
-    pool.file_deps[base + 3] = 0;
+    pool.file_deps[fidx] = done_mask_zero();
 }
 
 public machine file_deps_set(
@@ -1983,38 +1982,36 @@ public machine file_deps_set(
     dep_idx: u64
 )
     requires fidx < MAX_LOADED_FILES
-    terminates?
 {
-    transition dep_idx < MAX_LOADED_FILES {
-        true -> wr_bit(pool, fidx, dep_idx),
-        _ -> {
-        }
-    }
-    machine wr_bit(
-        pool: @mutable ProjectPool,
-        fidx: u64,
-        dep_idx: u64
-    )
-        requires fidx < MAX_LOADED_FILES, dep_idx < MAX_LOADED_FILES
-        terminates?
-    {
-        let word_off: u64 = fidx * 4 + (dep_idx >> 6);
-        let bit: u64 = 1u64 << (dep_idx & 63);
-        pool.file_deps[word_off] = pool.file_deps[word_off] | bit;
-    }
+    pool.file_deps[fidx] = done_mask_set(pool.file_deps[fidx], dep_idx);
 }
 
 public machine file_deps_ready(
     pool: @ProjectPool,
     fidx: u64,
-    dm: DoneMask256
+    done: FileSet
 ) -> bool
     requires fidx < MAX_LOADED_FILES
-    terminates?
 {
-    let base: u64 = fidx * 4;
-    ((pool.file_deps[base] & (~dm.w0)) == 0) && ((pool.file_deps[base + 1] & (~dm.w1)) == 0) && ((pool.file_deps[base + 2] & (~dm.w2)) == 0) && ((pool.file_deps[base + 3] & (~dm.w3)) == 0)
+    covered(pool.file_deps[fidx], done, 0)
+
+    machine covered(
+        deps: FileSet,
+        done: FileSet,
+        word: u64
+    ) -> bool
+        requires word <= FILE_WORDS
+        terminates by FILE_WORDS - word
+    {
+        transition {
+            word >= FILE_WORDS -> true,
+            (deps.words[word] & (~done.words[word])) != 0 -> false,
+            _ -> covered(deps, done, word + 1)
+        }
+    }
 }
+
+// --- Build Disk Path for `(pkg_id, rel_path)` ---
 
 public machine find_loaded_file_slice(
     pool: @ProjectPool,
@@ -3248,12 +3245,12 @@ public data StreamPassStats {
     fail_carrier: u16;
     fail_pos: u64;
     ok: bool;
-    file_fail_stage: [u8; 256];
-    file_fail_err: [u8; 256];
-    file_fail_carrier: [u16; 256];
-    file_fail_pos: [u64; 256];
-    file_fail_cnt: [u16; 256];
-    file_pass_cnt: [u16; 256];
+    file_fail_stage: [u8; MAX_LOADED_FILES];
+    file_fail_err: [u8; MAX_LOADED_FILES];
+    file_fail_carrier: [u16; MAX_LOADED_FILES];
+    file_fail_pos: [u64; MAX_LOADED_FILES];
+    file_fail_cnt: [u16; MAX_LOADED_FILES];
+    file_pass_cnt: [u16; MAX_LOADED_FILES];
     fail_log_count: u64;
     fail_log_fidx: [u16; 512];
     fail_log_stage: [u8; 512];
@@ -3288,7 +3285,7 @@ public machine retain_first_check_carrier(
         _ -> {
         }
     };
-    match file < 256 && stats.file_fail_stage[file] == 0 {
+    match file < MAX_LOADED_FILES && stats.file_fail_stage[file] == 0 {
         true -> {
             stats.file_fail_carrier[file] = carrier;
         },
@@ -3325,7 +3322,7 @@ public machine reset_stream_pass_stats(
     )
         terminates?
     {
-        transition i < 256 {
+        transition i < MAX_LOADED_FILES {
             true -> step_c(stats, i),
             _ -> {
             }
@@ -3335,7 +3332,7 @@ public machine reset_stream_pass_stats(
         stats: @mutable StreamPassStats,
         i: u64
     )
-        requires i < 256
+        requires i < MAX_LOADED_FILES
         terminates?
     {
         stats.file_fail_stage[i] = 0;

@@ -306,7 +306,7 @@ machine read_staged_dep_file(
 }
 
 // Phase 1: Read all queued files off disk (streaming cleanly past 256 KiB) and enqueue
-//          every transitive `use` dependency (up to 256 files, unlimited total bytes).
+//          every transitive `use` dependency (bounded by MAX_LOADED_FILES).
 // Phase 2: Index all read files into `ProgramArena` in topological dependency order
 //          (contiguous fast path when `!pool.streaming_mode`; per-file streaming when
 //          `pool.streaming_mode` is active).
@@ -666,7 +666,7 @@ machine load_and_index_queued_files(
     machine topo_scan_loop(
         pool: @mutable |pl_pool|::ProjectPool,
         rounds: u64,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         sidx: @mutable |pops|::StreamDeclIndex
@@ -675,7 +675,7 @@ machine load_and_index_queued_files(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let init_done: |pl_pool|::DoneMask256 = match rounds == 0 {
+        let init_done: |pl_pool|::FileSet = match rounds == 0 {
             true -> compute_skip_mask(pool, 0, |pl_pool|::done_mask_zero()),
             _ -> done_mask
         };
@@ -716,8 +716,8 @@ machine load_and_index_queued_files(
     machine compute_skip_mask(
         pool: @|pl_pool|::ProjectPool,
         i: u64,
-        acc: |pl_pool|::DoneMask256
-    ) -> |pl_pool|::DoneMask256
+        acc: |pl_pool|::FileSet
+    ) -> |pl_pool|::FileSet
         terminates?
     {
         transition i < pool.file_count && i < |pl_pool|::MAX_LOADED_FILES {
@@ -729,12 +729,12 @@ machine load_and_index_queued_files(
     machine step_sm(
         pool: @|pl_pool|::ProjectPool,
         i: u64,
-        acc: |pl_pool|::DoneMask256
-    ) -> |pl_pool|::DoneMask256
+        acc: |pl_pool|::FileSet
+    ) -> |pl_pool|::FileSet
         requires i < |pl_pool|::MAX_LOADED_FILES
         terminates?
     {
-        let nacc: |pl_pool|::DoneMask256 = match pool.file_scanned[i] == 2 {
+        let nacc: |pl_pool|::FileSet = match pool.file_scanned[i] == 2 {
             true -> |pl_pool|::done_mask_set(acc, i),
             _ -> acc
         };
@@ -745,7 +745,7 @@ machine load_and_index_queued_files(
 
     machine pick_ready_file(
         pool: @|pl_pool|::ProjectPool,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         i: u64,
         fallback: u64
     ) -> u64
@@ -759,7 +759,7 @@ machine load_and_index_queued_files(
 
     machine step_pr(
         pool: @|pl_pool|::ProjectPool,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         i: u64,
         fallback: u64
     ) -> u64
@@ -781,7 +781,7 @@ machine load_and_index_queued_files(
     machine scan_one(
         pool: @mutable |pl_pool|::ProjectPool,
         rounds: u64,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
@@ -882,7 +882,7 @@ machine load_and_index_queued_files(
     machine scan_one_stream(
         pool: @mutable |pl_pool|::ProjectPool,
         rounds: u64,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
@@ -930,7 +930,7 @@ machine load_and_index_queued_files(
     machine finish_scan_one(
         pool: @mutable |pl_pool|::ProjectPool,
         rounds: u64,
-        done_mask: |pl_pool|::DoneMask256,
+        done_mask: |pl_pool|::FileSet,
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,

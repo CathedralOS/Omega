@@ -1037,6 +1037,30 @@ machine modres_g5_uses_and_omega_rel(
     |fix|::require_true(g5_uses_and_omega_rel(ts));
 }
 
+machine file_dependencies_span_the_project_pool()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    |loader|::project_pool_init(@mutable pool);
+    let last: u64 = |pl_pool|::MAX_LOADED_FILES - 1;
+    |pl_pool|::file_deps_clear(@mutable pool, last);
+    |pl_pool|::file_deps_set(@mutable pool, last, 0);
+    |pl_pool|::file_deps_set(@mutable pool, last, 256);
+    |pl_pool|::file_deps_set(@mutable pool, last, 255);
+    let empty: |pl_pool|::FileSet = |pl_pool|::done_mask_zero();
+    let low: |pl_pool|::FileSet = |pl_pool|::done_mask_set(|pl_pool|::done_mask_set(empty, 0), 255);
+    |fix|::require_true(!|pl_pool|::done_mask_has(low, 256) && !|pl_pool|::file_deps_ready(@pool, last, low));
+    let done: |pl_pool|::FileSet = |pl_pool|::done_mask_set(low, 256);
+    |fix|::require_true(|pl_pool|::done_mask_has(done, 256) && |pl_pool|::file_deps_ready(@pool, last, done));
+    |pl_pool|::file_deps_set(@mutable pool, 0, last);
+    |fix|::require_true(!|pl_pool|::file_deps_ready(@pool, 0, done));
+    |fix|::require_true(|pl_pool|::file_deps_ready(@pool, 0, |pl_pool|::done_mask_set(done, last)));
+    |pl_pool|::file_deps_clear(@mutable pool, last);
+    |fix|::require_true(|pl_pool|::file_deps_ready(@pool, last, empty) && !|pl_pool|::file_deps_ready(@pool, 0, empty));
+}
+
 machine bundled_index_releases_only_the_trailing_source(
     ts: @mutable |lex|::TokenStream
 )

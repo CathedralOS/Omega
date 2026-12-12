@@ -3226,43 +3226,11 @@ machine ledger_bfs_check(
     }
 }
 
-public machine dm_set(
-    m: |lr_hlp|::PolDoneMask256,
-    idx: u64
-) -> |lr_hlp|::PolDoneMask256
-    terminates?
-{
-    let bit: u64 = 1u64 << (idx & 63);
-    let w: u64 = idx >> 6;
-    transition w {
-        0 -> |lr_hlp|::PolDoneMask256 { w0: m.w0 | bit, w1: m.w1, w2: m.w2, w3: m.w3 },
-        1 -> |lr_hlp|::PolDoneMask256 { w0: m.w0, w1: m.w1 | bit, w2: m.w2, w3: m.w3 },
-        2 -> |lr_hlp|::PolDoneMask256 { w0: m.w0, w1: m.w1, w2: m.w2 | bit, w3: m.w3 },
-        3 -> |lr_hlp|::PolDoneMask256 { w0: m.w0, w1: m.w1, w2: m.w2, w3: m.w3 | bit },
-        _ -> m
-    }
-}
-machine dm_has(
-    m: |lr_hlp|::PolDoneMask256,
-    bit: u64
-) -> bool
-    terminates?
-{
-    let w: u64 = bit >> 6;
-    let b: u64 = bit & 63;
-    transition w {
-        0 -> ((m.w0 & (1u64 << b)) != 0),
-        1 -> ((m.w1 & (1u64 << b)) != 0),
-        2 -> ((m.w2 & (1u64 << b)) != 0),
-        3 -> ((m.w3 & (1u64 << b)) != 0),
-        _ -> true
-    }
-}
 public machine compute_skip(
     pool: @|pl_pool|::ProjectPool,
     i: u64,
-    acc: |lr_hlp|::PolDoneMask256
-) -> |lr_hlp|::PolDoneMask256
+    acc: |pl_pool|::FileSet
+) -> |pl_pool|::FileSet
     terminates?
 {
     transition i < pool.file_count && i < |loader|::MAX_LOADED_FILES {
@@ -3272,13 +3240,13 @@ public machine compute_skip(
     machine step_sm(
         pool: @|pl_pool|::ProjectPool,
         i: u64,
-        acc: |lr_hlp|::PolDoneMask256
-    ) -> |lr_hlp|::PolDoneMask256
+        acc: |pl_pool|::FileSet
+    ) -> |pl_pool|::FileSet
         requires i < |loader|::MAX_LOADED_FILES
         terminates?
     {
-        let nacc: |lr_hlp|::PolDoneMask256 = match pool.file_scanned[i] != 1 {
-            true -> dm_set(acc, i),
+        let nacc: |pl_pool|::FileSet = match pool.file_scanned[i] != 1 {
+            true -> |pl_pool|::done_mask_set(acc, i),
             _ -> acc
         };
         transition {
@@ -3286,20 +3254,9 @@ public machine compute_skip(
         }
     }
 }
-machine deps_ready(
-    pool: @|pl_pool|::ProjectPool,
-    fidx: u64,
-    dm: |lr_hlp|::PolDoneMask256
-) -> bool
-    requires fidx < |loader|::MAX_LOADED_FILES
-    terminates?
-{
-    let base: u64 = fidx * 4;
-    ((pool.file_deps[base] & (~dm.w0)) == 0) && ((pool.file_deps[base + 1] & (~dm.w1)) == 0) && ((pool.file_deps[base + 2] & (~dm.w2)) == 0) && ((pool.file_deps[base + 3] & (~dm.w3)) == 0)
-}
 public machine pick_next(
     pool: @|pl_pool|::ProjectPool,
-    dm: |lr_hlp|::PolDoneMask256,
+    dm: |pl_pool|::FileSet,
     i: u64,
     fallback: u64
 ) -> u64
@@ -3311,15 +3268,15 @@ public machine pick_next(
     }
     machine step_p2(
         pool: @|pl_pool|::ProjectPool,
-        dm: |lr_hlp|::PolDoneMask256,
+        dm: |pl_pool|::FileSet,
         i: u64,
         fallback: u64
     ) -> u64
         requires i < |loader|::MAX_LOADED_FILES
         terminates?
     {
-        let is_pending: bool = pool.file_scanned[i] == 1 && !dm_has(dm, i);
-        let ready: bool = is_pending && deps_ready(pool, i, dm);
+        let is_pending: bool = pool.file_scanned[i] == 1 && !|pl_pool|::done_mask_has(dm, i);
+        let ready: bool = is_pending && |pl_pool|::file_deps_ready(pool, i, dm);
         let next_fb: u64 = match is_pending && fallback >= |loader|::MAX_LOADED_FILES {
             true -> i,
             _ -> fallback
