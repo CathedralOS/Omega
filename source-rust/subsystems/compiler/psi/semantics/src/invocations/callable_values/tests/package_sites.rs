@@ -1187,6 +1187,80 @@ fn package_sites_expire_the_saved_callback_if_a_call_lends_the_record_or_foreign
 }
 
 #[test]
+fn canonical_package_access_checks_each_owner_and_the_observed_field() {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Segment;
+    let mut program = repeated_reader_with_output();
+    program.execution.packages.sites.clear();
+    program.execution.packages.openings.clear();
+    program.machines[0].blocks[0].operations.truncate(1);
+    let mut readers = byte_view_descriptor(9, None);
+    readers.shape = StructuralTypeShape::FixedArray {
+        element: ty(7),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    let case = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+    let mut choice = byte_view_descriptor(10, None);
+    choice.shape = StructuralTypeShape::Sum {
+        cases: vec![terminal_psi::StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: case,
+            identity: TerminalIdentityIndex(10),
+            fields: vec![declaration(5, StructuralFieldType::Structural(ty(7)))],
+        }],
+    };
+    let mut wrapper = byte_view_descriptor(11, None);
+    wrapper.shape = StructuralTypeShape::Record {
+        fields: vec![
+            declaration(3, StructuralFieldType::Structural(ty(9))),
+            declaration(4, StructuralFieldType::Structural(ty(10))),
+        ],
+        storage: StructuralRecordStorage::Packed,
+    };
+    program
+        .types
+        .structural_types
+        .extend([readers, choice, wrapper]);
+    program.machines[0].structural_parameters[0].structural_type = ty(11);
+    let mut check = |operation| {
+        program.machines[0].blocks[0].operations[0].kind = operation;
+        check_package_sites(&program).err()
+    };
+    let observed = |index| O::ScalarStructuralField {
+        source: place(1),
+        path: vec![Segment::Field(field(3)), Segment::FixedIndex(index)],
+        field: field(2),
+    };
+    let unopened = Some("canonical operation enters a package field without its opening");
+    assert_eq!(check(observed(1)), unopened);
+    assert_eq!(check(observed(2)), None);
+    assert_eq!(
+        check(O::ScalarStructuralField {
+            source: place(1),
+            path: vec![
+                Segment::Field(field(4)),
+                Segment::Case(case),
+                Segment::Field(field(5))
+            ],
+            field: field(2),
+        }),
+        unopened
+    );
+    // The invalid suffix cannot conceal a protected prefix.
+    assert_eq!(
+        check(O::StructuralCaseLeafCopy {
+            source: place(1),
+            path: vec![
+                Segment::Field(field(3)),
+                Segment::FixedIndex(0),
+                Segment::Field(field(2)),
+                Segment::Field(field(99)),
+            ],
+        }),
+        unopened
+    );
+}
+
+#[test]
 fn package_witness_search_follows_sparse_cycles_across_words() {
     let mut program = repeated_reader_with_output();
     program.execution.packages.sites.clear();

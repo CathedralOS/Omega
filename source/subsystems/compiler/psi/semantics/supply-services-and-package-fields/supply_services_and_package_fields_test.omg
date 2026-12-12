@@ -659,7 +659,7 @@ public machine test_hidden_reference_field_and_check_field_accesses()
         u0
     ];
     assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @elem_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_ELEMENT);
-    let canon_uses: [|pfg|::StorageUseRow; 16] = [
+    mutable canonical_uses: [|pfg|::StorageUseRow; 16] = [
         |pfg|::StorageUseRow {
             kind: |pfg|::USE_CANONICAL,
             root_type: 3u64,
@@ -685,7 +685,76 @@ public machine test_hidden_reference_field_and_check_field_accesses()
         u0,
         u0
     ];
-    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @canon_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @canonical_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    // A runtime index cannot be used as a canonical step.
+    canonical_uses[0u64].root_type = 5u64;
+    canonical_uses[0u64].path_start = 3u64;
+    canonical_uses[0u64].path_len = 3u64;
+    indexed_path[5u64] = paths[2u64];
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_OK);
+    indexed_path[4u64] = paths[3u64];
+    canonical_uses[0u64].path_len = 4u64;
+    // The invalid suffix does not hide a protected prefix.
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    canonical_uses[0u64].kind = |pfg|::USE_OBSERVED_FIELD;
+    canonical_uses[0u64].path_len = 2u64;
+    canonical_uses[0u64].has_trailing_field = true;
+    canonical_uses[0u64].trailing_field_id = 30u64;
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    canonical_uses[0u64].trailing_field_id = 300u64;
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_OK);
 }
 
 public machine test_package_storage_versions_and_witness_preservation()
