@@ -1,0 +1,9 @@
+machine main() -> u8 {
+    left()
+    machine left() -> u8 {
+        transition { _ -> right() }
+    }
+    machine right() -> u8 {
+        transition { _ -> left() }
+    }
+}

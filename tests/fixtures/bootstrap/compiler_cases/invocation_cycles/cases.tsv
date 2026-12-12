@@ -13,3 +13,5 @@ foreign-unit-optout	refuse	2
 partial-member-does-not-cover-peer	refuse	2
 reentry-through-global-transfer	refuse	2
 global-tail-cycle-without-progress	refuse	2
+unranked-tail-pair	refuse	2
+marked-tail-pair	exit	42

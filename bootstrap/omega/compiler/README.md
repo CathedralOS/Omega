@@ -747,9 +747,12 @@ equal transfers, including a smaller cycle within a larger component. A
 transfer that needs to retain its caller's frame cannot close a ranked cycle.
 
 Other ranking views and ranked ordinary calls currently return `Incomplete`.
-For unranked cycles containing an ordinary call or a cross-owner transfer the
-existing bootstrap rule requires every member to declare `terminates?`.
-Unranked same-owner terminal cycles retain their previous treatment.
+Every member of an unranked cycle must declare `terminates?`, including
+states that transfer control within a single machine. Reusing a stack frame
+does not establish progress. When a ranked transfer uses a saved arithmetic
+result, bounds on mutable operands must hold when the arithmetic runs.
+A later guard on a reassigned divisor cannot prove that the saved quotient
+was smaller.
 [Natural ranking](checking/natural_ranking.epsilon) ·
 [Ranked cycles](../../../tests/fixtures/bootstrap/compiler_cases/natural_rank_cycles) ·
 [Invocation tests](../../../tests/fixtures/bootstrap/compiler_cases/invocation_cycles)
