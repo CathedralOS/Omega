@@ -1,0 +1,199 @@
+use proof_params_and_borrows.omg as ppb;
+
+public trait ProofParamsAndBorrowsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_theorem_and_conformance_wire_codecs()
+    satisfies ProofParamsAndBorrowsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable buf: [u8; 256];
+
+    // TheoremSource Named & Formal round-trip + invalid/zero-ID rejection.
+    let c1: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, 0u64, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_NAMED, id_or_pos: 7u32 });
+    require_true(c1.code == |ppb|::OK && c1.offset == 5u64);
+    let c2: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, c1.offset, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_FORMAL, id_or_pos: 3u32 });
+    require_true(c2.code == |ppb|::OK && c2.offset == 10u64);
+
+    let r1: |ppb|::ReadTheoremSource = |ppb|::read_theorem_source(@buf, c2.offset, 0u64);
+    require_true(r1.code == |ppb|::OK && r1.source.tag == |ppb|::SOURCE_NAMED && r1.source.id_or_pos == 7u32);
+    let r2: |ppb|::ReadTheoremSource = |ppb|::read_theorem_source(@buf, c2.offset, r1.offset);
+    require_true(r2.code == |ppb|::OK && r2.source.tag == |ppb|::SOURCE_FORMAL && r2.source.id_or_pos == 3u32 && r2.offset == c2.offset);
+
+    // Zero machine ID is rejected for Named source; nested proof_parameters rejected for Hypothesis.
+    let bad_zero: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, 0u64, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_NAMED, id_or_pos: 0u32 });
+    require_true(bad_zero.code == |ppb|::ERR_ZERO_ID);
+
+    let empty_ds: |ppb|::DataSubjectRow = |ppb|::DataSubjectRow { place: 0u32, structural_type: 0u32 };
+    let good_hyp: |ppb|::HypothesisHeader = |ppb|::HypothesisHeader {
+        param_count: 0u32,
+        subject_count: 1u64,
+        subjects: [
+            |ppb|::DataSubjectRow { place: 1u32, structural_type: 4u32 },
+            empty_ds,
+            empty_ds,
+            empty_ds,
+            empty_ds,
+            empty_ds,
+            empty_ds,
+            empty_ds
+        ],
+        requires_count: 0u32,
+        ensures_count: 0u32,
+        proof_param_count: 0u32
+    };
+    let hc: |ppb|::WireCursor = |ppb|::write_hypothesis_header(@mutable buf, 0u64, @good_hyp);
+    require_true(hc.code == |ppb|::OK && hc.offset == 24u64);
+
+    mutable nested_hyp: |ppb|::HypothesisHeader = good_hyp;
+    nested_hyp.proof_param_count = 1u32;
+    require_true(|ppb|::write_hypothesis_header(@mutable buf, 0u64, @nested_hyp).code == |ppb|::ERR_NESTED_PROOF_PARAMS);
+
+    // ClosedConformanceCallableResult round-trip + tag bounds.
+    let cc1: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
+        @mutable buf,
+        0u64,
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_UNIT, scalar_or_id: 0u32 }
+    );
+    let cc2: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
+        @mutable buf,
+        cc1.offset,
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_SCALAR, scalar_or_id: 9u32 }
+    );
+    let cc3: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
+        @mutable buf,
+        cc2.offset,
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_STRUCTURAL, scalar_or_id: 42u32 }
+    );
+    require_true(cc3.code == |ppb|::OK && cc3.offset == 8u64);
+    let rc1: |ppb|::ReadClosedCallableResult = |ppb|::read_closed_callable_result(@buf, cc3.offset, 0u64);
+    let rc2: |ppb|::ReadClosedCallableResult = |ppb|::read_closed_callable_result(@buf, cc3.offset, rc1.offset);
+    let rc3: |ppb|::ReadClosedCallableResult = |ppb|::read_closed_callable_result(@buf, cc3.offset, rc2.offset);
+    require_true(rc1.code == |ppb|::OK && rc1.res.tag == |ppb|::CC_RES_UNIT);
+    require_true(rc2.code == |ppb|::OK && rc2.res.tag == |ppb|::CC_RES_SCALAR && rc2.res.scalar_or_id == 9u32);
+    require_true(rc3.code == |ppb|::OK && rc3.res.tag == |ppb|::CC_RES_STRUCTURAL && rc3.res.scalar_or_id == 42u32 && rc3.offset == cc3.offset);
+    require_true(|ppb|::is_valid_cc_param_kind(|ppb|::CC_PARAM_MACHINE) && !|ppb|::is_valid_cc_param_kind(5u8));
+    require_true(|ppb|::is_valid_cc_schema_kind(|ppb|::CC_SCHEMA_OPEN) && !|ppb|::is_valid_cc_schema_kind(0u8));
+}
+
+public machine test_proof_outputs_and_borrow_wire_codecs()
+    satisfies ProofParamsAndBorrowsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable buf: [u8; 256];
+
+    // ProofCallableTarget + ProofRuntimeResult round-trip.
+    let pt1: |ppb|::WireCursor = |ppb|::write_proof_callable_target(
+        @mutable buf,
+        0u64,
+        |ppb|::ProofCallableTarget {
+            tag: |ppb|::PO_TARGET_MACHINE,
+            first_id: 12u32,
+            second_id: 0u32
+        }
+    );
+    let pt2: |ppb|::WireCursor = |ppb|::write_proof_callable_target(
+        @mutable buf,
+        pt1.offset,
+        |ppb|::ProofCallableTarget {
+            tag: |ppb|::PO_TARGET_RUNTIME,
+            first_id: 3u32,
+            second_id: 99u32
+        }
+    );
+    let pr1: |ppb|::WireCursor = |ppb|::write_proof_runtime_result(
+        @mutable buf,
+        pt2.offset,
+        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_NO_NORMAL, payload: 0u32 }
+    );
+    let pr2: |ppb|::WireCursor = |ppb|::write_proof_runtime_result(
+        @mutable buf,
+        pr1.offset,
+        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_STRUCTURAL, payload: 77u32 }
+    );
+    require_true(pr2.code == |ppb|::OK && pr2.offset == 20u64);
+
+    let rpt1: |ppb|::ReadProofCallableTarget = |ppb|::read_proof_callable_target(@buf, pr2.offset, 0u64);
+    let rpt2: |ppb|::ReadProofCallableTarget = |ppb|::read_proof_callable_target(@buf, pr2.offset, rpt1.offset);
+    let rpr1: |ppb|::ReadProofRuntimeResult = |ppb|::read_proof_runtime_result(@buf, pr2.offset, rpt2.offset);
+    let rpr2: |ppb|::ReadProofRuntimeResult = |ppb|::read_proof_runtime_result(@buf, pr2.offset, rpr1.offset);
+    require_true(rpt1.code == |ppb|::OK && rpt1.target.tag == |ppb|::PO_TARGET_MACHINE && rpt1.target.first_id == 12u32);
+    require_true(rpt2.code == |ppb|::OK && rpt2.target.tag == |ppb|::PO_TARGET_RUNTIME && rpt2.target.first_id == 3u32 && rpt2.target.second_id == 99u32);
+    require_true(rpr1.code == |ppb|::OK && rpr1.res.tag == |ppb|::PO_RES_NO_NORMAL);
+    require_true(rpr2.code == |ppb|::OK && rpr2.res.tag == |ppb|::PO_RES_STRUCTURAL && rpr2.res.payload == 77u32 && rpr2.offset == pr2.offset);
+
+    // BorrowBoundary + BorrowPlaceSegment + truncation check.
+    let bb1: |ppb|::WireCursor = |ppb|::write_borrow_boundary(
+        @mutable buf,
+        0u64,
+        |ppb|::BorrowBoundary {
+            tag: |ppb|::BOUNDARY_STATEMENT,
+            statement_index: 5u64,
+            call_ordinal: 0u64,
+            target_identity: 0u32
+        }
+    );
+    let bb2: |ppb|::WireCursor = |ppb|::write_borrow_boundary(
+        @mutable buf,
+        bb1.offset,
+        |ppb|::BorrowBoundary {
+            tag: |ppb|::BOUNDARY_CALL,
+            statement_index: 9u64,
+            call_ordinal: 2u64,
+            target_identity: 15u32
+        }
+    );
+    let ps1: |ppb|::WireCursor = |ppb|::write_borrow_place_segment(
+        @mutable buf,
+        bb2.offset,
+        |ppb|::BorrowPlaceSegment { tag: |ppb|::PLACE_SEG_FIXED_RANGE, a: 4u64, b: 12u64 }
+    );
+    let ps2: |ppb|::WireCursor = |ppb|::write_borrow_place_segment(
+        @mutable buf,
+        ps1.offset,
+        |ppb|::BorrowPlaceSegment { tag: |ppb|::PLACE_SEG_CAPTURED_SELECTOR, a: 88u64, b: 0u64 }
+    );
+    require_true(ps2.code == |ppb|::OK && ps2.offset == 52u64);
+
+    let rbb1: |ppb|::ReadBorrowBoundary = |ppb|::read_borrow_boundary(@buf, ps2.offset, 0u64);
+    let rbb2: |ppb|::ReadBorrowBoundary = |ppb|::read_borrow_boundary(@buf, ps2.offset, rbb1.offset);
+    let rps1: |ppb|::ReadBorrowPlaceSegment = |ppb|::read_borrow_place_segment(@buf, ps2.offset, rbb2.offset);
+    let rps2: |ppb|::ReadBorrowPlaceSegment = |ppb|::read_borrow_place_segment(@buf, ps2.offset, rps1.offset);
+    require_true(rbb1.code == |ppb|::OK && rbb1.boundary.tag == |ppb|::BOUNDARY_STATEMENT && rbb1.boundary.statement_index == 5u64);
+    require_true(rbb2.code == |ppb|::OK && rbb2.boundary.tag == |ppb|::BOUNDARY_CALL && rbb2.boundary.statement_index == 9u64 && rbb2.boundary.call_ordinal == 2u64
+        && rbb2.boundary.target_identity == 15u32);
+    require_true(rps1.code == |ppb|::OK && rps1.seg.tag == |ppb|::PLACE_SEG_FIXED_RANGE && rps1.seg.a == 4u64 && rps1.seg.b == 12u64);
+    require_true(rps2.code == |ppb|::OK && rps2.seg.tag == |ppb|::PLACE_SEG_CAPTURED_SELECTOR && rps2.seg.a == 88u64 && rps2.offset == ps2.offset);
+
+    // Truncated read fails cleanly with ERR_UNEXPECTED_END.
+    let trunc: |ppb|::ReadBorrowBoundary = |ppb|::read_borrow_boundary(@buf, 4u64, 0u64);
+    require_true(trunc.code == |ppb|::ERR_UNEXPECTED_END);
+    require_true(|ppb|::is_valid_restoration_class(|ppb|::RESTORE_EXCLUSIVE_REACTIVATION) && !|ppb|::is_valid_restoration_class(3u8));
+}
