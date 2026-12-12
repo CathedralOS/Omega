@@ -346,22 +346,56 @@ machine g4_storage_addr_and_tail_call(
     let r_addr: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 1000, st);
     let addr_ok: bool = ok_addr && r_addr.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && r_addr.exit_code == 8;
 
-    // Part 2: Tail-recursive countdown(n): 1200 steps (> PSI_MAX_FRAMES = 1024)
-    // completes with exit_code == 7 under sufficient budget and pauses under tiny budget.
+    require_true(addr_ok);
+    // A result slot can hold unit. A real scalar result may also be
+    // discarded by the caller, in which case it must not escape as status.
+    check_countdown(prog, ir, cs, m, st, |psi|::TY_U64, |psi|::TY_U64, 7);
+    check_countdown(prog, ir, cs, m, st, |psi|::TY_UNIT, |psi|::TY_U64, 0);
+    check_countdown(prog, ir, cs, m, st, |psi|::TY_UNIT, |psi|::TY_UNIT, 0);
+}
+
+machine check_countdown(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    entry_type: u16,
+    result_type: u16,
+    expected_status: u64
+)
+    crashes? Trap
+{
+    // 1,200 recursive calls exceed the 1,024 available frames.
     // Append machine 1 (entry) before machine 2 (callee) to satisfy ascending decl_id order.
-    reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
+    reset_clean(prog, ir, cs, m, 1, entry_type);
     let c1200: u64 = add_c(ir, |psi|::TY_U64, 1200);
     let ca_top: u64 = |psi|::push_call_arg(ir, c1200, 0);
-    let vtop: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
-    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_U64, dst: vtop, arg0: 2, arg1: ca_top, imm: 1, src_tok: 0 }, 0);
-    let te: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: vtop, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let vtop: u64 = add_v(ir, |psi|::VAL_OP_RESULT, result_type);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: result_type, dst: vtop, arg0: 2, arg1: ca_top, imm: 1, src_tok: 0 }, 0);
+    let te: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: entry_type,
+            dst: 0,
+            arg0: match entry_type == |psi|::TY_UNIT {
+                true -> 0,
+                _ -> vtop
+            },
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: te, term_inst: te }, 0);
     m.entry_machine_id = 1;
     let ok_m1: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
 
     |psi|::reset_terminal_machine(ir);
     ir.decl_id = 2;
-    ir.ret_type = |psi|::TY_U64;
+    ir.ret_type = result_type;
     ir.ok = true;
     let p_n: u64 = |psi|::push_place(
         ir,
@@ -388,28 +422,58 @@ machine g4_storage_addr_and_tail_call(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: vze, arg0: vn, arg1: c0, imm: 0, src_tok: 0 }, 0);
     let b1_t: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: vze, arg1: 2, imm: 3, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
-    // Block 2: return 7 (insts 5..6)
+    // Block 2 returns seven or unit.
     let c7: u64 = add_c(ir, |psi|::TY_U64, 7);
-    let b2_t: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: c7, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let b2_t: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: result_type,
+            dst: 0,
+            arg0: match result_type == |psi|::TY_UNIT {
+                true -> 0,
+                _ -> c7
+            },
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 2, term_inst: 6 }, 0);
     // Block 3: return countdown(n - 1) (insts 7..10: const 1, sub, call, return)
     let c1: u64 = add_c(ir, |psi|::TY_U64, 1);
     let vnm1: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SUB_WRAP, type_id: |psi|::TY_U64, dst: vnm1, arg0: vn, arg1: c1, imm: 0, src_tok: 0 }, 0);
     let ca_rec: u64 = |psi|::push_call_arg(ir, vnm1, 0);
-    let vrec: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
-    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_U64, dst: vrec, arg0: 2, arg1: ca_rec, imm: 1, src_tok: 0 }, 0);
-    let b3_t: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: vrec, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let vrec: u64 = add_v(ir, |psi|::VAL_OP_RESULT, result_type);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: result_type, dst: vrec, arg0: 2, arg1: ca_rec, imm: 1, src_tok: 0 }, 0);
+    let b3_t: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: result_type,
+            dst: 0,
+            arg0: match result_type == |psi|::TY_UNIT {
+                true -> 0,
+                _ -> vrec
+            },
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 7, inst_count: 4, term_inst: 10 }, 0);
     let ok_m2: bool = b1_i1 == 1 && b1_t == 4 && b2_t == 6 && b3_t == 10 && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
 
     let r_tail: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 50000, st);
-    let tail_ok: bool = ok_m2 && ok_m1 && r_tail.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && r_tail.exit_code == 7;
+    let tail_ok: bool = ok_m2 && ok_m1 && r_tail.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && r_tail.exit_code == expected_status;
     // Negative twin: tiny budget pauses cleanly instead of faulting.
     let r_pause: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 100, st);
     let pause_ok: bool = r_pause.outcome == |pw_cod|::PSI_OUTCOME_PAUSED;
 
-    require_true(addr_ok && tail_ok && pause_ok);
+    require_true(tail_ok && pause_ok);
 }
 
 // G5: Host-FFI bridge (`HOST_SVC_FOREIGN_*` 2021..2026: toupper, setmode, inet_makeaddr/inet_lnaof, strlen, write).

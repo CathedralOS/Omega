@@ -1201,16 +1201,20 @@ machine exec_one_step(
             true -> m.blk_term_tag[bslot],
             _ -> 0
         };
+        // A checked unit expression may have a value slot. Its caller
+        // returns unit without reading that slot. An ignored scalar result
+        // must still return through the caller so the value cannot escape.
+        let returns_unit: bool = tag == |pw_cod|::P_OP_CALL_UNIT || (tag == |pw_cod|::P_OP_CALL && m.op_res_ty[oidx] == |psi|::TY_UNIT && cslot > 0
+            && cslot < |pw_cod|::PSI_MAX_MACHINES && m.machine_ret_ty[cslot] == |psi|::TY_UNIT);
         let is_tail_pos: bool = at_end && ((ttag == |pw_cod|::P_TERM_RETURN && tag == |pw_cod|::P_OP_CALL && m.blk_term_arg0[bslot] == dst) || (ttag == |pw_cod|::P_TERM_RETURN_UNIT
-            && tag == |pw_cod|::P_OP_CALL_UNIT));
+            && returns_unit));
         let my_mem_base: u64 = match f > 0 {
             true -> st.frame_mem_end[f - 1] as u64,
             _ -> 64
         };
-        let can_tail: bool = is_tail_pos && !|pw_cod|::frame_retained_by_provider(st, f) && cnt <= 64 && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES
-            && tail_args_safe(m, st, f, first_ca, cnt, my_mem_base, 0);
         transition {
-            can_tail -> tail_reuse_frame(m, st, f, cslot, first_ca, cnt),
+            is_tail_pos && !|pw_cod|::frame_retained_by_provider(st, f) && cnt <= 64 && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES && tail_args_safe(m, st, f, first_ca, cnt, my_mem_base, 0) ->
+                tail_reuse_frame(m, st, f, cslot, first_ca, cnt),
             st.frame_depth < |pw_cod|::PSI_MAX_FRAMES && cslot > 0 && cslot < |pw_cod|::PSI_MAX_MACHINES -> push_frame(m, st, f, cslot, first_ca, cnt, dst),
             _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
         }
