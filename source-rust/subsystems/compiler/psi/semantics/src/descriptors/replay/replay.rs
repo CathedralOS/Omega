@@ -1558,6 +1558,26 @@ impl DescriptorSlotKind {
             })
     }
 
+    /// Test one path without materializing a location for every owned slot.
+    /// As with owned_slots_indexed, unknown contents prevent an exact answer.
+    pub(crate) fn contains_owned_slot_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<bool> {
+        let template = self.owned_inventory_template_indexed(types, structural_type)?;
+        if !template.unknown_contents.is_empty() {
+            return None;
+        }
+        Some(
+            template
+                .sorted_slot_indices
+                .binary_search_by(|&index| template.slots[index as usize].as_slice().cmp(path))
+                .is_ok(),
+        )
+    }
+
     pub fn owned_slots_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
