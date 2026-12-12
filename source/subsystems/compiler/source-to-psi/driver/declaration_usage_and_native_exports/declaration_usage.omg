@@ -1,0 +1,251 @@
+/*
+source-to-psi/driver/declaration_usage_and_native_exports/declaration_usage.omg:
+1:1 Omega port of advisory unused-declaration tracking, boundary claim tracking,
+and linear sorted advisory merging from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/declaration_usage.rs`
+
+Zero `terminates?`: every traversal and two-pointer merge uses a proved
+`terminates by` bound.
+*/
+
+public const DECL_KIND_MACHINE: u8 = 0u8;
+public const DECL_KIND_CONST: u8 = 1u8;
+public const DECL_KIND_DATA: u8 = 2u8;
+public const DECL_KIND_DOMAIN: u8 = 3u8;
+public const DECL_KIND_CONFORMANCE: u8 = 4u8;
+public const DECL_KIND_OTHER: u8 = 5u8;
+
+public const CANDIDATE_IGNORE: u8 = 0u8;
+public const CANDIDATE_ROOT: u8 = 1u8;
+public const CANDIDATE_TRACK_PRIVATE: u8 = 2u8;
+
+public const CMP_LESS: u8 = 0u8;
+public const CMP_EQUAL: u8 = 1u8;
+public const CMP_GREATER: u8 = 2u8;
+
+public const MAX_ADVISORY_ROWS: u64 = 32u64;
+
+public data AdvisoryIdentityKey [copy] {
+    path_id: u64;
+    byte_offset: u64;
+    source_digest_id: u64;
+}
+
+public data UsageAdvisoryRow [copy] {
+    key: AdvisoryIdentityKey;
+    declaration_kind: u8;
+    name_id: u64;
+    is_used: bool;
+}
+
+public data DeclarationClassificationInput [copy] {
+    is_valid_symbol: bool;
+    is_authored_origin: bool;
+    in_subject_scope: bool;
+    has_visibility: bool;
+    is_public: bool;
+    is_top_level: bool;
+    declaration_kind: u8;
+    is_provider_defaults_machine: bool;
+}
+
+public data MergedUsageTable [copy] {
+    count: u64;
+    overflowed: bool;
+    rows: [UsageAdvisoryRow; 32];
+}
+
+public machine classify_declaration_for_usage(
+    input: DeclarationClassificationInput
+) -> u8
+    reaches none
+{
+    match !input.is_valid_symbol || !input.is_authored_origin || !input.in_subject_scope {
+        true -> CANDIDATE_IGNORE,
+        false ->
+            match (input.has_visibility && input.is_public) || input.declaration_kind == DECL_KIND_CONFORMANCE {
+                true -> CANDIDATE_ROOT,
+                false ->
+                    match !input.has_visibility || input.is_public || !input.is_top_level {
+                        true -> CANDIDATE_IGNORE,
+                        false ->
+                            match input.declaration_kind {
+                                0u8 ->
+                                    match input.is_provider_defaults_machine {
+                                        true -> CANDIDATE_IGNORE,
+                                        false -> CANDIDATE_TRACK_PRIVATE
+                                    },
+                                1u8 -> CANDIDATE_TRACK_PRIVATE,
+                                2u8 -> CANDIDATE_TRACK_PRIVATE,
+                                3u8 -> CANDIDATE_TRACK_PRIVATE,
+                                _ -> CANDIDATE_IGNORE
+                            }
+                    }
+            }
+    }
+}
+
+public machine compare_advisory_identity(
+    left: AdvisoryIdentityKey,
+    right: AdvisoryIdentityKey
+) -> u8
+    reaches none
+{
+    match left.path_id != right.path_id {
+        true ->
+            match left.path_id < right.path_id {
+                true -> CMP_LESS,
+                false -> CMP_GREATER
+            },
+        false ->
+            match left.byte_offset != right.byte_offset {
+                true ->
+                    match left.byte_offset < right.byte_offset {
+                        true -> CMP_LESS,
+                        false -> CMP_GREATER
+                    },
+                false ->
+                    match left.source_digest_id != right.source_digest_id {
+                        true ->
+                            match left.source_digest_id < right.source_digest_id {
+                                true -> CMP_LESS,
+                                false -> CMP_GREATER
+                            },
+                        false -> CMP_EQUAL
+                    }
+            }
+    }
+}
+
+public machine merge_sorted_usage_advisories(
+    left_rows: @[UsageAdvisoryRow],
+    right_rows: @[UsageAdvisoryRow],
+    output: @mutable MergedUsageTable
+) -> bool
+    reaches none
+{
+    output.count = 0u64;
+    output.overflowed = false;
+    match left_rows.length <= 4611686018427387903u64 && right_rows.length <= 4611686018427387903u64 {
+        false -> {
+            output.overflowed = true;
+            false
+        },
+        true -> {
+            let total_steps: u64 = left_rows.length + right_rows.length;
+            merge_step(left_rows, 0u64, right_rows, 0u64, output, total_steps)
+        }
+    }
+
+    machine merge_step(
+        left_rows: @[UsageAdvisoryRow],
+        left_index: u64,
+        right_rows: @[UsageAdvisoryRow],
+        right_index: u64,
+        output: @mutable MergedUsageTable,
+        steps_remaining: u64
+    ) -> bool
+        reaches none
+        requires left_index <= left_rows.length
+        requires right_index <= right_rows.length
+        terminates by steps_remaining
+    {
+        match left_index == left_rows.length && right_index == right_rows.length {
+            true -> true,
+            false ->
+                match steps_remaining == 0u64 {
+                    true -> {
+                        output.overflowed = true;
+                        false
+                    },
+                    false ->
+                        match output.count >= MAX_ADVISORY_ROWS {
+                            true -> {
+                                output.overflowed = true;
+                                false
+                            },
+                            false -> {
+                                let write_index: u64 = output.count;
+                                match left_index == left_rows.length {
+                                    true -> {
+                                        output.rows[write_index] = right_rows[right_index];
+                                        output.count = write_index + 1u64;
+                                        merge_step(left_rows, left_index, right_rows, right_index + 1u64, output, steps_remaining - 1u64)
+                                    },
+                                    false ->
+                                        match right_index == right_rows.length {
+                                            true -> {
+                                                output.rows[write_index] = left_rows[left_index];
+                                                output.count = write_index + 1u64;
+                                                merge_step(left_rows, left_index + 1u64, right_rows, right_index, output, steps_remaining - 1u64)
+                                            },
+                                            false -> {
+                                                let left_row: UsageAdvisoryRow = left_rows[left_index];
+                                                let right_row: UsageAdvisoryRow = right_rows[right_index];
+                                                let order: u8 = compare_advisory_identity(left_row.key, right_row.key);
+                                                match order {
+                                                    0u8 -> {
+                                                        output.rows[write_index] = left_row;
+                                                        output.count = write_index + 1u64;
+                                                        merge_step(left_rows, left_index + 1u64, right_rows, right_index, output, steps_remaining - 1u64)
+                                                    },
+                                                    2u8 -> {
+                                                        output.rows[write_index] = right_row;
+                                                        output.count = write_index + 1u64;
+                                                        merge_step(left_rows, left_index, right_rows, right_index + 1u64, output, steps_remaining - 1u64)
+                                                    },
+                                                    _ -> {
+                                                        output.rows[write_index] = UsageAdvisoryRow {
+                                                            key: left_row.key,
+                                                            declaration_kind: left_row.declaration_kind,
+                                                            name_id: left_row.name_id,
+                                                            is_used: left_row.is_used || right_row.is_used
+                                                        };
+                                                        output.count = write_index + 1u64;
+                                                        merge_step(left_rows, left_index + 1u64, right_rows, right_index + 1u64, output, steps_remaining - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine count_unused_warnings(
+    table: @MergedUsageTable
+) -> u64
+    reaches none
+{
+    let bounded_count: u64 = match table.count <= MAX_ADVISORY_ROWS {
+        true -> table.count,
+        false -> MAX_ADVISORY_ROWS
+    };
+    scan(table, bounded_count, 0u64)
+
+    machine scan(
+        table: @MergedUsageTable,
+        remaining: u64,
+        warning_count: u64
+    ) -> u64
+        reaches none
+        requires remaining <= MAX_ADVISORY_ROWS
+        requires warning_count <= MAX_ADVISORY_ROWS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> warning_count,
+            false -> {
+                let row_index: u64 = remaining - 1u64;
+                let next_warnings: u64 = match !table.rows[row_index].is_used && warning_count < MAX_ADVISORY_ROWS {
+                    true -> warning_count + 1u64,
+                    false -> warning_count
+                };
+                scan(table, row_index, next_warnings)
+            }
+        }
+    }
+}

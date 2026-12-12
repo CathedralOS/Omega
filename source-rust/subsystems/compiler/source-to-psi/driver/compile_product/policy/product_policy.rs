@@ -270,24 +270,30 @@ fn resolve_native_exports(
                 candidates.push(ResolvedExport::Const(symbol));
             }
         }
-        if candidates.iter().any(|candidate| {
-            typed
-                .symbols
-                .display_path(candidate_symbol(candidate), "::")
-                == scope.path
-        }) {
-            candidates.retain(|candidate| {
-                typed
-                    .symbols
-                    .display_path(candidate_symbol(candidate), "::")
-                    == scope.path
-            });
+        if candidates.len() > 1 {
+            let exact_candidates: Vec<_> = candidates
+                .iter()
+                .filter(|candidate| {
+                    typed
+                        .symbols
+                        .display_path(candidate_symbol(candidate), "::")
+                        == scope.path
+                })
+                .map(|candidate| match *candidate {
+                    ResolvedExport::Machine(symbol) => ResolvedExport::Machine(symbol),
+                    ResolvedExport::Const(symbol) => ResolvedExport::Const(symbol),
+                })
+                .collect();
+            if !exact_candidates.is_empty() {
+                candidates = exact_candidates;
+            }
         }
         // Fallback only for synthetic Build occurrences whose span has no rejoined source file.
         if candidates.is_empty()
             && !path.starts_with('|')
             && occurrence.span.start == occurrence.span.end
         {
+            let has_separator = path.contains("::");
             let leaf = path.rsplit("::").next().unwrap_or(path);
             let mut exact = Vec::new();
             let mut by_leaf = Vec::new();
@@ -300,7 +306,7 @@ fn resolve_native_exports(
                 }
                 if typed.symbols.display_path(symbol, "::") == path {
                     exact.push(ResolvedExport::Machine(symbol));
-                } else if typed.symbols.name(symbol) == leaf && !path.contains("::") {
+                } else if !has_separator && typed.symbols.name(symbol) == leaf {
                     by_leaf.push(ResolvedExport::Machine(symbol));
                 }
             }
@@ -313,7 +319,7 @@ fn resolve_native_exports(
                 }
                 if typed.symbols.display_path(symbol, "::") == path {
                     exact.push(ResolvedExport::Const(symbol));
-                } else if typed.symbols.name(symbol) == leaf && !path.contains("::") {
+                } else if !has_separator && typed.symbols.name(symbol) == leaf {
                     by_leaf.push(ResolvedExport::Const(symbol));
                 }
             }

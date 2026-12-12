@@ -31,6 +31,52 @@ fn compare_identity(
         .then_with(|| existing.2.as_ref().cmp(source))
 }
 
+fn merge_sorted_advisories<V: Clone>(
+    target: &mut Vec<(AdvisoryIdentity, V)>,
+    incoming: &[(AdvisoryIdentity, V)],
+    mut combine: impl FnMut(&mut V, &V),
+) {
+    if incoming.is_empty() {
+        return;
+    }
+    if target.is_empty() {
+        target.extend_from_slice(incoming);
+        return;
+    }
+    let existing = std::mem::take(target);
+    target.reserve(existing.len().saturating_add(incoming.len()));
+    let mut existing_iter = existing.into_iter().peekable();
+    let mut incoming_index = 0usize;
+    while incoming_index < incoming.len() {
+        let Some(existing_front) = existing_iter.peek() else {
+            target.extend_from_slice(&incoming[incoming_index..]);
+            break;
+        };
+        let (incoming_key, incoming_value) = &incoming[incoming_index];
+        match compare_identity(
+            &existing_front.0,
+            incoming_key.0.as_path(),
+            incoming_key.1,
+            incoming_key.2.as_ref(),
+        ) {
+            Ordering::Less => {
+                target.push(existing_iter.next().expect("peeked existing entry"));
+            }
+            Ordering::Greater => {
+                target.push((incoming_key.clone(), incoming_value.clone()));
+                incoming_index += 1;
+            }
+            Ordering::Equal => {
+                let mut merged = existing_iter.next().expect("peeked existing entry");
+                combine(&mut merged.1, incoming_value);
+                target.push(merged);
+                incoming_index += 1;
+            }
+        }
+    }
+    target.extend(existing_iter);
+}
+
 fn upsert_sorted_ref<'a, V>(
     entries: &'a mut Vec<(AdvisoryIdentity, V)>,
     path: &Path,
@@ -165,6 +211,17 @@ impl DeclarationUsageAdvisories {
         if subjects.is_empty() {
             return Ok(());
         }
+        let mut granted_machines: Vec<(u32, u32)> = grants
+            .iter()
+            .filter_map(|grant| match grant.subject {
+                symbols::root_grants::RootGrantSubject::AcceptedMachine { machine, .. } => {
+                    Some((machine.arena_index(), machine.generation()))
+                }
+                _ => None,
+            })
+            .collect();
+        granted_machines.sort_unstable();
+        granted_machines.dedup();
         for machine in program.machines() {
             if machine.supply_mode != source_declarations::MachineSupplyMode::AdmissionClaim
                 || machine.body_is_present
@@ -183,13 +240,8 @@ impl DeclarationUsageAdvisories {
             let Some(file) = program.symbols.source_file(span) else {
                 continue;
             };
-            let granted = grants.iter().any(|grant| {
-                matches!(
-                    grant.subject,
-                    symbols::root_grants::RootGrantSubject::AcceptedMachine { machine: granted, .. }
-                        if granted == machine.symbol
-                )
-            });
+            let machine_key = (machine.symbol.arena_index(), machine.symbol.generation());
+            let granted = granted_machines.binary_search(&machine_key).is_ok();
             upsert_sorted_ref(
                 &mut self.1,
                 &file.path,
@@ -203,16 +255,12 @@ impl DeclarationUsageAdvisories {
     }
 
     pub fn extend(&mut self, other: &Self) {
-        for (key, (kind, name, used)) in &other.0 {
-            upsert_sorted_ref(&mut self.0, &key.0, key.1, &key.2, || {
-                (*kind, name.clone(), false)
-            })
-            .2 |= used;
-        }
-        for (key, (name, granted)) in &other.1 {
-            upsert_sorted_ref(&mut self.1, &key.0, key.1, &key.2, || (name.clone(), false)).1 |=
-                granted;
-        }
+        merge_sorted_advisories(&mut self.0, &other.0, |existing, incoming| {
+            existing.2 |= incoming.2;
+        });
+        merge_sorted_advisories(&mut self.1, &other.1, |existing, incoming| {
+            existing.1 |= incoming.1;
+        });
     }
 
     pub fn warnings(&self) -> Vec<Diagnostic> {
@@ -293,5 +341,48 @@ mod tests {
         let warnings = first.warnings();
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message.contains("unused machine `b`"));
+    }
+
+    #[test]
+    fn extend_linear_merge_preserves_order_across_empty_and_interleaved_sets() {
+        let path_a = PathBuf::from("a.omg");
+        let path_b = PathBuf::from("b.omg");
+        let path_c = PathBuf::from("c.omg");
+        let path_d = PathBuf::from("d.omg");
+        let src: Arc<str> = Arc::from("machine x() {}");
+
+        let mut left = DeclarationUsageAdvisories::default();
+        upsert_sorted_ref(&mut left.0, &path_a, 1, &src, || {
+            ("machine", "a".to_owned(), false)
+        });
+        upsert_sorted_ref(&mut left.0, &path_c, 3, &src, || {
+            ("const", "c".to_owned(), true)
+        });
+
+        let mut right = DeclarationUsageAdvisories::default();
+        upsert_sorted_ref(&mut right.0, &path_b, 2, &src, || {
+            ("data", "b".to_owned(), false)
+        });
+        upsert_sorted_ref(&mut right.0, &path_c, 3, &src, || {
+            ("const", "c".to_owned(), false)
+        });
+        upsert_sorted_ref(&mut right.0, &path_d, 4, &src, || {
+            ("domain", "d".to_owned(), true)
+        });
+
+        let mut empty = DeclarationUsageAdvisories::default();
+        empty.extend(&right);
+        assert_eq!(empty.0.len(), 3);
+
+        left.extend(&right);
+        assert_eq!(left.0.len(), 4);
+        assert_eq!(left.0[0].0.0, path_a);
+        assert_eq!(left.0[1].0.0, path_b);
+        assert_eq!(left.0[2].0.0, path_c);
+        assert_eq!(left.0[3].0.0, path_d);
+        assert!(!left.0[0].1.2);
+        assert!(!left.0[1].1.2);
+        assert!(left.0[2].1.2);
+        assert!(left.0[3].1.2);
     }
 }
