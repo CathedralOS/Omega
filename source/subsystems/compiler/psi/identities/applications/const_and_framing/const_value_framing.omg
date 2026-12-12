@@ -14,22 +14,21 @@ public machine parse_canonical_lowercase_hex(
 ) -> HexParseResult {
     match spelling.length != expected_len || expected_len > 16u64 {
         true -> HexParseResult { ok: false, bits: 0u64 },
-        false -> walk(spelling, 0u64, spelling.length)
+        false -> walk(spelling, 0u64, 0u64)
     }
 
     machine walk(
         spelling: @[u8],
         acc: u64,
-        remaining: u64
+        pos: u64
     ) -> HexParseResult
-        requires remaining <= spelling.length
+        requires pos <= spelling.length
         requires spelling.length <= 16u64
-        terminates by remaining
+        terminates by spelling.length - pos
     {
-        transition remaining > 0u64 {
+        transition pos < spelling.length {
             false -> HexParseResult { ok: true, bits: acc },
             true -> {
-                let pos: u64 = spelling.length - remaining;
                 let b: u8 = spelling[pos];
                 let nib: u8 = decode_lower_hex(b);
                 match nib >= 16u8 {
@@ -39,7 +38,7 @@ public machine parse_canonical_lowercase_hex(
                             true -> HexParseResult { ok: false, bits: 0u64 },
                             false -> {
                                 let shifted: u64 = acc * 16u64;
-                                walk(spelling, shifted + (nib as u64), remaining - 1u64)
+                                walk(spelling, shifted + (nib as u64), pos + 1u64)
                             }
                         }
                 }
@@ -82,7 +81,7 @@ public machine is_canonical_decimal(
                             let first: u8 = spelling[start];
                             match first < 49u8 || first > 57u8 {
                                 true -> false,
-                                false -> all_digits(spelling, start + 1u64, spelling.length - (start + 1u64))
+                                false -> all_digits(spelling, start + 1u64)
                             }
                         }
                     }
@@ -92,24 +91,20 @@ public machine is_canonical_decimal(
 
     machine all_digits(
         bytes: @[u8],
-        cur: u64,
-        remaining: u64
+        cur: u64
     ) -> bool
-        terminates by remaining
+        requires cur <= bytes.length
+        terminates by bytes.length - cur
     {
-        transition remaining > 0u64 {
+        transition cur < bytes.length {
             false -> true,
-            true ->
-                match cur < bytes.length {
-                    false -> false,
-                    true -> {
-                        let b: u8 = bytes[cur];
-                        match b < 48u8 || b > 57u8 {
-                            true -> false,
-                            false -> all_digits(bytes, cur + 1u64, remaining - 1u64)
-                        }
-                    }
+            true -> {
+                let b: u8 = bytes[cur];
+                match b < 48u8 || b > 57u8 {
+                    true -> false,
+                    false -> all_digits(bytes, cur + 1u64)
                 }
+            }
         }
     }
 }
@@ -134,50 +129,50 @@ public machine take_canonical_piece(
                 payload_len: 0u64,
                 next_offset: 0u64
             },
-        false -> scan_len(bytes, start, start, 0u64, bytes.length - start)
+        false -> scan_len(bytes, start, start, 0u64)
     }
 
     machine scan_len(
         bytes: @[u8],
         origin: u64,
         cur: u64,
-        acc: u64,
-        remaining: u64
+        acc: u64
     ) -> CanonicalPieceResult
-        requires origin <= bytes.length
-        terminates by remaining
+        requires origin <= cur && cur <= bytes.length
+        terminates by bytes.length - cur
     {
-        transition remaining > 0u64 {
+        transition cur < bytes.length {
             false -> CanonicalPieceResult {
                     ok: false,
                     payload_start: 0u64,
                     payload_len: 0u64,
                     next_offset: 0u64
                 },
-            true ->
-                match cur < bytes.length {
-                    false -> CanonicalPieceResult {
-                            ok: false,
-                            payload_start: 0u64,
-                            payload_len: 0u64,
-                            next_offset: 0u64
-                        },
-                    true -> {
-                        let b: u8 = bytes[cur];
-                        // 58 = ':'
-                        match b == 58u8 {
-                            true ->
-                                match cur == origin {
-                                    true -> CanonicalPieceResult {
-                                            ok: false,
-                                            payload_start: 0u64,
-                                            payload_len: 0u64,
-                                            next_offset: 0u64
-                                        },
-                                    false -> finish_piece(cur + 1u64, acc, bytes.length)
+            true -> {
+                let b: u8 = bytes[cur];
+                // 58 = ':'
+                match b == 58u8 {
+                    true ->
+                        match cur == origin {
+                            true -> CanonicalPieceResult {
+                                    ok: false,
+                                    payload_start: 0u64,
+                                    payload_len: 0u64,
+                                    next_offset: 0u64
                                 },
-                            false ->
-                                match b < 48u8 || b > 57u8 {
+                            false -> finish_piece(cur + 1u64, acc, bytes.length)
+                        },
+                    false ->
+                        match b < 48u8 || b > 57u8 {
+                            true -> CanonicalPieceResult {
+                                    ok: false,
+                                    payload_start: 0u64,
+                                    payload_len: 0u64,
+                                    next_offset: 0u64
+                                },
+                            false -> {
+                                let leading_zero: bool = (cur > origin) && (acc == 0u64);
+                                match leading_zero || acc > 429496729u64 {
                                     true -> CanonicalPieceResult {
                                             ok: false,
                                             payload_start: 0u64,
@@ -185,24 +180,14 @@ public machine take_canonical_piece(
                                             next_offset: 0u64
                                         },
                                     false -> {
-                                        let leading_zero: bool = (cur > origin) && (acc == 0u64);
-                                        match leading_zero || acc > 429496729u64 {
-                                            true -> CanonicalPieceResult {
-                                                    ok: false,
-                                                    payload_start: 0u64,
-                                                    payload_len: 0u64,
-                                                    next_offset: 0u64
-                                                },
-                                            false -> {
-                                                let digit: u64 = (b - 48u8) as u64;
-                                                scan_len(bytes, origin, cur + 1u64, acc * 10u64 + digit, remaining - 1u64)
-                                            }
-                                        }
+                                        let digit: u64 = (b - 48u8) as u64;
+                                        scan_len(bytes, origin, cur + 1u64, acc * 10u64 + digit)
                                     }
                                 }
+                            }
                         }
-                    }
                 }
+            }
         }
     }
 
