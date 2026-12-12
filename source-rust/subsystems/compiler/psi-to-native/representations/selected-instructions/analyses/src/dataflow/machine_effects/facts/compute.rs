@@ -50,7 +50,9 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
             .map(|row| ((row.semantic, row.constraint), Some(row)))
             .collect();
         if entries.len() > 1 {
-            entries.sort_unstable_by_key(|&(key, _)| key);
+            if !entries.is_sorted_by_key(|&(key, _)| key) {
+                entries.sort_unstable_by_key(|&(key, _)| key);
+            }
             let mut write = 0usize;
             for read in 1..entries.len() {
                 if entries[read].0 == entries[write].0 {
@@ -66,16 +68,8 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
     };
     let compute_one =
         |function: &SelectedFunction| -> Result<FunctionMachineEffects, MachineEffectError> {
-            let mut calls: Vec<_> = function.calls.iter().collect();
-            calls.sort_unstable_by_key(|call| call.instruction);
-            if let Some(duplicate) = calls
-                .windows(2)
-                .find(|pair| pair[0].instruction == pair[1].instruction)
-            {
-                return Err(MachineEffectError::ConstraintEffectMismatch {
-                    instruction: duplicate[0].instruction,
-                });
-            }
+            let calls = SortedCalls::build(&function.calls)?;
+            let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
             let mut blocks = Vec::with_capacity(function.blocks.len());
             for block in &function.blocks {
                 let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
@@ -84,6 +78,7 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
                         function,
                         instruction,
                         &calls,
+                        &foreign_calls,
                         physical,
                         constraints,
                         &declarations_by_key,
@@ -94,6 +89,7 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
                     function,
                     terminator,
                     &calls,
+                    &foreign_calls,
                     physical,
                     constraints,
                     &declarations_by_key,
@@ -221,10 +217,111 @@ fn check_operand_field<T: Eq + std::fmt::Debug>(
     }
 }
 
+enum SortedCalls<'a> {
+    Borrowed(&'a [selected_instructions::SelectedCallContract]),
+    Sorted(Vec<&'a selected_instructions::SelectedCallContract>),
+}
+
+impl<'a> SortedCalls<'a> {
+    fn build(
+        calls: &'a [selected_instructions::SelectedCallContract],
+    ) -> Result<Self, MachineEffectError> {
+        if calls.is_sorted_by_key(|call| call.instruction) {
+            if let Some(duplicate) = calls
+                .windows(2)
+                .find(|pair| pair[0].instruction == pair[1].instruction)
+            {
+                return Err(MachineEffectError::ConstraintEffectMismatch {
+                    instruction: duplicate[0].instruction,
+                });
+            }
+            Ok(Self::Borrowed(calls))
+        } else {
+            let mut sorted: Vec<_> = calls.iter().collect();
+            sorted.sort_unstable_by_key(|call| call.instruction);
+            if let Some(duplicate) = sorted
+                .windows(2)
+                .find(|pair| pair[0].instruction == pair[1].instruction)
+            {
+                return Err(MachineEffectError::ConstraintEffectMismatch {
+                    instruction: duplicate[0].instruction,
+                });
+            }
+            Ok(Self::Sorted(sorted))
+        }
+    }
+
+    fn find(
+        &self,
+        instruction: selected_instructions::SelectedInstructionId,
+    ) -> Option<&'a selected_instructions::SelectedCallContract> {
+        match self {
+            Self::Borrowed(calls) => calls
+                .binary_search_by_key(&instruction, |call| call.instruction)
+                .ok()
+                .map(|i| &calls[i]),
+            Self::Sorted(calls) => calls
+                .binary_search_by_key(&instruction, |call| call.instruction)
+                .ok()
+                .map(|i| calls[i]),
+        }
+    }
+}
+
+enum ForeignCallIndex<'a> {
+    Borrowed(&'a [selected_instructions::SelectedNormalizedForeignCall]),
+    SortedIds(Vec<selected_instructions::SelectedInstructionId>),
+}
+
+impl<'a> ForeignCallIndex<'a> {
+    fn build(calls: &'a [selected_instructions::SelectedNormalizedForeignCall]) -> Self {
+        if calls.is_sorted_by_key(|call| call.instruction) {
+            Self::Borrowed(calls)
+        } else {
+            let mut ids: Vec<_> = calls.iter().map(|call| call.instruction).collect();
+            ids.sort_unstable();
+            Self::SortedIds(ids)
+        }
+    }
+
+    fn resolve(
+        &self,
+        function: &'a SelectedFunction,
+        instruction: &SelectedInstruction,
+    ) -> Option<&'a selected_instructions::SelectedNormalizedForeignCall> {
+        let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = instruction.kind
+        else {
+            return None;
+        };
+        let record = function
+            .normalized_foreign_calls
+            .get(usize::try_from(ordinal).ok()?)?;
+        if record.instruction != instruction.id || record.call.boundary != boundary {
+            return None;
+        }
+        let is_unique = match self {
+            Self::Borrowed(calls) => calls
+                .binary_search_by_key(&instruction.id, |call| call.instruction)
+                .ok()
+                .is_some_and(|pos| {
+                    (pos == 0 || calls[pos - 1].instruction != instruction.id)
+                        && (pos + 1 == calls.len() || calls[pos + 1].instruction != instruction.id)
+                }),
+            Self::SortedIds(ids) => ids.binary_search(&instruction.id).ok().is_some_and(|pos| {
+                (pos == 0 || ids[pos - 1] != instruction.id)
+                    && (pos + 1 == ids.len() || ids[pos + 1] != instruction.id)
+            }),
+        };
+        is_unique.then_some(record)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compute_instruction(
     function: &SelectedFunction,
     instruction: &SelectedInstruction,
-    calls: &[&selected_instructions::SelectedCallContract],
+    calls: &SortedCalls<'_>,
+    foreign_calls: &ForeignCallIndex<'_>,
     physical: &ValidatedPhysicalRegisterModel,
     constraints: &PreparedRegisterConstraintCatalog,
     declarations_by_key: &[(
@@ -243,12 +340,10 @@ fn compute_instruction(
             instruction: instruction.id,
         });
     }
-    let record = instruction.kind.call_target().and_then(|_| {
-        calls
-            .binary_search_by_key(&instruction.id, |call| call.instruction)
-            .ok()
-            .map(|i| calls[i])
-    });
+    let record = instruction
+        .kind
+        .call_target()
+        .and_then(|_| calls.find(instruction.id));
     if record.is_some_and(|r| {
         Some(selected_instructions::SelectedCallTarget::from_native(
             r.call.target,
@@ -258,8 +353,15 @@ fn compute_instruction(
             instruction: instruction.id,
         });
     }
-    let constraint =
-        super::foreign_call::constraint(function, instruction, record, physical, constraints)?;
+    let foreign_record = foreign_calls.resolve(function, instruction);
+    let constraint = super::foreign_call::constraint(
+        function,
+        instruction,
+        record,
+        foreign_record,
+        physical,
+        constraints,
+    )?;
     check_operands(function, &instruction.operands, &constraint.operands).map_err(|detail| {
         MachineEffectError::ConstraintOperandMismatch {
             machine: function.machine,
@@ -278,9 +380,9 @@ fn compute_instruction(
         });
     }
     let declaration = super::foreign_call::declaration(
-        function,
         instruction,
         record,
+        foreign_record,
         physical,
         &constraint,
         exact_declaration(function.machine, instruction, declarations_by_key)?,

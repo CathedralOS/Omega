@@ -14,6 +14,7 @@ pub(super) fn constraint<'catalog>(
     function: &SelectedFunction,
     instruction: &SelectedInstruction,
     record: Option<&selected_instructions::SelectedCallContract>,
+    foreign_record: Option<&selected_instructions::SelectedNormalizedForeignCall>,
     physical: &ValidatedPhysicalRegisterModel,
     catalog: &'catalog PreparedRegisterConstraintCatalog,
 ) -> Result<Cow<'catalog, RegisterInstructionConstraint>, MachineEffectError> {
@@ -69,9 +70,7 @@ pub(super) fn constraint<'catalog>(
     ) {
         return Ok(Cow::Borrowed(base));
     }
-    let record =
-        selected_instructions::calls::constraints::foreign_call_record(function, instruction)
-            .ok_or_else(invalid)?;
+    let record = foreign_record.ok_or_else(invalid)?;
     let row = selected_instructions::calls::constraints::instantiate_foreign_call_constraint(
         &record.call,
         base,
@@ -83,9 +82,9 @@ pub(super) fn constraint<'catalog>(
 }
 
 pub(super) fn declaration<'catalog>(
-    function: &SelectedFunction,
     instruction: &SelectedInstruction,
     record: Option<&selected_instructions::SelectedCallContract>,
+    foreign_record: Option<&selected_instructions::SelectedNormalizedForeignCall>,
     physical: &ValidatedPhysicalRegisterModel,
     constraint: &RegisterInstructionConstraint,
     base: &'catalog MachineEffectDeclaration,
@@ -126,9 +125,7 @@ pub(super) fn declaration<'catalog>(
     ) {
         return Ok(Cow::Borrowed(base));
     }
-    let record =
-        selected_instructions::calls::constraints::foreign_call_record(function, instruction)
-            .ok_or_else(invalid)?;
+    let record = foreign_record.ok_or_else(invalid)?;
     let declaration = match physical.model().architecture {
         target::Architecture::Aarch64 => {
             target_aarch64::aarch64_normalized_foreign_call_declaration(record, constraint)
