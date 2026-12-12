@@ -60,25 +60,53 @@ public machine test_sorted_union_empty_single_and_multi_paths()
     satisfies Stage05SupplyServicesTests::run
     crashes? Trap
 {
-    mutable dst: [u64; 8] = [2u64, 5u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let empty_src: [u64; 1] = [0u64];
-    let n0: u64 = |pol|::union_sorted_u64(@mutable dst[..], 3u64, @empty_src[..], 0u64);
-    expect_true(n0 == 3u64);
+    mutable row: [u64; 6] = [2u64, 5u64, 9u64, 0u64, 0u64, 0u64];
+    let existing: [u64; 1] = [5u64];
+    let empty: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 3u64, @existing[..], 0u64);
+    expect_true(!empty.capacity_error && empty.count == 3u64);
+    let duplicate: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], empty.count, @existing[..], 1u64);
+    expect_true(!duplicate.capacity_error && duplicate.count == 3u64);
+    let extra: [u64; 1] = [7u64];
+    let inserted: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], duplicate.count, @extra[..], 1u64);
+    expect_true(!inserted.capacity_error && inserted.count == 4u64);
+    expect_true(row[0] == 2u64 && row[1] == 5u64 && row[2] == 7u64 && row[3] == 9u64);
 
-    // Single-element duplicate is a no-op; new element inserts in sorted order.
-    let dup_one: [u64; 1] = [5u64];
-    let n1: u64 = |pol|::union_sorted_u64(@mutable dst[..], n0, @dup_one[..], 1u64);
-    expect_true(n1 == 3u64);
+    let mixed: [u64; 5] = [12u64, 5u64, 1u64, 12u64, 1u64];
+    let merged: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], inserted.count, @mixed[..], 5u64);
+    expect_true(!merged.capacity_error && merged.count == 6u64);
+    expect_true(row[0] == 1u64 && row[1] == 2u64 && row[2] == 5u64 && row[3] == 7u64 && row[4] == 9u64 && row[5] == 12u64);
+    let repeated: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], merged.count, @mixed[..], 5u64);
+    expect_true(!repeated.capacity_error && repeated.count == 6u64);
+    let full: |pol|::UnionResult = |pol|::insert_sorted_u64(@mutable row[..], repeated.count, 3u64);
+    expect_true(full.capacity_error && full.count == 6u64 && row[2] == 5u64);
+}
 
-    let add_one: [u64; 1] = [7u64];
-    let n2: u64 = |pol|::union_sorted_u64(@mutable dst[..], n1, @add_one[..], 1u64);
-    expect_true(n2 == 4u64);
-    expect_true(dst[0u64] == 2u64 && dst[1u64] == 5u64 && dst[2u64] == 7u64 && dst[3u64] == 9u64);
+public machine test_short_policy_row_preserves_prior_services()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    mutable row: [u64; 3] = [2u64, 5u64, 0u64];
+    let incoming: [u64; 3] = [1u64, 2u64, 6u64];
+    let short: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 2u64, @incoming[..], 3u64);
+    expect_true(short.capacity_error && short.count == 2u64);
+    expect_true(row[0] == 2u64 && row[1] == 5u64);
 
-    let multi: [u64; 3] = [1u64, 5u64, 12u64];
-    let n3: u64 = |pol|::union_sorted_u64(@mutable dst[..], n2, @multi[..], 3u64);
-    expect_true(n3 == 6u64);
-    expect_true(dst[0u64] == 1u64 && dst[5u64] == 12u64);
+    let overlap: [u64; 3] = [2u64, 4u64, 5u64];
+    let retried: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], short.count, @overlap[..], 3u64);
+    expect_true(!retried.capacity_error && retried.count == 3u64);
+    expect_true(row[0] == 2u64 && row[1] == 4u64 && row[2] == 5u64);
+}
+
+public machine test_policy_union_interleaves_missing_members()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    mutable row: [u64; 7] = [2u64, 4u64, 6u64, 0u64, 0u64, 0u64, 0u64];
+    let source: [u64; 6] = [1u64, 2u64, 3u64, 5u64, 6u64, 7u64];
+    let merged: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 3u64, @source[..], 6u64);
+    expect_true(!merged.capacity_error && merged.count == 7u64);
+    expect_true(row[0] == 1u64 && row[1] == 2u64 && row[2] == 3u64 && row[3] == 4u64);
+    expect_true(row[4] == 5u64 && row[5] == 6u64 && row[6] == 7u64);
 }
 
 public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()

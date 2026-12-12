@@ -371,55 +371,119 @@ pub(super) fn empty() -> SourceEnvelope {
         termination: TerminalCallableTermination::NotGuaranteed,
     }
 }
-pub(super) fn union_services(to: &mut Vec<ServiceReachId>, from: &[ServiceReachId]) {
-    if from.is_empty() {
-        return;
-    }
-    if from.len() == 1 {
-        let item = from[0];
-        if let Err(position) = to.binary_search_by_key(&item.0, |service| service.0) {
-            to.insert(position, item);
-        }
-        return;
-    }
-    if !to.is_empty()
-        && from.iter().all(|item| {
-            to.binary_search_by_key(&item.0, |service| service.0)
-                .is_ok()
-        })
-    {
-        return;
-    }
-    to.extend_from_slice(from);
-    if to.len() > 1 {
-        to.sort_unstable_by_key(|service| service.0);
-        to.dedup();
-    }
+
+pub(super) fn union_services(destination: &mut Vec<ServiceReachId>, source: &[ServiceReachId]) {
+    union(destination, source);
 }
-pub(super) fn union<T: Clone + Ord>(to: &mut Vec<T>, from: &[T]) {
-    if from.is_empty() {
-        return;
-    }
-    if from.len() == 1 {
-        let item = &from[0];
-        if let Err(position) = to.binary_search(item) {
-            to.insert(position, item.clone());
+
+// Keep the original row searchable and stage only absent members in its
+// spare tail. Cloning an invocation can also allocate its projection path.
+pub(super) fn union<T: Clone + Ord>(destination: &mut Vec<T>, source: &[T]) {
+    match source {
+        [] => return,
+        [value] => {
+            if let Err(position) = destination.binary_search(value) {
+                destination.insert(position, value.clone());
+            }
+            return;
         }
+        [first, ..]
+            if destination.last().is_none_or(|last| last < first)
+                && source.windows(2).all(|pair| pair[0] < pair[1]) =>
+        {
+            destination.extend_from_slice(source);
+            return;
+        }
+        _ => {}
+    }
+
+    let original_count = destination.len();
+    let mut first_change = original_count;
+    for value in source {
+        let Err(position) = destination[..original_count].binary_search(value) else {
+            continue;
+        };
+        let staged = &destination[original_count..];
+        if staged.last().is_none_or(|last| last < value) {
+            destination.push(value.clone());
+        } else if let Err(offset) = staged.binary_search(value) {
+            destination.insert(original_count + offset, value.clone());
+        } else {
+            continue;
+        }
+        first_change = first_change.min(position);
+    }
+
+    if first_change == original_count {
         return;
     }
-    if !to.is_empty() && from.iter().all(|item| to.binary_search(item).is_ok()) {
-        return;
-    }
-    to.extend_from_slice(from);
-    if to.len() > 1 {
-        to.sort_unstable();
-        to.dedup();
+    if destination.len() - original_count == 1 {
+        destination[first_change..].rotate_right(1);
+    } else {
+        destination[first_change..].sort_unstable();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_rows_only_need_room_for_missing_members() {
+        let mut services = Vec::with_capacity(5);
+        services.extend([1, 3, 5, 7].map(ServiceReachId));
+        let capacity = services.capacity();
+        union_services(&mut services, &[1, 3, 4, 5, 7].map(ServiceReachId));
+        assert_eq!(services, [1, 3, 4, 5, 7].map(ServiceReachId));
+        assert_eq!(services.capacity(), capacity);
+    }
+
+    #[test]
+    fn repeated_invocations_clone_only_the_new_projection() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static CLONES: AtomicUsize = AtomicUsize::new(0);
+
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        struct Projection(u32);
+
+        impl Clone for Projection {
+            fn clone(&self) -> Self {
+                CLONES.fetch_add(1, Ordering::Relaxed);
+                Self(self.0)
+            }
+        }
+
+        let mut destination = vec![Projection(2), Projection(5)];
+        let source = [5, 3, 2, 3].map(Projection);
+        union(&mut destination, &source);
+        union(&mut destination, &source);
+        assert_eq!(CLONES.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn union_matches_all_small_sets_in_both_source_orders() {
+        for destination_mask in 0..32 {
+            for source_mask in 0..32 {
+                let members = |mask: u32| {
+                    (0..5)
+                        .filter(move |bit| mask & (1 << bit) != 0)
+                        .collect::<Vec<_>>()
+                };
+                let expected = members(destination_mask | source_mask);
+                let mut source = members(source_mask);
+                let mut destination = members(destination_mask);
+                union(&mut destination, &source);
+                assert_eq!(destination, expected);
+
+                source.reverse();
+                source.extend_from_within(..);
+                let mut destination = members(destination_mask);
+                union(&mut destination, &source);
+                assert_eq!(destination, expected);
+            }
+        }
+    }
 
     #[test]
     fn sorted_unions_keep_empty_single_and_multi_sets_canonical() {
