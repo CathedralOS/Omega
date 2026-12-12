@@ -351,7 +351,7 @@ struct ReadClosure<'source> {
 }
 
 pub(crate) enum MutableStubMode<'a> {
-    /// Lower every witness with concrete mutable callees (sequentially).
+    /// Lower every witness with concrete mutable callees.
     None,
     /// Stub eligible mutable callees in every witness.
     All,
@@ -948,9 +948,8 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
 }
 
 /// Prepares conformance proofs for every row and any rows they discover, in
-/// waves, appending each source form to `source`. Stubbed rows run in parallel;
-/// concrete (unstubbed) rows run sequentially so full transitive closures are
-/// never materialized concurrently in memory.
+/// waves, appending each source form to `source`. Each group shares the worker
+/// budget. Finish the stubbed group before starting concrete closures.
 #[allow(clippy::too_many_arguments)]
 fn prepare_witnesses<'source>(
     typed: &'source TypedTrees,
@@ -1016,74 +1015,37 @@ fn prepare_witnesses<'source>(
                     .finalize_check_form()
                     .map(|prepared| (prepared.source, prepared.program))
             };
-        let wave_len = wave_end - next;
-        let has_concrete = row_is_concrete[next..wave_end].iter().any(|&c| c);
-        let wave_results: Vec<_> = if !has_concrete {
-            if worker_budget::current_workers() == 1 || wave_len < 2 {
-                rows[next..wave_end]
-                    .iter()
-                    .map(|row| prepare_one(row, callee_summaries))
-                    .collect()
+        // Both groups write directly into the same row-ordered wave. A retry
+        // can mix the groups, but most waves need just one pass.
+        let modes = &row_is_concrete[next..wave_end];
+        let concrete_count = modes.iter().filter(|&&concrete| concrete).count();
+        let mut wave_results: Vec<_> = (0..modes.len()).map(|_| None).collect();
+        for (concrete, count) in [
+            (false, modes.len() - concrete_count),
+            (true, concrete_count),
+        ] {
+            if count == 0 {
+                continue;
+            }
+            let summaries = if concrete {
+                concrete_summaries.as_ref().unwrap_or(callee_summaries)
+            } else {
+                callee_summaries
+            };
+            let prepare = |(offset, slot): (usize, &mut Option<_>)| {
+                if modes[offset] == concrete {
+                    *slot = Some(prepare_one(&rows[next + offset], summaries));
+                }
+            };
+            if worker_budget::current_workers() == 1 || count == 1 {
+                wave_results.iter_mut().enumerate().for_each(prepare);
             } else {
                 use worker_budget::prelude::*;
-                rows[next..wave_end]
-                    .par_iter()
-                    .with_max_len(1)
-                    .map(|row| prepare_one(row, callee_summaries))
-                    .collect()
+                wave_results.par_iter_mut().enumerate().for_each(prepare);
             }
-        } else {
-            let concrete_ref = concrete_summaries.as_ref().unwrap_or(callee_summaries);
-            let mut stubbed_indices = Vec::new();
-            let mut concrete_indices = Vec::new();
-            for offset in 0..wave_len {
-                if row_is_concrete[next + offset] {
-                    concrete_indices.push(offset);
-                } else {
-                    stubbed_indices.push(offset);
-                }
-            }
-            let mut ordered: Vec<Option<_>> = (0..wave_len).map(|_| None).collect();
-            let stubbed_results: Vec<_> =
-                if worker_budget::current_workers() == 1 || stubbed_indices.len() < 2 {
-                    stubbed_indices
-                        .into_iter()
-                        .map(|offset| (offset, prepare_one(&rows[next + offset], callee_summaries)))
-                        .collect()
-                } else {
-                    use worker_budget::prelude::*;
-                    stubbed_indices
-                        .into_par_iter()
-                        .with_max_len(1)
-                        .map(|offset| (offset, prepare_one(&rows[next + offset], callee_summaries)))
-                        .collect()
-                };
-            for (offset, result) in stubbed_results {
-                ordered[offset] = Some(result);
-            }
-            let concrete_results: Vec<_> =
-                if worker_budget::current_workers() == 1 || concrete_indices.len() < 2 {
-                    concrete_indices
-                        .into_iter()
-                        .map(|offset| (offset, prepare_one(&rows[next + offset], concrete_ref)))
-                        .collect()
-                } else {
-                    use worker_budget::prelude::*;
-                    concrete_indices
-                        .into_par_iter()
-                        .with_max_len(1)
-                        .map(|offset| (offset, prepare_one(&rows[next + offset], concrete_ref)))
-                        .collect()
-                };
-            for (offset, result) in concrete_results {
-                ordered[offset] = Some(result);
-            }
-            ordered
-                .into_iter()
-                .map(|slot| slot.expect("every wave row prepared"))
-                .collect()
-        };
-        for (offset, prepared) in wave_results.into_iter().enumerate() {
+        }
+        for (offset, slot) in wave_results.into_iter().enumerate() {
+            let prepared = slot.expect("every wave row prepared");
             let parent_concrete = row_is_concrete[next + offset];
             let mut witness = match prepared {
                 Ok((witness_source, program)) => {
