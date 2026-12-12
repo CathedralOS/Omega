@@ -1,6 +1,5 @@
 //! A borrow checks geometry at the original place and at its destination.
 //! Follow only the storage that composes those representations.
-use std::collections::BTreeSet;
 
 use crate::source_state::TypedTrees;
 use crate::source_state::data::DataMember;
@@ -12,14 +11,16 @@ pub(super) fn storage(
     reference: TypeReferenceHandle,
 ) -> Vec<LayoutStorageArguments> {
     let mut pending = vec![reference];
-    let mut visited = BTreeSet::new();
+    let mut visited: Vec<(u32, u32)> = Vec::new();
     let mut applications = Vec::new();
     while let Some(reference) = pending.pop() {
         let reference = typed
             .type_reference_table
             .unconstrained_type_reference(reference);
-        if !visited.insert((reference.arena_index(), reference.generation())) {
-            continue;
+        let key = (reference.arena_index(), reference.generation());
+        match visited.binary_search(&key) {
+            Ok(_) => continue,
+            Err(pos) => visited.insert(pos, key),
         }
         if let Some(storage) = typed.layout_storage_arguments(reference) {
             if super::storage_can_be_planned(typed, storage) {
