@@ -179,7 +179,8 @@ machine find_earlier_field_loop(
     idx: u64,
     target_symbol: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < limit && idx < 8u64 {
         true ->
@@ -207,7 +208,8 @@ machine check_product_fields_loop(
     idx: u64,
     max_level: u64
 ) -> ProductResult
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < field_count && idx < 8u64 {
         true -> {
@@ -251,9 +253,7 @@ public machine check_product_record(
     fields: @[ProductFieldInput; 8],
     field_count: u64,
     case_count: u64
-) -> ProductResult
-    terminates?
-{
+) -> ProductResult {
     match field_count == 0u64 || case_count > 0u64 {
         true -> ProductResult { status: vt_err_not_product(), max_level: 0u64 },
         false -> check_product_fields_loop(fields, field_count, 0u64, 0u64)

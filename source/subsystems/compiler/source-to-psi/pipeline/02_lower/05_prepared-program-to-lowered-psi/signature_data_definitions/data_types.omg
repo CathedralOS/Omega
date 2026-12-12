@@ -124,7 +124,8 @@ machine in_list_u64_loop(
     idx: u64,
     target: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < count && idx < 8u64 {
         true ->
@@ -142,7 +143,8 @@ machine find_pos_u64_loop(
     idx: u64,
     target: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < count && idx < 8u64 {
         true ->
@@ -162,7 +164,8 @@ machine push_edges_loop(
     reached: @mutable [u64; 8],
     reached_count: @mutable u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < edge_count && idx < 4u64 {
         true -> {
@@ -199,7 +202,7 @@ machine bfs_reached_loop(
     reached_count: @mutable u64,
     fuel: u64
 ) -> bool
-    terminates?
+    terminates by fuel
 {
     let cur_cnt: u64 = $reached_count;
     match at >= cur_cnt || at >= 8u64 || fuel == 0u64 {
@@ -222,9 +225,7 @@ machine bfs_reached_loop(
 public machine reached_records(
     graph: @[RecordGraphNode; 8],
     start: u64
-) -> BlockResult
-    terminates?
-{
+) -> BlockResult {
     mutable reached: [u64; 8];
     reached[0u64] = start;
     mutable cnt: u64 = 1u64;
@@ -237,7 +238,7 @@ machine insert_u64_sorted_loop(
     pos: u64,
     val: u64
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match pos == 0u64 {
         true -> {
@@ -273,7 +274,8 @@ machine filter_mutual_block_loop(
     block: @mutable [u64; 8],
     block_count: @mutable u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < reached_count && idx < 8u64 {
         true -> {
@@ -309,9 +311,7 @@ machine filter_mutual_block_loop(
 public machine record_block(
     graph: @[RecordGraphNode; 8],
     record: u64
-) -> BlockResult
-    terminates?
-{
+) -> BlockResult {
     let reached: BlockResult = reached_records(graph, record);
     // Fast path for non-mutual single-record inductives.
     match reached.count <= 1u64 {
@@ -330,9 +330,7 @@ public machine classify_data_field(
     records: @[u64; 8],
     record_count: u64,
     own: u64
-) -> DataFieldResult
-    terminates?
-{
+) -> DataFieldResult {
     let direct_pos1: u64 = match input.is_record {
         true -> find_pos_u64_loop(records, record_count, 0u64, input.record_id),
         false -> 0u64
@@ -404,7 +402,8 @@ machine check_generic_fields_loop(
     bound_present: @mutable [bool; 4],
     bound_type: @mutable [u64; 4]
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < input.field_count && idx < 8u64 {
         true -> {
@@ -445,7 +444,8 @@ machine all_params_bound_loop(
     param_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < param_count && idx < 4u64 {
         true ->
@@ -459,9 +459,7 @@ machine all_params_bound_loop(
 
 public machine check_generic_application(
     input: @GenericAppInput
-) -> u64
-    terminates?
-{
+) -> u64 {
     match !input.case_arity_matches {
         true -> err_template_arity(),
         false -> {

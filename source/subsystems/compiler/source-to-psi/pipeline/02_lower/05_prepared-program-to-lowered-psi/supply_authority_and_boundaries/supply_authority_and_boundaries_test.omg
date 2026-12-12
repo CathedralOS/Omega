@@ -3,8 +3,7 @@ use boundaries.omg as bnd;
 
 public trait Stage05SupplyAuthorityAndBoundariesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -74,7 +73,6 @@ machine plain_scalar(
 public machine test_authorized_and_representation_reads()
     satisfies Stage05SupplyAuthorityAndBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     let domains: [|auth|::DomainInfo; 8] = base_domains();
     mutable records: [|auth|::RecordShapeDesc; 16];
@@ -138,7 +136,6 @@ public machine test_authorized_and_representation_reads()
 public machine test_zero_established_and_field_construction()
     satisfies Stage05SupplyAuthorityAndBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     let domains: [|auth|::DomainInfo; 8] = base_domains();
     mutable records: [|auth|::RecordShapeDesc; 16];
@@ -225,7 +222,6 @@ public machine test_zero_established_and_field_construction()
 public machine test_boundary_applications_slots_and_dispatch()
     satisfies Stage05SupplyAuthorityAndBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     let app_ok: |bnd|::BoundaryAppInput = |bnd|::BoundaryAppInput {
         is_boundary_trait: true,
@@ -299,7 +295,6 @@ public machine test_boundary_applications_slots_and_dispatch()
 public machine test_run_custody_placement_validation()
     satisfies Stage05SupplyAuthorityAndBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     let base: |bnd|::RunCustodyInput = |bnd|::RunCustodyInput {
         primitive_kind: |bnd|::prim_zeroed_run(),

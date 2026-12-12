@@ -28,9 +28,7 @@ public data SourceViewOutcome [copy] {
 
 public machine resolve_source_view(
     input: SourceViewInput
-) -> SourceViewOutcome
-    terminates?
-{
+) -> SourceViewOutcome {
     match !input.reference_valid || input.slice_error {
         true -> SourceViewOutcome { status: 3u64, view_id: 0u64 },
         false ->

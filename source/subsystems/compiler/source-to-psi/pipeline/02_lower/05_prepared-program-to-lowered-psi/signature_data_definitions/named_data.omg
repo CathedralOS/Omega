@@ -206,7 +206,8 @@ machine check_match_arms_loop(
     idx: u64,
     covered: @mutable [bool; 8]
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < arm_count && idx < 8u64 {
         true -> {
@@ -244,7 +245,8 @@ machine all_cases_covered_loop(
     case_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < case_count && idx < 8u64 {
         true ->
@@ -258,9 +260,7 @@ machine all_cases_covered_loop(
 
 public machine check_named_match(
     input: @NamedMatchInput
-) -> NamedMatchResult
-    terminates?
-{
+) -> NamedMatchResult {
     match !input.has_expected_result {
         true -> NamedMatchResult { status: nm_err_no_result(), boxed_strict_motive: false },
         false ->

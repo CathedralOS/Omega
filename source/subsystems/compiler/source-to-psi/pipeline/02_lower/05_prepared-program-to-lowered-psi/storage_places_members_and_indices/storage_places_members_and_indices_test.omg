@@ -3,8 +3,7 @@ use value_indices.omg as vi;
 
 public trait Stage05StoragePlacesMembersAndIndicesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_declared_erased_and_member_resolution()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     let good_erased: |mem|::ErasedDeclInput = |mem|::ErasedDeclInput {
         symbol_valid: true,
@@ -89,7 +87,6 @@ public machine test_declared_erased_and_member_resolution()
 public machine test_intrinsic_tag_equality_and_case_position()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     mutable empty_fields: [u64; 4];
     mutable empty_payload: [u64; 4];
@@ -125,7 +122,6 @@ public machine test_intrinsic_tag_equality_and_case_position()
 public machine test_value_indices_and_nullary_erased_determination()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     mutable zero_counts: [u64; 4];
     mutable empty_erased: [|vi|::ErasedFieldRow; 4];
@@ -193,7 +189,6 @@ public machine test_value_indices_and_nullary_erased_determination()
 public machine test_field_zero_expansion_plans()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     mutable c_counts: [u64; 4];
     c_counts[0] = 2u64;

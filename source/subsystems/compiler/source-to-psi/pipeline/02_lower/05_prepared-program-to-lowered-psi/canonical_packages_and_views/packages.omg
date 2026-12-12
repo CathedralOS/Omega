@@ -50,9 +50,7 @@ public data OpeningOutcome [copy] {
 public machine empty_package_state(
     machine_id: u64,
     value_count: u64
-) -> PackageState
-    terminates?
-{
+) -> PackageState {
     let r: PackageOpeningRow = PackageOpeningRow {
         machine_id: 0u64,
         record_id: 0u64,
@@ -122,9 +120,7 @@ machine package_opening(
     source: FieldOpening,
     subject_id: u64,
     record_id: u64
-) -> OpeningOutcome
-    terminates?
-{
+) -> OpeningOutcome {
     match source.slot < 8u64 {
         false -> OpeningOutcome { status: 2u64, opening_id: 0u64 },
         true ->
@@ -180,9 +176,7 @@ machine push_site(
     event_kind: u64,
     opening_id: u64,
     field_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u64 = state.site_count;
     match idx < 16u64 {
         false -> false,
@@ -207,9 +201,7 @@ public machine package_store_site(
     record_id: u64,
     field_id: u64,
     operation_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let res: OpeningOutcome = package_opening(state, source, subject_id, record_id);
     match res.status != 0u64 {
         true -> res.status,
@@ -229,9 +221,7 @@ public machine package_projection_site(
     operation_id: u64,
     has_descriptor: bool,
     descriptor_val: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let res: OpeningOutcome = package_opening(state, source, subject_id, record_id);
     match res.status != 0u64 {
         true -> res.status,
@@ -265,9 +255,7 @@ public machine package_invocation_site(
     state: @mutable PackageState,
     descriptor_val: u64,
     operation_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match (descriptor_val > 0u64) && (descriptor_val <= state.descriptor_len) && (descriptor_val <= 16u64) {
         false -> false,
         true -> {

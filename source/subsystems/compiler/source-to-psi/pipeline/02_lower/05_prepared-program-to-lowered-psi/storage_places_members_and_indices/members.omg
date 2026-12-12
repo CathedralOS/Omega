@@ -126,7 +126,8 @@ machine find_u64_in4_loop(
     target: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -143,9 +144,7 @@ public machine lookup_erased_member(
     source: @RecordSourceSpec,
     symbol_valid: bool,
     symbol: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match symbol_valid {
         false -> 4u64,
         true -> find_u64_in4_loop(@source.erased_symbols, source.erased_count, symbol, 0u64)
@@ -160,7 +159,8 @@ machine search_case_payloads_loop(
     out_field: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < case_count && idx < 4u64 {
         true -> {
@@ -185,9 +185,7 @@ public machine resolve_member_of(
     source: @RecordSourceSpec,
     symbol_valid: bool,
     symbol: u64
-) -> MemberLookupResult
-    terminates?
-{
+) -> MemberLookupResult {
     let erased_pos: u64 = lookup_erased_member(source, symbol_valid, symbol);
     match erased_pos < 4u64 {
         true -> MemberLookupResult {
@@ -239,7 +237,8 @@ machine all_cases_payload_free_loop(
     case_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < case_count && idx < 4u64 {
         true ->
@@ -253,9 +252,7 @@ machine all_cases_payload_free_loop(
 
 public machine check_intrinsic_tag_equality(
     source: @RecordSourceSpec
-) -> u64
-    terminates?
-{
+) -> u64 {
     match source.field_count == 0u64 && source.case_count > 0u64 && all_cases_payload_free_loop(@source.cases, source.case_count, 0u64) {
         true -> mem_ok(),
         false -> mem_err_no_intrinsic_eq()
@@ -268,7 +265,8 @@ machine find_case_symbol_loop(
     symbol: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < case_count && idx < 4u64 {
         true ->
@@ -283,9 +281,7 @@ machine find_case_symbol_loop(
 public machine resolve_case_position(
     source: @RecordSourceSpec,
     symbol: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     find_case_symbol_loop(@source.cases, source.case_count, symbol, 0u64)
 }
 

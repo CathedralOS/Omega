@@ -3,8 +3,7 @@ use record_parameters.omg as rp;
 
 public trait Stage05StoragePatternsAndRecordParamsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_record_and_case_pattern_lowering()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
     crashes? Trap
-    terminates?
 {
     mutable f_syms: [u64; 4];
     f_syms[0] = 10u64;
@@ -92,7 +90,6 @@ public machine test_record_and_case_pattern_lowering()
 public machine test_record_literal_fast_paths_and_omissions()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
     crashes? Trap
-    terminates?
 {
     mutable f_syms: [u64; 4];
     f_syms[0] = 10u64;
@@ -162,7 +159,6 @@ public machine test_record_literal_fast_paths_and_omissions()
 public machine test_scalar_domain_arm_validation()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
     crashes? Trap
-    terminates?
 {
     let ok_in: |pat|::ScalarDomainArmInput = |pat|::ScalarDomainArmInput {
         has_proof_selectors: false,
@@ -184,7 +180,6 @@ public machine test_scalar_domain_arm_validation()
 public machine test_static_record_parameters_and_dedup()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
     crashes? Trap
-    terminates?
 {
     // Lexical parent chain: 3 -> 2 -> 1 (owner). 4 -> 5 (unrelated).
     mutable nodes: [|rp|::ScopeParentNode; 8];

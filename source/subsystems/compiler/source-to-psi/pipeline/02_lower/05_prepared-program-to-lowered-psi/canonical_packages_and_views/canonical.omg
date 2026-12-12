@@ -59,9 +59,7 @@ public data CanonicalEqualResult [copy] {
 
 public machine index_literal(
     decoded: DecodedConst
-) -> ScalarTermVal
-    terminates?
-{
+) -> ScalarTermVal {
     match decoded.kind == 0u64 {
         true ->
             ScalarTermVal {
@@ -89,9 +87,7 @@ public machine index_literal(
 }
 
 public machine empty_clause(
-) -> AssociatedClause
-    terminates?
-{
+) -> AssociatedClause {
     AssociatedClause {
         order_key: 0u64,
         prop_id: 0u64,
@@ -105,7 +101,8 @@ machine check_encodable_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < len) && (idx < 8u64) {
         false -> true,
@@ -127,7 +124,7 @@ machine stable_insert_down(
     key_item: AssociatedClause,
     pos: u64
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match (pos > 0u64) && (pos < 8u64) {
         false -> {
@@ -156,7 +153,8 @@ machine stable_sort_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < len) && (idx < 8u64) {
         false -> true,
@@ -176,7 +174,8 @@ machine has_adjacent_dup(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match (idx < 7u64) && (idx + 1u64 < len) && (idx + 1u64 < 8u64) {
         false -> false,
@@ -194,7 +193,8 @@ machine dedup_sorted_loop(
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    terminates?
+    requires read_idx <= 8u64
+    terminates by 8u64 - read_idx
 {
     match (read_idx < len) && (read_idx < 8u64) && (write_idx > 0u64) && (write_idx <= 8u64) {
         false -> write_idx,
@@ -224,9 +224,7 @@ public machine associated_clauses(
     input: [AssociatedClause; 8],
     len: u64,
     repeated_mode: u64
-) -> ClausesResult
-    terminates?
-{
+) -> ClausesResult {
     match (len == 0u64) || (len > 8u64) {
         true -> ClausesResult { status: 0u64, items: input, len: 0u64, did_sort: false },
         false ->
@@ -258,9 +256,7 @@ public machine associated_clauses(
 public machine float_meaning_source(
     source: ScalarTermVal,
     values: @MachineValuesTable
-) -> u64
-    terminates?
-{
+) -> u64 {
     match source.kind == 3u64 {
         true -> 0u64,
         false ->
@@ -290,9 +286,7 @@ public machine substitute_canonical_equal(
     rhs_formal: u64,
     actuals: @[u64; 8],
     actual_len: u64
-) -> CanonicalEqualResult
-    terminates?
-{
+) -> CanonicalEqualResult {
     match (lhs_formal > 0u64) && (rhs_formal > 0u64) && (lhs_formal <= actual_len) && (rhs_formal <= actual_len) && (actual_len <= 8u64) {
         false -> CanonicalEqualResult { status: 7u64, left: 0u64, right: 0u64 },
         true -> {

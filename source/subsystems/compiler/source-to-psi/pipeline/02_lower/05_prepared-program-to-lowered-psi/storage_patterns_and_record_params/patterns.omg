@@ -145,7 +145,8 @@ machine find_u64_4_loop(
     target: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -162,7 +163,8 @@ machine any_false_4_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -180,9 +182,7 @@ machine step_pattern_roster(
     seen: @mutable [bool; 4],
     erased_seen: @mutable [bool; 4],
     status: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match cur < 4u64 {
         false -> false,
         true -> {
@@ -250,7 +250,8 @@ machine pattern_roster_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < input.roster_count && idx < 4u64 {
         true ->
@@ -265,9 +266,7 @@ machine pattern_roster_loop(
 // Mirrors `record_pattern`, skipping erased-field lookups when `erased_count == 0`.
 public machine lower_record_pattern(
     input: @RecordPatternInput
-) -> RecordPatternResult
-    terminates?
-{
+) -> RecordPatternResult {
     let skipped_erased: bool = input.erased_count == 0u64;
     let should_decompose: bool = input.is_owned && (input.is_nominal_cleanup || !input.is_copyable);
     match input.subject_valid {
@@ -365,9 +364,7 @@ machine step_literal_authored(
     erased_seen: @mutable [bool; 4],
     written: @mutable u64,
     status: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match cur < 4u64 {
         false -> false,
         true ->
@@ -436,7 +433,8 @@ machine literal_authored_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < input.authored_count && idx < 4u64 {
         true ->
@@ -454,7 +452,8 @@ machine fill_determined_erased_loop(
     erased_seen: @mutable [bool; 4],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < erased_count && idx < 4u64 {
         true -> {
@@ -479,7 +478,8 @@ machine count_omitted_zero_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < field_count && idx < 4u64 {
         true -> {
@@ -500,9 +500,7 @@ machine count_omitted_zero_loop(
 // - skips substitution reallocation when `substitution_count == 0`.
 public machine validate_record_literal(
     input: @RecordLiteralInput
-) -> RecordLiteralResult
-    terminates?
-{
+) -> RecordLiteralResult {
     let skipped_sibling: bool = input.erased_count == 0u64;
     let skipped_sub: bool = input.substitution_count == 0u64;
     let bad_case_sym: bool = (input.has_case_symbol && !input.case_symbol_valid) || (!input.has_case_symbol && input.case_name_present);

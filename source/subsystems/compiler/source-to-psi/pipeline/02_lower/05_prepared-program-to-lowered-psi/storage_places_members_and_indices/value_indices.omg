@@ -131,7 +131,8 @@ machine any_value_index_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -146,9 +147,7 @@ machine any_value_index_loop(
 // Zero-allocation fast check used by `require_value_indices` before resolving arguments.
 public machine has_any_value_index(
     info: @RecordShapeInfo
-) -> bool
-    terminates?
-{
+) -> bool {
     match info.erased_count == 0u64 {
         true -> false,
         false -> any_value_index_loop(@info.erased, info.erased_count, 0u64)
@@ -163,7 +162,8 @@ machine collect_indices_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -198,9 +198,7 @@ machine collect_indices_loop(
 // Mirrors `record_value_indices` with empty-erased fast path skipping source lookup.
 public machine collect_record_value_indices(
     info: @RecordShapeInfo
-) -> ValueIndexCollectResult
-    terminates?
-{
+) -> ValueIndexCollectResult {
     mutable ids: [u64; 4];
     match info.erased_count == 0u64 {
         true -> ValueIndexCollectResult {
@@ -230,7 +228,8 @@ machine erased_hits_case_loop(
     case_id: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -252,9 +251,7 @@ public machine is_nullary_constructor(
     info: @RecordShapeInfo,
     want_case: bool,
     case_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match info.has_requires {
         true -> false,
         false ->
@@ -277,7 +274,8 @@ machine all_cases_nullary_loop(
     info: @RecordShapeInfo,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < info.case_count && idx < 4u64 {
         true ->
@@ -292,9 +290,7 @@ machine all_cases_nullary_loop(
 // Returns 0 when not all constructors are nullary, otherwise the number of nullary constructors.
 public machine count_nullary_constructors(
     info: @RecordShapeInfo
-) -> u64
-    terminates?
-{
+) -> u64 {
     match info.shape_kind == shape_record() {
         true ->
             match is_nullary_constructor(info, false, 0u64) {
@@ -317,9 +313,7 @@ public machine count_nullary_constructors(
 public machine is_erased_field_determined(
     field: @ErasedFieldRow,
     target_data: @RecordShapeInfo
-) -> bool
-    terminates?
-{
+) -> bool {
     match field.is_record && !field.evidence {
         false -> false,
         true ->
@@ -334,9 +328,7 @@ public machine is_erased_field_determined(
 // byte view -> ByteLiteral, field-by-field record/sum/fixed-array expansion, and domain checks).
 public machine plan_field_zero(
     input: @ZeroPlanInput
-) -> ZeroPlanResult
-    terminates?
-{
+) -> ZeroPlanResult {
     let skipped_sub: bool = input.substitution_count == 0u64;
     let establishes: bool = input.has_domains && !(input.mutable_default && input.is_scalar);
     match input.is_rigid {
