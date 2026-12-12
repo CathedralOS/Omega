@@ -1,0 +1,515 @@
+// Stage 02 constant initializer dependency call classification, overload
+// selection reconciliation, and iterative expression/type closure traversal.
+
+public const SYM_KIND_MACHINE: u8 = 0u8;
+public const SYM_KIND_STATE: u8 = 1u8;
+public const SYM_KIND_OPERATOR: u8 = 2u8;
+public const SYM_KIND_MACHINE_PARAM: u8 = 3u8;
+public const SYM_KIND_CONFORMANCE_PARAM: u8 = 4u8;
+public const SYM_KIND_MATH_DEF: u8 = 5u8;
+public const SYM_KIND_PROPOSITION: u8 = 6u8;
+public const SYM_KIND_DATA: u8 = 7u8;
+public const SYM_KIND_TYPE_ALIAS: u8 = 8u8;
+public const SYM_KIND_OTHER: u8 = 9u8;
+
+public const CALL_ACTION_LOGICAL_ONLY: u8 = 0u8;
+public const CALL_ACTION_MACHINE_CALL: u8 = 1u8;
+public const CALL_ACTION_TYPE_DECL: u8 = 2u8;
+public const CALL_ACTION_IGNORE_DEFERRED: u8 = 3u8;
+public const CALL_ACTION_ERROR_NON_MACHINE: u8 = 4u8;
+
+public const BUILTIN_NONE: u8 = 0u8;
+public const BUILTIN_CODE_LAYOUT: u8 = 1u8;
+public const BUILTIN_ADDRESS_OF: u8 = 2u8;
+
+public const CALL_QUERY_ORDINARY: u8 = 0u8;
+public const CALL_QUERY_LAYOUT_OBSERVATION: u8 = 1u8;
+public const CALL_QUERY_ERROR_CODE_LAYOUT: u8 = 2u8;
+public const CALL_QUERY_ERROR_ADDRESS_OF: u8 = 3u8;
+
+public const OVERLOAD_NO_CHOICE: u8 = 0u8;
+public const OVERLOAD_SELECTED: u8 = 1u8;
+public const OVERLOAD_AMBIGUOUS_CHOICE: u8 = 2u8;
+public const OVERLOAD_OUTSIDE_FAMILY: u8 = 3u8;
+
+public const DEP_NODE_EXPR: u8 = 0u8;
+public const DEP_NODE_TYPE_DECL: u8 = 1u8;
+
+public data CallTargetInput [copy] {
+    symbol_kind: u8;
+    parent_kind: u8;
+    parent_valid: bool;
+    is_trait_requirement: bool;
+    deferred_mode: bool;
+    follow_dependencies: bool;
+}
+
+public data CallDispatchAction [copy] {
+    action: u8;
+    pending_target_observation: bool;
+    queue_machine_target: bool;
+    use_parent_as_machine: bool;
+}
+
+public data OverloadSelectionResult [copy] {
+    status: u8;
+    selected_candidate: u32;
+}
+
+public data DepWorkNode [copy] {
+    node_kind: u8;
+    symbol_kind: u8;
+    child_start: u32;
+    child_count: u32;
+    is_fixed_core: bool;
+    is_builtin_member: bool;
+    is_initializer_op: bool;
+}
+
+public data DepClosureSummary [copy] {
+    visited_nodes: u32;
+    recorded_operators: u32;
+    followed_math_or_prop: u32;
+    followed_data_or_alias: u32;
+}
+
+public machine classify_constant_call_target(
+    input: CallTargetInput
+) -> CallDispatchAction {
+    let trait_req: bool = input.symbol_kind == SYM_KIND_STATE && input.is_trait_requirement;
+    match trait_req {
+        true ->
+            CallDispatchAction {
+                action: CALL_ACTION_LOGICAL_ONLY,
+                pending_target_observation: true,
+                queue_machine_target: false,
+                use_parent_as_machine: false
+            },
+        false -> {
+            let bound_req: bool = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_CONFORMANCE_PARAM;
+            let logical_only: bool = input.symbol_kind == SYM_KIND_OPERATOR || input.symbol_kind == SYM_KIND_MACHINE_PARAM || bound_req;
+            match logical_only {
+                true ->
+                    CallDispatchAction {
+                        action: CALL_ACTION_LOGICAL_ONLY,
+                        pending_target_observation: false,
+                        queue_machine_target: false,
+                        use_parent_as_machine: false
+                    },
+                false ->
+                    match input.symbol_kind == SYM_KIND_MACHINE {
+                        true ->
+                            CallDispatchAction {
+                                action: CALL_ACTION_MACHINE_CALL,
+                                pending_target_observation: false,
+                                queue_machine_target: input.follow_dependencies,
+                                use_parent_as_machine: false
+                            },
+                        false -> {
+                            let math_or_prop: bool = input.symbol_kind == SYM_KIND_MATH_DEF || input.symbol_kind == SYM_KIND_PROPOSITION;
+                            match math_or_prop && input.deferred_mode {
+                                true ->
+                                    CallDispatchAction {
+                                        action: CALL_ACTION_TYPE_DECL,
+                                        pending_target_observation: false,
+                                        queue_machine_target: false,
+                                        use_parent_as_machine: false
+                                    },
+                                false -> {
+                                    let machine_state: bool = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_MACHINE;
+                                    match machine_state {
+                                        true ->
+                                            CallDispatchAction {
+                                                action: CALL_ACTION_MACHINE_CALL,
+                                                pending_target_observation: false,
+                                                queue_machine_target: input.follow_dependencies,
+                                                use_parent_as_machine: true
+                                            },
+                                        false ->
+                                            match input.deferred_mode {
+                                                true ->
+                                                    CallDispatchAction {
+                                                        action: CALL_ACTION_IGNORE_DEFERRED,
+                                                        pending_target_observation: false,
+                                                        queue_machine_target: false,
+                                                        use_parent_as_machine: false
+                                                    },
+                                                false ->
+                                                    CallDispatchAction {
+                                                        action: CALL_ACTION_ERROR_NON_MACHINE,
+                                                        pending_target_observation: false,
+                                                        queue_machine_target: false,
+                                                        use_parent_as_machine: false
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_constant_call_query(
+    builtin_kind: u8,
+    has_receiver: bool,
+    is_layout_spelling: bool,
+    deferred_mode: bool
+) -> u8 {
+    let native_query: bool = builtin_kind == BUILTIN_CODE_LAYOUT && !has_receiver;
+    match native_query && !deferred_mode {
+        true -> CALL_QUERY_ERROR_CODE_LAYOUT,
+        false -> {
+            let address_query: bool = builtin_kind == BUILTIN_ADDRESS_OF && !has_receiver;
+            match address_query && !deferred_mode {
+                true -> CALL_QUERY_ERROR_ADDRESS_OF,
+                false ->
+                    match is_layout_spelling {
+                        true -> CALL_QUERY_LAYOUT_OBSERVATION,
+                        false -> CALL_QUERY_ORDINARY
+                    }
+            }
+        }
+    }
+}
+
+data ChoiceScanResult [copy] {
+    count: u32;
+    declaration: u64;
+}
+
+machine scan_selected_call_choices(
+    selected_spans: @[u64],
+    selected_decls: @[u64],
+    target_span: u64,
+    index: u64,
+    count: u32,
+    found_decl: u64
+) -> ChoiceScanResult
+    requires selected_spans.length == selected_decls.length
+    requires index <= selected_spans.length
+    terminates by selected_spans.length - index
+{
+    match index < selected_spans.length {
+        false -> ChoiceScanResult { count: count, declaration: found_decl },
+        true ->
+            match selected_spans[index] == target_span {
+                false -> scan_selected_call_choices(selected_spans, selected_decls, target_span, index + 1u64, count, found_decl),
+                true -> scan_selected_call_choices(selected_spans, selected_decls, target_span, index + 1u64, count +% 1u32, selected_decls[index])
+            }
+    }
+}
+
+data CandidateScanResult [copy] {
+    count: u32;
+    candidate: u32;
+}
+
+machine scan_matching_family_candidates(
+    candidates: @[u32],
+    candidate_decls: @[u64],
+    target_decl: u64,
+    index: u64,
+    count: u32,
+    found_candidate: u32
+) -> CandidateScanResult
+    requires candidates.length == candidate_decls.length
+    requires index <= candidates.length
+    terminates by candidates.length - index
+{
+    match index < candidates.length {
+        false -> CandidateScanResult { count: count, candidate: found_candidate },
+        true ->
+            match candidate_decls[index] == target_decl {
+                false -> scan_matching_family_candidates(candidates, candidate_decls, target_decl, index + 1u64, count, found_candidate),
+                true -> scan_matching_family_candidates(candidates, candidate_decls, target_decl, index + 1u64, count +% 1u32, candidates[index])
+            }
+    }
+}
+
+public machine select_unique_constant_overload(
+    candidates: @[u32],
+    candidate_decls: @[u64],
+    selected_spans: @[u64],
+    selected_decls: @[u64],
+    target_span: u64
+) -> OverloadSelectionResult
+    requires candidates.length == candidate_decls.length
+    requires selected_spans.length == selected_decls.length
+{
+    let choices: ChoiceScanResult = scan_selected_call_choices(selected_spans, selected_decls, target_span, 0u64, 0u32, 0u64);
+    match choices.count == 0u32 {
+        true -> OverloadSelectionResult { status: OVERLOAD_NO_CHOICE, selected_candidate: 0u32 },
+        false ->
+            match choices.count == 1u32 {
+                false -> OverloadSelectionResult { status: OVERLOAD_AMBIGUOUS_CHOICE, selected_candidate: 0u32 },
+                true -> {
+                    let matched: CandidateScanResult = scan_matching_family_candidates(candidates, candidate_decls, choices.declaration, 0u64, 0u32, 0u32);
+                    match matched.count == 1u32 {
+                        true -> OverloadSelectionResult {
+                                status: OVERLOAD_SELECTED,
+                                selected_candidate: matched.candidate
+                            },
+                        false -> OverloadSelectionResult { status: OVERLOAD_OUTSIDE_FAMILY, selected_candidate: 0u32 }
+                    }
+                }
+            }
+    }
+}
+
+machine clear_dep_visited(
+    visited: @mutable [u8],
+    index: u64
+) -> u64
+    requires index <= visited.length
+    terminates by visited.length - index
+{
+    match index < visited.length {
+        false -> index,
+        true -> {
+            visited[index] = 0u8;
+            clear_dep_visited(visited, index + 1u64)
+        }
+    }
+}
+
+machine push_dep_children(
+    child_edges: @[u32],
+    child_start: u64,
+    remaining: u64,
+    work_stack: @mutable [u32],
+    top: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> top,
+        false -> {
+            let offset: u64 = remaining - 1u64;
+            let edge_idx: u64 = child_start +% offset;
+            match edge_idx < child_edges.length && top < work_stack.length {
+                true -> {
+                    work_stack[top] = child_edges[edge_idx];
+                    push_dep_children(child_edges, child_start, offset, work_stack, top + 1u64)
+                },
+                false -> push_dep_children(child_edges, child_start, offset, work_stack, top)
+            }
+        }
+    }
+}
+
+machine should_follow_type_decl(
+    node: DepWorkNode,
+    follow_dependencies: bool,
+    declaration_readiness: bool
+) -> u8 {
+    match follow_dependencies {
+        false -> 0u8,
+        true -> {
+            let is_math_or_prop: bool = node.symbol_kind == SYM_KIND_MATH_DEF || node.symbol_kind == SYM_KIND_PROPOSITION;
+            match is_math_or_prop {
+                true ->
+                    match declaration_readiness && !node.is_fixed_core && !node.is_builtin_member {
+                        true -> 1u8,
+                        false -> 0u8
+                    },
+                false -> {
+                    let is_data_or_alias: bool = node.symbol_kind == SYM_KIND_DATA || node.symbol_kind == SYM_KIND_TYPE_ALIAS;
+                    match is_data_or_alias {
+                        true -> 2u8,
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine traverse_dep_loop(
+    nodes: @[DepWorkNode],
+    child_edges: @[u32],
+    follow_dependencies: bool,
+    declaration_readiness: bool,
+    visited: @mutable [u8],
+    work_stack: @mutable [u32],
+    top: u64,
+    budget: u64,
+    visited_nodes: u32,
+    recorded_operators: u32,
+    followed_math_or_prop: u32,
+    followed_data_or_alias: u32
+) -> DepClosureSummary
+    terminates by budget
+{
+    match budget == 0u64 || top == 0u64 {
+        true ->
+            DepClosureSummary {
+                visited_nodes: visited_nodes,
+                recorded_operators: recorded_operators,
+                followed_math_or_prop: followed_math_or_prop,
+                followed_data_or_alias: followed_data_or_alias
+            },
+        false -> {
+            let pop_idx: u64 = top - 1u64;
+            match pop_idx < work_stack.length {
+                false ->
+                    DepClosureSummary {
+                        visited_nodes: visited_nodes,
+                        recorded_operators: recorded_operators,
+                        followed_math_or_prop: followed_math_or_prop,
+                        followed_data_or_alias: followed_data_or_alias
+                    },
+                true -> {
+                    let node_idx: u64 = work_stack[pop_idx] as u64;
+                    match node_idx < nodes.length && node_idx < visited.length {
+                        false ->
+                            traverse_dep_loop(
+                                nodes,
+                                child_edges,
+                                follow_dependencies,
+                                declaration_readiness,
+                                visited,
+                                work_stack,
+                                pop_idx,
+                                budget - 1u64,
+                                visited_nodes,
+                                recorded_operators,
+                                followed_math_or_prop,
+                                followed_data_or_alias
+                            ),
+                        true ->
+                            match visited[node_idx] != 0u8 {
+                                true ->
+                                    traverse_dep_loop(
+                                        nodes,
+                                        child_edges,
+                                        follow_dependencies,
+                                        declaration_readiness,
+                                        visited,
+                                        work_stack,
+                                        pop_idx,
+                                        budget - 1u64,
+                                        visited_nodes,
+                                        recorded_operators,
+                                        followed_math_or_prop,
+                                        followed_data_or_alias
+                                    ),
+                                false -> {
+                                    visited[node_idx] = 1u8;
+                                    let node: DepWorkNode = nodes[node_idx];
+                                    let next_visited: u32 = visited_nodes +% 1u32;
+                                    match node.node_kind == DEP_NODE_EXPR {
+                                        true -> {
+                                            let next_ops: u32 = match node.is_initializer_op {
+                                                true -> recorded_operators +% 1u32,
+                                                false -> recorded_operators
+                                            };
+                                            let next_top: u64 = push_dep_children(
+                                                child_edges,
+                                                node.child_start as u64,
+                                                node.child_count as u64,
+                                                work_stack,
+                                                pop_idx
+                                            );
+                                            traverse_dep_loop(
+                                                nodes,
+                                                child_edges,
+                                                follow_dependencies,
+                                                declaration_readiness,
+                                                visited,
+                                                work_stack,
+                                                next_top,
+                                                budget - 1u64,
+                                                next_visited,
+                                                next_ops,
+                                                followed_math_or_prop,
+                                                followed_data_or_alias
+                                            )
+                                        },
+                                        false -> {
+                                            let follow_kind: u8 = should_follow_type_decl(node, follow_dependencies, declaration_readiness);
+                                            match follow_kind == 0u8 {
+                                                true ->
+                                                    traverse_dep_loop(
+                                                        nodes,
+                                                        child_edges,
+                                                        follow_dependencies,
+                                                        declaration_readiness,
+                                                        visited,
+                                                        work_stack,
+                                                        pop_idx,
+                                                        budget - 1u64,
+                                                        next_visited,
+                                                        recorded_operators,
+                                                        followed_math_or_prop,
+                                                        followed_data_or_alias
+                                                    ),
+                                                false -> {
+                                                    let next_math: u32 = match follow_kind == 1u8 {
+                                                        true -> followed_math_or_prop +% 1u32,
+                                                        false -> followed_math_or_prop
+                                                    };
+                                                    let next_data: u32 = match follow_kind == 2u8 {
+                                                        true -> followed_data_or_alias +% 1u32,
+                                                        false -> followed_data_or_alias
+                                                    };
+                                                    let next_top: u64 = push_dep_children(
+                                                        child_edges,
+                                                        node.child_start as u64,
+                                                        node.child_count as u64,
+                                                        work_stack,
+                                                        pop_idx
+                                                    );
+                                                    traverse_dep_loop(
+                                                        nodes,
+                                                        child_edges,
+                                                        follow_dependencies,
+                                                        declaration_readiness,
+                                                        visited,
+                                                        work_stack,
+                                                        next_top,
+                                                        budget - 1u64,
+                                                        next_visited,
+                                                        recorded_operators,
+                                                        next_math,
+                                                        next_data
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine traverse_constant_dependency_closure(
+    nodes: @[DepWorkNode],
+    child_edges: @[u32],
+    root_node: u32,
+    follow_dependencies: bool,
+    declaration_readiness: bool,
+    visited: @mutable [u8],
+    work_stack: @mutable [u32]
+) -> DepClosureSummary {
+    _ = clear_dep_visited(visited, 0u64);
+    match work_stack.length > 0u64 {
+        false -> DepClosureSummary {
+                visited_nodes: 0u32,
+                recorded_operators: 0u32,
+                followed_math_or_prop: 0u32,
+                followed_data_or_alias: 0u32
+            },
+        true -> {
+            work_stack[0u64] = root_node;
+            let budget: u64 = (nodes.length +% child_edges.length) +% 2u64;
+            traverse_dep_loop(nodes, child_edges, follow_dependencies, declaration_readiness, visited, work_stack, 1u64, budget, 0u32, 0u32, 0u32, 0u32)
+        }
+    }
+}

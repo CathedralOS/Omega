@@ -62,18 +62,20 @@ impl<'program> Collector<'program, '_> {
     }
 
     pub(super) fn type_child(&mut self, handle: Handle<TypeReference>) -> Result<(), String> {
-        let work = DependencyWork {
-            value: handle,
-            lexical_owner: self.lexical_owner,
-        };
-        if !self.follow_dependencies || self.visited_type_children.contains(&work) {
+        if !self.follow_dependencies {
             return Ok(());
         }
         let children = &self.program.tables.declarations.child_type_references;
         if !children.is_valid(handle) {
             return Err("constant dependency has a stale child type reference".to_owned());
         }
-        self.visited_type_children.insert(work);
+        let work = DependencyWork {
+            value: handle,
+            lexical_owner: self.lexical_owner,
+        };
+        if !self.visited_type_children.insert(work) {
+            return Ok(());
+        }
         self.queue_type(children.get(handle));
         Ok(())
     }
@@ -82,7 +84,7 @@ impl<'program> Collector<'program, '_> {
         &mut self,
         arguments: HandleSpan<TypeReference>,
     ) -> Result<(), String> {
-        if !self.follow_dependencies {
+        if !self.follow_dependencies || arguments.is_empty() {
             return Ok(());
         }
         let children = self.program.child_type_references(arguments);
@@ -294,7 +296,7 @@ impl<'program> Collector<'program, '_> {
         if kind == SymbolKind::Conformance {
             return self.conformance_declaration(symbol);
         }
-        if self.program.symbols.get(symbol).kind == SymbolKind::TypeAlias {
+        if kind == SymbolKind::TypeAlias {
             if !self.follow_dependencies || self.visited_type_declarations.contains(symbol) {
                 return Ok(());
             }
@@ -318,7 +320,7 @@ impl<'program> Collector<'program, '_> {
             return Ok(());
         }
         if !self.follow_dependencies
-            || self.program.symbols.get(symbol).kind != SymbolKind::Data
+            || kind != SymbolKind::Data
             || !self.visited_type_declarations.insert(symbol)
         {
             return Ok(());
@@ -372,17 +374,21 @@ impl<'program> Collector<'program, '_> {
         {
             return Ok(());
         }
-        let definitions = self
+        let mut definitions = self
             .program
             .conformances
             .iter()
-            .filter(|definition| definition.symbol == symbol)
-            .collect::<Vec<_>>();
-        let [definition] = definitions.as_slice() else {
+            .filter(|definition| definition.symbol == symbol);
+        let Some(definition) = definitions.next() else {
             return Err(
                 "constant dependency lost its exact selected implementation declaration".into(),
             );
         };
+        if definitions.next().is_some() {
+            return Err(
+                "constant dependency lost its exact selected implementation declaration".into(),
+            );
+        }
         self.visited_type_declarations.insert(symbol);
         self.type_parameters(definition.type_parameters)?;
         self.type_arguments(definition.arguments)?;
@@ -414,6 +420,9 @@ impl<'program> Collector<'program, '_> {
         &mut self,
         parameters: HandleSpan<TypeParameter>,
     ) -> Result<(), String> {
+        if parameters.is_empty() {
+            return Ok(());
+        }
         let parameters_slice = self
             .program
             .tables
@@ -473,6 +482,9 @@ impl<'program> Collector<'program, '_> {
         &mut self,
         parameters: HandleSpan<StateParameter>,
     ) -> Result<(), String> {
+        if parameters.is_empty() {
+            return Ok(());
+        }
         let parameters_slice = self
             .program
             .tables
@@ -494,7 +506,7 @@ impl<'program> Collector<'program, '_> {
         &mut self,
         arguments: &'program [StaticMachineArgument],
     ) -> Result<(), String> {
-        if !self.follow_dependencies {
+        if !self.follow_dependencies || arguments.is_empty() {
             return Ok(());
         }
         for argument in arguments {

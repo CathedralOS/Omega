@@ -232,30 +232,33 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                     .iter()
                     .map(|candidate| call_declaration_source(self.program, *candidate))
                     .collect::<Result<Vec<_>, _>>()?;
-                if let Some(selected_calls) = self.selected_calls
-                    && selected_calls
+                if let Some(selected_calls) = self.selected_calls {
+                    let mut choices = selected_calls
                         .iter()
-                        .any(|(reference, _)| *reference == target_span)
-                {
-                    let choices = selected_calls
-                        .iter()
-                        .filter(|(reference, _)| *reference == target_span)
-                        .collect::<Vec<_>>();
-                    let [(_, declaration)] = choices.as_slice() else {
-                        return Err("constant overload has no unique typed source selection".into());
-                    };
-                    let selected = candidates
-                        .iter()
-                        .zip(&declarations)
-                        .filter(|(_, source)| *source == declaration)
-                        .map(|(candidate, _)| *candidate)
-                        .collect::<Vec<_>>();
-                    let [selected] = selected.as_slice() else {
-                        return Err(
-                            "constant overload selection is outside its exact scoped family".into(),
+                        .filter(|(reference, _)| *reference == target_span);
+                    if let Some((_, declaration)) = choices.next() {
+                        if choices.next().is_some() {
+                            return Err(
+                                "constant overload has no unique typed source selection".into()
+                            );
+                        }
+                        let mut selected = candidates.iter().zip(&declarations).filter_map(
+                            |(candidate, source)| (source == declaration).then_some(*candidate),
                         );
-                    };
-                    return self.call(*selected, target_span);
+                        let Some(chosen) = selected.next() else {
+                            return Err(
+                                "constant overload selection is outside its exact scoped family"
+                                    .into(),
+                            );
+                        };
+                        if selected.next().is_some() {
+                            return Err(
+                                "constant overload selection is outside its exact scoped family"
+                                    .into(),
+                            );
+                        }
+                        return self.call(chosen, target_span);
+                    }
                 }
                 for candidate in candidates {
                     if !self.available_machines.contains(&candidate) {
@@ -342,13 +345,15 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 self.dependencies.initializer_operators.push(reference);
             }
         }
-        let direct_constant = super::super::selected_expression_constant(program, expression);
-        let terminal_segment = match table.expression(expression) {
-            ExpressionNode::Name(path) => table
-                .name_path_members(path.members)
-                .last()
-                .map(|member| member.source_span()),
-            _ => None,
+        let (direct_constant, terminal_segment) = match table.expression(expression) {
+            ExpressionNode::Name(path) => (
+                super::super::selected_expression_constant(program, expression),
+                table
+                    .name_path_members(path.members)
+                    .last()
+                    .map(|member| member.source_span()),
+            ),
+            _ => (None, None),
         };
         for occurrence in table.authored_selection_occurrences(expression) {
             let selection = self
@@ -406,6 +411,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                     call.receiver.is_valid(),
                 );
                 self.dependencies.pending_target_observation |= layout_query;
+                let arguments = table.expression_handles(call.arguments);
                 if !native_query && !address_query && !layout_query {
                     let receiver_symbol = table
                         .name_path_node(call.receiver)
@@ -417,7 +423,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                             member: &call.target,
                             requirement_application: call.requirement_application,
                             local_receiver: !call.receiver.is_valid(),
-                            argument_count: table.expression_handles(call.arguments).len(),
+                            argument_count: arguments.len(),
                         },
                         call.target.source_span(),
                         table.authored_selection_occurrences(expression),
@@ -427,7 +433,6 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 if call.receiver.is_valid() {
                     self.queue_expression(call.receiver);
                 }
-                let arguments = table.expression_handles(call.arguments);
                 if arguments.len() != call.arguments.len() {
                     return Err("constant call arguments have a stale span".to_owned());
                 }
@@ -509,12 +514,10 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                     saved.pattern_head,
                 ]);
             }
-            ExpressionNode::Name(_) => {
-                if let Some((reference, selected)) =
-                    super::super::selected_expression_constant(program, expression)
-                {
+            ExpressionNode::Name(path) => {
+                if let Some((reference, selected)) = direct_constant {
                     self.constant(selected, reference)?;
-                } else if let ExpressionNode::Name(path) = table.expression(expression) {
+                } else {
                     match program.symbols.get(path.symbol).kind {
                         SymbolKind::MathematicalDefinition | SymbolKind::Proposition => {
                             self.type_declaration(path.symbol)?
@@ -679,6 +682,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             }
         }
         let expressions = &program.tables.bodies.expressions;
+        let mut statements = Vec::new();
         for handle in states {
             let state = program.machine_state(*handle);
             self.contracts(state.contracts)?;
@@ -695,7 +699,8 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             if body.len() != state.construction_statement_span().len() {
                 return Err("constant dependency state has stale statements".to_owned());
             }
-            let mut statements: Vec<_> = body.iter().rev().collect();
+            statements.clear();
+            statements.extend(body.iter().rev());
             while let Some(statement) = statements.pop() {
                 // A block value's statements run inside the body.
                 for span in crate::source_resolved::block_values::statement_block_spans(
@@ -775,6 +780,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                         if native_query && self.deferred_machines.is_none() {
                             return Err("late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation".to_owned());
                         }
+                        let arguments = expressions.expression_handles(call.arguments);
                         if !native_query {
                             self.call_dependency(
                                 crate::selections::body_calls::CallSite {
@@ -783,16 +789,13 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                                     member: &call.target,
                                     requirement_application: arena::Handle::invalid(),
                                     local_receiver: call.receiver.is_empty(),
-                                    argument_count: expressions
-                                        .expression_handles(call.arguments)
-                                        .len(),
+                                    argument_count: arguments.len(),
                                 },
                                 call.target.source_span(),
                                 call.authored_call_selection.into_iter(),
                                 &call.machine_arguments,
                             )?;
                         }
-                        let arguments = expressions.expression_handles(call.arguments);
                         if arguments.len() != call.arguments.len() {
                             return Err("constant statement call has stale arguments".to_owned());
                         }
@@ -813,6 +816,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                                     let name = path
                                         .last()
                                         .ok_or("constant transition lost its callable name")?;
+                                    let values = expressions.expression_handles(target.arguments);
                                     self.call_dependency(
                                         crate::selections::body_calls::CallSite {
                                             receiver_symbol: target.receiver_symbol,
@@ -820,15 +824,12 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                                             member: name,
                                             requirement_application: arena::Handle::invalid(),
                                             local_receiver: path.len() == 1,
-                                            argument_count: expressions
-                                                .expression_handles(target.arguments)
-                                                .len(),
+                                            argument_count: values.len(),
                                         },
                                         target.source_span,
                                         target.authored_call_selection.into_iter(),
                                         &[],
                                     )?;
-                                    let values = expressions.expression_handles(target.arguments);
                                     if values.len() != target.arguments.len() {
                                         return Err(
                                             "constant transition has stale arguments".to_owned()
