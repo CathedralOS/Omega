@@ -831,8 +831,8 @@ pub(super) fn lower_operation(
                 {
                     let expected_tag = tag_cases
                         .iter()
-                        .find(|(cid, _)| cid == case)
-                        .map(|(_, tv)| *tv as i32)
+                        .find(|case_layout| case_layout.id == *case)
+                        .map(|case_layout| case_layout.tag_value as i32)
                         .unwrap_or(-1);
                     out.push(Instruction::I32Const(expected_tag));
                     out.push(Instruction::I32Eq);

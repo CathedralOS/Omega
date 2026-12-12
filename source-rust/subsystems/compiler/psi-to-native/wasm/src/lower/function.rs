@@ -22,7 +22,7 @@ use crate::wasm::codec::{DefinedFunction, FuncType, Instruction, MemArg, ValType
 use crate::wasm::lower::activation::{
     OUTCOME_RETURNED, OUTCOME_TAG_OFFSET, STATE_DONE, STATE_TAG_OFFSET, WorkerCoroutineLayout,
 };
-use crate::wasm::lower::imports_exports::{WasmImportPlan, intern_type_vec};
+use crate::wasm::lower::imports_exports::{WasmImportPlan, intern_type_ref, intern_type_vec};
 use crate::wasm::lower::scalar::scalar_to_val_type;
 use crate::wasm::lower::storage::{
     FrameAllocator, emit_addr_add, emit_addr_const, emit_addr_load, emit_memory_copy_const_len,
@@ -302,7 +302,7 @@ pub(super) fn compute_function_meta(
     };
 
     let sig = FuncType { params, results };
-    let type_idx = intern_type_vec(types, sig.clone());
+    let type_idx = intern_type_ref(types, &sig);
 
     CompiledFunctionMeta {
         machine_id: func.machine,
@@ -1256,14 +1256,14 @@ pub(super) fn try_lower_terminator_op(
             tag_ops.push(Instruction::LocalSet(src_ptr_loc));
             let tag_cases = tid_opt
                 .and_then(|tid| emit_read_sum_tag_i32(ctx.layouts, tid, src_ptr_loc, &mut tag_ops))
-                .unwrap_or_default();
+                .unwrap_or(&[]);
 
             let mut switch_cases = Vec::with_capacity(cases.len());
             for edge in cases {
                 let tag_val = tag_cases
                     .iter()
-                    .find(|(cid, _)| *cid == edge.case)
-                    .map(|(_, tv)| *tv)
+                    .find(|case_layout| case_layout.id == edge.case)
+                    .map(|case_layout| case_layout.tag_value)
                     .unwrap_or(0);
                 let target_id = block_idx_map[&edge.target];
                 let target_borrowed = block_borrowed_places

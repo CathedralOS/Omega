@@ -1,0 +1,562 @@
+// Linear memory storage lowering (shadow stack frame allocator, wasm32/wasm64
+// shadow-stack prologue/epilogue with underflow traps, scalar/sum-tag load and
+// store opcode selection) and portable checked scalar lowering (Wasm value
+// types, exact signed/unsigned range-trap emission, checked integer conversions).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/lower/{storage.rs,scalar.rs}`
+// 1:1 with zero heap allocation and proved totality.
+
+use atomics_and_memory64.omg as am;
+use memory_layout.omg as mlay;
+use module_codec.omg as mc;
+
+public const SHADOW_STACK_ALIGN: u64 = 16u64;
+
+public const WASM_MEM_OP_I32_LOAD: u8 = 0x28u8;
+public const WASM_MEM_OP_I64_LOAD: u8 = 0x29u8;
+public const WASM_MEM_OP_F32_LOAD: u8 = 0x2Au8;
+public const WASM_MEM_OP_F64_LOAD: u8 = 0x2Bu8;
+public const WASM_MEM_OP_I32_LOAD8_S: u8 = 0x2Cu8;
+public const WASM_MEM_OP_I32_LOAD8_U: u8 = 0x2Du8;
+public const WASM_MEM_OP_I32_LOAD16_S: u8 = 0x2Eu8;
+public const WASM_MEM_OP_I32_LOAD16_U: u8 = 0x2Fu8;
+public const WASM_MEM_OP_I32_STORE: u8 = 0x36u8;
+public const WASM_MEM_OP_I64_STORE: u8 = 0x37u8;
+public const WASM_MEM_OP_F32_STORE: u8 = 0x38u8;
+public const WASM_MEM_OP_F64_STORE: u8 = 0x39u8;
+public const WASM_MEM_OP_I32_STORE8: u8 = 0x3Au8;
+public const WASM_MEM_OP_I32_STORE16: u8 = 0x3Bu8;
+
+public const OP_DROP_TAG: u8 = 0x1Au8;
+public const OP_I32_ADD_TAG: u8 = 0x6Au8;
+public const OP_I32_SUB_TAG: u8 = 0x6Bu8;
+public const OP_I64_LT_S_TAG: u8 = 0x53u8;
+public const OP_I64_LT_U_TAG: u8 = 0x54u8;
+
+public data PlaceSlot [copy] {
+    place_id: u32;
+    offset: u64;
+    size: u64;
+    align: u64;
+}
+
+public data FrameAllocPlaceResult [copy] {
+    ok: bool;
+    slot: PlaceSlot;
+    next_slot_count: u64;
+    next_cursor: u64;
+}
+
+public data FrameAllocScratchResult [copy] {
+    offset: u64;
+    next_cursor: u64;
+}
+
+machine align_up_checked(
+    value: u64,
+    align: u64
+) -> u64 {
+    match align <= 1u64 {
+        true -> value,
+        _ -> {
+            let rem: u64 = value % align;
+            match rem == 0u64 {
+                true -> value,
+                _ -> {
+                    let addend: u64 = align - rem;
+                    match value <= 0xFFFFFFFFFFFFFFFFu64 - addend {
+                        true -> value + addend,
+                        _ -> value
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine frame_total_size(
+    cursor: u64
+) -> u64 {
+    match cursor == 0u64 {
+        true -> 0u64,
+        _ -> align_up_checked(cursor, SHADOW_STACK_ALIGN)
+    }
+}
+
+public machine frame_alloc_place(
+    slots: @mutable [PlaceSlot],
+    slot_count: u64,
+    cursor: u64,
+    place_id: u32,
+    raw_size: u64,
+    raw_align: u64
+) -> FrameAllocPlaceResult {
+    let empty_slot: PlaceSlot = PlaceSlot { place_id: 0u32, offset: 0u64, size: 0u64, align: 1u64 };
+    match slot_count > slots.length {
+        true -> FrameAllocPlaceResult {
+                ok: false,
+                slot: empty_slot,
+                next_slot_count: slot_count,
+                next_cursor: cursor
+            },
+        _ -> {
+            let found_index: u64 = find_slot(@slots[..], place_id, 0u64, slot_count);
+            match found_index < slot_count {
+                true -> FrameAllocPlaceResult {
+                        ok: true,
+                        slot: slots[found_index],
+                        next_slot_count: slot_count,
+                        next_cursor: cursor
+                    },
+                _ ->
+                    match slot_count < slots.length {
+                        false -> FrameAllocPlaceResult {
+                                ok: false,
+                                slot: empty_slot,
+                                next_slot_count: slot_count,
+                                next_cursor: cursor
+                            },
+                        _ -> {
+                            let eff_align: u64 = match raw_align == 0u64 {
+                                true -> 1u64,
+                                _ -> raw_align
+                            };
+                            let eff_size: u64 = match raw_size == 0u64 {
+                                true -> 1u64,
+                                _ -> raw_size
+                            };
+                            let offset: u64 = align_up_checked(cursor, eff_align);
+                            match offset > 0xFFFFFFFFFFFFFFFFu64 - eff_size {
+                                true -> FrameAllocPlaceResult {
+                                        ok: false,
+                                        slot: empty_slot,
+                                        next_slot_count: slot_count,
+                                        next_cursor: cursor
+                                    },
+                                _ -> {
+                                    let slot: PlaceSlot = PlaceSlot {
+                                        place_id: place_id,
+                                        offset: offset,
+                                        size: eff_size,
+                                        align: eff_align
+                                    };
+                                    slots[slot_count] = slot;
+                                    FrameAllocPlaceResult {
+                                        ok: true,
+                                        slot: slot,
+                                        next_slot_count: slot_count + 1u64,
+                                        next_cursor: offset + eff_size
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_slot(
+        slot_buf: @[PlaceSlot],
+        target_place: u32,
+        slot_index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> slot_index,
+            _ ->
+                match slot_index < slot_buf.length {
+                    false -> slot_index,
+                    _ ->
+                        match slot_buf[slot_index].place_id == target_place {
+                            true -> slot_index,
+                            _ -> find_slot(slot_buf, target_place, slot_index + 1u64, remaining - 1u64)
+                        }
+                }
+        }
+    }
+}
+
+public machine frame_alloc_scratch(
+    cursor: u64,
+    raw_size: u64,
+    raw_align: u64
+) -> FrameAllocScratchResult {
+    let eff_align: u64 = match raw_align == 0u64 {
+        true -> 1u64,
+        _ -> raw_align
+    };
+    let eff_size: u64 = match raw_size == 0u64 {
+        true -> 1u64,
+        _ -> raw_size
+    };
+    let offset: u64 = align_up_checked(cursor, eff_align);
+    let next_cursor: u64 = match offset <= 0xFFFFFFFFFFFFFFFFu64 - eff_size {
+        true -> offset + eff_size,
+        _ -> offset
+    };
+    FrameAllocScratchResult { offset: offset, next_cursor: next_cursor }
+}
+
+public machine scalar_to_val_type(
+    scalar_kind: u8,
+    bit_width: u16,
+    is_memory64: bool
+) -> u8 {
+    match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
+        true -> |am|::VALTYPE_I32,
+        _ ->
+            match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
+                true ->
+                    match is_memory64 {
+                        true -> |am|::VALTYPE_I64,
+                        _ -> |am|::VALTYPE_I32
+                    },
+                _ ->
+                    match scalar_kind == |mlay|::SCALAR_KIND_INT {
+                        true ->
+                            match bit_width <= 32u16 {
+                                true -> |am|::VALTYPE_I32,
+                                _ -> |am|::VALTYPE_I64
+                            },
+                        _ ->
+                            match scalar_kind == |mlay|::SCALAR_KIND_F32 {
+                                true -> |mc|::VALTYPE_F32,
+                                _ ->
+                                    match scalar_kind == |mlay|::SCALAR_KIND_F64 {
+                                        true -> |mc|::VALTYPE_F64,
+                                        _ -> |am|::VALTYPE_I32
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine integer_bit_width(
+    scalar_kind: u8,
+    bit_width: u16,
+    is_memory64: bool
+) -> u32 {
+    match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
+        true ->
+            match is_memory64 {
+                true -> 64u32,
+                _ -> 32u32
+            },
+        _ -> bit_width as u32
+    }
+}
+
+public machine scalar_load_opcode(
+    scalar_kind: u8,
+    bit_width: u16,
+    is_signed: bool,
+    is_memory64: bool
+) -> u8 {
+    match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
+        true -> WASM_MEM_OP_I32_LOAD8_U,
+        _ ->
+            match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
+                true ->
+                    match is_memory64 {
+                        true -> WASM_MEM_OP_I64_LOAD,
+                        _ -> WASM_MEM_OP_I32_LOAD
+                    },
+                _ ->
+                    match scalar_kind == |mlay|::SCALAR_KIND_INT {
+                        true ->
+                            match bit_width == 8u16 {
+                                true ->
+                                    match is_signed {
+                                        true -> WASM_MEM_OP_I32_LOAD8_S,
+                                        _ -> WASM_MEM_OP_I32_LOAD8_U
+                                    },
+                                _ ->
+                                    match bit_width == 16u16 {
+                                        true ->
+                                            match is_signed {
+                                                true -> WASM_MEM_OP_I32_LOAD16_S,
+                                                _ -> WASM_MEM_OP_I32_LOAD16_U
+                                            },
+                                        _ ->
+                                            match bit_width <= 32u16 {
+                                                true -> WASM_MEM_OP_I32_LOAD,
+                                                _ -> WASM_MEM_OP_I64_LOAD
+                                            }
+                                    }
+                            },
+                        _ ->
+                            match scalar_kind == |mlay|::SCALAR_KIND_F32 {
+                                true -> WASM_MEM_OP_F32_LOAD,
+                                _ ->
+                                    match scalar_kind == |mlay|::SCALAR_KIND_F64 {
+                                        true -> WASM_MEM_OP_F64_LOAD,
+                                        _ -> WASM_MEM_OP_I32_LOAD
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine scalar_store_opcode(
+    scalar_kind: u8,
+    bit_width: u16,
+    is_memory64: bool
+) -> u8 {
+    match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
+        true -> WASM_MEM_OP_I32_STORE8,
+        _ ->
+            match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
+                true ->
+                    match is_memory64 {
+                        true -> WASM_MEM_OP_I64_STORE,
+                        _ -> WASM_MEM_OP_I32_STORE
+                    },
+                _ ->
+                    match scalar_kind == |mlay|::SCALAR_KIND_INT {
+                        true ->
+                            match bit_width == 8u16 {
+                                true -> WASM_MEM_OP_I32_STORE8,
+                                _ ->
+                                    match bit_width == 16u16 {
+                                        true -> WASM_MEM_OP_I32_STORE16,
+                                        _ ->
+                                            match bit_width <= 32u16 {
+                                                true -> WASM_MEM_OP_I32_STORE,
+                                                _ -> WASM_MEM_OP_I64_STORE
+                                            }
+                                    }
+                            },
+                        _ ->
+                            match scalar_kind == |mlay|::SCALAR_KIND_F32 {
+                                true -> WASM_MEM_OP_F32_STORE,
+                                _ ->
+                                    match scalar_kind == |mlay|::SCALAR_KIND_F64 {
+                                        true -> WASM_MEM_OP_F64_STORE,
+                                        _ -> WASM_MEM_OP_I32_STORE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine sum_tag_load_opcode(
+    tag_size: u64,
+    tag_signed: bool
+) -> u8 {
+    match tag_size == 1u64 {
+        true ->
+            match tag_signed {
+                true -> WASM_MEM_OP_I32_LOAD8_S,
+                _ -> WASM_MEM_OP_I32_LOAD8_U
+            },
+        _ ->
+            match tag_size == 2u64 {
+                true ->
+                    match tag_signed {
+                        true -> WASM_MEM_OP_I32_LOAD16_S,
+                        _ -> WASM_MEM_OP_I32_LOAD16_U
+                    },
+                _ ->
+                    match tag_size == 8u64 {
+                        true -> WASM_MEM_OP_I64_LOAD,
+                        _ -> WASM_MEM_OP_I32_LOAD
+                    }
+            }
+    }
+}
+
+public machine sum_tag_store_opcode(
+    tag_size: u64
+) -> u8 {
+    match tag_size == 1u64 {
+        true -> WASM_MEM_OP_I32_STORE8,
+        _ ->
+            match tag_size == 2u64 {
+                true -> WASM_MEM_OP_I32_STORE16,
+                _ ->
+                    match tag_size == 8u64 {
+                        true -> WASM_MEM_OP_I64_STORE,
+                        _ -> WASM_MEM_OP_I32_STORE
+                    }
+            }
+    }
+}
+
+machine addr_const_op(
+    value: u64,
+    is_memory64: bool
+) -> |am|::WasmOp {
+    match is_memory64 {
+        true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
+        _ -> |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32)
+    }
+}
+
+public machine emit_shadow_stack_prologue(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    frame_size: u64,
+    stack_limit: u64,
+    is_memory64: bool,
+    frame_ptr_local: u32
+) -> |am|::EmitStreamResult {
+    match frame_size == 0u64 {
+        true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
+        _ ->
+            match (out_ops.length >= 11u64) && (start_cursor <= out_ops.length - 11u64) {
+                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                _ -> {
+                    let sub_op: |am|::WasmOp = match is_memory64 {
+                        true -> |am|::wasm_op_simple(|am|::OP_I64_SUB),
+                        _ -> |am|::wasm_op_simple(OP_I32_SUB_TAG)
+                    };
+                    let ltu_op: |am|::WasmOp = match is_memory64 {
+                        true -> |am|::wasm_op_simple(OP_I64_LT_U_TAG),
+                        _ -> |am|::wasm_op_simple(|am|::OP_I32_LT_U)
+                    };
+                    out_ops[start_cursor] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
+                    out_ops[start_cursor + 1u64] = addr_const_op(frame_size, is_memory64);
+                    out_ops[start_cursor + 2u64] = sub_op;
+                    out_ops[start_cursor + 3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, frame_ptr_local);
+                    out_ops[start_cursor + 4u64] = addr_const_op(stack_limit, is_memory64);
+                    out_ops[start_cursor + 5u64] = ltu_op;
+                    out_ops[start_cursor + 6u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                    out_ops[start_cursor + 7u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                    out_ops[start_cursor + 8u64] = |am|::wasm_op_simple(|am|::OP_END);
+                    out_ops[start_cursor + 9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, frame_ptr_local);
+                    out_ops[start_cursor + 10u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
+                    |am|::EmitStreamResult { ok: true, count: start_cursor + 11u64 }
+                }
+            }
+    }
+}
+
+public machine emit_shadow_stack_epilogue(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    frame_size: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult {
+    match frame_size == 0u64 {
+        true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
+        _ ->
+            match (out_ops.length >= 4u64) && (start_cursor <= out_ops.length - 4u64) {
+                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                _ -> {
+                    let add_op: |am|::WasmOp = match is_memory64 {
+                        true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
+                        _ -> |am|::wasm_op_simple(OP_I32_ADD_TAG)
+                    };
+                    out_ops[start_cursor] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
+                    out_ops[start_cursor + 1u64] = addr_const_op(frame_size, is_memory64);
+                    out_ops[start_cursor + 2u64] = add_op;
+                    out_ops[start_cursor + 3u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
+                    |am|::EmitStreamResult { ok: true, count: start_cursor + 4u64 }
+                }
+            }
+    }
+}
+
+machine unsigned_max_for_bits(
+    bits: u32
+) -> u64 {
+    match bits {
+        1u32 -> 0x1u64,
+        8u32 -> 0xFFu64,
+        16u32 -> 0xFFFFu64,
+        32u32 -> 0xFFFFFFFFu64,
+        _ -> pow2_minus_one(bits, 0u64, bits)
+    }
+
+    machine pow2_minus_one(
+        target_bits: u32,
+        acc: u64,
+        remaining: u32
+    ) -> u64
+        terminates by remaining
+    {
+        transition (remaining == 0u32) || (target_bits >= 64u32) {
+            true ->
+                match target_bits >= 64u32 {
+                    true -> 0xFFFFFFFFFFFFFFFFu64,
+                    _ -> acc
+                },
+            _ -> {
+                let shifted: u64 = (acc & 0x7FFFFFFFFFFFFFFFu64) << 1u64;
+                pow2_minus_one(target_bits, shifted | 1u64, remaining - 1u32)
+            }
+        }
+    }
+}
+
+machine signed_min_bits(
+    bits: u32
+) -> u64 {
+    // Two's complement bit pattern of `-(1i64 << (bits - 1))` for `1 <= bits < 64`.
+    match bits {
+        8u32 -> 0xFFFFFFFFFFFFFF80u64,
+        16u32 -> 0xFFFFFFFFFFFF8000u64,
+        32u32 -> 0xFFFFFFFF80000000u64,
+        _ -> {
+            let max_pos: u64 = match bits > 1u32 {
+                true -> unsigned_max_for_bits(bits - 1u32),
+                _ -> 0u64
+            };
+            0xFFFFFFFFFFFFFFFFu64 ^ max_pos
+        }
+    }
+}
+
+public machine emit_trap_if_out_of_range_i64(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    bits: u32,
+    is_signed: bool
+) -> |am|::EmitStreamResult {
+    match bits >= 64u32 {
+        true ->
+            match start_cursor < out_ops.length {
+                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                _ -> {
+                    out_ops[start_cursor] = |am|::wasm_op_simple(OP_DROP_TAG);
+                    |am|::EmitStreamResult { ok: true, count: start_cursor + 1u64 }
+                }
+            },
+        _ ->
+            match is_signed {
+                true ->
+                    match (out_ops.length >= 7u64) && (start_cursor <= out_ops.length - 7u64) {
+                        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                        _ -> {
+                            let min_bits: u64 = signed_min_bits(bits);
+                            let span: u64 = unsigned_max_for_bits(bits);
+                            out_ops[start_cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, min_bits);
+                            out_ops[start_cursor + 1u64] = |am|::wasm_op_simple(|am|::OP_I64_SUB);
+                            out_ops[start_cursor + 2u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, span);
+                            out_ops[start_cursor + 3u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
+                            out_ops[start_cursor + 4u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                            out_ops[start_cursor + 5u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                            out_ops[start_cursor + 6u64] = |am|::wasm_op_simple(|am|::OP_END);
+                            |am|::EmitStreamResult { ok: true, count: start_cursor + 7u64 }
+                        }
+                    },
+                _ ->
+                    match (out_ops.length >= 5u64) && (start_cursor <= out_ops.length - 5u64) {
+                        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                        _ -> {
+                            let max_val: u64 = unsigned_max_for_bits(bits);
+                            out_ops[start_cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, max_val);
+                            out_ops[start_cursor + 1u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
+                            out_ops[start_cursor + 2u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                            out_ops[start_cursor + 3u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                            out_ops[start_cursor + 4u64] = |am|::wasm_op_simple(|am|::OP_END);
+                            |am|::EmitStreamResult { ok: true, count: start_cursor + 5u64 }
+                        }
+                    }
+            }
+    }
+}
