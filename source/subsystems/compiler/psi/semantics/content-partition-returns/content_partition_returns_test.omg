@@ -396,3 +396,23 @@ public machine test_casts_ascending_tail_and_merge()
     let missing_entry: |pcb|::CastEntry = |pcb|::CastEntry { edge: 9u64, place: 99u64, domain: 9u64 };
     assert_true(!|pcb|::casts_contains(@merged_casts, missing_entry));
 }
+
+public machine test_flat_separated_key_groups_match()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+{
+    let separated_keys: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let separated_spans: [|ret|::SeparatedKeySpan; 2] = [
+        |ret|::SeparatedKeySpan { start_index: 0u64, end_index: 2u64 },
+        |ret|::SeparatedKeySpan { start_index: 2u64, end_index: 5u64 }
+    ];
+    let match_group_0: [u64; 2] = [10u64, 20u64];
+    let match_group_1: [u64; 3] = [30u64, 40u64, 50u64];
+    let mismatch_keys: [u64; 2] = [10u64, 30u64];
+    let mismatch_len: [u64; 1] = [10u64];
+
+    assert_true(|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @match_group_0[..]));
+    assert_true(|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @match_group_1[..]));
+    assert_true(!|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @mismatch_keys[..]));
+    assert_true(!|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @mismatch_len[..]));
+}
