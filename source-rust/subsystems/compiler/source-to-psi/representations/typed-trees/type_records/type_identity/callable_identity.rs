@@ -709,7 +709,26 @@ impl TypedTrees {
         scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
         requirement: &StateSignature,
     ) -> Option<(Vec<String>, String, usize)> {
-        self.requirement_definition_types_with_sources(scope, requirement, &[], None)
+        self.requirement_definition_types_with_sources(scope, requirement, &[], None, None)
+    }
+
+    pub(crate) fn requirement_definition_types_with_region_projection(
+        &self,
+        scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+        requirement: &StateSignature,
+        region_projection: Option<
+            &dyn Fn(
+                super::identity_context::SignatureRegion,
+            ) -> super::identity_context::SignatureRegion,
+        >,
+    ) -> Option<(Vec<String>, String, usize)> {
+        self.requirement_definition_types_with_sources(
+            scope,
+            requirement,
+            &[],
+            None,
+            region_projection,
+        )
     }
 
     pub fn exact_requirement_definition_types(
@@ -724,6 +743,7 @@ impl TypedTrees {
             requirement,
             exact_sources,
             Some(&missing),
+            None,
         );
         (!missing.get()).then_some(result).flatten()
     }
@@ -734,6 +754,11 @@ impl TypedTrees {
         requirement: &StateSignature,
         exact_sources: &[(source_text::SourceId, [u8; 32])],
         missing_owner: Option<&std::cell::Cell<bool>>,
+        region_projection: Option<
+            &dyn Fn(
+                super::identity_context::SignatureRegion,
+            ) -> super::identity_context::SignatureRegion,
+        >,
     ) -> Option<(Vec<String>, String, usize)> {
         let owner = scope.declaration;
         let owner_type_parameters = self.trait_type_parameters(owner);
@@ -757,13 +782,17 @@ impl TypedTrees {
             ));
         }
         scope.with_identity_scopes(self, |application_scopes| {
-            self.signature_definition_types(
-                super::callable_type_binders(owner.symbol, (&type_parameters).into()),
-                (requirement.symbol, requirement.symbol),
-                &[
-                    (owner.symbol, owner.lifetime_parameters.len()),
-                    (requirement_lifetime_owner, formals.len()),
-                ],
+            self.signature_types_in_context(
+                super::identity_context::SignatureTypeIdentityContext {
+                    binders: super::callable_type_binders(owner.symbol, (&type_parameters).into()),
+                    signature: (requirement.symbol, requirement.symbol),
+                    lifetime_owners: &[
+                        (owner.symbol, owner.lifetime_parameters.len()),
+                        (requirement_lifetime_owner, formals.len()),
+                    ],
+                    substitutions: &scope.substitutions,
+                    region_projection,
+                },
                 self.state_signature_parameters(requirement),
                 requirement.return_type,
                 &super::identity_context::TypeIdentityContext {

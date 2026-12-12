@@ -45,9 +45,11 @@ pub use applied_identities::{
     portable_applied_type_identity,
 };
 pub(crate) use applied_identities::{
-    applied_index_identity_with_records, local_trait_application_identity,
+    CanonicalServiceRegions, applied_index_identity_with_records, local_trait_application_identity,
     local_trait_contract_identity, normalized_const_index_expression_identity,
-    normalized_domain_index, portable_bound_type_argument_identity,
+    normalized_domain_index, portable_applied_index_identity_with_region_projection,
+    portable_applied_lifetime_identity_with_region_projection,
+    portable_applied_type_identity_with_region_projection, portable_bound_type_argument_identity,
     portable_trait_application_identity, scoped_index_identity, scoped_scalar_argument_matches,
 };
 pub use callable_identity::{

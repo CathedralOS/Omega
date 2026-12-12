@@ -1999,3 +1999,356 @@ reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptC
         "iretq with live undischarged InterruptAcknowledgement must be rejected: {negative_verdicts:?}"
     );
 }
+
+#[test]
+fn installed_interrupt_work_with_lifetime_qualified_state_checks_and_rejects_mismatch() {
+    use crate::RouteVerdict;
+    use crate::tests::build_purpose::symbol;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+
+    let core = [
+        core!("memory/access.omg"),
+        core!("proof/algebra.omg"),
+        core!("hardware/assembly.omg"),
+        core!("hardware/assembly_model.omg"),
+        core!("memory/content.omg"),
+        core!("types/conversion.omg"),
+        core!("hardware/device.omg"),
+        core!("memory/extent.omg"),
+        core!("hardware/interrupt.omg"),
+        core!("memory/layout.omg"),
+        core!("math/nat.omg"),
+        core!("types/never.omg"),
+        core!("types/option.omg"),
+        core!("types/reflect.omg"),
+        core!("memory/representation.omg"),
+        core!("memory/run.omg"),
+        core!("hardware/static_interrupt.omg"),
+    ];
+
+    let source = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data InterruptContext { value: u64; }
+public data WorkState<'ram> { ram: @'ram mutable u64; }
+public boundary trait FatalVector {
+    machine enter(context: @InterruptContext) reaches none crashes? Abort ensures false;
+}
+public boundary trait TimerVector {
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes? Trap;
+}
+FatalHandler satisfies FatalVector {
+    machine enter(context: @InterruptContext) reaches none crashes? Abort ensures false {
+        crash Abort;
+    }
+}
+TimerHandler satisfies TimerVector {
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes? Trap
+    {
+        |static_interrupt|::complete_installed_interrupt::<Ack::complete>(acknowledgement);
+    }
+}
+Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    {
+        asm { out 0x20, 0x20 }
+    }
+}
+public data InterruptTable { value: u64; }
+TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan {
+            entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8
+        };
+        |layout|::layout_plan_place_private::<TimerSlot>(base, 8)
+    }
+}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, |reflect|::callable(TimerVector::enter)> {}
+public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none {
+    !accepted || table.value == 1u64
+}
+Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {
+    machine validate(table: @InterruptTable) -> bool reaches none ensures valid_table(result, table) {
+        transition table.value == 1u64 {
+            true -> true,
+            false -> false
+        }
+    }
+}
+machine loop_forever<'ram>(state: @mutable WorkState<'ram>) -> |never|::Never reaches none crashes? Trap terminates? {
+    $state.ram = $state.ram +% 1u64;
+    loop_forever(state)
+}
+Work<'ram> satisfies |static_interrupt|::StaticInterruptWorkWithState<InterruptContext, WorkState<'ram>> {
+    machine run(context: @InterruptContext, state: @mutable WorkState<'ram>) -> |never|::Never
+    reaches none
+    crashes? Trap
+    terminates?
+    {
+        let _c: u64 = context.value;
+        loop_forever(state)
+    }
+}
+public boundary trait Registrar {
+    machine install<'ram,
+        const Fatal: FatalVector::enter,
+        const Timer: TimerVector::enter
+    >(
+        table: @mutable InterruptTable,
+        gdt: @mutable [u64; 2],
+        task_state: @[u8; 104],
+        stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+        arrivals: @[|static_interrupt|::StaticInterruptArrival],
+        context: @InterruptContext,
+        work_state: @mutable WorkState<'ram>
+    ) -> bool
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+    invokes |static_interrupt|::StaticInterruptWorkWithState<InterruptContext, WorkState<'ram>>
+    crashes? Trap
+    terminates?
+    ensures result == false;
+}
+public CheckedRegistrar satisfies Registrar {
+    machine install<'ram,
+        const Fatal: FatalVector::enter,
+        const Timer: TimerVector::enter
+    >(
+        table: @mutable InterruptTable,
+        gdt: @mutable [u64; 2],
+        task_state: @[u8; 104],
+        stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+        arrivals: @[|static_interrupt|::StaticInterruptArrival],
+        context: @InterruptContext,
+        work_state: @mutable WorkState<'ram>
+    ) -> bool
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+    invokes |static_interrupt|::StaticInterruptWorkWithState<InterruptContext, WorkState<'ram>>
+    crashes? Trap
+    terminates?
+    ensures result == false
+    {
+        |static_interrupt|::X86StaticInterruptScope::run_with_state::<
+            Registrar::install<Fatal, Timer>,
+            TimerSlot,
+            InterruptTable,
+            InterruptContext,
+            WorkState<'ram>,
+            valid_table,
+            Validator::validate,
+            Work::<'ram>::run,
+            Ack::complete,
+            2
+        >(table, gdt, task_state, stacks, arrivals, context, work_state)
+    }
+}
+machine main<'ram>(
+    table: @mutable InterruptTable,
+    gdt: @mutable [u64; 2],
+    task_state: @[u8; 104],
+    stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+    arrivals: @[|static_interrupt|::StaticInterruptArrival],
+    context: @InterruptContext,
+    work_state: @mutable WorkState<'ram>
+) -> bool
+reaches |assembly|::MachineControl + |assembly|::PortIo + Registrar
+invokes Registrar
+invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+invokes |static_interrupt|::StaticInterruptWorkWithState<InterruptContext, WorkState<'ram>>
+crashes? Trap
+terminates?
+{
+    Registrar::install::<FatalHandler::enter, TimerHandler::enter>(
+        table, gdt, task_state, stacks, arrivals, context, work_state
+    )
+}
+"#;
+
+    let program = frontier_with_core(source, "", DependencyScope::Product, &core);
+    let slot = program
+        .traits
+        .iter()
+        .find(|(_, t)| program.symbols.name(t.symbol) == "Registrar")
+        .unwrap()
+        .1
+        .symbol;
+    let provider = program
+        .conformances
+        .iter()
+        .find(|(_, c)| program.symbols.name(c.symbol) == "CheckedRegistrar")
+        .unwrap()
+        .1
+        .symbol;
+    let prepared = crate::preparation::prepare_typed_trees(
+        program,
+        &[],
+        &[crate::preparation::SelectedDeclaration::Provider(
+            crate::preparation::SelectedProvider {
+                declaration: provider,
+                application: None,
+            },
+        )],
+    )
+    .expect("lifetime-qualified static interrupt fixture must prepare");
+    let entry = symbol(prepared.trees(), "main");
+    let lowered = crate::lowering::prepare_compilation(
+        &prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[crate::lowering::Supply { slot, provider }],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("lifetime-qualified static interrupt fixture must lower");
+    let verdicts = crate::judge_compilation(lowered.program);
+    assert!(
+        verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "installed interrupt with lifetime-qualified WorkState<'ram> and Work::<'ram>::run must accept: {verdicts:?}"
+    );
+
+    // Negative twin: supplying Work::<'other>::run for WorkState<'ram> must be refused.
+    let mismatch = source
+        .replace("machine install<'ram,", "machine install<'ram, 'other,")
+        .replace("Work::<'ram>::run", "Work::<'other>::run");
+    let bad_program = frontier_with_core(&mismatch, "", DependencyScope::Product, &core);
+    let bad_provider = bad_program
+        .conformances
+        .iter()
+        .find(|(_, c)| bad_program.symbols.name(c.symbol) == "CheckedRegistrar")
+        .unwrap()
+        .1
+        .symbol;
+    assert!(
+        crate::preparation::prepare_typed_trees(
+            bad_program,
+            &[],
+            &[crate::preparation::SelectedDeclaration::Provider(
+                crate::preparation::SelectedProvider {
+                    declaration: bad_provider,
+                    application: None,
+                },
+            )],
+        )
+        .is_err(),
+        "mismatched callback lifetime on X86StaticInterruptScope::run_with_state must be refused"
+    );
+
+    // Negative twin: canonicalizing captured lifetimes must not conflate
+    // distinct lifetime-bearing state types in `invokes` ceilings.
+    let wrong_service_state = source
+        .replacen(
+            "public data WorkState<'ram> {",
+            "public data OtherState<'ram> {\n    counter: @'ram mutable u64;\n}\n\npublic data WorkState<'ram> {",
+            1,
+        )
+        .replace(
+            "invokes |static_interrupt|::StaticInterruptWorkWithState<InterruptContext, WorkState<'ram>>\ncrashes? Trap\nterminates?\n{",
+            "invokes |static_interrupt|::StaticInterruptWorkWithState<InterruptContext, OtherState<'ram>>\ncrashes? Trap\nterminates?\n{",
+        );
+    let wrong_program =
+        frontier_with_core(&wrong_service_state, "", DependencyScope::Product, &core);
+    let wrong_slot = wrong_program
+        .traits
+        .iter()
+        .find(|(_, t)| wrong_program.symbols.name(t.symbol) == "Registrar")
+        .unwrap()
+        .1
+        .symbol;
+    let wrong_provider = wrong_program
+        .conformances
+        .iter()
+        .find(|(_, c)| wrong_program.symbols.name(c.symbol) == "CheckedRegistrar")
+        .unwrap()
+        .1
+        .symbol;
+    let wrong_entry = wrong_program
+        .machines
+        .iter()
+        .find(|(_, m)| wrong_program.symbols.name(m.symbol) == "main")
+        .unwrap()
+        .1
+        .symbol;
+    let wrong_prepared = crate::preparation::prepare_typed_trees(
+        wrong_program,
+        &[],
+        &[crate::preparation::SelectedDeclaration::Provider(
+            crate::preparation::SelectedProvider {
+                declaration: wrong_provider,
+                application: None,
+            },
+        )],
+    )
+    .expect("wrong-service-state twin must prepare");
+    let wrong_lowered = crate::lowering::prepare_compilation(
+        &wrong_prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[wrong_entry],
+            subjects: &[],
+            purpose: DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[crate::lowering::Supply {
+                slot: wrong_slot,
+                provider: wrong_provider,
+            }],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("wrong-service-state twin must lower");
+    let wrong_verdicts = crate::judge_compilation(wrong_lowered.program);
+    assert!(
+        wrong_verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { exceeded, .. })
+                if exceeded
+                    .iter()
+                    .any(|item| item.axis == crate::effects::ceilings::Axis::Entries)
+        )),
+        "distinct lifetime-bearing service state type must still be rejected by invokes ceiling: {wrong_verdicts:?}"
+    );
+}

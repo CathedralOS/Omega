@@ -58,6 +58,12 @@ pub(crate) mod applied_receivers {
         program: &crate::source_state::TypedTrees,
         scopes: &[AppliedTraitScope<'_>],
         identities: &mut ProviderIdentityTable,
+        region_projection: Option<
+            &dyn Fn(
+                crate::source_state::type_identity::identity_context::SignatureRegion,
+            )
+                -> crate::source_state::type_identity::identity_context::SignatureRegion,
+        >,
     ) -> Result<Vec<ServiceReceiverApplication>, Diagnostic> {
         let mut applications = Vec::with_capacity(scopes.len());
         // Parents still distinguish service contracts when they add no methods.
@@ -67,8 +73,11 @@ pub(crate) mod applied_receivers {
             let type_parameters = program.trait_type_parameters(scope.declaration);
             let mut argument_identities = Vec::with_capacity(type_parameters.len());
             for parameter in type_parameters {
-                let Some(identity) = scope.portable_parameter_identity(program, parameter.symbol)
-                else {
+                let Some(identity) = scope.portable_parameter_identity_with_region_projection(
+                    program,
+                    parameter.symbol,
+                    region_projection,
+                ) else {
                     return Ok(Vec::new());
                 };
                 let text = program
@@ -76,7 +85,9 @@ pub(crate) mod applied_receivers {
                     .ok_or_else(|| unavailable("a receiver type argument has no exact identity"))?;
                 argument_identities.push(identities.intern(&text));
             }
-            let Some(lifetimes) = scope.portable_lifetime_arguments(program) else {
+            let Some(lifetimes) = scope
+                .portable_lifetime_arguments_with_region_projection(program, region_projection)
+            else {
                 return Ok(Vec::new());
             };
             let lifetime_argument_identities = lifetimes
@@ -106,7 +117,7 @@ pub(crate) mod applied_receivers {
                 });
             }
             let application = scope
-                .portable_application_identity(program)
+                .portable_application_identity_with_region_projection(program, region_projection)
                 .and_then(|identity| program.type_identity_text(identity))
                 .ok_or_else(|| unavailable("the receiver application has no exact identity"))?;
             applications.push(ServiceReceiverApplication {
@@ -463,6 +474,25 @@ pub fn from_typed_application<'program>(
     context: ProviderPlanningContext<'program>,
     root: AppliedTraitScope<'program>,
 ) -> Result<ProjectedServiceSurface<'program>, diagnostics::Diagnostic> {
+    from_typed_application_with_regions(context, root, false)
+}
+
+/// Project a canonical boundary service schema for the service namespace
+/// (`reaches`, `invokes`, `ServiceDeclaration`): captured caller lifetimes in
+/// the service application are alpha-canonicalized in encounter order to
+/// `region(owner(schema), ordinal(0..K))` and method binders shift to `K..`.
+pub fn from_typed_service_application<'program>(
+    context: ProviderPlanningContext<'program>,
+    root: AppliedTraitScope<'program>,
+) -> Result<ProjectedServiceSurface<'program>, diagnostics::Diagnostic> {
+    from_typed_application_with_regions(context, root, true)
+}
+
+fn from_typed_application_with_regions<'program>(
+    context: ProviderPlanningContext<'program>,
+    root: AppliedTraitScope<'program>,
+    canonical_service_regions: bool,
+) -> Result<ProjectedServiceSurface<'program>, diagnostics::Diagnostic> {
     let program = context.typed;
     let trait_definition = root.declaration;
     let symbol = trait_definition.symbol;
@@ -493,6 +523,23 @@ pub fn from_typed_application<'program>(
     };
     let memberships = super::memberships::ServiceMemberships::new(program);
     let scopes = applied_receivers::collect_scopes(program, root)?;
+    let canonical = canonical_service_regions
+        .then(crate::source_state::type_identity::CanonicalServiceRegions::new);
+    if let Some(canonical) = &canonical
+        && let Some(root_scope) = scopes.first()
+    {
+        let project = |region| canonical.project_application(region);
+        let _ = root_scope
+            .portable_application_identity_with_region_projection(program, Some(&project));
+    }
+    let project_method = canonical
+        .as_ref()
+        .map(|canonical| move |region| canonical.project_method(region));
+    let method_projection: Option<
+        &dyn Fn(
+            crate::source_state::type_identity::identity_context::SignatureRegion,
+        ) -> crate::source_state::type_identity::identity_context::SignatureRegion,
+    > = project_method.as_ref().map(|project| project as &_);
     for scope in scopes.iter().rev() {
         collect_service_methods(
             program,
@@ -502,10 +549,15 @@ pub fn from_typed_application<'program>(
             &mut methods,
             &mut identities,
             &memberships,
+            method_projection,
         )?;
     }
-    let receiver_applications =
-        applied_receivers::receiver_applications(program, &scopes, &mut identities)?;
+    let receiver_applications = if let Some(canonical) = &canonical {
+        let project = |region| canonical.project_application(region);
+        applied_receivers::receiver_applications(program, &scopes, &mut identities, Some(&project))?
+    } else {
+        applied_receivers::receiver_applications(program, &scopes, &mut identities, None)?
+    };
     Ok(ProjectedServiceSurface {
         program,
         schema: ProviderSchemaDeclaration::BoundaryTrait(trait_definition.symbol),
@@ -556,6 +608,7 @@ pub fn from_boundary_token<'program>(
         &mut methods,
         &mut identities,
         &super::memberships::ServiceMemberships::new(program),
+        None,
     )?;
     let [method] = methods.as_slice() else {
         return Err(projection_failure(
@@ -863,6 +916,7 @@ pub fn project_boundary_machine_schema<'program>(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_service_methods<'a>(
     program: &crate::source_state::TypedTrees,
     scope: &AppliedTraitScope<'_>,
@@ -871,6 +925,11 @@ fn collect_service_methods<'a>(
     methods: &mut Vec<ServiceMethod>,
     identities: &mut ProviderIdentityTable,
     memberships: &super::memberships::ServiceMemberships<'_>,
+    region_projection: Option<
+        &dyn Fn(
+            crate::source_state::type_identity::identity_context::SignatureRegion,
+        ) -> crate::source_state::type_identity::identity_context::SignatureRegion,
+    >,
 ) -> Result<(), diagnostics::Diagnostic> {
     let trait_definition = scope.declaration;
     for signature in signatures {
@@ -883,7 +942,11 @@ fn collect_service_methods<'a>(
             continue;
         }
         let (parameter_types, result_type, _) = program
-            .requirement_definition_types(scope, signature)
+            .requirement_definition_types_with_region_projection(
+                scope,
+                signature,
+                region_projection,
+            )
             .ok_or_else(|| {
                 projection_failure(
                     program,
@@ -1323,7 +1386,7 @@ fn service_surface_name(
     {
         Some(program.trait_declaration_path(scope.declaration))
     } else {
-        program.type_identity_text(scope.portable_application_identity(program)?)
+        program.type_identity_text(scope.canonical_service_application_identity(program)?)
     }
 }
 

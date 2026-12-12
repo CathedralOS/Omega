@@ -110,6 +110,10 @@ enum ServiceOrigin {
         argument_owner: SymbolHandle,
         application: TypeIdentityId,
     },
+    ServiceApplication {
+        declaration: SymbolHandle,
+        application: TypeIdentityId,
+    },
     Named {
         declaration: SymbolHandle,
         capture: Handle<crate::source_state::CapturedMachineApplication>,
@@ -352,6 +356,24 @@ impl PreparedServiceCatalog {
                     projection::from_typed_application(context, scope.clone()),
                     &[],
                 );
+                if let Some(canonical_id) = scope.canonical_service_application_identity(program)
+                    && scope.portable_application_identity(program) != Some(canonical_id)
+                {
+                    let service_origin = ServiceOrigin::ServiceApplication {
+                        declaration: scope.declaration.symbol,
+                        application: canonical_id,
+                    };
+                    if !catalog.has_origin(service_origin) {
+                        catalog.retain(
+                            context,
+                            exact_toolchain_sources,
+                            service_origin,
+                            schema,
+                            projection::from_typed_service_application(context, scope.clone()),
+                            &[],
+                        );
+                    }
+                }
             });
         }
 
