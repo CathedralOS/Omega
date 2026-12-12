@@ -640,6 +640,114 @@ fn a_returned_window_is_a_complete_family_within_its_enclosing_backing() {
 }
 
 #[test]
+fn window_reference_resolves_each_capture_once_and_checks_view_authority() {
+    use terminal_psi::{ArrayExtent, StructuralAccess, StructuralTypeShape};
+    let element = structural_decl(
+        1,
+        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean),
+    );
+    let array = structural_decl(
+        2,
+        StructuralTypeShape::FixedArray {
+            element: element.id,
+            length: ArrayExtent::Literal(2),
+        },
+    );
+    let view = structural_decl(
+        3,
+        StructuralTypeShape::ElementView {
+            element: element.id,
+            access: None,
+        },
+    );
+    let reference = structural_decl(
+        4,
+        StructuralTypeShape::Reference {
+            referent: array.id,
+            access: StructuralAccess::SharedBorrow,
+        },
+    );
+    let writable = structural_decl(
+        5,
+        StructuralTypeShape::Reference {
+            referent: array.id,
+            access: StructuralAccess::MutableBorrow,
+        },
+    );
+    let outer = structural_decl(
+        6,
+        StructuralTypeShape::FixedArray {
+            element: array.id,
+            length: ArrayExtent::Literal(2),
+        },
+    );
+    let types = [&element, &array, &view, &reference, &writable, &outer];
+    let position = (BlockId::new(1).unwrap(), 0);
+    let projection =
+        Projection::window(ValueId::new(1).unwrap(), ValueId::new(2).unwrap(), position).then(
+            &Projection::new(&[StructuralPathSegment::RepresentationView {
+                structural_type: array.id,
+                stored_scalar: None,
+            }]),
+        );
+    for (root, target, access, allowed) in [
+        (array.id, reference.id, None, true),
+        (view.id, reference.id, None, false),
+        (
+            view.id,
+            reference.id,
+            Some(StructuralAccess::SharedBorrow),
+            true,
+        ),
+        (
+            view.id,
+            writable.id,
+            Some(StructuralAccess::SharedBorrow),
+            false,
+        ),
+        (
+            view.id,
+            writable.id,
+            Some(StructuralAccess::MutableBorrow),
+            true,
+        ),
+    ] {
+        let mut visits = 0;
+        let backing = projection.captured_window_reference_backing(
+            types.into_iter(),
+            root,
+            target,
+            access,
+            |capture| {
+                visits += 1;
+                capture == position
+            },
+        );
+        assert_eq!(visits, 1);
+        assert_eq!(
+            backing,
+            allowed.then_some((Vec::new(), false)),
+            "{root:?} {target:?} {access:?}"
+        );
+    }
+    assert!(
+        projection
+            .captured_array_window(types.into_iter(), view.id, |_| true)
+            .is_none()
+    );
+    let prefix = [StructuralPathSegment::FixedIndex(1)];
+    let nested = Projection::new(&prefix).then(&projection);
+    let window = nested
+        .window_presentation(types.into_iter(), outer.id, |_| true)
+        .unwrap();
+    assert!(matches!(window.path, std::borrow::Cow::Owned(_)));
+    let original = window.path.as_ptr();
+    let backing = window.into_backing();
+    assert_eq!(backing, prefix);
+    assert_eq!(backing.as_ptr(), original);
+}
+
+#[test]
 fn a_byte_offset_in_a_word_array_is_not_an_element_index() {
     use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
     use terminal_psi::{ArrayExtent, StructuralTypeShape};

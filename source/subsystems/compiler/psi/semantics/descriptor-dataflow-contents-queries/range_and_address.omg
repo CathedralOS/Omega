@@ -4,6 +4,7 @@ public data PathSegment [copy] {
     case FixedRange(start: u64, end: u64);
     case FixedIndex(offset: u64);
     case RuntimeIndex(selector: u64, obligation: u64);
+    case RepresentationView(presentation: u64);
 }
 
 public data CollapsedPath [copy] {
@@ -59,14 +60,85 @@ public machine captured_view_backing(
     }
 }
 
-// Validate all positions, including selections and windows after the first
-// window. The caller already owns the packed segments.
+public data CapturedAddressLayout [copy] {
+    shape: CapturedAddressShape;
+    last_window_depth: u64;
+}
+
+public data WindowAccess [copy] {
+    case Absent;
+    case Shared;
+    case Writable;
+}
+
+// Type checking supplies the compatible carrier for the presented array.
+// Direct byte and element views also need authority from the parameter.
+public data WindowCarrier [copy] {
+    case Invalid;
+    case InlineArray;
+    case BoundedBytes;
+    case DirectView(access: WindowAccess);
+}
+
+public machine window_reference_backing(
+    path: @[PathSegment],
+    layout: CapturedAddressLayout,
+    carrier: WindowCarrier,
+    direct_access: WindowAccess,
+    needs_write: bool
+) -> CollapsedPath {
+    let depth: u64 = layout.last_window_depth;
+    transition {
+        layout.shape != CapturedAddressShape::InteriorWindow || depth >= path.length -> CollapsedPath::Invalid,
+        _ -> {
+            let segment: PathSegment = path[depth];
+            match segment {
+                PathSegment::RepresentationView { presentation as presentation } -> {
+                    transition presentation != 0u64 && permitted(carrier, depth, direct_access, needs_write) {
+                        true -> CollapsedPath::Ready { count: depth },
+                        false -> CollapsedPath::Invalid
+                    }
+                },
+                _ -> CollapsedPath::Invalid
+            }
+        }
+    }
+
+    machine permitted(
+        carrier: WindowCarrier,
+        depth: u64,
+        direct_access: WindowAccess,
+        needs_write: bool
+    ) -> bool {
+        match carrier {
+            WindowCarrier::Invalid -> false,
+            WindowCarrier::InlineArray -> true,
+            WindowCarrier::BoundedBytes -> true,
+            WindowCarrier::DirectView { access as access } -> {
+                let writable: bool = access == WindowAccess::Writable || (access == WindowAccess::Absent && direct_access == WindowAccess::Writable);
+                depth == 0u64 && direct_access != WindowAccess::Absent && (!needs_write || writable)
+            }
+        }
+    }
+}
+
 public machine captured_address_shape(
     path: @[PathSegment],
     steps: @[ViewAddressStep],
     live_positions: @[bool]
 ) -> CapturedAddressShape {
-    scan(path, steps, live_positions, 0u64, 0u64, CapturedAddressShape::Finite)
+    let layout: CapturedAddressLayout = captured_address_layout(path, steps, live_positions);
+    layout.shape
+}
+
+// Validate all positions, including selections and windows after the first
+// window. The caller already owns the packed segments.
+public machine captured_address_layout(
+    path: @[PathSegment],
+    steps: @[ViewAddressStep],
+    live_positions: @[bool]
+) -> CapturedAddressLayout {
+    scan(path, steps, live_positions, 0u64, 0u64, CapturedAddressShape::Finite, 0u64)
 
     machine scan(
         path: @[PathSegment],
@@ -74,41 +146,50 @@ public machine captured_address_shape(
         live_positions: @[bool],
         index: u64,
         start: u64,
-        shape: CapturedAddressShape
-    ) -> CapturedAddressShape
+        shape: CapturedAddressShape,
+        last_window_depth: u64
+    ) -> CapturedAddressLayout
         requires index <= steps.length && start <= path.length
         terminates by steps.length - index
     {
         transition {
-            index == steps.length && start == path.length -> shape,
-            index == steps.length -> CapturedAddressShape::Invalid,
+            index == steps.length && start == path.length -> CapturedAddressLayout { shape: shape, last_window_depth: last_window_depth },
+            index == steps.length -> invalid_layout(),
             _ -> {
                 let step: ViewAddressStep = steps[index];
                 match step {
-                    ViewAddressStep::Invalid -> CapturedAddressShape::Invalid,
+                    ViewAddressStep::Invalid -> invalid_layout(),
                     ViewAddressStep::Path { end as end, position as position } -> {
                         transition {
-                            end < start || end > path.length -> CapturedAddressShape::Invalid,
-                            position == 0u64 && has_runtime_index(path[start..end], 0u64) -> CapturedAddressShape::Invalid,
-                            position != 0u64 && !live(live_positions, position) -> CapturedAddressShape::Invalid,
+                            end < start || end > path.length -> invalid_layout(),
+                            position == 0u64 && has_runtime_index(path[start..end], 0u64) -> invalid_layout(),
+                            position != 0u64 && !live(live_positions, position) -> invalid_layout(),
                             _ -> {
                                 let next: CapturedAddressShape = match shape == CapturedAddressShape::Finite {
                                     true -> shape,
                                     false -> CapturedAddressShape::InteriorWindow
                                 };
-                                scan(path, steps, live_positions, index + 1u64, end, next)
+                                scan(path, steps, live_positions, index + 1u64, end, next, last_window_depth)
                             }
                         }
                     },
                     ViewAddressStep::Window { position as position } -> {
                         transition live(live_positions, position) {
-                            true -> scan(path, steps, live_positions, index + 1u64, start, after_window(shape)),
-                            false -> CapturedAddressShape::Invalid
+                            true -> scan(path, steps, live_positions, index + 1u64, start, after_window(shape), start),
+                            false -> invalid_layout()
                         }
                     },
-                    ViewAddressStep::ErasedWindow -> scan(path, steps, live_positions, index + 1u64, start, after_window(shape))
+                    ViewAddressStep::ErasedWindow -> scan(path, steps, live_positions, index + 1u64, start, after_window(shape), start)
                 }
             }
+        }
+    }
+
+    machine invalid_layout(
+    ) -> CapturedAddressLayout {
+        CapturedAddressLayout {
+            shape: CapturedAddressShape::Invalid,
+            last_window_depth: 0u64
         }
     }
 
@@ -195,7 +276,7 @@ public machine collapse_fixed_ranges(
                         move_segment(path, read, written);
                         compact(path, read + 1u64, written + 1u64, false, 0u64, 0u64)
                     },
-                    PathSegment::Field { identity as identity } -> {
+                    _ -> {
                         transition active {
                             true -> CollapsedPath::Invalid,
                             false -> {
