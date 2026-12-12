@@ -66,13 +66,14 @@ public machine uf_find_loop(
     entries: @mutable [RegionClassEntry],
     size: u64,
     curr: u64,
-    fuel: u64
+    rem_hops: u64
 ) -> u64
     requires size <= entries.length
     requires curr < size
-    terminates by fuel
+    requires rem_hops <= size
+    terminates by rem_hops
 {
-    match fuel == 0u64 {
+    match rem_hops == 0u64 {
         true -> curr,
         false -> {
             let entry: RegionClassEntry = entries[curr];
@@ -84,7 +85,7 @@ public machine uf_find_loop(
                     match gp < size {
                         true -> {
                             entries[curr] = RegionClassEntry { parent: gp, has_pin: entry.has_pin, pinned: entry.pinned };
-                            uf_find_loop(entries, size, next_idx, fuel - 1u64)
+                            uf_find_loop(entries, size, next_idx, rem_hops - 1u64)
                         },
                         false -> curr
                     }

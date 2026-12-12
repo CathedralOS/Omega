@@ -106,12 +106,13 @@ machine peel_domains_step(
     current: u64,
     out_domains: @mutable [u64],
     out_len: u64,
-    fuel: u64
+    rem_hops: u64
 ) -> DomainQualResult
     requires out_len <= out_domains.length
-    terminates by fuel
+    requires rem_hops <= types.length
+    terminates by rem_hops
 {
-    match fuel == 0u64 {
+    match rem_hops == 0u64 {
         true -> DomainQualResult { ok: false, base_type: current, domain_count: out_len },
         false ->
             match current >= types.length {
@@ -150,7 +151,8 @@ machine peel_domains_step(
                                                         base_type: current,
                                                         domain_count: collected.domain_count
                                                     },
-                                                false -> peel_domains_step(types, constraints, node.base_type, out_domains, collected.domain_count, fuel - 1u64)
+                                                false ->
+                                                    peel_domains_step(types, constraints, node.base_type, out_domains, collected.domain_count, rem_hops - 1u64)
                                             }
                                         }
                                     }
@@ -168,5 +170,5 @@ public machine declared_domain_qualifications(
     carrier: u64,
     out_domains: @mutable [u64]
 ) -> DomainQualResult {
-    peel_domains_step(types, constraints, carrier, out_domains, 0u64, 64u64)
+    peel_domains_step(types, constraints, carrier, out_domains, 0u64, types.length)
 }

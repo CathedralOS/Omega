@@ -132,12 +132,13 @@ machine project_element_step(
     subs: @[TypeSub],
     subs_len: u64,
     type_ref: u64,
-    fuel: u64
+    rem_hops: u64
 ) -> ElementProjResult
     requires subs_len <= subs.length
-    terminates by fuel
+    requires rem_hops <= nodes.length
+    terminates by rem_hops
 {
-    match fuel == 0u64 {
+    match rem_hops == 0u64 {
         true -> ElementProjResult { found: false, element_type: 0u64 },
         false -> {
             let resolved: u64 = resolve_substituted_type(nodes, subs, subs_len, type_ref);
@@ -147,8 +148,8 @@ machine project_element_step(
                     let n: ProjTypeNode = nodes[resolved];
                     let k: ProjTypeKind = n.kind;
                     match k {
-                        ProjTypeKind::Reference -> project_element_step(nodes, subs, subs_len, n.inner, fuel - 1u64),
-                        ProjTypeKind::Constrained -> project_element_step(nodes, subs, subs_len, n.inner, fuel - 1u64),
+                        ProjTypeKind::Reference -> project_element_step(nodes, subs, subs_len, n.inner, rem_hops - 1u64),
+                        ProjTypeKind::Constrained -> project_element_step(nodes, subs, subs_len, n.inner, rem_hops - 1u64),
                         ProjTypeKind::FixedArray -> {
                             let elem: u64 = n.inner;
                             match !arith_is_exact(n.arith) && elem < nodes.length {
@@ -192,7 +193,7 @@ public machine project_indexed_element(
     type_ref: u64
 ) -> ElementProjResult {
     match subs_len <= subs.length {
-        true -> project_element_step(nodes, subs, subs_len, type_ref, 32u64),
+        true -> project_element_step(nodes, subs, subs_len, type_ref, nodes.length),
         false -> ElementProjResult { found: false, element_type: 0u64 }
     }
 }
