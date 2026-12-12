@@ -127,7 +127,7 @@ impl CapturedBuildSourceInput {
             return Ok(children);
         }
         let prefix_len = path.len();
-        let start = self.entries.partition_point(|(member, _)| {
+        let start = first_sorted_index_by(&self.entries, |(member, _)| {
             let member = member.as_slice();
             match member.get(..prefix_len) {
                 Some(head) => match head.cmp(path) {
@@ -154,4 +154,24 @@ impl CapturedBuildSourceInput {
         }
         Ok(children)
     }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
 }

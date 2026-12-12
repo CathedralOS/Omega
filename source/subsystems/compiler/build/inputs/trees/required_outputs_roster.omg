@@ -467,6 +467,63 @@ public machine all_required_outputs_produced(
         }
     }
 
+    machine contains_fast(
+        p: @[u8],
+        xs: @[|nmt|::PathSpan],
+        cn: u64,
+        ts: u64,
+        tl: u64
+    ) -> bool
+        requires cn <= xs.length
+        requires ts <= p.length
+        requires tl <= p.length - ts
+    {
+        match cn == 0u64 {
+            true -> false,
+            false -> {
+                let fs: u64 = xs[0u64].start;
+                let fl: u64 = xs[0u64].len;
+                match fs <= p.length && fl <= p.length - fs {
+                    true -> {
+                        let f_ord: i8 = compare_paths_at(p, fs, fl, ts, tl, 0u64);
+                        match f_ord == 0i8 {
+                            true -> true,
+                            false ->
+                                match f_ord > 0i8 {
+                                    true -> false,
+                                    false -> {
+                                        let last_index: u64 = cn - 1u64;
+                                        match last_index == 0u64 {
+                                            true -> false,
+                                            false -> {
+                                                let ls: u64 = xs[last_index].start;
+                                                let ll: u64 = xs[last_index].len;
+                                                match ls <= p.length && ll <= p.length - ls {
+                                                    true -> {
+                                                        let l_ord: i8 = compare_paths_at(p, ls, ll, ts, tl, 0u64);
+                                                        match l_ord == 0i8 {
+                                                            true -> true,
+                                                            false ->
+                                                                match l_ord < 0i8 {
+                                                                    true -> false,
+                                                                    false -> last_index > 1u64 && contains (p, xs, ts, tl, 1u64, last_index - 1u64)
+                                                                }
+                                                        }
+                                                    },
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+
     machine check_at(
         p: @[u8],
         req: @[|nmt|::PathSpan],
@@ -484,7 +541,7 @@ public machine all_required_outputs_produced(
             true -> {
                 let ts: u64 = req[idx].start;
                 let tl: u64 = req[idx].len;
-                match ts <= p.length && tl <= p.length - ts && contains (p, comp, ts, tl, 0u64, cn) {
+                match ts <= p.length && tl <= p.length - ts && contains_fast(p, comp, cn, ts, tl) {
                     true -> check_at(p, req, rn, comp, cn, idx + 1u64),
                     false -> false
                 }
