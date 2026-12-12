@@ -1954,6 +1954,115 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
 }
 
 #[test]
+fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
+    use super::super::scoped_ranges::ScopedValueRanges;
+    use legalized_operations::LegalizedScalarComparison::{Equal, LessOrEqual, LessThan};
+
+    let value = |number| ValueId::new(number).unwrap();
+    let compare = |number, predicate, left, right| {
+        inst(
+            number,
+            Some(def(number, ClosedScalarType::Boolean)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate,
+                operand_type: i64_type(),
+                right_operand_type: i64_type(),
+                left: value(left),
+                right: value(right),
+            },
+        )
+    };
+    let block = |number, parameters, instructions, terminator| LegalizedScalarBlock {
+        id: BlockId::new(number).unwrap(),
+        parameters,
+        structural_parameters: std::sync::Arc::new([]),
+        instructions,
+        terminator,
+    };
+    let jump = |edge, lower, upper| LegalizedScalarTerminator::Jump {
+        successor: succ(
+            edge,
+            4,
+            vec![(value(11), value(lower)), (value(12), value(upper))],
+        ),
+        effect: effect(),
+        ownership: Vec::new(),
+    };
+    // Neither input has an interval restriction. Sort the pair on the two
+    // edges to the join, keeping the original IDs available there too.
+    let function = function_with_blocks(
+        vec![
+            (value(1), i64_type()),
+            (value(2), i64_type()),
+            (value(3), i64_type()),
+        ],
+        vec![
+            block(
+                1,
+                vec![],
+                vec![compare(4, LessThan, 1, 2)],
+                LegalizedScalarTerminator::Conditional {
+                    condition: value(4),
+                    when_true: succ(1, 2, vec![]),
+                    when_false: succ(2, 3, vec![]),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                },
+            ),
+            block(
+                2,
+                vec![],
+                vec![
+                    compare(5, Equal, 1, 2),
+                    compare(6, LessThan, 2, 1),
+                    compare(7, Equal, 1, 3),
+                ],
+                jump(3, 1, 2),
+            ),
+            block(
+                3,
+                vec![],
+                vec![compare(8, LessOrEqual, 2, 1), compare(9, Equal, 1, 2)],
+                jump(4, 2, 1),
+            ),
+            block(
+                4,
+                vec![def(11, i64_type()), def(12, i64_type())],
+                vec![
+                    compare(10, LessThan, 1, 2),
+                    compare(13, LessOrEqual, 11, 12),
+                    compare(14, LessThan, 11, 12),
+                ],
+                LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(5).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: value(11),
+                        scalar_type: i64_type(),
+                    },
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            ),
+        ],
+    );
+    let analysis = ScopedValueRanges::analyze(&function, None, None);
+    let range = |number| {
+        let range = analysis.def_range(value(number)).unwrap();
+        (range.min, range.max)
+    };
+    assert_eq!(range(4), (0, 1));
+    assert_eq!(range(5), (0, 0));
+    assert_eq!(range(6), (0, 0));
+    assert_eq!(range(7), (0, 1));
+    assert_eq!(range(8), (1, 1));
+    assert_eq!(range(9), (0, 1));
+    assert_eq!(range(10), (0, 1));
+    assert_eq!(range(13), (1, 1));
+    assert_eq!(range(14), (0, 1));
+}
+
+#[test]
 fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     let bool_type = ClosedScalarType::Boolean;
     let v_x = ValueId::new(1).unwrap();

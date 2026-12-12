@@ -8,6 +8,8 @@
   - Sound transfer functions for pure SSA constants, bitwise masks, shifts,
     checked/wrapping/saturating arithmetic, casts/widens, bit-counts, and
     non-negative length queries.
+  - Direct order facts between immutable values from entry contracts and
+    dominating guards, joined over all reachable predecessor bindings.
   - Edge-scoped branch-guard refinement from `Conditional` terminators
     (`Compare`, `BooleanNot`, Boolean `BitwiseAnd`/`BitwiseOr`).
   - Sound convex-hull (`ValueRange::union`) joins at CFG merges and block
@@ -22,6 +24,8 @@
     always produce a fresh `ValueId` bounded strictly by its declared scalar
     carrier type — never narrowed across stores or invariant windows.
 */
+
+mod relations;
 
 use legalized_operations::{
     LegalizedExactIntegerOperator, LegalizedSaturatingOperator, LegalizedScalarComparison,
@@ -40,6 +44,7 @@ const MAX_NARROW_ITERS: usize = 2;
 #[derive(Clone, Copy)]
 enum ConditionDef {
     Compare {
+        block: usize,
         predicate: LegalizedScalarComparison,
         left: ValueId,
         right: ValueId,
@@ -54,6 +59,8 @@ enum EdgeGuard {
     None,
     Bool(ValueId, bool),
 }
+
+type OutgoingEdge = (usize, Vec<(ValueId, ValueId)>, EdgeGuard);
 
 /// Dominance- and branch-scoped proved integer intervals for one
 /// `LegalizedScalarFunction`.
@@ -116,6 +123,7 @@ impl ScopedValueRanges {
                         cond_defs.push((
                             result.value,
                             ConditionDef::Compare {
+                                block: b_idx,
                                 predicate,
                                 left,
                                 right,
@@ -223,8 +231,7 @@ impl ScopedValueRanges {
         }
 
         // Precompute incoming edges for each block: `(pred_idx, edge_idx_in_pred)`.
-        let mut block_outgoing: Vec<Vec<(usize, Vec<(ValueId, ValueId)>, EdgeGuard)>> =
-            vec![Vec::new(); num_blocks];
+        let mut block_outgoing: Vec<Vec<OutgoingEdge>> = vec![Vec::new(); num_blocks];
         let mut block_incoming: Vec<Vec<(usize, usize)>> = vec![Vec::new(); num_blocks];
         for &b_idx in &rpo {
             let block = &source.blocks[b_idx];
@@ -277,6 +284,17 @@ impl ScopedValueRanges {
             }
         }
 
+        let order_decisions = relations::ComparisonFacts {
+            machine: source.machine,
+            contracts: all_proved_ranges,
+            conditions: &cond_defs,
+            incoming: &block_incoming,
+            outgoing: &block_outgoing,
+            loop_headers: &is_loop_header,
+            entry: entry_idx,
+        }
+        .decisions();
+
         // Per-edge refinement state computed when the predecessor block finishes:
         // `edge_refinements[pred][edge_idx]` = sorted `Vec<(ValueId, ValueRange)>`.
         let mut edge_refinements: Vec<Vec<Vec<(ValueId, ValueRange)>>> = block_outgoing
@@ -327,6 +345,7 @@ impl ScopedValueRanges {
                         &value_carriers,
                         &mut def_slots,
                         all_proved_ranges,
+                        &order_decisions,
                     ) {
                         changed = true;
                     }
@@ -425,6 +444,7 @@ impl ScopedValueRanges {
                         &value_carriers,
                         &mut def_slots,
                         all_proved_ranges,
+                        &order_decisions,
                     );
                 }
             }
@@ -460,6 +480,7 @@ impl ScopedValueRanges {
                             &value_carriers,
                             &mut def_slots,
                             all_proved_ranges,
+                            &order_decisions,
                         ) {
                             changed = true;
                         }
@@ -804,6 +825,7 @@ fn transfer_instruction(
     value_carriers: &[(ValueId, ValueRange)],
     def_slots: &mut [Option<ValueRange>],
     all_proved_ranges: Option<&ProvedValueRanges>,
+    order_decisions: &[(ValueId, bool)],
 ) -> bool {
     let Some(result) = inst.result else {
         return false;
@@ -972,7 +994,13 @@ fn transfer_instruction(
                     LegalizedScalarComparison::Equal => l.compare_equal(r),
                     LegalizedScalarComparison::LessThan => l.compare_less_than(r),
                     LegalizedScalarComparison::LessOrEqual => l.compare_less_or_equal(r),
-                };
+                }
+                .or_else(|| {
+                    let index = order_decisions
+                        .binary_search_by_key(&result.value, |(value, _)| *value)
+                        .ok()?;
+                    Some(order_decisions[index].1)
+                });
                 match decided {
                     Some(true) => ValueRange { min: 1, max: 1 },
                     Some(false) => ValueRange { min: 0, max: 0 },
@@ -1008,69 +1036,12 @@ fn apply_edge_guard(
     refined: &mut Vec<(ValueId, ValueRange)>,
     depth: u8,
 ) {
-    if depth >= 8 {
-        return;
-    }
-    let Ok(idx) = cond_defs.binary_search_by_key(&cond_val, |(id, _)| *id) else {
-        return;
-    };
-    match cond_defs[idx].1 {
-        ConditionDef::Not(inner) => {
-            apply_edge_guard(
-                inner,
-                !expected,
-                cond_defs,
-                value_carriers,
-                def_slots,
-                refined,
-                depth + 1,
-            );
-        }
-        ConditionDef::And(a, b) if expected => {
-            apply_edge_guard(
-                a,
-                true,
-                cond_defs,
-                value_carriers,
-                def_slots,
-                refined,
-                depth + 1,
-            );
-            apply_edge_guard(
-                b,
-                true,
-                cond_defs,
-                value_carriers,
-                def_slots,
-                refined,
-                depth + 1,
-            );
-        }
-        ConditionDef::Or(a, b) if !expected => {
-            apply_edge_guard(
-                a,
-                false,
-                cond_defs,
-                value_carriers,
-                def_slots,
-                refined,
-                depth + 1,
-            );
-            apply_edge_guard(
-                b,
-                false,
-                cond_defs,
-                value_carriers,
-                def_slots,
-                refined,
-                depth + 1,
-            );
-        }
-        ConditionDef::Compare {
-            predicate,
-            left,
-            right,
-        } => {
+    visit_guard_comparisons(
+        cond_val,
+        expected,
+        cond_defs,
+        depth,
+        &mut |predicate, left, right, expected| {
             let Some(l_range) = lookup_effective(left, refined, value_carriers, def_slots) else {
                 return;
             };
@@ -1096,7 +1067,43 @@ fn apply_edge_guard(
             {
                 upsert_refinement(refined, right, nr);
             }
+        },
+    );
+}
+
+/// The true arm of a conjunction licenses both terms. A disjunction does
+/// so only on its false arm. Share this rule with the interval analysis.
+fn visit_guard_comparisons(
+    condition: ValueId,
+    expected: bool,
+    definitions: &[(ValueId, ConditionDef)],
+    depth: u8,
+    visit: &mut impl FnMut(LegalizedScalarComparison, ValueId, ValueId, bool),
+) {
+    if depth >= 8 {
+        return;
+    }
+    let Ok(index) = definitions.binary_search_by_key(&condition, |(value, _)| *value) else {
+        return;
+    };
+    match definitions[index].1 {
+        ConditionDef::Not(inner) => {
+            visit_guard_comparisons(inner, !expected, definitions, depth + 1, visit);
         }
+        ConditionDef::And(left, right) if expected => {
+            visit_guard_comparisons(left, true, definitions, depth + 1, visit);
+            visit_guard_comparisons(right, true, definitions, depth + 1, visit);
+        }
+        ConditionDef::Or(left, right) if !expected => {
+            visit_guard_comparisons(left, false, definitions, depth + 1, visit);
+            visit_guard_comparisons(right, false, definitions, depth + 1, visit);
+        }
+        ConditionDef::Compare {
+            predicate,
+            left,
+            right,
+            ..
+        } => visit(predicate, left, right, expected),
         _ => {}
     }
 }

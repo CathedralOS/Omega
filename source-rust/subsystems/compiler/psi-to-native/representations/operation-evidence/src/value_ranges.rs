@@ -4,10 +4,9 @@
 
   Stage 03 (`06_lowered-program-to-checked-program`) proves integer intervals
   from `requires` / `ensures` clauses and narrow scalar types, then publishes a
-  certified `TerminalModule`. Rather than discarding those facts before native
-  instruction selection and optimization, `00_admit` extracts closed integer
-  intervals `[min, max]` for immutable SSA `ValueId`s into `ProvedValueRanges`
-  and shares that `Arc`-backed table zero-copy through `AbstractOperationPlan`,
+  certified `TerminalModule`. Native admission extracts closed integer intervals
+  and direct order relations between immutable entry parameters. It shares
+  the `Arc`-backed `ProvedValueRanges` table through `AbstractOperationPlan`,
   `TargetOperationPlan`, `LegalizedOperationPlan`, and `SelectedProgramContracts`.
 
   Soundness (Invariant-Window Rule):
@@ -677,10 +676,84 @@ impl MachineValueRanges {
     }
 }
 
-/// Additive zero-copy side-table of Stage-03-proved integer intervals, keyed by
-/// `MachineId`. Shared via `Arc` across native lowering and optimization stages.
+/// Possible mathematical orderings of two fixed integer values. A path
+/// restricts this set by intersection. Alternative paths combine by union.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValueOrder(u8);
+
+impl ValueOrder {
+    pub const LESS: Self = Self(1);
+    pub const EQUAL: Self = Self(2);
+    pub const LESS_OR_EQUAL: Self = Self(3);
+    pub const ANY: Self = Self(7);
+
+    pub const fn reversed(self) -> Self {
+        Self(((self.0 & 1) << 2) | (self.0 & 2) | ((self.0 & 4) >> 2))
+    }
+
+    pub const fn negated(self) -> Self {
+        Self(self.0 ^ Self::ANY.0)
+    }
+
+    pub const fn intersect(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// An empty intersection of premises never licenses a fold.
+    pub const fn decides(self, predicate: Self) -> Option<bool> {
+        if self.0 == 0 {
+            return None;
+        }
+        match self.intersect(predicate).0 {
+            0 => Some(false),
+            common if common == self.0 => Some(true),
+            _ => None,
+        }
+    }
+
+    fn ordered(self, left: ValueId, right: ValueId) -> ((ValueId, ValueId), Self) {
+        if left <= right {
+            ((left, right), self)
+        } else {
+            ((right, left), self.reversed())
+        }
+    }
+}
+
+type ParameterOrder = ((ValueId, ValueId), ValueOrder);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProvedValueRanges(Arc<[(MachineId, MachineValueRanges)]>);
+struct MachineFacts {
+    id: MachineId,
+    ranges: MachineValueRanges,
+    orders: Box<[ParameterOrder]>,
+}
+
+impl MachineFacts {
+    fn new(id: MachineId, ranges: MachineValueRanges, mut orders: Vec<ParameterOrder>) -> Self {
+        orders.sort_unstable_by_key(|(pair, _)| *pair);
+        orders.dedup_by(|later, earlier| {
+            if later.0 != earlier.0 {
+                return false;
+            }
+            earlier.1 = earlier.1.intersect(later.1);
+            true
+        });
+        MachineFacts {
+            id,
+            ranges,
+            orders: orders.into_boxed_slice(),
+        }
+    }
+}
+
+/// Immutable, shared entry parameter facts and scalar result ranges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvedValueRanges(Arc<[MachineFacts]>);
 
 impl Default for ProvedValueRanges {
     fn default() -> Self {
@@ -693,30 +766,56 @@ impl ProvedValueRanges {
         Self(Arc::from([]))
     }
 
-    pub fn from_entries(mut entries: Vec<(MachineId, MachineValueRanges)>) -> Self {
-        entries.retain(|(_, ranges)| !ranges.is_empty());
-        if entries.len() > 1 {
-            entries.sort_unstable_by_key(|(machine, _)| *machine);
-        }
+    pub fn from_entries(entries: Vec<(MachineId, MachineValueRanges)>) -> Self {
+        Self::collect(entries.into_iter().map(|(id, ranges)| MachineFacts {
+            id,
+            ranges,
+            orders: Box::default(),
+        }))
+    }
+
+    fn collect(machines: impl Iterator<Item = MachineFacts>) -> Self {
+        let mut entries: Vec<_> = machines.filter(|facts| !facts.ranges.is_empty()).collect();
+        entries.sort_unstable_by_key(|facts| facts.id);
         Self(Arc::from(entries))
     }
 
     pub fn from_machines<'a>(machines: impl IntoIterator<Item = &'a TerminalMachine>) -> Self {
-        let entries = machines
-            .into_iter()
-            .filter_map(|machine| {
-                let ranges = extract_machine_value_ranges(machine);
-                (!ranges.is_empty()).then_some((machine.id, ranges))
-            })
-            .collect();
-        Self::from_entries(entries)
+        Self::collect(machines.into_iter().map(|machine| {
+            let mut orders = Vec::new();
+            let ranges = extract_machine_facts(machine, &mut orders);
+            MachineFacts::new(machine.id, ranges, orders)
+        }))
+    }
+
+    fn facts(&self, id: MachineId) -> Option<&MachineFacts> {
+        self.0
+            .binary_search_by_key(&id, |facts| facts.id)
+            .ok()
+            .map(|index| &self.0[index])
     }
 
     pub fn machine(&self, id: MachineId) -> Option<&MachineValueRanges> {
-        self.0
-            .binary_search_by_key(&id, |(machine, _)| *machine)
-            .ok()
-            .map(|idx| &self.0[idx].1)
+        self.facts(id).map(|facts| &facts.ranges)
+    }
+
+    /// Only the exact SSA parameters in this machine's checked requirements
+    /// participate. An ensures clause or a later read never supplies a pair.
+    pub fn parameter_order(
+        &self,
+        id: MachineId,
+        left: ValueId,
+        right: ValueId,
+    ) -> Option<ValueOrder> {
+        let orders = &self.facts(id)?.orders;
+        let (pair, _) = ValueOrder::ANY.ordered(left, right);
+        let index = orders.binary_search_by_key(&pair, |(key, _)| *key).ok()?;
+        let order = orders[index].1;
+        Some(if left <= right {
+            order
+        } else {
+            order.reversed()
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -730,6 +829,13 @@ impl ProvedValueRanges {
 /// and the scalar return value (from `ensures`) are populated. Mutable places and
 /// branch-local guards are never included.
 pub fn extract_machine_value_ranges(machine: &TerminalMachine) -> MachineValueRanges {
+    extract_machine_facts(machine, &mut Vec::new())
+}
+
+fn extract_machine_facts(
+    machine: &TerminalMachine,
+    orders: &mut Vec<ParameterOrder>,
+) -> MachineValueRanges {
     let parameters = if machine.parameters.is_empty() {
         Vec::new()
     } else {
@@ -752,7 +858,7 @@ pub fn extract_machine_value_ranges(machine: &TerminalMachine) -> MachineValueRa
                 .iter()
                 .chain(&machine.contract.source_checked_requires)
             {
-                apply_proposition(prop, &mut param_bounds);
+                apply_proposition(prop, &mut param_bounds, orders);
             }
             param_bounds
                 .into_iter()
@@ -769,7 +875,7 @@ pub fn extract_machine_value_ranges(machine: &TerminalMachine) -> MachineValueRa
                 } else {
                     let mut ret_bounds = [(result.id, Some(base))];
                     for clause in &machine.contract.ensures {
-                        apply_proposition(&clause.proposition, &mut ret_bounds);
+                        apply_proposition(&clause.proposition, &mut ret_bounds, orders);
                     }
                     ret_bounds[0].1
                 }
@@ -844,77 +950,70 @@ fn math_term_const(term: &IntegerMathTerm) -> Option<i128> {
     }
 }
 
-fn apply_lt(
-    left_val: Option<ValueId>,
-    left_const: Option<i128>,
-    right_val: Option<ValueId>,
-    right_const: Option<i128>,
-    bounds: &mut [(ValueId, Option<ValueRange>)],
-) {
-    if let (Some(id), Some(c)) = (left_val, right_const)
-        && let Some(hi) = c.checked_sub(1)
-    {
-        tighten(
-            bounds,
-            id,
-            ValueRange {
-                min: i128::MIN,
-                max: hi,
-            },
-        );
-    } else if let (Some(c), Some(id)) = (left_const, right_val)
-        && let Some(lo) = c.checked_add(1)
-    {
-        tighten(
-            bounds,
-            id,
-            ValueRange {
-                min: lo,
-                max: i128::MAX,
-            },
-        );
+#[derive(Clone, Copy)]
+enum Operand {
+    Parameter(ValueId),
+    Constant(i128),
+}
+
+impl Operand {
+    fn scalar(term: &ScalarTerm) -> Option<Self> {
+        scalar_term_value(term)
+            .map(Self::Parameter)
+            .or_else(|| scalar_term_const(term).map(Self::Constant))
+    }
+
+    fn math(term: &IntegerMathTerm) -> Option<Self> {
+        math_term_value(term)
+            .map(Self::Parameter)
+            .or_else(|| math_term_const(term).map(Self::Constant))
     }
 }
 
-fn apply_le(
-    left_val: Option<ValueId>,
-    left_const: Option<i128>,
-    right_val: Option<ValueId>,
-    right_const: Option<i128>,
+fn apply_comparison(
+    left: Option<Operand>,
+    right: Option<Operand>,
+    order: ValueOrder,
     bounds: &mut [(ValueId, Option<ValueRange>)],
+    orders: &mut Vec<ParameterOrder>,
 ) {
-    if let (Some(id), Some(c)) = (left_val, right_const) {
-        tighten(
-            bounds,
-            id,
-            ValueRange {
-                min: i128::MIN,
-                max: c,
-            },
-        );
-    } else if let (Some(c), Some(id)) = (left_const, right_val) {
-        tighten(
-            bounds,
-            id,
-            ValueRange {
-                min: c,
-                max: i128::MAX,
-            },
-        );
-    }
-}
-
-fn apply_eq(
-    left_val: Option<ValueId>,
-    left_const: Option<i128>,
-    right_val: Option<ValueId>,
-    right_const: Option<i128>,
-    bounds: &mut [(ValueId, Option<ValueRange>)],
-) {
-    if let (Some(id), Some(c)) = (left_val, right_const) {
-        tighten(bounds, id, ValueRange { min: c, max: c });
-    } else if let (Some(c), Some(id)) = (left_const, right_val) {
-        tighten(bounds, id, ValueRange { min: c, max: c });
+    let (id, constant, order) = match (left, right) {
+        (Some(Operand::Parameter(left)), Some(Operand::Parameter(right))) => {
+            // Both subjects must be live runtime formals of this very contract.
+            // Return-bound extraction has only the scalar result in its roster.
+            if left != right
+                && bounds.binary_search_by_key(&left, |(id, _)| *id).is_ok()
+                && bounds.binary_search_by_key(&right, |(id, _)| *id).is_ok()
+            {
+                orders.push(order.ordered(left, right));
+            }
+            return;
+        }
+        (Some(Operand::Parameter(id)), Some(Operand::Constant(constant))) => (id, constant, order),
+        (Some(Operand::Constant(constant)), Some(Operand::Parameter(id))) => {
+            (id, constant, order.reversed())
+        }
+        _ => return,
+    };
+    let bound = if order == ValueOrder::LESS {
+        constant
+            .checked_sub(1)
+            .and_then(|upper| ValueRange::new(i128::MIN, upper))
+    } else if order == ValueOrder::LESS_OR_EQUAL {
+        ValueRange::new(i128::MIN, constant)
+    } else if order == ValueOrder::LESS.reversed() {
+        constant
+            .checked_add(1)
+            .and_then(|lower| ValueRange::new(lower, i128::MAX))
+    } else if order == ValueOrder::LESS_OR_EQUAL.reversed() {
+        ValueRange::new(constant, i128::MAX)
+    } else if order == ValueOrder::EQUAL {
+        ValueRange::new(constant, constant)
+    } else {
+        None
+    };
+    if let Some(range) = bound {
+        tighten(bounds, id, range);
     }
 }
 
@@ -922,137 +1021,81 @@ fn apply_bool_scalar_term(
     term: &ScalarTerm,
     expected: bool,
     bounds: &mut [(ValueId, Option<ValueRange>)],
+    orders: &mut Vec<ParameterOrder>,
 ) {
     #[allow(clippy::wildcard_enum_match_arm)]
-    // Only direct integer comparison terms tighten scalar bounds; other terms are skipped.
-    match term {
+    // Other predicates cannot supply an integer ordering.
+    let (left, right, order) = match term {
         ScalarTerm::BooleanNot { operand } => {
-            apply_bool_scalar_term(operand, !expected, bounds);
+            return apply_bool_scalar_term(operand, !expected, bounds, orders);
         }
-        ScalarTerm::IntegerLessThan { left, right, .. } => {
-            if expected {
-                apply_lt(
-                    scalar_term_value(left),
-                    scalar_term_const(left),
-                    scalar_term_value(right),
-                    scalar_term_const(right),
-                    bounds,
-                );
-            } else {
-                // !(left < right) <=> right <= left
-                apply_le(
-                    scalar_term_value(right),
-                    scalar_term_const(right),
-                    scalar_term_value(left),
-                    scalar_term_const(left),
-                    bounds,
-                );
-            }
-        }
+        ScalarTerm::IntegerLessThan { left, right, .. } => (left, right, ValueOrder::LESS),
         ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
-            if expected {
-                apply_le(
-                    scalar_term_value(left),
-                    scalar_term_const(left),
-                    scalar_term_value(right),
-                    scalar_term_const(right),
-                    bounds,
-                );
-            } else {
-                // !(left <= right) <=> right < left
-                apply_lt(
-                    scalar_term_value(right),
-                    scalar_term_const(right),
-                    scalar_term_value(left),
-                    scalar_term_const(left),
-                    bounds,
-                );
-            }
+            (left, right, ValueOrder::LESS_OR_EQUAL)
         }
-        ScalarTerm::IntegerEqual { left, right, .. } if expected => {
-            apply_eq(
-                scalar_term_value(left),
-                scalar_term_const(left),
-                scalar_term_value(right),
-                scalar_term_const(right),
-                bounds,
-            );
-        }
-        _ => {}
-    }
+        ScalarTerm::IntegerEqual { left, right, .. } => (left, right, ValueOrder::EQUAL),
+        _ => return,
+    };
+    apply_comparison(
+        Operand::scalar(left),
+        Operand::scalar(right),
+        if expected { order } else { order.negated() },
+        bounds,
+        orders,
+    );
 }
 
-fn apply_proposition(prop: &Proposition, bounds: &mut [(ValueId, Option<ValueRange>)]) {
+fn apply_proposition(
+    prop: &Proposition,
+    bounds: &mut [(ValueId, Option<ValueRange>)],
+    orders: &mut Vec<ParameterOrder>,
+) {
     #[allow(clippy::wildcard_enum_match_arm)]
-    // Only conjunction and direct scalar/math comparisons tighten value intervals.
-    match prop {
+    // Consume only unconditional conjunctions and direct comparisons.
+    let (left, right, order) = match prop {
         Proposition::Conjunction(parts) => {
             for part in parts {
-                apply_proposition(part, bounds);
+                apply_proposition(part, bounds, orders);
             }
+            return;
         }
         Proposition::Equal(left, right) => {
             match (left, right) {
                 (ScalarTerm::Boolean(expected), other) | (other, ScalarTerm::Boolean(expected)) => {
-                    apply_bool_scalar_term(other, *expected, bounds);
+                    apply_bool_scalar_term(other, *expected, bounds, orders);
                 }
                 _ => {}
             }
-            apply_eq(
-                scalar_term_value(left),
-                scalar_term_const(left),
-                scalar_term_value(right),
-                scalar_term_const(right),
-                bounds,
-            );
+            (
+                Operand::scalar(left),
+                Operand::scalar(right),
+                ValueOrder::EQUAL,
+            )
         }
-        Proposition::LessThan(left, right) => {
-            apply_lt(
-                scalar_term_value(left),
-                scalar_term_const(left),
-                scalar_term_value(right),
-                scalar_term_const(right),
-                bounds,
-            );
-        }
-        Proposition::LessOrEqual(left, right) => {
-            apply_le(
-                scalar_term_value(left),
-                scalar_term_const(left),
-                scalar_term_value(right),
-                scalar_term_const(right),
-                bounds,
-            );
-        }
+        Proposition::LessThan(left, right) => (
+            Operand::scalar(left),
+            Operand::scalar(right),
+            ValueOrder::LESS,
+        ),
+        Proposition::LessOrEqual(left, right) => (
+            Operand::scalar(left),
+            Operand::scalar(right),
+            ValueOrder::LESS_OR_EQUAL,
+        ),
         Proposition::IntegerMathEqual(left, right) => {
-            apply_eq(
-                math_term_value(left),
-                math_term_const(left),
-                math_term_value(right),
-                math_term_const(right),
-                bounds,
-            );
+            (Operand::math(left), Operand::math(right), ValueOrder::EQUAL)
         }
         Proposition::IntegerMathLessThan(left, right) => {
-            apply_lt(
-                math_term_value(left),
-                math_term_const(left),
-                math_term_value(right),
-                math_term_const(right),
-                bounds,
-            );
+            (Operand::math(left), Operand::math(right), ValueOrder::LESS)
         }
-        Proposition::IntegerMathLessOrEqual(left, right) => {
-            apply_le(
-                math_term_value(left),
-                math_term_const(left),
-                math_term_value(right),
-                math_term_const(right),
-                bounds,
-            );
-        }
-        _ => {}
-    }
+        Proposition::IntegerMathLessOrEqual(left, right) => (
+            Operand::math(left),
+            Operand::math(right),
+            ValueOrder::LESS_OR_EQUAL,
+        ),
+        _ => return,
+    };
+    apply_comparison(left, right, order, bounds, orders);
 }
 
 #[cfg(test)]
@@ -1200,12 +1243,67 @@ mod tests {
                 },
             ),
         ]);
-        apply_proposition(&prop, &mut bounds);
+        apply_proposition(&prop, &mut bounds, &mut Vec::new());
 
         assert_eq!(bounds[0].1, ValueRange::new(0, 15));
         assert_eq!(bounds[0].1.unwrap().unsigned_bit_width(), Some(4));
         assert_eq!(bounds[1].1, ValueRange::new(0, 255));
         assert_eq!(bounds[1].1.unwrap().unsigned_bit_width(), Some(8));
+    }
+
+    #[test]
+    fn parameter_orders_use_checked_pairs_in_both_directions() {
+        let machine = MachineId::new(1).unwrap();
+        let index = ValueId::new(2).unwrap();
+        let length = ValueId::new(1).unwrap();
+        let other = ValueId::new(3).unwrap();
+        let scalar_type = ScalarType::Integer(u64_ty());
+        let term = |id| ScalarTerm::Value { id, scalar_type };
+        let carrier = ValueRange::from_scalar_type(scalar_type).unwrap();
+        let mut bounds = [(length, Some(carrier)), (index, Some(carrier))];
+        let mut orders = Vec::new();
+        // index <= length and !(length == index) yield a strict order.
+        let requires = Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(term(index), term(length)),
+            Proposition::Equal(
+                ScalarTerm::Boolean(false),
+                ScalarTerm::IntegerEqual {
+                    scalar_type: u64_ty(),
+                    left: Box::new(term(length)),
+                    right: Box::new(term(index)),
+                },
+            ),
+            Proposition::LessThan(term(index), term(other)),
+        ]);
+        apply_proposition(&requires, &mut bounds, &mut orders);
+        assert_eq!(orders.len(), 2);
+        assert_eq!(bounds, [(length, Some(carrier)), (index, Some(carrier))]);
+        let ranges = MachineValueRanges {
+            parameters: vec![(length, carrier), (index, carrier)],
+            return_range: None,
+        };
+        let facts =
+            ProvedValueRanges::collect(std::iter::once(MachineFacts::new(machine, ranges, orders)));
+        let forward = facts.parameter_order(machine, index, length).unwrap();
+        let reverse = facts.parameter_order(machine, length, index).unwrap();
+        assert_eq!(forward.decides(ValueOrder::LESS), Some(true));
+        assert_eq!(forward.decides(ValueOrder::EQUAL), Some(false));
+        assert_eq!(reverse.decides(ValueOrder::LESS_OR_EQUAL), Some(false));
+        assert_eq!(facts.parameter_order(machine, index, other), None);
+        assert_eq!(
+            facts.parameter_order(MachineId::new(2).unwrap(), index, length),
+            None
+        );
+    }
+
+    #[test]
+    fn ambiguous_and_contradictory_orders_do_not_decide_equality() {
+        let possible = ValueOrder::LESS.union(ValueOrder::EQUAL);
+        let impossible = ValueOrder::LESS.intersect(ValueOrder::EQUAL);
+        assert_eq!(possible.decides(ValueOrder::EQUAL), None);
+        assert_eq!(impossible.decides(ValueOrder::EQUAL), None);
+        assert_eq!(possible.decides(ValueOrder::LESS_OR_EQUAL), Some(true));
+        assert_eq!(possible.negated(), ValueOrder::LESS.reversed());
     }
 
     #[test]
@@ -1237,7 +1335,7 @@ mod tests {
                 },
             ),
         ]);
-        apply_proposition(&prop, &mut bounds);
+        apply_proposition(&prop, &mut bounds, &mut Vec::new());
         assert_eq!(bounds[0].1, None);
     }
 
