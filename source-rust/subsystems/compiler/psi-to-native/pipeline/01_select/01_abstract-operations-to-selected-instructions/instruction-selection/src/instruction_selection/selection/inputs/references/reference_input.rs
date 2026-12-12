@@ -353,14 +353,12 @@ pub(crate) fn establishment(
         return None;
     }
     let root = root_type(function, source.place)?;
-    let owner =
-        terminal_semantics::runtime_structural_path_tip(declarations.iter(), root, &source.path)
-            .map(|declaration| declaration.id);
+    let original_path = &source.path;
     let address_source = match placed {
-        Some(backing) => backing.address_source(source, declarations)?,
-        None => source.clone(),
+        Some(backing) => std::borrow::Cow::Owned(backing.address_source(source, declarations)?),
+        None => std::borrow::Cow::Borrowed(source),
     };
-    let source = &address_source;
+    let source = address_source.as_ref();
     let semantic_scalar = scalar_storage_type(referent, declarations);
     let (path, through_referent) = match source.path.split_last() {
         Some((StructuralPathSegment::Referent, prefix)) => (prefix, true),
@@ -427,6 +425,12 @@ pub(crate) fn establishment(
         None => None,
     };
     (if let Some(correspondence) = placed {
+        let owner = terminal_semantics::runtime_structural_path_tip(
+            declarations.iter(),
+            root,
+            original_path,
+        )
+        .map(|declaration| declaration.id);
         let mut plans = signature
             .structural_types
             .access_views()
@@ -486,7 +490,7 @@ pub(crate) fn establishment(
             ),
         }
     })
-    .then_some(ReferenceAddress {
+    .then(|| ReferenceAddress {
         place: source.place,
         byte_offset,
         load_pointer,
@@ -569,21 +573,22 @@ pub(crate) fn referent_projection<'path>(
         }
         (parameter.structural_type, parameter.multiplicity)
     };
+    if multiplicity == StructuralMultiplicity::Linear {
+        return None;
+    }
     let source = source_access(function, place)?;
     if source.structural_type != structural_type || source.multiplicity != multiplicity {
         return None;
     }
     let declarations = function.geometry();
-    if multiplicity == StructuralMultiplicity::Linear
-        || !terminal_semantics::reference_source_projection_accessible(
-            declarations.iter(),
-            structural_type,
-            multiplicity,
-            source.access,
-            path,
-            required_access,
-        )
-    {
+    if !terminal_semantics::reference_source_projection_accessible(
+        declarations.iter(),
+        structural_type,
+        multiplicity,
+        source.access,
+        path,
+        required_access,
+    ) {
         return None;
     }
     let projection = reference_projection(
@@ -633,7 +638,18 @@ pub(crate) fn borrowed_argument(
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
 ) -> Option<BorrowedReferenceAddress> {
+    if target.fixed_array_length.is_some()
+        || target.element_stride.is_some()
+        || target.place != argument.place
+        || target.access != argument.access
+        || target.path != argument.path
+    {
+        return None;
+    }
     let root = root_type(function, argument.place)?;
+    if target.root_structural_type != root {
+        return None;
+    }
     let signature = function.structural.as_ref()?;
     let declarations = function.geometry();
     match &target.source {
@@ -680,6 +696,9 @@ pub(crate) fn borrowed_argument(
     )?;
     let selected = projection.selected;
     let offset = projection.referent_offset;
+    if target.structural_type != selected || target.source_byte_offset != offset {
+        return None;
+    }
     let witnesses = declarations.storage_inputs();
     let opened_package = match target.opened_referent {
         Some(opened) => {
@@ -697,7 +716,7 @@ pub(crate) fn borrowed_argument(
         None => false,
     };
     let opaque = calling_conventions::terminal_layout::opaque_borrow_transport(
-        &terminal_psi::find_structural_type(declarations, selected)?.shape,
+        &declarations.declaration(selected).ok()?.shape,
         argument.access,
     );
     let shape = match opaque {
@@ -707,30 +726,22 @@ pub(crate) fn borrowed_argument(
             declarations,
         )?,
     };
-    (target.place == argument.place
-        && target.path == argument.path
-        && target.access == argument.access
-        && target.root_structural_type == root
-        && target.structural_type == selected
-        && target.source_byte_offset == offset
-        && target.shape
-            == if let Some(pointer) = opaque {
-                pointer
-            } else if scalar_storage_type(selected, declarations).is_some()
-                && target.destination.shape.class
-                    == calling_conventions::ValueClass::BorrowedScalarReference
-            {
-                ValueShape::borrowed_scalar_reference()
-            } else {
-                ValueShape::borrowed_reference(shape.byte_size, shape.alignment)
-            }
+    (target.shape
+        == if let Some(pointer) = opaque {
+            pointer
+        } else if scalar_storage_type(selected, declarations).is_some()
+            && target.destination.shape.class
+                == calling_conventions::ValueClass::BorrowedScalarReference
+        {
+            ValueShape::borrowed_scalar_reference()
+        } else {
+            ValueShape::borrowed_reference(shape.byte_size, shape.alignment)
+        }
         && crate::instruction_selection::structural_inputs::runtime_indices_match(
             indices,
             &projection.elements,
-        )
-        && target.fixed_array_length.is_none()
-        && target.element_stride.is_none())
-    .then_some(BorrowedReferenceAddress {
+        ))
+    .then(|| BorrowedReferenceAddress {
         pointer_slots: projection.pointer_slots,
         indices: indices.to_vec(),
         referent_offset: offset,

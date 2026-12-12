@@ -1,0 +1,417 @@
+// 1:1 port of instruction-selection `selection/inputs/references/reference_input.rs`:
+//   - `source_access`: parameter / operation_result / byte-sequence-literal access unwrapping
+//   - `native_address`: BorrowAt native slice vs scalar/aggregate reference admission
+//   - `establishment`: EstablishReference / UpgradeMutability / EstablishAccessReference
+//     access compatibility, load_pointer / load_codec planning, same-width scalar view
+//     reinterpretation, and storage/access-view compatibility validation
+//   - `referent_projection`: last-Referent crossing search and linearity/claim guards
+//   - `borrowed_argument`: early O(1) field checks, source contract validation, opened
+//     package witness admission, and ValueShape classification
+
+use reference_and_record_inputs.omg as rri;
+
+public const SOURCE_ORIGIN_PARAMETER: u64 = 0u64;
+public const SOURCE_ORIGIN_OPERATION_RESULT: u64 = 1u64;
+public const SOURCE_ORIGIN_BYTE_LITERAL: u64 = 2u64;
+
+public const ESTABLISH_KIND_REFERENCE: u64 = 0u64;
+public const ESTABLISH_KIND_UPGRADE_MUTABILITY: u64 = 1u64;
+public const ESTABLISH_KIND_ACCESS_REFERENCE: u64 = 2u64;
+
+public const BORROWED_SOURCE_STRUCTURAL_HOME: u64 = 0u64;
+public const BORROWED_SOURCE_PLACEMENT: u64 = 1u64;
+public const BORROWED_SOURCE_BLOCK_PARAMETER: u64 = 2u64;
+public const BORROWED_SOURCE_OTHER: u64 = 3u64;
+
+public const BORROWED_SHAPE_OPAQUE: u64 = 0u64;
+public const BORROWED_SHAPE_SCALAR_REFERENCE: u64 = 1u64;
+public const BORROWED_SHAPE_REFERENCE: u64 = 2u64;
+
+public const PATH_SEGMENT_FIELD: u64 = 0u64;
+public const PATH_SEGMENT_ELEMENT: u64 = 1u64;
+public const PATH_SEGMENT_REFERENT: u64 = 2u64;
+
+public data SourceAccessResult [copy] {
+    valid: bool;
+    access: |rri|::BorrowAccessKind;
+    multiplicity: |rri|::MultiplicityKind;
+}
+
+public data NativeAddressRequest [copy] {
+    has_element_count: bool;
+    destination_is_native_slice: bool;
+    destination_is_shared_or_mutable_ref: bool;
+    multiplicity: |rri|::MultiplicityKind;
+    has_qualification_establishments: bool;
+    has_claims: bool;
+    has_scalar_result: bool;
+    shape_matches: bool;
+    home_matches: bool;
+    referent_is_scalar: bool;
+    scalar_codec_valid: bool;
+}
+
+public data NativeAddressPlan [copy] {
+    valid: bool;
+    carries_scalar_codec: bool;
+}
+
+public data EstablishmentRequest [copy] {
+    kind: u64;
+    source_access: |rri|::BorrowAccessKind;
+    target_access: |rri|::BorrowAccessKind;
+    has_scalar_result: bool;
+    shape_matches: bool;
+    multiplicity: |rri|::MultiplicityKind;
+    has_qualification_establishments: bool;
+    has_claims: bool;
+    home_matches: bool;
+    runtime_indices_match: bool;
+    through_referent_ref_shape: bool;
+    has_borrowed_scalar_source: bool;
+    has_resident_source: bool;
+    has_storage_view: bool;
+    storage_has_window_end: bool;
+    storage_has_stored_scalar: bool;
+    semantic_is_scalar: bool;
+    stored_scalar_byte_width: u64;
+    logical_scalar_byte_width: u64;
+    unique_access_view_plan: bool;
+    access_backing_valid: bool;
+    byte_window_recast_valid: bool;
+    storage_view_compatible: bool;
+    reference_storage_compatible: bool;
+    projection_compatible: bool;
+}
+
+public data EstablishmentPlan [copy] {
+    valid: bool;
+    load_pointer: bool;
+    load_codec: bool;
+    use_logical_scalar_codec: bool;
+}
+
+public data BorrowedArgumentRequest [copy] {
+    place_matches: bool;
+    path_matches: bool;
+    access_matches: bool;
+    has_fixed_array_length: bool;
+    has_element_stride: bool;
+    root_type_matches: bool;
+    source_kind: u64;
+    source_contract_matches: bool;
+    parameter_is_write_only: bool;
+    has_opened_referent: bool;
+    selected_is_package_witness: bool;
+    opened_is_package_witness: bool;
+    selected_equals_opened: bool;
+    path_ends_with_referent: bool;
+    referent_offset: u64;
+    is_opaque_transport: bool;
+    selected_is_scalar: bool;
+    destination_is_borrowed_scalar_ref: bool;
+    structural_type_matches: bool;
+    source_byte_offset_matches: bool;
+    runtime_indices_match: bool;
+}
+
+public data BorrowedArgumentPlan [copy] {
+    valid: bool;
+    opened_package: bool;
+    expected_shape_kind: u64;
+}
+
+public data ReferentCrossingResult [copy] {
+    found: bool;
+    crossing_index: u64;
+}
+
+public machine resolve_source_access(
+    origin_kind: u64,
+    declared_access: |rri|::BorrowAccessKind,
+    declared_multiplicity: |rri|::MultiplicityKind,
+    is_descriptor_type: bool,
+    has_descriptor_access: bool,
+    descriptor_access: |rri|::BorrowAccessKind
+) -> SourceAccessResult {
+    match origin_kind == SOURCE_ORIGIN_PARAMETER {
+        true -> {
+            let is_owned: bool = match declared_access {
+                |rri|::BorrowAccessKind::Owned -> true,
+                _ -> false
+            };
+            match is_owned && is_descriptor_type {
+                true ->
+                    match has_descriptor_access {
+                        true -> SourceAccessResult {
+                                valid: true,
+                                access: descriptor_access,
+                                multiplicity: declared_multiplicity
+                            },
+                        false ->
+                            SourceAccessResult {
+                                valid: false,
+                                access: |rri|::BorrowAccessKind::Owned,
+                                multiplicity: |rri|::MultiplicityKind::Unrestricted
+                            }
+                    },
+                false -> SourceAccessResult {
+                        valid: true,
+                        access: declared_access,
+                        multiplicity: declared_multiplicity
+                    }
+            }
+        },
+        false ->
+            match origin_kind == SOURCE_ORIGIN_OPERATION_RESULT {
+                true ->
+                    match is_descriptor_type {
+                        true ->
+                            match has_descriptor_access {
+                                true -> SourceAccessResult {
+                                        valid: true,
+                                        access: descriptor_access,
+                                        multiplicity: declared_multiplicity
+                                    },
+                                false ->
+                                    SourceAccessResult {
+                                        valid: false,
+                                        access: |rri|::BorrowAccessKind::Owned,
+                                        multiplicity: |rri|::MultiplicityKind::Unrestricted
+                                    }
+                            },
+                        false -> SourceAccessResult {
+                                valid: true,
+                                access: |rri|::BorrowAccessKind::Owned,
+                                multiplicity: declared_multiplicity
+                            }
+                    },
+                false ->
+                    match origin_kind == SOURCE_ORIGIN_BYTE_LITERAL && has_descriptor_access {
+                        true -> SourceAccessResult {
+                                valid: true,
+                                access: descriptor_access,
+                                multiplicity: |rri|::MultiplicityKind::Unrestricted
+                            },
+                        false ->
+                            SourceAccessResult {
+                                valid: false,
+                                access: |rri|::BorrowAccessKind::Owned,
+                                multiplicity: |rri|::MultiplicityKind::Unrestricted
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_native_address_borrow(
+    request: NativeAddressRequest
+) -> NativeAddressPlan {
+    let destination_admitted: bool = match request.has_element_count {
+        true -> request.destination_is_native_slice,
+        false -> request.destination_is_shared_or_mutable_ref
+    };
+    let is_affine: bool = match request.multiplicity {
+        |rri|::MultiplicityKind::Affine -> true,
+        _ -> false
+    };
+    let base_ok: bool = destination_admitted && is_affine && !request.has_qualification_establishments && !request.has_claims && !request.has_scalar_result
+        && request.shape_matches && request.home_matches;
+    match base_ok {
+        false -> NativeAddressPlan { valid: false, carries_scalar_codec: false },
+        true -> {
+            let needs_scalar_codec: bool = !request.has_element_count && request.referent_is_scalar;
+            match needs_scalar_codec {
+                true ->
+                    match request.scalar_codec_valid {
+                        true -> NativeAddressPlan { valid: true, carries_scalar_codec: true },
+                        false -> NativeAddressPlan { valid: false, carries_scalar_codec: false }
+                    },
+                false -> NativeAddressPlan { valid: true, carries_scalar_codec: false }
+            }
+        }
+    }
+}
+
+machine borrow_access_equals(
+    left_access: |rri|::BorrowAccessKind,
+    right_access: |rri|::BorrowAccessKind
+) -> bool {
+    match left_access {
+        |rri|::BorrowAccessKind::Owned ->
+            match right_access {
+                |rri|::BorrowAccessKind::Owned -> true,
+                _ -> false
+            },
+        |rri|::BorrowAccessKind::SharedBorrow ->
+            match right_access {
+                |rri|::BorrowAccessKind::SharedBorrow -> true,
+                _ -> false
+            },
+        |rri|::BorrowAccessKind::MutableBorrow ->
+            match right_access {
+                |rri|::BorrowAccessKind::MutableBorrow -> true,
+                _ -> false
+            },
+        |rri|::BorrowAccessKind::WriteOnlyBorrow ->
+            match right_access {
+                |rri|::BorrowAccessKind::WriteOnlyBorrow -> true,
+                _ -> false
+            }
+    }
+}
+
+public machine establishment_access_compatible(
+    kind: u64,
+    source_access: |rri|::BorrowAccessKind,
+    target_access: |rri|::BorrowAccessKind
+) -> bool {
+    let source_is_owned: bool = match source_access {
+        |rri|::BorrowAccessKind::Owned -> true,
+        _ -> false
+    };
+    let source_is_shared: bool = match source_access {
+        |rri|::BorrowAccessKind::SharedBorrow -> true,
+        _ -> false
+    };
+    let source_is_mutable: bool = match source_access {
+        |rri|::BorrowAccessKind::MutableBorrow -> true,
+        _ -> false
+    };
+    let target_is_mutable: bool = match target_access {
+        |rri|::BorrowAccessKind::MutableBorrow -> true,
+        _ -> false
+    };
+    let target_is_shared_or_write_only: bool = match target_access {
+        |rri|::BorrowAccessKind::SharedBorrow -> true,
+        |rri|::BorrowAccessKind::WriteOnlyBorrow -> true,
+        _ -> false
+    };
+    !source_is_owned && (borrow_access_equals(source_access, target_access) || (kind == ESTABLISH_KIND_UPGRADE_MUTABILITY && source_is_shared
+        && target_is_mutable) || (source_is_mutable && target_is_shared_or_write_only))
+}
+
+public machine plan_establishment_address(
+    request: EstablishmentRequest
+) -> EstablishmentPlan {
+    let is_affine: bool = match request.multiplicity {
+        |rri|::MultiplicityKind::Affine -> true,
+        _ -> false
+    };
+    let header_ok: bool = !request.has_scalar_result && request.shape_matches && is_affine && !request.has_qualification_establishments && !request.has_claims
+        && request.home_matches && request.runtime_indices_match && establishment_access_compatible(request.kind, request.source_access, request.target_access);
+    match header_ok {
+        false -> EstablishmentPlan {
+                valid: false,
+                load_pointer: false,
+                load_codec: false,
+                use_logical_scalar_codec: false
+            },
+        true -> {
+            let load_pointer: bool = request.through_referent_ref_shape || request.has_borrowed_scalar_source || (request.kind == ESTABLISH_KIND_ACCESS_REFERENCE
+                && request.has_resident_source);
+            let load_codec: bool = !request.has_storage_view && request.semantic_is_scalar && load_pointer;
+            let use_logical_scalar_codec: bool = request.has_storage_view && request.semantic_is_scalar && request.stored_scalar_byte_width == request.logical_scalar_byte_width;
+            let backing_ok: bool = match request.kind == ESTABLISH_KIND_ACCESS_REFERENCE {
+                true -> request.unique_access_view_plan && request.access_backing_valid,
+                false ->
+                    match request.has_storage_view {
+                        false -> request.projection_compatible,
+                        true ->
+                            match request.storage_has_window_end {
+                                true -> !request.storage_has_stored_scalar && request.byte_window_recast_valid,
+                                false ->
+                                    match request.storage_has_stored_scalar {
+                                        false -> request.storage_view_compatible,
+                                        true -> request.reference_storage_compatible || request.storage_view_compatible
+                                    }
+                            }
+                    }
+            };
+            EstablishmentPlan {
+                valid: backing_ok,
+                load_pointer: load_pointer,
+                load_codec: load_codec,
+                use_logical_scalar_codec: use_logical_scalar_codec
+            }
+        }
+    }
+}
+
+public machine validate_borrowed_argument_reference(
+    request: BorrowedArgumentRequest
+) -> BorrowedArgumentPlan {
+    let early_ok: bool = request.place_matches && request.path_matches && request.access_matches && !request.has_fixed_array_length && !request.has_element_stride
+        && request.root_type_matches;
+    match early_ok {
+        false -> BorrowedArgumentPlan {
+                valid: false,
+                opened_package: false,
+                expected_shape_kind: BORROWED_SHAPE_REFERENCE
+            },
+        true -> {
+            let source_ok: bool = match request.source_kind == BORROWED_SOURCE_STRUCTURAL_HOME || request.source_kind == BORROWED_SOURCE_BLOCK_PARAMETER {
+                true -> request.source_contract_matches,
+                false ->
+                    match request.source_kind == BORROWED_SOURCE_PLACEMENT {
+                        true -> request.source_contract_matches && !request.parameter_is_write_only,
+                        false -> false
+                    }
+            };
+            let package_ok: bool = match request.has_opened_referent {
+                true ->
+                    request.selected_is_package_witness && request.opened_is_package_witness && !request.selected_equals_opened && request.path_ends_with_referent
+                        && request.referent_offset == 0u64,
+                false -> !request.selected_is_package_witness
+            };
+            let expected_shape_kind: u64 = match request.is_opaque_transport {
+                true -> BORROWED_SHAPE_OPAQUE,
+                false ->
+                    match request.selected_is_scalar && request.destination_is_borrowed_scalar_ref {
+                        true -> BORROWED_SHAPE_SCALAR_REFERENCE,
+                        false -> BORROWED_SHAPE_REFERENCE
+                    }
+            };
+            let valid: bool = source_ok && package_ok && request.structural_type_matches && request.source_byte_offset_matches && request.runtime_indices_match;
+            BorrowedArgumentPlan {
+                valid: valid,
+                opened_package: valid && request.has_opened_referent,
+                expected_shape_kind: expected_shape_kind
+            }
+        }
+    }
+}
+
+machine scan_last_referent_loop(
+    segments: @[u64],
+    segment_index: u64,
+    found_so_far: bool,
+    last_index: u64
+) -> ReferentCrossingResult
+    requires segment_index <= segments.length
+    terminates by segments.length - segment_index
+{
+    transition segment_index < segments.length {
+        false -> ReferentCrossingResult { found: found_so_far, crossing_index: last_index },
+        true ->
+            match segments[segment_index] == PATH_SEGMENT_REFERENT {
+                true -> scan_last_referent_loop(segments, segment_index + 1u64, true, segment_index),
+                false -> scan_last_referent_loop(segments, segment_index + 1u64, found_so_far, last_index)
+            }
+    }
+}
+
+public machine find_last_referent_crossing(
+    segments: @[u64],
+    multiplicity: |rri|::MultiplicityKind,
+    has_blocking_claims_or_qualifications: bool
+) -> ReferentCrossingResult {
+    let is_linear: bool = match multiplicity {
+        |rri|::MultiplicityKind::Linear -> true,
+        _ -> false
+    };
+    match is_linear || has_blocking_claims_or_qualifications {
+        true -> ReferentCrossingResult { found: false, crossing_index: 0u64 },
+        false -> scan_last_referent_loop(segments, 0u64, false, 0u64)
+    }
+}

@@ -1,4 +1,5 @@
 use reference_and_record_inputs.omg as rri;
+use reference_input.omg as ref_in;
 
 public trait ReferenceAndRecordInputsTests {
     machine run()
@@ -87,4 +88,208 @@ public machine test_address_joins_owner_loans_and_codec_lattice()
             crash Trap;
         }
     };
+}
+
+public machine test_reference_input_establishment_and_borrowed_arguments()
+    satisfies ReferenceAndRecordInputsTests::run
+    crashes? Trap
+{
+    // Source access unwrapping for owned descriptor parameter vs non-descriptor operation result.
+    let desc_param: |ref_in|::SourceAccessResult = |ref_in|::resolve_source_access(
+        |ref_in|::SOURCE_ORIGIN_PARAMETER,
+        |rri|::BorrowAccessKind::Owned,
+        |rri|::MultiplicityKind::Unrestricted,
+        true,
+        true,
+        |rri|::BorrowAccessKind::SharedBorrow
+    );
+    let desc_is_shared: bool = match desc_param.access {
+        |rri|::BorrowAccessKind::SharedBorrow -> true,
+        _ -> false
+    };
+    assert_true(desc_param.valid && desc_is_shared);
+
+    let owned_res: |ref_in|::SourceAccessResult = |ref_in|::resolve_source_access(
+        |ref_in|::SOURCE_ORIGIN_OPERATION_RESULT,
+        |rri|::BorrowAccessKind::SharedBorrow,
+        |rri|::MultiplicityKind::Affine,
+        false,
+        false,
+        |rri|::BorrowAccessKind::SharedBorrow
+    );
+    let res_is_owned: bool = match owned_res.access {
+        |rri|::BorrowAccessKind::Owned -> true,
+        _ -> false
+    };
+    assert_true(owned_res.valid && res_is_owned);
+
+    // Native BorrowAt admission (scalar reference carries codec; native slice does not).
+    let native_scalar: |ref_in|::NativeAddressPlan = |ref_in|::validate_native_address_borrow(|ref_in|::NativeAddressRequest {
+        has_element_count: false,
+        destination_is_native_slice: false,
+        destination_is_shared_or_mutable_ref: true,
+        multiplicity: |rri|::MultiplicityKind::Affine,
+        has_qualification_establishments: false,
+        has_claims: false,
+        has_scalar_result: false,
+        shape_matches: true,
+        home_matches: true,
+        referent_is_scalar: true,
+        scalar_codec_valid: true
+    });
+    assert_true(native_scalar.valid && native_scalar.carries_scalar_codec);
+
+    let native_slice: |ref_in|::NativeAddressPlan = |ref_in|::validate_native_address_borrow(|ref_in|::NativeAddressRequest {
+        has_element_count: true,
+        destination_is_native_slice: true,
+        destination_is_shared_or_mutable_ref: false,
+        multiplicity: |rri|::MultiplicityKind::Affine,
+        has_qualification_establishments: false,
+        has_claims: false,
+        has_scalar_result: false,
+        shape_matches: true,
+        home_matches: true,
+        referent_is_scalar: true,
+        scalar_codec_valid: false
+    });
+    assert_true(native_slice.valid && !native_slice.carries_scalar_codec);
+
+    // Establishment access rules: UpgradeMutability shared->mutable allowed, EstablishReference shared->mutable rejected.
+    assert_true(|ref_in|::establishment_access_compatible(
+        |ref_in|::ESTABLISH_KIND_UPGRADE_MUTABILITY,
+        |rri|::BorrowAccessKind::SharedBorrow,
+        |rri|::BorrowAccessKind::MutableBorrow
+    ));
+    assert_true(!|ref_in|::establishment_access_compatible(
+        |ref_in|::ESTABLISH_KIND_REFERENCE,
+        |rri|::BorrowAccessKind::SharedBorrow,
+        |rri|::BorrowAccessKind::MutableBorrow
+    ));
+    assert_true(|ref_in|::establishment_access_compatible(
+        |ref_in|::ESTABLISH_KIND_REFERENCE,
+        |rri|::BorrowAccessKind::MutableBorrow,
+        |rri|::BorrowAccessKind::WriteOnlyBorrow
+    ));
+
+    // Establishment address planning: same-width storage view reinterprets logical codec; borrowed scalar source loads pointer + codec.
+    let storage_plan: |ref_in|::EstablishmentPlan = |ref_in|::plan_establishment_address(|ref_in|::EstablishmentRequest {
+        kind: |ref_in|::ESTABLISH_KIND_REFERENCE,
+        source_access: |rri|::BorrowAccessKind::SharedBorrow,
+        target_access: |rri|::BorrowAccessKind::SharedBorrow,
+        has_scalar_result: false,
+        shape_matches: true,
+        multiplicity: |rri|::MultiplicityKind::Affine,
+        has_qualification_establishments: false,
+        has_claims: false,
+        home_matches: true,
+        runtime_indices_match: true,
+        through_referent_ref_shape: false,
+        has_borrowed_scalar_source: false,
+        has_resident_source: false,
+        has_storage_view: true,
+        storage_has_window_end: false,
+        storage_has_stored_scalar: true,
+        semantic_is_scalar: true,
+        stored_scalar_byte_width: 1u64,
+        logical_scalar_byte_width: 1u64,
+        unique_access_view_plan: false,
+        access_backing_valid: false,
+        byte_window_recast_valid: false,
+        storage_view_compatible: false,
+        reference_storage_compatible: true,
+        projection_compatible: false
+    });
+    assert_true(storage_plan.valid && !storage_plan.load_pointer && !storage_plan.load_codec && storage_plan.use_logical_scalar_codec);
+
+    let load_codec_plan: |ref_in|::EstablishmentPlan = |ref_in|::plan_establishment_address(|ref_in|::EstablishmentRequest {
+        kind: |ref_in|::ESTABLISH_KIND_REFERENCE,
+        source_access: |rri|::BorrowAccessKind::MutableBorrow,
+        target_access: |rri|::BorrowAccessKind::SharedBorrow,
+        has_scalar_result: false,
+        shape_matches: true,
+        multiplicity: |rri|::MultiplicityKind::Affine,
+        has_qualification_establishments: false,
+        has_claims: false,
+        home_matches: true,
+        runtime_indices_match: true,
+        through_referent_ref_shape: false,
+        has_borrowed_scalar_source: true,
+        has_resident_source: false,
+        has_storage_view: false,
+        storage_has_window_end: false,
+        storage_has_stored_scalar: false,
+        semantic_is_scalar: true,
+        stored_scalar_byte_width: 0u64,
+        logical_scalar_byte_width: 8u64,
+        unique_access_view_plan: false,
+        access_backing_valid: false,
+        byte_window_recast_valid: false,
+        storage_view_compatible: false,
+        reference_storage_compatible: false,
+        projection_compatible: true
+    });
+    assert_true(load_codec_plan.valid && load_codec_plan.load_pointer && load_codec_plan.load_codec);
+
+    // Borrowed argument validation: opened package admitted; fixed array rejected early.
+    let pkg_arg: |ref_in|::BorrowedArgumentPlan = |ref_in|::validate_borrowed_argument_reference(|ref_in|::BorrowedArgumentRequest {
+        place_matches: true,
+        path_matches: true,
+        access_matches: true,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        root_type_matches: true,
+        source_kind: |ref_in|::BORROWED_SOURCE_PLACEMENT,
+        source_contract_matches: true,
+        parameter_is_write_only: false,
+        has_opened_referent: true,
+        selected_is_package_witness: true,
+        opened_is_package_witness: true,
+        selected_equals_opened: false,
+        path_ends_with_referent: true,
+        referent_offset: 0u64,
+        is_opaque_transport: false,
+        selected_is_scalar: false,
+        destination_is_borrowed_scalar_ref: false,
+        structural_type_matches: true,
+        source_byte_offset_matches: true,
+        runtime_indices_match: true
+    });
+    assert_true(pkg_arg.valid && pkg_arg.opened_package && pkg_arg.expected_shape_kind == |ref_in|::BORROWED_SHAPE_REFERENCE);
+
+    let fixed_arr_arg: |ref_in|::BorrowedArgumentPlan = |ref_in|::validate_borrowed_argument_reference(|ref_in|::BorrowedArgumentRequest {
+        place_matches: true,
+        path_matches: true,
+        access_matches: true,
+        has_fixed_array_length: true,
+        has_element_stride: false,
+        root_type_matches: true,
+        source_kind: |ref_in|::BORROWED_SOURCE_STRUCTURAL_HOME,
+        source_contract_matches: true,
+        parameter_is_write_only: false,
+        has_opened_referent: false,
+        selected_is_package_witness: false,
+        opened_is_package_witness: false,
+        selected_equals_opened: false,
+        path_ends_with_referent: false,
+        referent_offset: 0u64,
+        is_opaque_transport: false,
+        selected_is_scalar: true,
+        destination_is_borrowed_scalar_ref: true,
+        structural_type_matches: true,
+        source_byte_offset_matches: true,
+        runtime_indices_match: true
+    });
+    assert_true(!fixed_arr_arg.valid);
+
+    // Last Referent crossing search.
+    let segs: [u64; 4] = [
+        |ref_in|::PATH_SEGMENT_FIELD,
+        |ref_in|::PATH_SEGMENT_REFERENT,
+        |ref_in|::PATH_SEGMENT_REFERENT,
+        |ref_in|::PATH_SEGMENT_ELEMENT
+    ];
+    let cross: |ref_in|::ReferentCrossingResult = |ref_in|::find_last_referent_crossing(@segs[..], |rri|::MultiplicityKind::Affine, false);
+    assert_true(cross.found && cross.crossing_index == 2u64);
+    let lin_cross: |ref_in|::ReferentCrossingResult = |ref_in|::find_last_referent_crossing(@segs[..], |rri|::MultiplicityKind::Linear, false);
+    assert_true(!lin_cross.found);
 }
