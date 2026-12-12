@@ -154,12 +154,16 @@ impl ProductSchemaCustody {
         if identity == first.identity {
             return Some(first);
         }
-        let last = &self.declarations[self.declarations.len() - 1];
+        let last_index = self.declarations.len() - 1;
+        let last = &self.declarations[last_index];
         if identity > last.identity {
             return None;
         }
         if identity == last.identity {
             return Some(last);
+        }
+        if last_index <= 1 {
+            return None;
         }
         let offset = (identity.0 - first.identity.0) as usize;
         if let Some(candidate) = self.declarations.get(offset)
@@ -167,10 +171,10 @@ impl ProductSchemaCustody {
         {
             return Some(candidate);
         }
-        self.declarations
+        self.declarations[1..last_index]
             .binary_search_by_key(&identity, |row| row.identity)
             .ok()
-            .map(|index| &self.declarations[index])
+            .map(|offset| &self.declarations[1 + offset])
     }
 
     fn owner(
@@ -210,9 +214,13 @@ fn lookup_request_index(requests: &[(&str, SchemaDeclaration)], name: &str) -> O
         std::cmp::Ordering::Equal => return Some(last_index),
         std::cmp::Ordering::Less => {}
     }
-    requests
+    if last_index <= 1 {
+        return None;
+    }
+    requests[1..last_index]
         .binary_search_by_key(&name, |(candidate, _)| *candidate)
         .ok()
+        .map(|offset| 1 + offset)
 }
 
 impl SchemaDeclaration {
@@ -351,12 +359,16 @@ fn is_generated_accessor(
     if boundary == first {
         return true;
     }
-    let last = generated_accessors[generated_accessors.len() - 1];
+    let last_index = generated_accessors.len() - 1;
+    let last = generated_accessors[last_index];
     if boundary > last {
         return false;
     }
     if boundary == last {
         return true;
+    }
+    if last_index <= 1 {
+        return false;
     }
     if let Some(slot) = boundary
         .get()
@@ -366,7 +378,9 @@ fn is_generated_accessor(
     {
         return true;
     }
-    generated_accessors.binary_search(&boundary).is_ok()
+    generated_accessors[1..last_index]
+        .binary_search(&boundary)
+        .is_ok()
 }
 
 fn actual_calls<'module>(
@@ -474,7 +488,13 @@ fn lookup_index<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Opti
     if key == last.0 {
         return Some(last_index);
     }
-    rows.binary_search_by_key(&key, |(key, _)| *key).ok()
+    if last_index <= 1 {
+        return None;
+    }
+    rows[1..last_index]
+        .binary_search_by_key(&key, |(key, _)| *key)
+        .ok()
+        .map(|offset| 1 + offset)
 }
 
 fn lookup<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Option<&Value> {
@@ -495,12 +515,16 @@ fn lookup_boundary_origin(
     if boundary == first_boundary {
         return Some(first_decl);
     }
-    let &(last_boundary, ref last_decl) = &rows[rows.len() - 1];
+    let last_index = rows.len() - 1;
+    let &(last_boundary, ref last_decl) = &rows[last_index];
     if boundary > last_boundary {
         return None;
     }
     if boundary == last_boundary {
         return Some(last_decl);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Some(dense_idx) = usize::try_from(boundary.get())
         .ok()
@@ -519,9 +543,10 @@ fn lookup_boundary_origin(
     {
         return Some(decl);
     }
-    rows.binary_search_by_key(&boundary, |(key, _)| *key)
+    rows[1..last_index]
+        .binary_search_by_key(&boundary, |(key, _)| *key)
         .ok()
-        .map(|index| &rows[index].1)
+        .map(|offset| &rows[1 + offset].1)
 }
 
 type MachineOrigin = (
@@ -543,13 +568,16 @@ fn origin_heads(
     if key < first.0 {
         return &[];
     }
-    if key > rows[rows.len() - 1].0 {
+    let last_index = rows.len() - 1;
+    if key > rows[last_index].0 {
         return &[];
     }
     let start = if key == first.0 {
         0
+    } else if last_index == 1 {
+        1
     } else {
-        rows.partition_point(|(row, _)| *row < key)
+        1 + rows[1..].partition_point(|(row, _)| *row < key)
     };
     let tail = &rows[start..];
     if tail.first().is_none_or(|(row, _)| *row != key) {
@@ -871,8 +899,12 @@ pub fn validate_selection_questions(
             || origins.last().is_some_and(|((id, _), _)| machine.id > *id)
         {
             origins.len()
+        } else if origins[0].0.0 == machine.id {
+            0
+        } else if origins.len() == 2 {
+            1
         } else {
-            origins.partition_point(|((id, _), _)| *id < machine.id)
+            1 + origins[1..].partition_point(|((id, _), _)| *id < machine.id)
         };
         let mut cursor = start;
         let mut matched_declaration = false;
@@ -1140,14 +1172,18 @@ fn contains_sorted_question_id(ids: &[SelectionQuestionId], target: SelectionQue
     if target == first {
         return true;
     }
-    let last = ids[ids.len() - 1];
+    let last_index = ids.len() - 1;
+    let last = ids[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
     }
-    ids.binary_search(&target).is_ok()
+    if last_index <= 1 {
+        return false;
+    }
+    ids[1..last_index].binary_search(&target).is_ok()
 }
 
 pub fn admit_selection_questions(

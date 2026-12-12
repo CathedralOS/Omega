@@ -88,7 +88,35 @@ machine find_structural_param(
 ) -> u64
     ensures result <= params.length
 {
-    bsearch(params, needle, 0u64, params.length)
+    match params.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = params[0u64].place_id;
+            match needle < first {
+                true -> params.length,
+                false ->
+                    match needle == first {
+                        true -> 0u64,
+                        false -> {
+                            let last_idx: u64 = params.length - 1u64;
+                            let last: u64 = params[last_idx].place_id;
+                            match needle > last {
+                                true -> params.length,
+                                false ->
+                                    match needle == last {
+                                        true -> last_idx,
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> params.length,
+                                                false -> bsearch(params, needle, 1u64, last_idx)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine bsearch(
         params: @[StructuralParamSpec],

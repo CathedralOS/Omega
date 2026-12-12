@@ -6,6 +6,29 @@ use semantic_vocabulary::{ClosedIntegerType, IntegerType};
 pub struct EncodedIntegerTypes(Vec<(IntegerType, ClosedIntegerType)>);
 
 impl EncodedIntegerTypes {
+    fn search_integer(&self, integer: IntegerType) -> Result<usize, usize> {
+        let Some((&(first_key, _), rest)) = self.0.split_first() else {
+            return Err(0);
+        };
+        match integer.cmp(&first_key) {
+            std::cmp::Ordering::Less => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Greater => {}
+        }
+        let Some((&(last_key, _), middle)) = rest.split_last() else {
+            return Err(1);
+        };
+        match integer.cmp(&last_key) {
+            std::cmp::Ordering::Greater => return Err(self.0.len()),
+            std::cmp::Ordering::Equal => return Ok(self.0.len() - 1),
+            std::cmp::Ordering::Less => {}
+        }
+        match middle.binary_search_by_key(&integer, |&(key, _)| key) {
+            Ok(offset) => Ok(1 + offset),
+            Err(offset) => Err(1 + offset),
+        }
+    }
+
     pub(crate) fn record(&mut self, integer: IntegerType) -> Result<(), CodecError> {
         // The fixed-width catalog supplies storage descriptors. Unbounded
         // computational types carry their complete identity in the sign.
@@ -29,7 +52,7 @@ impl EncodedIntegerTypes {
             self.0.push((integer, closed));
             return Ok(());
         }
-        if let Err(insert_index) = self.0.binary_search_by_key(&integer, |&(key, _)| key) {
+        if let Err(insert_index) = self.search_integer(integer) {
             let closed =
                 ClosedIntegerType::try_from(integer).map_err(CodecError::IntegerWidthClosure)?;
             self.0.insert(insert_index, (integer, closed));
@@ -55,7 +78,7 @@ impl EncodedIntegerTypes {
         }
         if other.0.len() == 1 {
             let (integer, closed) = other.0[0];
-            match self.0.binary_search_by_key(&integer, |&(key, _)| key) {
+            match self.search_integer(integer) {
                 Ok(slot) => self.0[slot].1 = closed,
                 Err(slot) => self.0.insert(slot, (integer, closed)),
             }
@@ -100,8 +123,7 @@ impl EncodedIntegerTypes {
                 semantic_vocabulary::IntegerWidthClosureError::Unbounded(integer.sign()),
             ));
         }
-        self.0
-            .binary_search_by_key(&integer, |&(key, _)| key)
+        self.search_integer(integer)
             .map(|slot| self.0[slot].1)
             .map_err(|_| {
                 CodecError::MalformedStructuralFoundation(
