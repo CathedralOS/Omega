@@ -1,0 +1,1807 @@
+// Loop- and state-invariant block-parameter elimination solver and CFG
+// dominance bitset engine.
+//
+// Mirrors `preparation/legalization/source/invariant_block_parameters.rs`:
+// - Reachability and bitset dominator computation (`CfgDominance`)
+// - 3-point flat lattice (`Top`, `Candidate`, `Bottom`) and `lattice_meet`
+// - Same-block transparent shared-view copy unwrapping (refusing cross-block copies)
+// - Pass 1 and Pass 2 monotone fixed points
+// - Root compatibility and strict dominance filtering
+// - Iterative chain/cycle elimination guard
+// - Fail-closed whole-function audit across ALL blocks (including unreachable blocks)
+// - Sequential `0..k` renumbering of surviving block parameters
+
+public const LATTICE_TOP: u8 = 0u8;
+public const LATTICE_CANDIDATE: u8 = 1u8;
+public const LATTICE_BOTTOM: u8 = 2u8;
+
+public const ELIMINATED_POSITION: u32 = 4294967295u32;
+
+public data LatticeEntry [copy] {
+    state: u8;
+    root_identifier: u32;
+}
+
+public data CfgEdge [copy] {
+    edge_identifier: u32;
+    from_block: u64;
+    to_block: u64;
+    is_case_edge: bool;
+}
+
+public data BlockParameterDeclaration [copy] {
+    parameter_identifier: u32;
+    block_index: u64;
+    position: u32;
+    contract_hash: u64;
+    type_hash: u64;
+    is_immutable_candidate: bool;
+    is_case_payload: bool;
+}
+
+public data EdgeBindingRow [copy] {
+    edge_identifier: u32;
+    predecessor_block: u64;
+    target_block: u64;
+    parameter_identifier: u32;
+    argument_identifier: u32;
+    path_empty: bool;
+    indices_empty: bool;
+    access_matches: bool;
+}
+
+public data SameBlockCopyRow [copy] {
+    block_index: u64;
+    destination_place: u32;
+    source_place: u32;
+    type_hash: u64;
+    is_transparent_shared_view: bool;
+}
+
+public data DefinitionSiteRow [copy] {
+    identifier: u32;
+    block_index: u64;
+    contract_hash: u64;
+    root_compatible: bool;
+}
+
+public data ParameterUseRow [copy] {
+    identifier: u32;
+    use_block: u64;
+    is_supported_use: bool;
+}
+
+public data EliminationSummary [copy] {
+    eliminated_count: u64;
+    surviving_count: u64;
+}
+
+machine bit_for_block(
+    block_index: u64
+) -> u64
+    requires block_index < 64u64
+{
+    1u64 << block_index
+}
+
+machine mask_has_block(
+    mask: u64,
+    block_index: u64
+) -> bool
+    requires block_index < 64u64
+{
+    (mask & (1u64 << block_index)) != 0u64
+}
+
+// Exact 3-point flat lattice meet from `Lattice::meet`.
+public machine lattice_meet(
+    left_entry: LatticeEntry,
+    right_entry: LatticeEntry
+) -> LatticeEntry {
+    match left_entry.state == LATTICE_TOP {
+        true -> right_entry,
+        _ ->
+            match right_entry.state == LATTICE_TOP {
+                true -> left_entry,
+                _ ->
+                    match left_entry.state == LATTICE_CANDIDATE && right_entry.state == LATTICE_CANDIDATE && left_entry.root_identifier == right_entry.root_identifier {
+                        true -> left_entry,
+                        _ -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 }
+                    }
+            }
+    }
+}
+
+machine reach_step_edges_loop(
+    edges: @[CfgEdge],
+    edge_count: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    cursor: u64
+) -> u64
+    requires edge_count <= edges.length && block_count <= 64u64 && cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count {
+        false -> reachable_mask,
+        _ -> {
+            let current_edge: CfgEdge = edges[cursor];
+            let next_mask: u64 = match current_edge.from_block < block_count && current_edge.to_block < block_count && mask_has_block(
+                    reachable_mask,
+                    current_edge.from_block
+                ) {
+                true -> reachable_mask | bit_for_block(current_edge.to_block),
+                _ -> reachable_mask
+            };
+            reach_step_edges_loop(edges, edge_count, block_count, next_mask, cursor + 1u64)
+        }
+    }
+}
+
+machine reach_passes_loop(
+    edges: @[CfgEdge],
+    edge_count: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    remaining_passes: u64
+) -> u64
+    requires edge_count <= edges.length && block_count <= 64u64
+    terminates by remaining_passes
+{
+    transition remaining_passes > 0u64 {
+        false -> reachable_mask,
+        _ -> {
+            let next_mask: u64 = reach_step_edges_loop(edges, edge_count, block_count, reachable_mask, 0u64);
+            reach_passes_loop(edges, edge_count, block_count, next_mask, remaining_passes - 1u64)
+        }
+    }
+}
+
+machine edges_within_block_bounds_loop(
+    edges: @[CfgEdge],
+    edge_count: u64,
+    block_count: u64,
+    cursor: u64
+) -> bool
+    requires edge_count <= edges.length && cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count {
+        false -> true,
+        _ -> {
+            let current_edge: CfgEdge = edges[cursor];
+            match current_edge.from_block < block_count && current_edge.to_block < block_count {
+                false -> false,
+                _ -> edges_within_block_bounds_loop(edges, edge_count, block_count, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine initialize_dominator_masks_loop(
+    block_count: u64,
+    entry_block: u64,
+    reachable_mask: u64,
+    dominator_masks: @mutable [u64],
+    cursor: u64
+)
+    requires block_count <= 64u64 && entry_block < block_count
+    requires block_count <= dominator_masks.length && cursor <= block_count
+    terminates by block_count - cursor
+{
+    transition cursor < block_count {
+        false -> {
+        },
+        _ -> {
+            dominator_masks[cursor] = match mask_has_block(reachable_mask, cursor) {
+                false -> 0u64,
+                _ ->
+                    match cursor == entry_block {
+                        true -> bit_for_block(entry_block),
+                        _ -> reachable_mask
+                    }
+            };
+            initialize_dominator_masks_loop(block_count, entry_block, reachable_mask, dominator_masks, cursor + 1u64)
+        }
+    }
+}
+
+machine intersect_reachable_predecessors_loop(
+    target_block: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    cursor: u64,
+    accumulated_mask: u64,
+    saw_predecessor: bool
+) -> u64
+    requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
+    requires target_block < block_count && cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count {
+        false ->
+            match saw_predecessor {
+                true -> accumulated_mask | bit_for_block(target_block),
+                _ -> bit_for_block(target_block)
+            },
+        _ -> {
+            let current_edge: CfgEdge = edges[cursor];
+            let valid_predecessor: bool = current_edge.to_block == target_block && current_edge.from_block < block_count && mask_has_block(
+                reachable_mask,
+                current_edge.from_block
+            );
+            match valid_predecessor {
+                false ->
+                    intersect_reachable_predecessors_loop(
+                        target_block,
+                        edges,
+                        edge_count,
+                        block_count,
+                        reachable_mask,
+                        dominator_masks,
+                        cursor + 1u64,
+                        accumulated_mask,
+                        saw_predecessor
+                    ),
+                _ -> {
+                    let predecessor_dominators: u64 = dominator_masks[current_edge.from_block];
+                    let next_accumulated: u64 = match saw_predecessor {
+                        true -> accumulated_mask & predecessor_dominators,
+                        _ -> predecessor_dominators
+                    };
+                    intersect_reachable_predecessors_loop(
+                        target_block,
+                        edges,
+                        edge_count,
+                        block_count,
+                        reachable_mask,
+                        dominator_masks,
+                        cursor + 1u64,
+                        next_accumulated,
+                        true
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine relax_dominators_once_loop(
+    block_count: u64,
+    entry_block: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    dominator_masks: @mutable [u64],
+    cursor: u64
+)
+    requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
+    requires cursor <= block_count
+    terminates by block_count - cursor
+{
+    transition cursor < block_count {
+        false -> {
+        },
+        _ -> {
+            match cursor == entry_block || !mask_has_block(reachable_mask, cursor) {
+                true -> relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, cursor + 1u64),
+                _ -> {
+                    let next_dominators: u64 = intersect_reachable_predecessors_loop(
+                        cursor,
+                        edges,
+                        edge_count,
+                        block_count,
+                        reachable_mask,
+                        @dominator_masks[..],
+                        0u64,
+                        0u64,
+                        false
+                    );
+                    dominator_masks[cursor] = next_dominators;
+                    relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine relax_dominators_passes_loop(
+    block_count: u64,
+    entry_block: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    dominator_masks: @mutable [u64],
+    remaining_passes: u64
+)
+    requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
+    terminates by remaining_passes
+{
+    transition remaining_passes > 0u64 {
+        false -> {
+        },
+        _ -> {
+            relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, 0u64);
+            relax_dominators_passes_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, remaining_passes - 1u64)
+        }
+    }
+}
+
+// Computes CFG reachability and dominator bitsets for up to 64 blocks.
+// Returns `reachable_mask` (`0u64` on invalid dimensions or out-of-range edge endpoints).
+public machine compute_cfg_dominance(
+    block_count: u64,
+    entry_block: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    dominator_masks: @mutable [u64]
+) -> u64
+    requires edge_count <= edges.length
+{
+    match block_count == 0u64 || block_count > 64u64 || entry_block >= block_count || block_count > dominator_masks.length {
+        true -> 0u64,
+        _ ->
+            match edges_within_block_bounds_loop(edges, edge_count, block_count, 0u64) {
+                false -> 0u64,
+                _ -> {
+                    let initial_mask: u64 = bit_for_block(entry_block);
+                    let reachable_mask: u64 = reach_passes_loop(edges, edge_count, block_count, initial_mask, block_count);
+                    initialize_dominator_masks_loop(block_count, entry_block, reachable_mask, dominator_masks, 0u64);
+                    relax_dominators_passes_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, block_count);
+                    reachable_mask
+                }
+            }
+    }
+}
+
+public machine dominates(
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    block_count: u64,
+    dominator_block: u64,
+    target_block: u64
+) -> bool
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+{
+    match dominator_block < block_count && target_block < block_count {
+        false -> false,
+        _ ->
+            mask_has_block(reachable_mask, dominator_block) && mask_has_block(reachable_mask, target_block) && mask_has_block(
+                dominator_masks[target_block],
+                dominator_block
+            )
+    }
+}
+
+public machine strictly_dominates(
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    block_count: u64,
+    dominator_block: u64,
+    target_block: u64
+) -> bool
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+{
+    dominator_block != target_block && dominates(reachable_mask, dominator_masks, block_count, dominator_block, target_block)
+}
+
+machine find_same_block_copy_loop(
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    place_identifier: u32,
+    predecessor_block: u64,
+    expected_type_hash: u64,
+    cursor: u64
+) -> u64
+    requires copy_count <= copies.length && cursor <= copy_count
+    ensures result <= copy_count
+    terminates by copy_count - cursor
+{
+    transition cursor < copy_count {
+        false -> copy_count,
+        _ -> {
+            let copy_row: SameBlockCopyRow = copies[cursor];
+            let matched: bool = copy_row.destination_place == place_identifier && copy_row.is_transparent_shared_view && copy_row.block_index == predecessor_block
+                && copy_row.type_hash == expected_type_hash && copy_row.source_place != place_identifier;
+            match matched {
+                true -> cursor,
+                _ -> find_same_block_copy_loop(copies, copy_count, place_identifier, predecessor_block, expected_type_hash, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine unwrap_same_block_view_copy_loop(
+    place_identifier: u32,
+    predecessor_block: u64,
+    expected_type_hash: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    remaining_hops: u64
+) -> u32
+    requires copy_count <= copies.length
+    terminates by remaining_hops
+{
+    transition remaining_hops > 0u64 {
+        false -> place_identifier,
+        _ -> {
+            let copy_index: u64 = find_same_block_copy_loop(copies, copy_count, place_identifier, predecessor_block, expected_type_hash, 0u64);
+            match copy_index < copy_count {
+                false -> place_identifier,
+                _ ->
+                    unwrap_same_block_view_copy_loop(
+                        copies[copy_index].source_place,
+                        predecessor_block,
+                        expected_type_hash,
+                        copies,
+                        copy_count,
+                        remaining_hops - 1u64
+                    )
+            }
+        }
+    }
+}
+
+// Exact port of `unwrap_same_block_view_copy`: unwraps ONLY transparent
+// shared-view copies defined in `predecessor_block` with matching `type_hash`,
+// strictly refusing cross-block copies.
+public machine unwrap_same_block_view_copy(
+    place_identifier: u32,
+    predecessor_block: u64,
+    expected_type_hash: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64
+) -> u32
+    requires copy_count <= copies.length
+{
+    unwrap_same_block_view_copy_loop(place_identifier, predecessor_block, expected_type_hash, copies, copy_count, copy_count)
+}
+
+machine block_has_reachable_case_predecessor_loop(
+    edges: @[CfgEdge],
+    edge_count: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    target_block: u64,
+    cursor: u64
+) -> bool
+    requires edge_count <= edges.length && block_count <= 64u64 && cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count {
+        false -> false,
+        _ -> {
+            let current_edge: CfgEdge = edges[cursor];
+            let is_reachable_case_predecessor: bool = current_edge.is_case_edge && current_edge.to_block == target_block && current_edge.from_block < block_count
+                && mask_has_block(reachable_mask, current_edge.from_block);
+            match is_reachable_case_predecessor {
+                true -> true,
+                _ -> block_has_reachable_case_predecessor_loop(edges, edge_count, block_count, reachable_mask, target_block, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine parameter_is_eligible(
+    parameter: BlockParameterDeclaration,
+    entry_block: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    is_scalar_mode: bool
+) -> bool
+    requires edge_count <= edges.length && block_count <= 64u64
+{
+    match parameter.block_index < block_count {
+        false -> false,
+        _ -> {
+            let base_eligible: bool = parameter.block_index != entry_block && mask_has_block(reachable_mask, parameter.block_index) && parameter.is_immutable_candidate
+                && !parameter.is_case_payload;
+            match base_eligible {
+                false -> false,
+                _ ->
+                    match is_scalar_mode {
+                        false -> true,
+                        _ -> !block_has_reachable_case_predecessor_loop(edges, edge_count, block_count, reachable_mask, parameter.block_index, 0u64)
+                    }
+            }
+        }
+    }
+}
+
+data EdgeBindingCheck [copy] {
+    valid: bool;
+    found_count: u64;
+    argument_identifier: u32;
+}
+
+machine inspect_edge_bindings_for_parameter_loop(
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    edge_identifier: u32,
+    predecessor_block: u64,
+    target_block: u64,
+    parameter_identifier: u32,
+    cursor: u64,
+    found_count: u64,
+    found_argument: u32
+) -> EdgeBindingCheck
+    requires binding_count <= edge_bindings.length && cursor <= binding_count
+    terminates by binding_count - cursor
+{
+    transition cursor < binding_count {
+        false -> EdgeBindingCheck {
+                valid: found_count == 1u64,
+                found_count: found_count,
+                argument_identifier: found_argument
+            },
+        _ -> {
+            let binding_row: EdgeBindingRow = edge_bindings[cursor];
+            let matches_edge_and_parameter: bool = binding_row.edge_identifier == edge_identifier && binding_row.predecessor_block == predecessor_block
+                && binding_row.target_block == target_block && binding_row.parameter_identifier == parameter_identifier;
+            match matches_edge_and_parameter {
+                false ->
+                    inspect_edge_bindings_for_parameter_loop(
+                        edge_bindings,
+                        binding_count,
+                        edge_identifier,
+                        predecessor_block,
+                        target_block,
+                        parameter_identifier,
+                        cursor + 1u64,
+                        found_count,
+                        found_argument
+                    ),
+                _ -> {
+                    let binding_clean: bool = found_count == 0u64 && binding_row.path_empty && binding_row.indices_empty && binding_row.access_matches;
+                    match binding_clean {
+                        false -> EdgeBindingCheck { valid: false, found_count: 2u64, argument_identifier: 0u32 },
+                        _ ->
+                            inspect_edge_bindings_for_parameter_loop(
+                                edge_bindings,
+                                binding_count,
+                                edge_identifier,
+                                predecessor_block,
+                                target_block,
+                                parameter_identifier,
+                                cursor + 1u64,
+                                1u64,
+                                binding_row.argument_identifier
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_all_incoming_edges_for_parameter_loop(
+    parameter: BlockParameterDeclaration,
+    block_count: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    cursor: u64,
+    saw_incoming_edge: bool
+) -> bool
+    requires block_count <= 64u64 && edge_count <= edges.length
+    requires binding_count <= edge_bindings.length && cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count {
+        false -> saw_incoming_edge,
+        _ -> {
+            let current_edge: CfgEdge = edges[cursor];
+            let incoming_reachable: bool = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
+                reachable_mask,
+                current_edge.from_block
+            );
+            match incoming_reachable {
+                false ->
+                    validate_all_incoming_edges_for_parameter_loop(
+                        parameter,
+                        block_count,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        cursor + 1u64,
+                        saw_incoming_edge
+                    ),
+                _ -> {
+                    let check: EdgeBindingCheck = inspect_edge_bindings_for_parameter_loop(
+                        edge_bindings,
+                        binding_count,
+                        current_edge.edge_identifier,
+                        current_edge.from_block,
+                        current_edge.to_block,
+                        parameter.parameter_identifier,
+                        0u64,
+                        0u64,
+                        0u32
+                    );
+                    match check.valid {
+                        false -> false,
+                        _ ->
+                            validate_all_incoming_edges_for_parameter_loop(
+                                parameter,
+                                block_count,
+                                reachable_mask,
+                                edges,
+                                edge_count,
+                                edge_bindings,
+                                binding_count,
+                                cursor + 1u64,
+                                true
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_candidate_index_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    eligible_flags: @[bool],
+    identifier: u32,
+    cursor: u64
+) -> u64
+    requires parameter_count <= parameters.length && parameter_count <= eligible_flags.length
+    requires cursor <= parameter_count
+    ensures result <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> parameter_count,
+        _ ->
+            match eligible_flags[cursor] && parameters[cursor].parameter_identifier == identifier {
+                true -> cursor,
+                _ -> find_candidate_index_loop(parameters, parameter_count, eligible_flags, identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine initialize_pass1_states_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    entry_block: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    is_scalar_mode: bool,
+    eligible_flags: @mutable [bool],
+    incoming_valid_flags: @mutable [bool],
+    pass1_states: @mutable [LatticeEntry],
+    cursor: u64
+)
+    requires block_count <= 64u64 && edge_count <= edges.length && binding_count <= edge_bindings.length
+    requires parameter_count <= parameters.length && parameter_count <= eligible_flags.length
+    requires parameter_count <= incoming_valid_flags.length && parameter_count <= pass1_states.length
+    requires cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> {
+        },
+        _ -> {
+            let current_parameter: BlockParameterDeclaration = parameters[cursor];
+            let eligible: bool = parameter_is_eligible(current_parameter, entry_block, block_count, reachable_mask, edges, edge_count, is_scalar_mode);
+            let incoming_ok: bool = match eligible {
+                false -> false,
+                _ ->
+                    validate_all_incoming_edges_for_parameter_loop(
+                        current_parameter,
+                        block_count,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        0u64,
+                        false
+                    )
+            };
+            eligible_flags[cursor] = eligible;
+            incoming_valid_flags[cursor] = incoming_ok;
+            pass1_states[cursor] = match incoming_ok {
+                true -> LatticeEntry { state: LATTICE_TOP, root_identifier: 0u32 },
+                _ -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 }
+            };
+            initialize_pass1_states_loop(
+                parameters,
+                parameter_count,
+                entry_block,
+                block_count,
+                reachable_mask,
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                is_scalar_mode,
+                eligible_flags,
+                incoming_valid_flags,
+                pass1_states,
+                cursor + 1u64
+            )
+        }
+    }
+}
+
+machine evaluate_pass1_for_parameter_loop(
+    parameter: BlockParameterDeclaration,
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    eligible_flags: @[bool],
+    pass1_states: @[LatticeEntry],
+    block_count: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    is_scalar_mode: bool,
+    cursor: u64,
+    accumulated: LatticeEntry
+) -> LatticeEntry
+    requires block_count <= 64u64 && edge_count <= edges.length && binding_count <= edge_bindings.length
+    requires copy_count <= copies.length && parameter_count <= parameters.length
+    requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
+    requires cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
+        false -> accumulated,
+        _ -> {
+            let current_edge: CfgEdge = edges[cursor];
+            let incoming_reachable: bool = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
+                reachable_mask,
+                current_edge.from_block
+            );
+            match incoming_reachable {
+                false ->
+                    evaluate_pass1_for_parameter_loop(
+                        parameter,
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        pass1_states,
+                        block_count,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        cursor + 1u64,
+                        accumulated
+                    ),
+                _ -> {
+                    let check: EdgeBindingCheck = inspect_edge_bindings_for_parameter_loop(
+                        edge_bindings,
+                        binding_count,
+                        current_edge.edge_identifier,
+                        current_edge.from_block,
+                        current_edge.to_block,
+                        parameter.parameter_identifier,
+                        0u64,
+                        0u64,
+                        0u32
+                    );
+                    let unwrapped_source: u32 = match is_scalar_mode {
+                        true -> check.argument_identifier,
+                        _ -> unwrap_same_block_view_copy(check.argument_identifier, current_edge.from_block, parameter.type_hash, copies, copy_count)
+                    };
+                    let next_accumulated: LatticeEntry = match unwrapped_source == parameter.parameter_identifier {
+                        true -> accumulated,
+                        _ -> {
+                            let source_candidate_index: u64 = find_candidate_index_loop(parameters, parameter_count, eligible_flags, unwrapped_source, 0u64);
+                            let contribution: LatticeEntry = match source_candidate_index < parameter_count {
+                                false -> LatticeEntry { state: LATTICE_CANDIDATE, root_identifier: unwrapped_source },
+                                _ ->
+                                    match parameters[source_candidate_index].contract_hash == parameter.contract_hash {
+                                        true -> pass1_states[source_candidate_index],
+                                        _ -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 }
+                                    }
+                            };
+                            lattice_meet(accumulated, contribution)
+                        }
+                    };
+                    evaluate_pass1_for_parameter_loop(
+                        parameter,
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        pass1_states,
+                        block_count,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        cursor + 1u64,
+                        next_accumulated
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine pass1_step_all_parameters_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    eligible_flags: @[bool],
+    block_count: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    is_scalar_mode: bool,
+    pass1_states: @mutable [LatticeEntry],
+    cursor: u64
+)
+    requires block_count <= 64u64 && edge_count <= edges.length && binding_count <= edge_bindings.length
+    requires copy_count <= copies.length && parameter_count <= parameters.length
+    requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
+    requires cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> {
+        },
+        _ -> {
+            match pass1_states[cursor].state == LATTICE_BOTTOM {
+                true ->
+                    pass1_step_all_parameters_loop(
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        block_count,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        pass1_states,
+                        cursor + 1u64
+                    ),
+                _ -> {
+                    let evaluated: LatticeEntry = evaluate_pass1_for_parameter_loop(
+                        parameters[cursor],
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        @pass1_states[..],
+                        block_count,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        0u64,
+                        LatticeEntry { state: LATTICE_TOP, root_identifier: 0u32 }
+                    );
+                    pass1_states[cursor] = evaluated;
+                    pass1_step_all_parameters_loop(
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        block_count,
+                        reachable_mask,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        pass1_states,
+                        cursor + 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine pass1_fixpoint_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    eligible_flags: @[bool],
+    block_count: u64,
+    reachable_mask: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    is_scalar_mode: bool,
+    pass1_states: @mutable [LatticeEntry],
+    remaining_rounds: u64
+)
+    requires block_count <= 64u64 && edge_count <= edges.length && binding_count <= edge_bindings.length
+    requires copy_count <= copies.length && parameter_count <= parameters.length
+    requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        false -> {
+        },
+        _ -> {
+            pass1_step_all_parameters_loop(
+                parameters,
+                parameter_count,
+                eligible_flags,
+                block_count,
+                reachable_mask,
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                copies,
+                copy_count,
+                is_scalar_mode,
+                pass1_states,
+                0u64
+            );
+            pass1_fixpoint_loop(
+                parameters,
+                parameter_count,
+                eligible_flags,
+                block_count,
+                reachable_mask,
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                copies,
+                copy_count,
+                is_scalar_mode,
+                pass1_states,
+                remaining_rounds - 1u64
+            )
+        }
+    }
+}
+
+machine initialize_pass2_states_loop(
+    parameter_count: u64,
+    incoming_valid_flags: @[bool],
+    pass1_states: @[LatticeEntry],
+    pass2_states: @mutable [LatticeEntry],
+    cursor: u64
+)
+    requires parameter_count <= incoming_valid_flags.length
+    requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
+    requires cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> {
+        },
+        _ -> {
+            let starts_top: bool = incoming_valid_flags[cursor] && pass1_states[cursor].state == LATTICE_BOTTOM;
+            pass2_states[cursor] = match starts_top {
+                true -> LatticeEntry { state: LATTICE_TOP, root_identifier: 0u32 },
+                _ -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 }
+            };
+            initialize_pass2_states_loop(parameter_count, incoming_valid_flags, pass1_states, pass2_states, cursor + 1u64)
+        }
+    }
+}
+
+machine evaluate_pass2_for_parameter_loop(
+    parameter: BlockParameterDeclaration,
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    eligible_flags: @[bool],
+    pass1_states: @[LatticeEntry],
+    pass2_states: @[LatticeEntry],
+    block_count: u64,
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    is_scalar_mode: bool,
+    cursor: u64,
+    accumulated: LatticeEntry
+) -> LatticeEntry
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+    requires edge_count <= edges.length && binding_count <= edge_bindings.length
+    requires copy_count <= copies.length && parameter_count <= parameters.length
+    requires parameter_count <= eligible_flags.length
+    requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
+    requires cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
+        false -> accumulated,
+        _ -> {
+            let current_edge: CfgEdge = edges[cursor];
+            let incoming_reachable: bool = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
+                reachable_mask,
+                current_edge.from_block
+            );
+            match incoming_reachable {
+                false ->
+                    evaluate_pass2_for_parameter_loop(
+                        parameter,
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        pass1_states,
+                        pass2_states,
+                        block_count,
+                        reachable_mask,
+                        dominator_masks,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        cursor + 1u64,
+                        accumulated
+                    ),
+                _ -> {
+                    let check: EdgeBindingCheck = inspect_edge_bindings_for_parameter_loop(
+                        edge_bindings,
+                        binding_count,
+                        current_edge.edge_identifier,
+                        current_edge.from_block,
+                        current_edge.to_block,
+                        parameter.parameter_identifier,
+                        0u64,
+                        0u64,
+                        0u32
+                    );
+                    let unwrapped_source: u32 = match is_scalar_mode {
+                        true -> check.argument_identifier,
+                        _ -> unwrap_same_block_view_copy(check.argument_identifier, current_edge.from_block, parameter.type_hash, copies, copy_count)
+                    };
+                    let next_accumulated: LatticeEntry = match unwrapped_source == parameter.parameter_identifier {
+                        true -> accumulated,
+                        _ -> {
+                            let source_candidate_index: u64 = find_candidate_index_loop(parameters, parameter_count, eligible_flags, unwrapped_source, 0u64);
+                            let contribution: LatticeEntry = match source_candidate_index < parameter_count {
+                                false -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 },
+                                _ -> {
+                                    let source_parameter: BlockParameterDeclaration = parameters[source_candidate_index];
+                                    match source_parameter.contract_hash == parameter.contract_hash {
+                                        false -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 },
+                                        _ ->
+                                            match strictly_dominates(
+                                                    reachable_mask,
+                                                    dominator_masks,
+                                                    block_count,
+                                                    source_parameter.block_index,
+                                                    parameter.block_index
+                                                ) && pass1_states[source_candidate_index].state == LATTICE_BOTTOM {
+                                                true -> LatticeEntry { state: LATTICE_CANDIDATE, root_identifier: unwrapped_source },
+                                                _ -> pass2_states[source_candidate_index]
+                                            }
+                                    }
+                                }
+                            };
+                            lattice_meet(accumulated, contribution)
+                        }
+                    };
+                    evaluate_pass2_for_parameter_loop(
+                        parameter,
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        pass1_states,
+                        pass2_states,
+                        block_count,
+                        reachable_mask,
+                        dominator_masks,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        cursor + 1u64,
+                        next_accumulated
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine pass2_step_all_parameters_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    eligible_flags: @[bool],
+    pass1_states: @[LatticeEntry],
+    block_count: u64,
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    is_scalar_mode: bool,
+    pass2_states: @mutable [LatticeEntry],
+    cursor: u64
+)
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+    requires edge_count <= edges.length && binding_count <= edge_bindings.length
+    requires copy_count <= copies.length && parameter_count <= parameters.length
+    requires parameter_count <= eligible_flags.length
+    requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
+    requires cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> {
+        },
+        _ -> {
+            match pass2_states[cursor].state == LATTICE_BOTTOM {
+                true ->
+                    pass2_step_all_parameters_loop(
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        pass1_states,
+                        block_count,
+                        reachable_mask,
+                        dominator_masks,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        pass2_states,
+                        cursor + 1u64
+                    ),
+                _ -> {
+                    let evaluated: LatticeEntry = evaluate_pass2_for_parameter_loop(
+                        parameters[cursor],
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        pass1_states,
+                        @pass2_states[..],
+                        block_count,
+                        reachable_mask,
+                        dominator_masks,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        0u64,
+                        LatticeEntry { state: LATTICE_TOP, root_identifier: 0u32 }
+                    );
+                    pass2_states[cursor] = evaluated;
+                    pass2_step_all_parameters_loop(
+                        parameters,
+                        parameter_count,
+                        eligible_flags,
+                        pass1_states,
+                        block_count,
+                        reachable_mask,
+                        dominator_masks,
+                        edges,
+                        edge_count,
+                        edge_bindings,
+                        binding_count,
+                        copies,
+                        copy_count,
+                        is_scalar_mode,
+                        pass2_states,
+                        cursor + 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine pass2_fixpoint_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    eligible_flags: @[bool],
+    pass1_states: @[LatticeEntry],
+    block_count: u64,
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    edges: @[CfgEdge],
+    edge_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    is_scalar_mode: bool,
+    pass2_states: @mutable [LatticeEntry],
+    remaining_rounds: u64
+)
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+    requires edge_count <= edges.length && binding_count <= edge_bindings.length
+    requires copy_count <= copies.length && parameter_count <= parameters.length
+    requires parameter_count <= eligible_flags.length
+    requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        false -> {
+        },
+        _ -> {
+            pass2_step_all_parameters_loop(
+                parameters,
+                parameter_count,
+                eligible_flags,
+                pass1_states,
+                block_count,
+                reachable_mask,
+                dominator_masks,
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                copies,
+                copy_count,
+                is_scalar_mode,
+                pass2_states,
+                0u64
+            );
+            pass2_fixpoint_loop(
+                parameters,
+                parameter_count,
+                eligible_flags,
+                pass1_states,
+                block_count,
+                reachable_mask,
+                dominator_masks,
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                copies,
+                copy_count,
+                is_scalar_mode,
+                pass2_states,
+                remaining_rounds - 1u64
+            )
+        }
+    }
+}
+
+machine find_definition_site_loop(
+    definition_sites: @[DefinitionSiteRow],
+    definition_count: u64,
+    identifier: u32,
+    cursor: u64
+) -> u64
+    requires definition_count <= definition_sites.length && cursor <= definition_count
+    ensures result <= definition_count
+    terminates by definition_count - cursor
+{
+    transition cursor < definition_count {
+        false -> definition_count,
+        _ ->
+            match definition_sites[cursor].identifier == identifier {
+                true -> cursor,
+                _ -> find_definition_site_loop(definition_sites, definition_count, identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine select_resolved_roots_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    pass1_states: @[LatticeEntry],
+    pass2_states: @[LatticeEntry],
+    definition_sites: @[DefinitionSiteRow],
+    definition_count: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    resolved_flags: @mutable [bool],
+    resolved_roots: @mutable [u32],
+    resolved_root_blocks: @mutable [u64],
+    cursor: u64
+)
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+    requires definition_count <= definition_sites.length
+    requires parameter_count <= parameters.length && parameter_count <= pass1_states.length
+    requires parameter_count <= pass2_states.length && parameter_count <= resolved_flags.length
+    requires parameter_count <= resolved_roots.length && parameter_count <= resolved_root_blocks.length
+    requires cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> {
+        },
+        _ -> {
+            let current_parameter: BlockParameterDeclaration = parameters[cursor];
+            let pass1_entry: LatticeEntry = pass1_states[cursor];
+            let pass2_entry: LatticeEntry = pass2_states[cursor];
+            let has_candidate: bool = pass1_entry.state == LATTICE_CANDIDATE || (pass1_entry.state == LATTICE_BOTTOM && pass2_entry.state == LATTICE_CANDIDATE);
+            let pass1_is_candidate: bool = pass1_entry.state == LATTICE_CANDIDATE;
+            let root_identifier: u32 = match pass1_is_candidate {
+                true -> pass1_entry.root_identifier,
+                _ -> pass2_entry.root_identifier
+            };
+            let site_index: u64 = match has_candidate && root_identifier != current_parameter.parameter_identifier {
+                true -> find_definition_site_loop(definition_sites, definition_count, root_identifier, 0u64),
+                _ -> definition_count
+            };
+            match site_index < definition_count {
+                false -> {
+                    resolved_flags[cursor] = false;
+                    resolved_roots[cursor] = 0u32;
+                    resolved_root_blocks[cursor] = 0u64;
+                },
+                _ -> {
+                    let root_site: DefinitionSiteRow = definition_sites[site_index];
+                    let root_valid: bool = root_site.root_compatible && root_site.contract_hash == current_parameter.contract_hash && strictly_dominates(
+                        reachable_mask,
+                        dominator_masks,
+                        block_count,
+                        root_site.block_index,
+                        current_parameter.block_index
+                    );
+                    resolved_flags[cursor] = root_valid;
+                    resolved_roots[cursor] = match root_valid {
+                        true -> root_identifier,
+                        _ -> 0u32
+                    };
+                    resolved_root_blocks[cursor] = match root_valid {
+                        true -> root_site.block_index,
+                        _ -> 0u64
+                    };
+                }
+            };
+            select_resolved_roots_loop(
+                parameters,
+                parameter_count,
+                pass1_states,
+                pass2_states,
+                definition_sites,
+                definition_count,
+                block_count,
+                reachable_mask,
+                dominator_masks,
+                resolved_flags,
+                resolved_roots,
+                resolved_root_blocks,
+                cursor + 1u64
+            )
+        }
+    }
+}
+
+machine copy_bool_slice_loop(
+    source_flags: @[bool],
+    destination_flags: @mutable [bool],
+    flag_count: u64,
+    cursor: u64
+)
+    requires flag_count <= source_flags.length && flag_count <= destination_flags.length
+    requires cursor <= flag_count
+    terminates by flag_count - cursor
+{
+    transition cursor < flag_count {
+        false -> {
+        },
+        _ -> {
+            destination_flags[cursor] = source_flags[cursor];
+            copy_bool_slice_loop(source_flags, destination_flags, flag_count, cursor + 1u64)
+        }
+    }
+}
+
+machine identifier_is_resolved_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    resolved_flags: @[bool],
+    target_identifier: u32,
+    cursor: u64
+) -> bool
+    requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
+    requires cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> false,
+        _ ->
+            match resolved_flags[cursor] && parameters[cursor].parameter_identifier == target_identifier {
+                true -> true,
+                _ -> identifier_is_resolved_loop(parameters, parameter_count, resolved_flags, target_identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine drop_chained_resolutions_once_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    snapshot_resolved_flags: @[bool],
+    resolved_flags: @mutable [bool],
+    resolved_roots: @mutable [u32],
+    cursor: u64
+)
+    requires parameter_count <= parameters.length && parameter_count <= snapshot_resolved_flags.length
+    requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
+    requires cursor <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> {
+        },
+        _ -> {
+            match snapshot_resolved_flags[cursor] {
+                false -> {
+                },
+                _ ->
+                    match identifier_is_resolved_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_roots[cursor], 0u64) {
+                        true -> {
+                            resolved_flags[cursor] = false;
+                            resolved_roots[cursor] = 0u32;
+                        },
+                        _ -> {
+                        }
+                    }
+            };
+            drop_chained_resolutions_once_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_flags, resolved_roots, cursor + 1u64)
+        }
+    }
+}
+
+machine chain_guard_fixpoint_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    snapshot_resolved_flags: @mutable [bool],
+    resolved_flags: @mutable [bool],
+    resolved_roots: @mutable [u32],
+    remaining_rounds: u64
+)
+    requires parameter_count <= parameters.length && parameter_count <= snapshot_resolved_flags.length
+    requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        false -> {
+        },
+        _ -> {
+            copy_bool_slice_loop(@resolved_flags[..], snapshot_resolved_flags, parameter_count, 0u64);
+            drop_chained_resolutions_once_loop(parameters, parameter_count, @snapshot_resolved_flags[..], resolved_flags, resolved_roots, 0u64);
+            chain_guard_fixpoint_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_flags, resolved_roots, remaining_rounds - 1u64)
+        }
+    }
+}
+
+machine find_resolved_index_by_identifier_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    resolved_flags: @[bool],
+    identifier: u32,
+    cursor: u64
+) -> u64
+    requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
+    requires cursor <= parameter_count
+    ensures result <= parameter_count
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> parameter_count,
+        _ ->
+            match resolved_flags[cursor] && parameters[cursor].parameter_identifier == identifier {
+                true -> cursor,
+                _ -> find_resolved_index_by_identifier_loop(parameters, parameter_count, resolved_flags, identifier, cursor + 1u64)
+            }
+    }
+}
+
+// Whole-function fail-closed audit across ALL blocks (including unreachable blocks).
+// Rejects ONLY candidates actually referenced in an unsupported context or in a
+// block not dominated by the root (e.g. an unreachable block).
+machine audit_all_uses_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    uses: @[ParameterUseRow],
+    use_count: u64,
+    block_count: u64,
+    reachable_mask: u64,
+    dominator_masks: @[u64],
+    resolved_flags: @mutable [bool],
+    resolved_roots: @mutable [u32],
+    resolved_root_blocks: @[u64],
+    cursor: u64
+)
+    requires block_count <= 64u64 && block_count <= dominator_masks.length
+    requires use_count <= uses.length && cursor <= use_count
+    requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
+    requires parameter_count <= resolved_roots.length && parameter_count <= resolved_root_blocks.length
+    terminates by use_count - cursor
+{
+    transition cursor < use_count {
+        false -> {
+        },
+        _ -> {
+            let current_use: ParameterUseRow = uses[cursor];
+            let resolved_index: u64 = find_resolved_index_by_identifier_loop(parameters, parameter_count, @resolved_flags[..], current_use.identifier, 0u64);
+            match resolved_index < parameter_count {
+                false -> {
+                },
+                _ -> {
+                    let use_dominated: bool = dominates(
+                        reachable_mask,
+                        dominator_masks,
+                        block_count,
+                        resolved_root_blocks[resolved_index],
+                        current_use.use_block
+                    );
+                    match current_use.is_supported_use && use_dominated {
+                        true -> {
+                        },
+                        _ -> {
+                            resolved_flags[resolved_index] = false;
+                            resolved_roots[resolved_index] = 0u32;
+                        }
+                    }
+                }
+            };
+            audit_all_uses_loop(
+                parameters,
+                parameter_count,
+                uses,
+                use_count,
+                block_count,
+                reachable_mask,
+                dominator_masks,
+                resolved_flags,
+                resolved_roots,
+                resolved_root_blocks,
+                cursor + 1u64
+            )
+        }
+    }
+}
+
+machine count_prior_surviving_in_block_loop(
+    parameters: @[BlockParameterDeclaration],
+    resolved_flags: @[bool],
+    limit_index: u64,
+    target_block: u64,
+    cursor: u64,
+    count_so_far: u32
+) -> u32
+    requires limit_index <= parameters.length && limit_index <= resolved_flags.length
+    requires cursor <= limit_index && limit_index <= 1024u64 && count_so_far <= 1024u32
+    terminates by limit_index - cursor
+{
+    transition cursor < limit_index {
+        false -> count_so_far,
+        _ -> {
+            let survives_in_block: bool = !resolved_flags[cursor] && parameters[cursor].block_index == target_block;
+            let next_count: u32 = match survives_in_block && count_so_far < 1024u32 {
+                true -> count_so_far + 1u32,
+                _ -> count_so_far
+            };
+            count_prior_surviving_in_block_loop(parameters, resolved_flags, limit_index, target_block, cursor + 1u64, next_count)
+        }
+    }
+}
+
+machine renumber_surviving_positions_loop(
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    resolved_flags: @[bool],
+    output_positions: @mutable [u32],
+    cursor: u64,
+    eliminated_count: u64,
+    surviving_count: u64
+) -> EliminationSummary
+    requires parameter_count <= 1024u64
+    requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
+    requires parameter_count <= output_positions.length && cursor <= parameter_count
+    requires eliminated_count <= cursor && surviving_count <= cursor
+    terminates by parameter_count - cursor
+{
+    transition cursor < parameter_count {
+        false -> EliminationSummary {
+                eliminated_count: eliminated_count,
+                surviving_count: surviving_count
+            },
+        _ ->
+            match resolved_flags[cursor] {
+                true -> {
+                    output_positions[cursor] = ELIMINATED_POSITION;
+                    renumber_surviving_positions_loop(
+                        parameters,
+                        parameter_count,
+                        resolved_flags,
+                        output_positions,
+                        cursor + 1u64,
+                        eliminated_count + 1u64,
+                        surviving_count
+                    )
+                },
+                _ -> {
+                    let new_position: u32 = count_prior_surviving_in_block_loop(parameters, resolved_flags, cursor, parameters[cursor].block_index, 0u64, 0u32);
+                    output_positions[cursor] = new_position;
+                    renumber_surviving_positions_loop(
+                        parameters,
+                        parameter_count,
+                        resolved_flags,
+                        output_positions,
+                        cursor + 1u64,
+                        eliminated_count,
+                        surviving_count + 1u64
+                    )
+                }
+            }
+    }
+}
+
+// Complete 2-pass invariant block-parameter solver with same-block copy unwrapping,
+// order-independent snapshot chain/cycle guard, fail-closed whole-function audit,
+// and sequential `0..k` surviving parameter position renumbering.
+public machine solve_invariant_block_parameters(
+    block_count: u64,
+    entry_block: u64,
+    edges: @[CfgEdge],
+    edge_count: u64,
+    parameters: @[BlockParameterDeclaration],
+    parameter_count: u64,
+    edge_bindings: @[EdgeBindingRow],
+    binding_count: u64,
+    copies: @[SameBlockCopyRow],
+    copy_count: u64,
+    definition_sites: @[DefinitionSiteRow],
+    definition_count: u64,
+    uses: @[ParameterUseRow],
+    use_count: u64,
+    is_scalar_mode: bool,
+    dominator_masks: @mutable [u64],
+    eligible_flags: @mutable [bool],
+    incoming_valid_flags: @mutable [bool],
+    pass1_states: @mutable [LatticeEntry],
+    pass2_states: @mutable [LatticeEntry],
+    resolved_flags: @mutable [bool],
+    resolved_roots: @mutable [u32],
+    resolved_root_blocks: @mutable [u64],
+    output_positions: @mutable [u32]
+) -> EliminationSummary
+    requires edge_count <= edges.length && parameter_count <= parameters.length
+    requires binding_count <= edge_bindings.length && copy_count <= copies.length
+    requires definition_count <= definition_sites.length && use_count <= uses.length
+    requires parameter_count <= 1024u64
+    requires parameter_count <= eligible_flags.length && parameter_count <= incoming_valid_flags.length
+    requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
+    requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
+    requires parameter_count <= resolved_root_blocks.length && parameter_count <= output_positions.length
+{
+    let reachable_mask: u64 = compute_cfg_dominance(block_count, entry_block, edges, edge_count, dominator_masks);
+    match reachable_mask == 0u64 || block_count > 64u64 || block_count > dominator_masks.length {
+        true -> EliminationSummary { eliminated_count: 0u64, surviving_count: 0u64 },
+        _ -> {
+            initialize_pass1_states_loop(
+                parameters,
+                parameter_count,
+                entry_block,
+                block_count,
+                reachable_mask,
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                is_scalar_mode,
+                eligible_flags,
+                incoming_valid_flags,
+                pass1_states,
+                0u64
+            );
+            pass1_fixpoint_loop(
+                parameters,
+                parameter_count,
+                @eligible_flags[..],
+                block_count,
+                reachable_mask,
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                copies,
+                copy_count,
+                is_scalar_mode,
+                pass1_states,
+                parameter_count + 1u64
+            );
+            initialize_pass2_states_loop(parameter_count, @incoming_valid_flags[..], @pass1_states[..], pass2_states, 0u64);
+            pass2_fixpoint_loop(
+                parameters,
+                parameter_count,
+                @eligible_flags[..],
+                @pass1_states[..],
+                block_count,
+                reachable_mask,
+                @dominator_masks[..],
+                edges,
+                edge_count,
+                edge_bindings,
+                binding_count,
+                copies,
+                copy_count,
+                is_scalar_mode,
+                pass2_states,
+                parameter_count + 1u64
+            );
+            select_resolved_roots_loop(
+                parameters,
+                parameter_count,
+                @pass1_states[..],
+                @pass2_states[..],
+                definition_sites,
+                definition_count,
+                block_count,
+                reachable_mask,
+                @dominator_masks[..],
+                resolved_flags,
+                resolved_roots,
+                resolved_root_blocks,
+                0u64
+            );
+            chain_guard_fixpoint_loop(parameters, parameter_count, incoming_valid_flags, resolved_flags, resolved_roots, parameter_count);
+            audit_all_uses_loop(
+                parameters,
+                parameter_count,
+                uses,
+                use_count,
+                block_count,
+                reachable_mask,
+                @dominator_masks[..],
+                resolved_flags,
+                resolved_roots,
+                @resolved_root_blocks[..],
+                0u64
+            );
+            renumber_surviving_positions_loop(parameters, parameter_count, @resolved_flags[..], output_positions, 0u64, 0u64, 0u64)
+        }
+    }
+}

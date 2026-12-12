@@ -1,0 +1,3100 @@
+use native_geometry_and_bindings.omg as geometry_bindings;
+use legalization_and_projection.omg as legalization_projection;
+use invariant_block_params.omg as invariant_parameters;
+use source_publication.omg;
+
+public data PreparationTestBuffers {
+    legalized_indices: [|geometry_bindings|::LegalizedIndexRow; 8];
+    checked_bodies: [|geometry_bindings|::CheckedBoundaryBodyRow; 8];
+    dominator_masks: [u64; 16];
+    eligible_flags: [bool; 16];
+    incoming_valid_flags: [bool; 16];
+    pass1_states: [|invariant_parameters|::LatticeEntry; 16];
+    pass2_states: [|invariant_parameters|::LatticeEntry; 16];
+    resolved_flags: [bool; 16];
+    resolved_roots: [u32; 16];
+    resolved_root_blocks: [u64; 16];
+    output_positions: [u32; 16];
+    alias_places: [u32; 16];
+}
+
+public data PreparationTestFunction = machine(test_buffers: @mutable PreparationTestBuffers) crashes? Trap;
+
+public machine with_preparation_buffers<const Test: PreparationTestFunction>()
+    crashes? Trap
+{
+    mutable test_buffers: PreparationTestBuffers;
+    Test(@mutable test_buffers);
+}
+
+public trait PreparationTests {
+    machine run(
+        test_buffers: @mutable PreparationTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_accepted_closed_module_types_and_obligations(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    let accepted_module: |geometry_bindings|::ClosedModuleHandle = |geometry_bindings|::ClosedModuleHandle { psi_hash: 9001u64, owner_token: 4242u64 };
+    let catalog: [|geometry_bindings|::ClosedScalarEntry; 4] = [
+        |geometry_bindings|::ClosedScalarEntry {
+            kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+            sign: 0u8,
+            bits: 1u16
+        },
+        |geometry_bindings|::ClosedScalarEntry {
+            kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+            sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+            bits: 13u16
+        },
+        |geometry_bindings|::ClosedScalarEntry {
+            kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+            sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+            bits: 64u16
+        },
+        |geometry_bindings|::ClosedScalarEntry {
+            kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+            sign: |geometry_bindings|::INTEGER_SIGN_SIGNED,
+            bits: 32u16
+        }
+    ];
+
+    let query_u13: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 13u16
+    };
+    let query_foreign_u17: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 17u16
+    };
+    let query_symbolic_width: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 0u16
+    };
+
+    // Positive: exact psi_hash and exact owner_token close retained u13 scalar.
+    require_true(|geometry_bindings|::accepted_closed_type(accepted_module, 9001u64, 4242u64, @catalog[..], 4u64, query_u13));
+
+    // Negative twins: foreign width u17, symbolic width 0, mismatched PSI hash,
+    // and distinct owner_token with identical PSI hash all refused.
+    require_true(!|geometry_bindings|::accepted_closed_type(accepted_module, 9001u64, 4242u64, @catalog[..], 4u64, query_foreign_u17));
+    require_true(!|geometry_bindings|::accepted_closed_type(accepted_module, 9001u64, 4242u64, @catalog[..], 4u64, query_symbolic_width));
+    require_true(!|geometry_bindings|::accepted_closed_type(accepted_module, 9002u64, 4242u64, @catalog[..], 4u64, query_u13));
+    require_true(!|geometry_bindings|::accepted_closed_type(accepted_module, 9001u64, 9999u64, @catalog[..], 4u64, query_u13));
+
+    // Sorted obligation fact table for binary search + runtime index resolution.
+    let facts: [|geometry_bindings|::ObligationFactRow; 3] = [
+        |geometry_bindings|::ObligationFactRow {
+            machine_identifier: 1u32,
+            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
+            owner_identifier: 10u32,
+            obligation_identifier: 100u32,
+            fact_identity: 7001u64
+        },
+        |geometry_bindings|::ObligationFactRow {
+            machine_identifier: 1u32,
+            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
+            owner_identifier: 10u32,
+            obligation_identifier: 101u32,
+            fact_identity: 7002u64
+        },
+        |geometry_bindings|::ObligationFactRow {
+            machine_identifier: 2u32,
+            owner_kind: |geometry_bindings|::OWNER_KIND_EDGE,
+            owner_identifier: 5u32,
+            obligation_identifier: 200u32,
+            fact_identity: 7003u64
+        }
+    ];
+
+    let found_lookup: |geometry_bindings|::ObligationLookup = |geometry_bindings|::lookup_retained_obligation_fact(
+        @facts[..],
+        3u64,
+        1u32,
+        |geometry_bindings|::OWNER_KIND_OPERATION,
+        10u32,
+        101u32
+    );
+    require_true(found_lookup.found);
+    require_true(found_lookup.fact_identity == 7002u64);
+
+    // Negative twins: wrong machine, wrong owner kind (Terminator vs Operation), wrong obligation, empty facts.
+    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 3u64, 9u32, |geometry_bindings|::OWNER_KIND_OPERATION, 10u32, 101u32).found);
+    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 3u64, 1u32, |geometry_bindings|::OWNER_KIND_TERMINATOR, 10u32, 101u32).found);
+    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 3u64, 1u32, |geometry_bindings|::OWNER_KIND_OPERATION, 10u32, 999u32).found);
+    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 0u64, 1u32, |geometry_bindings|::OWNER_KIND_OPERATION, 10u32, 100u32).found);
+
+    let runtime_indices: [|geometry_bindings|::RuntimeIndexRow; 2] = [
+        |geometry_bindings|::RuntimeIndexRow {
+            operand_value: 11u32,
+            scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+            stride: 4u32,
+            has_extent: true,
+            extent: 16u64,
+            obligation_identifier: 100u32
+        },
+        |geometry_bindings|::RuntimeIndexRow {
+            operand_value: 12u32,
+            scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+            stride: 8u32,
+            has_extent: false,
+            extent: 0u64,
+            obligation_identifier: 101u32
+        }
+    ];
+    let resolved: |geometry_bindings|::IndexResolutionResult = |geometry_bindings|::resolve_retained_runtime_indices(
+        @facts[..],
+        3u64,
+        1u32,
+        |geometry_bindings|::OWNER_KIND_OPERATION,
+        10u32,
+        @runtime_indices[..],
+        2u64,
+        @mutable test_buffers.legalized_indices[..]
+    );
+    require_true(resolved.ok);
+    require_true(resolved.resolved_count == 2u64);
+    require_true(test_buffers.legalized_indices[0u64].accepted_fact == 7001u64);
+    require_true(test_buffers.legalized_indices[1u64].accepted_fact == 7002u64);
+
+    // Negative twin: wrong operation identifier fails closed on runtime index resolution.
+    let wrong_operation_resolved: |geometry_bindings|::IndexResolutionResult = |geometry_bindings|::resolve_retained_runtime_indices(
+        @facts[..],
+        3u64,
+        1u32,
+        |geometry_bindings|::OWNER_KIND_OPERATION,
+        99u32,
+        @runtime_indices[..],
+        2u64,
+        @mutable test_buffers.legalized_indices[..]
+    );
+    require_true(!wrong_operation_resolved.ok);
+
+    // Source custody and 4-tuple callable invocation sealing checks.
+    let header_one: |geometry_bindings|::PlanHeaderIdentity = |geometry_bindings|::PlanHeaderIdentity {
+        psi_hash: 55u64,
+        unit_hash: 66u64,
+        schedule_hash: 77u64,
+        entry_machine: 1u32,
+        function_count: 3u64
+    };
+    let header_tampered_schedule: |geometry_bindings|::PlanHeaderIdentity = |geometry_bindings|::PlanHeaderIdentity {
+        psi_hash: 55u64,
+        unit_hash: 66u64,
+        schedule_hash: 78u64,
+        entry_machine: 1u32,
+        function_count: 3u64
+    };
+    require_true(|geometry_bindings|::validate_source_custody_headers(header_one, header_one, header_one));
+    require_true(|geometry_bindings|::validate_callable_invocation_sealing(header_one, header_one));
+    require_true(!|geometry_bindings|::validate_callable_invocation_sealing(header_one, header_tampered_schedule));
+}
+
+public machine test_boundary_origins_and_installed_interrupts(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    let program_entry: |geometry_bindings|::ProgramEntryBinding = |geometry_bindings|::ProgramEntryBinding {
+        present: true,
+        boundary_identifier: 10u32,
+        entry_machine: 20u32,
+        source_signature_hash: 3000u64
+    };
+    let installed_providers: [|geometry_bindings|::InstalledProviderRow; 2] = [
+        |geometry_bindings|::InstalledProviderRow {
+            caller_machine: 1u32,
+            site_kind: |geometry_bindings|::INVOCATION_SITE_OPERATION,
+            site_identifier: 5u32,
+            boundary_identifier: 11u32,
+            candidate_machine: 21u32,
+            provider_boundary_identifier: 11u32,
+            claim_sources_hash: 4001u64,
+            receipts_hash: 5001u64
+        },
+        |geometry_bindings|::InstalledProviderRow {
+            caller_machine: 1u32,
+            site_kind: |geometry_bindings|::INVOCATION_SITE_EXTERNAL_COMPLETION,
+            site_identifier: 9u32,
+            boundary_identifier: 12u32,
+            candidate_machine: 22u32,
+            provider_boundary_identifier: 12u32,
+            claim_sources_hash: 4002u64,
+            receipts_hash: 5002u64
+        }
+    ];
+    let valid_calls: [|geometry_bindings|::BoundaryCallRow; 4] = [
+        |geometry_bindings|::BoundaryCallRow {
+            caller_machine: 1u32,
+            psi_operation: 2u32,
+            origin_kind: |geometry_bindings|::CALL_ORIGIN_AUTHORED,
+            boundary_identifier: 0u32,
+            origin_boundary_identifier: 0u32,
+            expected_callee: 2u32,
+            actual_callee: 2u32,
+            callee_is_machine: true,
+            source_signature_hash: 0u64,
+            claim_sources_hash: 0u64,
+            receipts_hash: 0u64,
+            is_external_completion: false
+        },
+        |geometry_bindings|::BoundaryCallRow {
+            caller_machine: 1u32,
+            psi_operation: 3u32,
+            origin_kind: |geometry_bindings|::CALL_ORIGIN_PROGRAM_ENTRY,
+            boundary_identifier: 10u32,
+            origin_boundary_identifier: 10u32,
+            expected_callee: 20u32,
+            actual_callee: 20u32,
+            callee_is_machine: true,
+            source_signature_hash: 3000u64,
+            claim_sources_hash: 0u64,
+            receipts_hash: 0u64,
+            is_external_completion: false
+        },
+        |geometry_bindings|::BoundaryCallRow {
+            caller_machine: 1u32,
+            psi_operation: 5u32,
+            origin_kind: |geometry_bindings|::CALL_ORIGIN_INSTALLED_PROVIDER,
+            boundary_identifier: 11u32,
+            origin_boundary_identifier: 11u32,
+            expected_callee: 21u32,
+            actual_callee: 21u32,
+            callee_is_machine: true,
+            source_signature_hash: 0u64,
+            claim_sources_hash: 4001u64,
+            receipts_hash: 5001u64,
+            is_external_completion: false
+        },
+        |geometry_bindings|::BoundaryCallRow {
+            caller_machine: 1u32,
+            psi_operation: 9u32,
+            origin_kind: |geometry_bindings|::CALL_ORIGIN_INSTALLED_PROVIDER,
+            boundary_identifier: 12u32,
+            origin_boundary_identifier: 12u32,
+            expected_callee: 22u32,
+            actual_callee: 22u32,
+            callee_is_machine: true,
+            source_signature_hash: 0u64,
+            claim_sources_hash: 4002u64,
+            receipts_hash: 5002u64,
+            is_external_completion: true
+        }
+    ];
+
+    // Positive: Authored, ProgramEntry, InstalledProvider call, and InstalledProvider ExternalCompletion pass.
+    require_true(|geometry_bindings|::validate_boundary_origins(
+        777u64,
+        true,
+        777u64,
+        true,
+        true,
+        true,
+        777u64,
+        program_entry,
+        @installed_providers[..],
+        2u64,
+        @valid_calls[..],
+        4u64
+    ) == |geometry_bindings|::AUDIT_OK);
+
+    // Negative twin: has_installation == false MUST reject CALL_ORIGIN_INSTALLED_PROVIDER
+    // even when installed_providers contains a matching entry.
+    let provider_only_calls: [|geometry_bindings|::BoundaryCallRow; 1] = [valid_calls[2u64]];
+    require_true(|geometry_bindings|::validate_boundary_origins(
+        777u64,
+        true,
+        777u64,
+        true,
+        true,
+        false,
+        999u64,
+        program_entry,
+        @installed_providers[..],
+        2u64,
+        @provider_only_calls[..],
+        1u64
+    ) == |geometry_bindings|::AUDIT_INVALID_CALL_ORIGIN);
+
+    // Positive twin: has_installation == false allows Authored and ProgramEntry calls
+    // even if caller passes an unsorted/non-empty installed_providers slice (ignored).
+    let duplicate_providers_ignored: [|geometry_bindings|::InstalledProviderRow; 2] = [installed_providers[0u64], installed_providers[0u64]];
+    require_true(|geometry_bindings|::validate_boundary_origins(
+        777u64,
+        true,
+        777u64,
+        true,
+        true,
+        false,
+        999u64,
+        program_entry,
+        @duplicate_providers_ignored[..],
+        2u64,
+        @valid_calls[..],
+        2u64
+    ) == |geometry_bindings|::AUDIT_OK);
+
+    // Checked boundary bodies collection sorts and deduplicates (boundary, machine) pairs.
+    let module_machines: [u32; 4] = [1u32, 20u32, 21u32, 22u32];
+    let binding_sources: [|geometry_bindings|::SourceBoundaryCallRow; 2] = [
+        |geometry_bindings|::SourceBoundaryCallRow {
+            machine_identifier: 1u32,
+            psi_operation: 3u32,
+            boundary_identifier: 10u32,
+            scalar_argument_count: 0u32,
+            structural_arguments_hash: 0u64,
+            single_token_place: 0u32,
+            structural_argument_count: 0u32
+        },
+        |geometry_bindings|::SourceBoundaryCallRow {
+            machine_identifier: 1u32,
+            psi_operation: 5u32,
+            boundary_identifier: 11u32,
+            scalar_argument_count: 0u32,
+            structural_arguments_hash: 0u64,
+            single_token_place: 0u32,
+            structural_argument_count: 0u32
+        }
+    ];
+    let bodies: |geometry_bindings|::CheckedBoundaryBodiesResult = |geometry_bindings|::collect_checked_boundary_bodies(
+        777u64,
+        1u32,
+        777u64,
+        1u32,
+        @valid_calls[..],
+        4u64,
+        @module_machines[..],
+        4u64,
+        @binding_sources[..],
+        2u64,
+        @mutable test_buffers.checked_bodies[..]
+    );
+    require_true(bodies.status == |geometry_bindings|::AUDIT_OK);
+    require_true(bodies.body_count == 2u64);
+    require_true(test_buffers.checked_bodies[0u64].boundary_identifier == 10u32);
+    require_true(test_buffers.checked_bodies[0u64].machine_identifier == 20u32);
+    require_true(test_buffers.checked_bodies[1u64].boundary_identifier == 11u32);
+    require_true(test_buffers.checked_bodies[1u64].machine_identifier == 21u32);
+
+    // Negative twin: unknown origin_kind (>= 3u8) rejected in collect_checked_boundary_bodies
+    // both on ordinary calls and on external completions.
+    let unknown_origin_calls: [|geometry_bindings|::BoundaryCallRow; 1] = [|geometry_bindings|::BoundaryCallRow { caller_machine: 1u32, psi_operation: 3u32, origin_kind: 99u8, boundary_identifier: 10u32, origin_boundary_identifier: 10u32, expected_callee: 20u32, actual_callee: 20u32, callee_is_machine: true, source_signature_hash: 3000u64, claim_sources_hash: 0u64, receipts_hash: 0u64, is_external_completion: false }];
+    require_true(|geometry_bindings|::collect_checked_boundary_bodies(
+        777u64,
+        1u32,
+        777u64,
+        1u32,
+        @unknown_origin_calls[..],
+        1u64,
+        @module_machines[..],
+        4u64,
+        @binding_sources[..],
+        2u64,
+        @mutable test_buffers.checked_bodies[..]
+    ).status == |geometry_bindings|::AUDIT_CALLABLE_BINDING_MISMATCH);
+
+    let unknown_origin_external_calls: [|geometry_bindings|::BoundaryCallRow; 1] = [|geometry_bindings|::BoundaryCallRow { caller_machine: 1u32, psi_operation: 3u32, origin_kind: 3u8, boundary_identifier: 10u32, origin_boundary_identifier: 10u32, expected_callee: 20u32, actual_callee: 20u32, callee_is_machine: true, source_signature_hash: 3000u64, claim_sources_hash: 0u64, receipts_hash: 0u64, is_external_completion: true }];
+    require_true(|geometry_bindings|::collect_checked_boundary_bodies(
+        777u64,
+        1u32,
+        777u64,
+        1u32,
+        @unknown_origin_external_calls[..],
+        1u64,
+        @module_machines[..],
+        4u64,
+        @binding_sources[..],
+        2u64,
+        @mutable test_buffers.checked_bodies[..]
+    ).status == |geometry_bindings|::AUDIT_CALLABLE_BINDING_MISMATCH);
+
+    // Negative twin 1: Authored origin on ExternalCompletion is rejected.
+    let invalid_authored_external_completion: [|geometry_bindings|::BoundaryCallRow; 1] = [|geometry_bindings|::BoundaryCallRow { caller_machine: 1u32, psi_operation: 9u32, origin_kind: |geometry_bindings|::CALL_ORIGIN_AUTHORED, boundary_identifier: 12u32, origin_boundary_identifier: 12u32, expected_callee: 22u32, actual_callee: 22u32, callee_is_machine: true, source_signature_hash: 0u64, claim_sources_hash: 0u64, receipts_hash: 0u64, is_external_completion: true }];
+    require_true(|geometry_bindings|::validate_boundary_origins(
+        777u64,
+        true,
+        777u64,
+        true,
+        true,
+        true,
+        777u64,
+        program_entry,
+        @installed_providers[..],
+        2u64,
+        @invalid_authored_external_completion[..],
+        1u64
+    ) == |geometry_bindings|::AUDIT_AUTHORED_EXTERNAL_COMPLETION);
+
+    // Negative twin 2: Duplicate installed provider key is rejected.
+    let duplicate_providers: [|geometry_bindings|::InstalledProviderRow; 2] = [installed_providers[0u64], installed_providers[0u64]];
+    require_true(|geometry_bindings|::validate_boundary_origins(
+        777u64,
+        true,
+        777u64,
+        true,
+        true,
+        true,
+        777u64,
+        program_entry,
+        @duplicate_providers[..],
+        2u64,
+        @valid_calls[..],
+        1u64
+    ) == |geometry_bindings|::AUDIT_DUPLICATE_OR_UNSORTED_PROVIDER);
+
+    // Negative twin 3: Tampered completion receipts rejected.
+    let tampered_receipt_call: [|geometry_bindings|::BoundaryCallRow; 1] = [|geometry_bindings|::BoundaryCallRow { caller_machine: 1u32, psi_operation: 5u32, origin_kind: |geometry_bindings|::CALL_ORIGIN_INSTALLED_PROVIDER, boundary_identifier: 11u32, origin_boundary_identifier: 11u32, expected_callee: 21u32, actual_callee: 21u32, callee_is_machine: true, source_signature_hash: 0u64, claim_sources_hash: 4001u64, receipts_hash: 9999u64, is_external_completion: false }];
+    require_true(|geometry_bindings|::validate_boundary_origins(
+        777u64,
+        true,
+        777u64,
+        true,
+        true,
+        true,
+        777u64,
+        program_entry,
+        @installed_providers[..],
+        2u64,
+        @tampered_receipt_call[..],
+        1u64
+    ) == |geometry_bindings|::AUDIT_INVALID_CALL_ORIGIN);
+
+    // Qualified numeric execution check (positive + negative twin).
+    let numeric_declarations: [|geometry_bindings|::QualifiedNumericDeclarationRow; 1] = [|geometry_bindings|::QualifiedNumericDeclarationRow { boundary_identifier: 50u32, is_qualified: true, declaration_hash: 888u64, builtin_operation_code: 3u16, builtin_format_code: 2u8, admission_valid: true }];
+    let valid_numeric_operations: [|geometry_bindings|::QualifiedNumericOperationRow; 1] = [|geometry_bindings|::QualifiedNumericOperationRow { boundary_identifier: 50u32, realization_operation_code: 3u16, realization_format_code: 2u8, execution_is_builtin: true, execution_operation_code: 3u16, execution_format_code: 2u8 }];
+    let invalid_numeric_operations: [|geometry_bindings|::QualifiedNumericOperationRow; 1] = [|geometry_bindings|::QualifiedNumericOperationRow { boundary_identifier: 50u32, realization_operation_code: 4u16, realization_format_code: 2u8, execution_is_builtin: true, execution_operation_code: 3u16, execution_format_code: 2u8 }];
+    require_true(|geometry_bindings|::validate_qualified_numeric_executions(
+        @valid_numeric_operations[..],
+        1u64,
+        @numeric_declarations[..],
+        1u64,
+        true,
+        @numeric_declarations[..],
+        1u64
+    ) == |geometry_bindings|::AUDIT_OK);
+    require_true(|geometry_bindings|::validate_qualified_numeric_executions(
+        @invalid_numeric_operations[..],
+        1u64,
+        @numeric_declarations[..],
+        1u64,
+        true,
+        @numeric_declarations[..],
+        1u64
+    ) == |geometry_bindings|::AUDIT_QUALIFIED_NUMERIC_MISMATCH);
+
+    // Installed interrupt authorization & source replay (positive + negative twins).
+    let scopes: [|geometry_bindings|::AdmittedInterruptScopeRow; 1] = [|geometry_bindings|::AdmittedInterruptScopeRow { machine_identifier: 1u32, psi_operation: 40u32, boundary_identifier: 80u32, arguments_hash: 12345u64, validator_callee: 100u32, work_callee: 101u32 }];
+    let interrupt_sources: [|geometry_bindings|::SourceBoundaryCallRow; 2] = [
+        |geometry_bindings|::SourceBoundaryCallRow {
+            machine_identifier: 1u32,
+            psi_operation: 40u32,
+            boundary_identifier: 80u32,
+            scalar_argument_count: 0u32,
+            structural_arguments_hash: 12345u64,
+            single_token_place: 0u32,
+            structural_argument_count: 6u32
+        },
+        |geometry_bindings|::SourceBoundaryCallRow {
+            machine_identifier: 1u32,
+            psi_operation: 41u32,
+            boundary_identifier: 81u32,
+            scalar_argument_count: 0u32,
+            structural_arguments_hash: 0u64,
+            single_token_place: 7u32,
+            structural_argument_count: 1u32
+        }
+    ];
+    let valid_interrupt_operations: [|geometry_bindings|::InterruptOperationRow; 2] = [
+        |geometry_bindings|::InterruptOperationRow {
+            machine_identifier: 1u32,
+            psi_operation: 40u32,
+            is_install: true,
+            boundary_identifier: 80u32,
+            arguments_hash: 12345u64,
+            token_place: 0u32,
+            helper_verified: true,
+            validator_role: |geometry_bindings|::INTERRUPT_ROLE_VALIDATE,
+            validator_callee: 100u32,
+            work_role: |geometry_bindings|::INTERRUPT_ROLE_WORK,
+            work_callee: 101u32,
+            declaration_is_install: true
+        },
+        |geometry_bindings|::InterruptOperationRow {
+            machine_identifier: 1u32,
+            psi_operation: 41u32,
+            is_install: false,
+            boundary_identifier: 81u32,
+            arguments_hash: 0u64,
+            token_place: 7u32,
+            helper_verified: true,
+            validator_role: 0u8,
+            validator_callee: 0u32,
+            work_role: 0u8,
+            work_callee: 0u32,
+            declaration_is_install: false
+        }
+    ];
+    require_true(|geometry_bindings|::authorize_installed_interrupts(
+        777u64,
+        777u64,
+        @valid_interrupt_operations[..],
+        2u64,
+        @scopes[..],
+        1u64,
+        @interrupt_sources[..],
+        2u64,
+        true
+    ) == |geometry_bindings|::AUDIT_OK);
+
+    // Negative twin: swapped Validate/Work roles rejected.
+    let swapped_role_operations: [|geometry_bindings|::InterruptOperationRow; 1] = [|geometry_bindings|::InterruptOperationRow { machine_identifier: 1u32, psi_operation: 40u32, is_install: true, boundary_identifier: 80u32, arguments_hash: 12345u64, token_place: 0u32, helper_verified: true, validator_role: |geometry_bindings|::INTERRUPT_ROLE_WORK, validator_callee: 100u32, work_role: |geometry_bindings|::INTERRUPT_ROLE_VALIDATE, work_callee: 101u32, declaration_is_install: true }];
+    require_true(|geometry_bindings|::authorize_installed_interrupts(
+        777u64,
+        777u64,
+        @swapped_role_operations[..],
+        1u64,
+        @scopes[..],
+        1u64,
+        @interrupt_sources[..],
+        2u64,
+        true
+    ) == |geometry_bindings|::AUDIT_INTERRUPT_OPERAND_OR_HELPER_MISMATCH);
+
+    // Negative twin: duplicate admitted scope rejected.
+    let duplicate_scopes: [|geometry_bindings|::AdmittedInterruptScopeRow; 2] = [scopes[0u64], scopes[0u64]];
+    require_true(|geometry_bindings|::authorize_installed_interrupts(
+        777u64,
+        777u64,
+        @valid_interrupt_operations[..],
+        1u64,
+        @duplicate_scopes[..],
+        2u64,
+        @interrupt_sources[..],
+        2u64,
+        true
+    ) == |geometry_bindings|::AUDIT_INTERRUPT_SCOPE_NOT_UNIQUE);
+
+    // Negative twin: mutated source BoundaryCall arguments fail replay validation.
+    let mutated_sources: [|geometry_bindings|::SourceBoundaryCallRow; 2] = [
+        |geometry_bindings|::SourceBoundaryCallRow {
+            machine_identifier: 1u32,
+            psi_operation: 40u32,
+            boundary_identifier: 80u32,
+            scalar_argument_count: 0u32,
+            structural_arguments_hash: 99999u64,
+            single_token_place: 0u32,
+            structural_argument_count: 6u32
+        },
+        interrupt_sources[1u64]
+    ];
+    require_true(|geometry_bindings|::authorize_installed_interrupts(
+        777u64,
+        777u64,
+        @valid_interrupt_operations[..],
+        2u64,
+        @scopes[..],
+        1u64,
+        @mutated_sources[..],
+        2u64,
+        true
+    ) == |geometry_bindings|::AUDIT_INTERRUPT_SOURCE_REPLAY_MISMATCH);
+}
+
+public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    let foreign_calls: [|geometry_bindings|::ForeignCallSiteRow; 1] = [|geometry_bindings|::ForeignCallSiteRow { machine_identifier: 3u32, psi_operation: 70u32, plan_hash: 5555u64 }];
+    let materializations: [u32; 2] = [100u32, 101u32];
+    let valid_callbacks: [|geometry_bindings|::CallbackRosterRow; 2] = [
+        |geometry_bindings|::CallbackRosterRow {
+            registrar_machine: 3u32,
+            terminal_operation: 70u32,
+            placement_index: 0u32,
+            thunk_placement_index: 0u32,
+            plan_hash: 5555u64,
+            callback_valid: true,
+            shape_bytes: 8u32,
+            shape_alignment: 8u16,
+            placement_bytes: 8u32,
+            placement_alignment: 8u16,
+            destination_is_field: false,
+            has_field_placements: false,
+            destination_parameter: 1u32,
+            application_parameter: 1u32,
+            access_root_matches: true,
+            destination_identifier: 100u32
+        },
+        |geometry_bindings|::CallbackRosterRow {
+            registrar_machine: 3u32,
+            terminal_operation: 70u32,
+            placement_index: 1u32,
+            thunk_placement_index: 1u32,
+            plan_hash: 5555u64,
+            callback_valid: true,
+            shape_bytes: 8u32,
+            shape_alignment: 8u16,
+            placement_bytes: 8u32,
+            placement_alignment: 8u16,
+            destination_is_field: true,
+            has_field_placements: true,
+            destination_parameter: 2u32,
+            application_parameter: 2u32,
+            access_root_matches: true,
+            destination_identifier: 101u32
+        }
+    ];
+
+    // Positive: 1 whole-parameter callback + 1 field callback passes.
+    require_true(|geometry_bindings|::validate_normalized_foreign_callbacks(
+        @valid_callbacks[..],
+        2u64,
+        @foreign_calls[..],
+        1u64,
+        3u32,
+        70u32,
+        5555u64,
+        @materializations[..],
+        2u64,
+        8u32,
+        8u16
+    ) == |geometry_bindings|::AUDIT_OK);
+
+    // Negative twin: out-of-range pointer_bytes (> 65535u32) rejected fail-closed.
+    let oversized_pointer_callbacks: [|geometry_bindings|::CallbackRosterRow; 1] = [|geometry_bindings|::CallbackRosterRow { registrar_machine: 3u32, terminal_operation: 70u32, placement_index: 0u32, thunk_placement_index: 0u32, plan_hash: 5555u64, callback_valid: true, shape_bytes: 65536u32, shape_alignment: 8u16, placement_bytes: 65536u32, placement_alignment: 8u16, destination_is_field: false, has_field_placements: false, destination_parameter: 1u32, application_parameter: 1u32, access_root_matches: true, destination_identifier: 100u32 }];
+    require_true(|geometry_bindings|::validate_normalized_foreign_callbacks(
+        @oversized_pointer_callbacks[..],
+        1u64,
+        @foreign_calls[..],
+        1u64,
+        3u32,
+        70u32,
+        5555u64,
+        @materializations[..],
+        1u64,
+        65536u32,
+        8u16
+    ) == |geometry_bindings|::AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID);
+
+    // Negative twin 1: two whole-parameter callback destinations rejected.
+    let two_whole_callbacks: [|geometry_bindings|::CallbackRosterRow; 2] = [
+        valid_callbacks[0u64],
+        |geometry_bindings|::CallbackRosterRow {
+            registrar_machine: 3u32,
+            terminal_operation: 70u32,
+            placement_index: 1u32,
+            thunk_placement_index: 1u32,
+            plan_hash: 5555u64,
+            callback_valid: true,
+            shape_bytes: 8u32,
+            shape_alignment: 8u16,
+            placement_bytes: 8u32,
+            placement_alignment: 8u16,
+            destination_is_field: false,
+            has_field_placements: false,
+            destination_parameter: 2u32,
+            application_parameter: 2u32,
+            access_root_matches: true,
+            destination_identifier: 101u32
+        }
+    ];
+    require_true(|geometry_bindings|::validate_normalized_foreign_callbacks(
+        @two_whole_callbacks[..],
+        2u64,
+        @foreign_calls[..],
+        1u64,
+        3u32,
+        70u32,
+        5555u64,
+        @materializations[..],
+        2u64,
+        8u32,
+        8u16
+    ) == |geometry_bindings|::AUDIT_CALLBACK_MULTIPLE_WHOLE_PARAMETERS);
+
+    // Negative twin 2: mismatched field_placements flag rejected.
+    let mismatched_field_flag: [|geometry_bindings|::CallbackRosterRow; 2] = [
+        valid_callbacks[0u64],
+        |geometry_bindings|::CallbackRosterRow {
+            registrar_machine: 3u32,
+            terminal_operation: 70u32,
+            placement_index: 1u32,
+            thunk_placement_index: 1u32,
+            plan_hash: 5555u64,
+            callback_valid: true,
+            shape_bytes: 8u32,
+            shape_alignment: 8u16,
+            placement_bytes: 8u32,
+            placement_alignment: 8u16,
+            destination_is_field: true,
+            has_field_placements: false,
+            destination_parameter: 2u32,
+            application_parameter: 2u32,
+            access_root_matches: true,
+            destination_identifier: 101u32
+        }
+    ];
+    require_true(|geometry_bindings|::validate_normalized_foreign_callbacks(
+        @mismatched_field_flag[..],
+        2u64,
+        @foreign_calls[..],
+        1u64,
+        3u32,
+        70u32,
+        5555u64,
+        @materializations[..],
+        2u64,
+        8u32,
+        8u16
+    ) == |geometry_bindings|::AUDIT_CALLBACK_DESTINATION_INVALID);
+
+    // Negative twin 3: duplicate (terminal_operation, placement_index) rejected.
+    let duplicate_roster: [|geometry_bindings|::CallbackRosterRow; 2] = [valid_callbacks[0u64], valid_callbacks[0u64]];
+    require_true(|geometry_bindings|::validate_normalized_foreign_callbacks(
+        @duplicate_roster[..],
+        2u64,
+        @foreign_calls[..],
+        1u64,
+        3u32,
+        70u32,
+        5555u64,
+        @materializations[..],
+        2u64,
+        8u32,
+        8u16
+    ) == |geometry_bindings|::AUDIT_CALLBACK_DUPLICATE_ROSTER);
+
+    // Trapping carrier & form classification (positive + negative twins including 65..=4096-bit fixed carriers).
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_UNSIGNED, 13u16) == |legalization_projection|::CARRIER_U64);
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_SIGNED, 24u16) == |legalization_projection|::CARRIER_I64);
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_UNSIGNED, 65u16) == |legalization_projection|::CARRIER_U64);
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_UNSIGNED, 128u16) == |legalization_projection|::CARRIER_U64);
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_SIGNED, 128u16) == |legalization_projection|::CARRIER_I64);
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_UNSIGNED, 4096u16) == |legalization_projection|::CARRIER_U64);
+
+    // Negative twins: width 0, width 4097, and invalid scalar_sign (2u8) all return CARRIER_NONE.
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_UNSIGNED, 0u16) == |legalization_projection|::CARRIER_NONE);
+    require_true(|legalization_projection|::physical_trapping_carrier(|geometry_bindings|::INTEGER_SIGN_UNSIGNED, 4097u16) == |legalization_projection|::CARRIER_NONE);
+    require_true(|legalization_projection|::physical_trapping_carrier(2u8, 32u16) == |legalization_projection|::CARRIER_NONE);
+
+    let convert_form: |legalization_projection|::TrappingFormResult = |legalization_projection|::classify_trapping_form(
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        16u16,
+        |geometry_bindings|::INTEGER_SIGN_SIGNED,
+        32u16,
+        |legalization_projection|::TRAPPING_CONVERT
+    );
+    require_true(convert_form.ok);
+    require_true(convert_form.carrier_tag == |legalization_projection|::CARRIER_U16);
+    require_true(convert_form.source_sign == |geometry_bindings|::INTEGER_SIGN_SIGNED);
+
+    // Positive: 128-bit trapping add and convert accepted.
+    require_true(|legalization_projection|::classify_trapping_form(
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        128u16,
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        128u16,
+        |legalization_projection|::TRAPPING_ADD
+    ).ok);
+    require_true(|legalization_projection|::classify_trapping_form(
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        64u16,
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        128u16,
+        |legalization_projection|::TRAPPING_CONVERT
+    ).ok);
+
+    // Negative twin: TrappingAdd with differing operand widths or invalid sign rejected.
+    let invalid_trapping_add: |legalization_projection|::TrappingFormResult = |legalization_projection|::classify_trapping_form(
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        32u16,
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        64u16,
+        |legalization_projection|::TRAPPING_ADD
+    );
+    require_true(!invalid_trapping_add.ok);
+    require_true(!|legalization_projection|::classify_trapping_form(
+        |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        32u16,
+        2u8,
+        64u16,
+        |legalization_projection|::TRAPPING_CONVERT
+    ).ok);
+
+    // Arithmetic projection: Wrapping / Saturating / Exact rules.
+    let arithmetic_facts: [|geometry_bindings|::ObligationFactRow; 2] = [
+        |geometry_bindings|::ObligationFactRow {
+            machine_identifier: 4u32,
+            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
+            owner_identifier: 20u32,
+            obligation_identifier: 5u32,
+            fact_identity: 8005u64
+        },
+        |geometry_bindings|::ObligationFactRow {
+            machine_identifier: 4u32,
+            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
+            owner_identifier: 21u32,
+            obligation_identifier: 6u32,
+            fact_identity: 8006u64
+        }
+    ];
+    let wrapping_subtract: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
+        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
+        operator: |legalization_projection|::ARITHMETIC_OPERATOR_SUBTRACT,
+        has_obligation: false,
+        obligation_identifier: 0u32,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_bits: 32u16,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(wrapping_subtract, @arithmetic_facts[..], 2u64, 4u32, 20u32).ok);
+
+    // Positive: Wrapping Divide on u128 with valid retained obligation fact accepted.
+    let wrapping_divide_u128: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
+        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
+        operator: |legalization_projection|::ARITHMETIC_OPERATOR_DIVIDE,
+        has_obligation: true,
+        obligation_identifier: 5u32,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_bits: 128u16,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+    };
+    let wrapping_divide_u128_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_arithmetic_operation(
+        wrapping_divide_u128,
+        @arithmetic_facts[..],
+        2u64,
+        4u32,
+        20u32
+    );
+    require_true(wrapping_divide_u128_result.ok);
+    require_true(wrapping_divide_u128_result.accepted_fact == 8005u64);
+
+    // Negative twin: Wrapping Divide on width 4097 rejected with PROJECTION_ERR_INVALID_CARRIER_OR_TYPE.
+    let wrapping_divide_oversized: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
+        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
+        operator: |legalization_projection|::ARITHMETIC_OPERATOR_DIVIDE,
+        has_obligation: true,
+        obligation_identifier: 5u32,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_bits: 4097u16,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(wrapping_divide_oversized, @arithmetic_facts[..], 2u64, 4u32, 20u32).error_code == |legalization_projection|::PROJECTION_ERR_INVALID_CARRIER_OR_TYPE);
+
+    let exact_subtract_specification: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
+        policy: |legalization_projection|::ARITHMETIC_POLICY_EXACT,
+        operator: |legalization_projection|::ARITHMETIC_OPERATOR_SUBTRACT,
+        has_obligation: true,
+        obligation_identifier: 5u32,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_bits: 64u16,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
+    };
+    let exact_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_arithmetic_operation(
+        exact_subtract_specification,
+        @arithmetic_facts[..],
+        2u64,
+        4u32,
+        20u32
+    );
+    require_true(exact_result.ok);
+    require_true(exact_result.accepted_fact == 8005u64);
+
+    let saturating_remainder_specification: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
+        policy: |legalization_projection|::ARITHMETIC_POLICY_SATURATING,
+        operator: |legalization_projection|::ARITHMETIC_OPERATOR_REMAINDER,
+        has_obligation: true,
+        obligation_identifier: 6u32,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_bits: 32u16,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
+    };
+    let saturating_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_arithmetic_operation(
+        saturating_remainder_specification,
+        @arithmetic_facts[..],
+        2u64,
+        4u32,
+        21u32
+    );
+    require_true(saturating_result.ok);
+    require_true(saturating_result.accepted_fact == 8006u64);
+
+    // Negative twins: ExactSub missing obligation and WrappingDiv missing obligation rejected.
+    let exact_missing_obligation: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
+        policy: |legalization_projection|::ARITHMETIC_POLICY_EXACT,
+        operator: |legalization_projection|::ARITHMETIC_OPERATOR_SUBTRACT,
+        has_obligation: false,
+        obligation_identifier: 0u32,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_bits: 64u16,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(exact_missing_obligation, @arithmetic_facts[..], 2u64, 4u32, 20u32).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_OBLIGATION_FACT);
+
+    let wrapping_divide_missing_fact: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
+        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
+        operator: |legalization_projection|::ARITHMETIC_OPERATOR_DIVIDE,
+        has_obligation: true,
+        obligation_identifier: 999u32,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_bits: 32u16,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(wrapping_divide_missing_fact, @arithmetic_facts[..], 2u64, 4u32, 20u32).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_OBLIGATION_FACT);
+}
+
+public machine test_retained_instruction_and_terminator_projection(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    let facts: [|geometry_bindings|::ObligationFactRow; 2] = [
+        |geometry_bindings|::ObligationFactRow {
+            machine_identifier: 5u32,
+            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
+            owner_identifier: 30u32,
+            obligation_identifier: 70u32,
+            fact_identity: 9070u64
+        },
+        |geometry_bindings|::ObligationFactRow {
+            machine_identifier: 5u32,
+            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
+            owner_identifier: 31u32,
+            obligation_identifier: 71u32,
+            fact_identity: 9071u64
+        }
+    ];
+    let empty_indices: [|geometry_bindings|::RuntimeIndexRow; 1] = [|geometry_bindings|::RuntimeIndexRow { operand_value: 0u32, scalar_kind: 0u8, stride: 0u32, has_extent: false, extent: 0u64, obligation_identifier: 0u32 }];
+
+    // Positive: StructuralCaseMembership (bool result, tag size 4, valid pointer slots).
+    let valid_case_membership: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_STRUCTURAL_CASE_MEMBERSHIP,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: true,
+        source_result_value: 1u32,
+        source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+        home_defining_operation: 30u32,
+        home_place: 1u32,
+        result_place: 1u32,
+        home_type: 1u32,
+        result_type: 1u32,
+        tag_byte_size: 4u8,
+        length_byte_offset: 0u8,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+        scalar_sign: 0u8,
+        scalar_bits: 1u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 0u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    require_true(|legalization_projection|::project_retained_instruction(
+        valid_case_membership,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+
+    // Negative twin: missing source metadata rejected.
+    let missing_source_operation: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_STRUCTURAL_CASE_MEMBERSHIP,
+        psi_operation: 30u32,
+        has_source_metadata: false,
+        source_operation: 30u32,
+        source_has_result: true,
+        source_result_value: 1u32,
+        source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+        home_defining_operation: 30u32,
+        home_place: 1u32,
+        result_place: 1u32,
+        home_type: 1u32,
+        result_type: 1u32,
+        tag_byte_size: 4u8,
+        length_byte_offset: 0u8,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+        scalar_sign: 0u8,
+        scalar_bits: 1u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 0u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    require_true(|legalization_projection|::project_retained_instruction(
+        missing_source_operation,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_SOURCE_METADATA);
+
+    // Positive + Negative twin: ElementViewFixedArray unconditionally requires obligation lookup.
+    let valid_fixed_array_view: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_FIXED_ARRAY,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: false,
+        source_result_value: 0u32,
+        source_result_scalar_kind: 0u8,
+        home_defining_operation: 30u32,
+        home_place: 1u32,
+        result_place: 2u32,
+        home_type: 1u32,
+        result_type: 2u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: 0u8,
+        scalar_sign: 0u8,
+        scalar_bits: 0u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 70u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    let fixed_array_view_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_retained_instruction(
+        valid_fixed_array_view,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    );
+    require_true(fixed_array_view_result.ok && fixed_array_view_result.accepted_fact == 9070u64);
+
+    // Negative twin: ElementViewFixedArray with missing obligation fact unconditionally fails closed.
+    let missing_fixed_array_obligation: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_FIXED_ARRAY,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: false,
+        source_result_value: 0u32,
+        source_result_scalar_kind: 0u8,
+        home_defining_operation: 30u32,
+        home_place: 1u32,
+        result_place: 2u32,
+        home_type: 1u32,
+        result_type: 2u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: 0u8,
+        scalar_sign: 0u8,
+        scalar_bits: 0u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 999u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    require_true(|legalization_projection|::project_retained_instruction(
+        missing_fixed_array_obligation,
+        5u32,
+        @facts[..],
+        0u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_OBLIGATION_FACT);
+
+    // Positive: ByteSequenceRead (u32 + obligation 70 -> accepted_fact 9070).
+    let valid_byte_read: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_BYTE_SEQUENCE_READ,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: true,
+        source_result_value: 2u32,
+        source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        home_defining_operation: 30u32,
+        home_place: 0u32,
+        result_place: 0u32,
+        home_type: 0u32,
+        result_type: 0u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        scalar_bits: 32u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 70u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    let byte_read_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_retained_instruction(
+        valid_byte_read,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    );
+    require_true(byte_read_result.ok);
+    require_true(byte_read_result.accepted_fact == 9070u64);
+
+    // Positive & Negative twin: ElementViewRead static path accepted, dynamic path rejected.
+    let valid_view_read: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_READ,
+        psi_operation: 31u32,
+        has_source_metadata: true,
+        source_operation: 31u32,
+        source_has_result: true,
+        source_result_value: 3u32,
+        source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        home_defining_operation: 31u32,
+        home_place: 0u32,
+        result_place: 0u32,
+        home_type: 0u32,
+        result_type: 0u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        scalar_bits: 64u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 71u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    let dynamic_view_read: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_READ,
+        psi_operation: 31u32,
+        has_source_metadata: true,
+        source_operation: 31u32,
+        source_has_result: true,
+        source_result_value: 3u32,
+        source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        home_defining_operation: 31u32,
+        home_place: 0u32,
+        result_place: 0u32,
+        home_type: 0u32,
+        result_type: 0u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        scalar_bits: 64u16,
+        has_static_path_only: false,
+        view_region_kind: 0u8,
+        obligation_identifier: 71u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    require_true(|legalization_projection|::project_retained_instruction(
+        valid_view_read,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).accepted_fact == 9071u64);
+    require_true(!|legalization_projection|::project_retained_instruction(
+        dynamic_view_read,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+
+    // Terminator & cleanup suffix checks (positive + negative twins).
+    let valid_case_terminator: |legalization_projection|::TargetTerminatorRow = |legalization_projection|::TargetTerminatorRow {
+        terminator_kind: |legalization_projection|::TERMINATOR_KIND_STRUCTURAL_CASE,
+        psi_edge: 0u32,
+        psi_block: 2u32,
+        has_scalar_descriptor_slot: false,
+        byte_offset: 8u32,
+        layout_byte_size: 16u32,
+        region_byte_size: 32u32,
+        case_count: 2u32,
+        layout_case_count: 2u32
+    };
+    let successor_edges: [u32; 2] = [101u32, 102u32];
+    let valid_block_operations: [|legalization_projection|::BlockOperationSuffixRow; 3] = [
+        |legalization_projection|::BlockOperationSuffixRow {
+            is_cleanup_call: false,
+            has_source_metadata: true,
+            has_owner_edge: false,
+            owner_edge: 0u32
+        },
+        |legalization_projection|::BlockOperationSuffixRow {
+            is_cleanup_call: true,
+            has_source_metadata: false,
+            has_owner_edge: true,
+            owner_edge: 101u32
+        },
+        |legalization_projection|::BlockOperationSuffixRow {
+            is_cleanup_call: true,
+            has_source_metadata: false,
+            has_owner_edge: true,
+            owner_edge: 102u32
+        }
+    ];
+    require_true(|legalization_projection|::project_block_terminator_and_cleanups(
+        valid_case_terminator,
+        @valid_block_operations[..],
+        3u64,
+        @successor_edges[..],
+        2u64
+    ) == |legalization_projection|::PROJECTION_OK);
+
+    // Negative twin: unknown terminator_kind rejected even with 0 cleanup operations.
+    let unknown_kind_terminator: |legalization_projection|::TargetTerminatorRow = |legalization_projection|::TargetTerminatorRow {
+        terminator_kind: 99u8,
+        psi_edge: 0u32,
+        psi_block: 2u32,
+        has_scalar_descriptor_slot: false,
+        byte_offset: 0u32,
+        layout_byte_size: 0u32,
+        region_byte_size: 0u32,
+        case_count: 0u32,
+        layout_case_count: 0u32
+    };
+    require_true(|legalization_projection|::project_block_terminator_and_cleanups(
+        unknown_kind_terminator,
+        @valid_block_operations[..],
+        0u64,
+        @successor_edges[..],
+        0u64
+    ) == |legalization_projection|::PROJECTION_ERR_INVALID_TERMINATOR_KIND);
+
+    // Negative twin 1: StructuralCase with byte_offset + layout_byte_size > region_byte_size rejected.
+    let overflow_case_terminator: |legalization_projection|::TargetTerminatorRow = |legalization_projection|::TargetTerminatorRow {
+        terminator_kind: |legalization_projection|::TERMINATOR_KIND_STRUCTURAL_CASE,
+        psi_edge: 0u32,
+        psi_block: 2u32,
+        has_scalar_descriptor_slot: false,
+        byte_offset: 24u32,
+        layout_byte_size: 16u32,
+        region_byte_size: 32u32,
+        case_count: 2u32,
+        layout_case_count: 2u32
+    };
+    require_true(|legalization_projection|::project_block_terminator_and_cleanups(
+        overflow_case_terminator,
+        @valid_block_operations[..],
+        3u64,
+        @successor_edges[..],
+        2u64
+    ) == |legalization_projection|::PROJECTION_ERR_STRUCTURAL_CASE_BOUNDS);
+
+    // Negative twin 1b: StructuralCase with scalar_descriptor pointer slot rejected.
+    let scalar_descriptor_case_terminator: |legalization_projection|::TargetTerminatorRow = |legalization_projection|::TargetTerminatorRow {
+        terminator_kind: |legalization_projection|::TERMINATOR_KIND_STRUCTURAL_CASE,
+        psi_edge: 0u32,
+        psi_block: 2u32,
+        has_scalar_descriptor_slot: true,
+        byte_offset: 8u32,
+        layout_byte_size: 16u32,
+        region_byte_size: 32u32,
+        case_count: 2u32,
+        layout_case_count: 2u32
+    };
+    require_true(|legalization_projection|::project_block_terminator_and_cleanups(
+        scalar_descriptor_case_terminator,
+        @valid_block_operations[..],
+        3u64,
+        @successor_edges[..],
+        2u64
+    ) == |legalization_projection|::PROJECTION_ERR_STRUCTURAL_CASE_BOUNDS);
+
+    // Positive + Negative twins: BoundarySettlement, InstallStaticInterrupt helper slots,
+    // and control-only CleanupCall rejection.
+    let hosted_write_valid: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_BOUNDARY_SETTLEMENT,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: false,
+        source_result_value: 0u32,
+        source_result_scalar_kind: 0u8,
+        home_defining_operation: 30u32,
+        home_place: 0u32,
+        result_place: 0u32,
+        home_type: 0u32,
+        result_type: 0u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: 0u8,
+        scalar_sign: 0u8,
+        scalar_bits: 0u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 0u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: |legalization_projection|::SETTLEMENT_HOSTED_WRITE_BYTE_I32,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 1u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    require_true(|legalization_projection|::project_retained_instruction(
+        hosted_write_valid,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+
+    let install_seven_arguments_valid: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_INSTALL_STATIC_INTERRUPT,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: false,
+        source_result_value: 0u32,
+        source_result_scalar_kind: 0u8,
+        home_defining_operation: 30u32,
+        home_place: 0u32,
+        result_place: 0u32,
+        home_type: 0u32,
+        result_type: 0u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: 0u8,
+        scalar_sign: 0u8,
+        scalar_bits: 0u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 0u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 7u32,
+        interrupt_slot0_argument_count: 1u32,
+        interrupt_slot1_argument_count: 2u32,
+        select_machine_shape_valid: false
+    };
+    let install_seven_arguments_invalid: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_INSTALL_STATIC_INTERRUPT,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: false,
+        source_result_value: 0u32,
+        source_result_scalar_kind: 0u8,
+        home_defining_operation: 30u32,
+        home_place: 0u32,
+        result_place: 0u32,
+        home_type: 0u32,
+        result_type: 0u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: 0u8,
+        scalar_sign: 0u8,
+        scalar_bits: 0u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 0u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 7u32,
+        interrupt_slot0_argument_count: 1u32,
+        interrupt_slot1_argument_count: 1u32,
+        select_machine_shape_valid: false
+    };
+    require_true(|legalization_projection|::project_retained_instruction(
+        install_seven_arguments_valid,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+    require_true(!|legalization_projection|::project_retained_instruction(
+        install_seven_arguments_invalid,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).ok);
+
+    let control_only_cleanup: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
+        operation_kind: |legalization_projection|::OPERATION_KIND_CLEANUP_CALL,
+        psi_operation: 30u32,
+        has_source_metadata: true,
+        source_operation: 30u32,
+        source_has_result: false,
+        source_result_value: 0u32,
+        source_result_scalar_kind: 0u8,
+        home_defining_operation: 30u32,
+        home_place: 0u32,
+        result_place: 0u32,
+        home_type: 0u32,
+        result_type: 0u32,
+        tag_byte_size: 0u8,
+        length_byte_offset: 0u8,
+        scalar_kind: 0u8,
+        scalar_sign: 0u8,
+        scalar_bits: 0u16,
+        has_static_path_only: true,
+        view_region_kind: 0u8,
+        obligation_identifier: 0u32,
+        pointer_slot_has_scalar_descriptor: false,
+        pointer_slot_bounds_valid: true,
+        settlement_kind: 0u8,
+        settlement_has_structural_sum_home: false,
+        settlement_scalar_argument_count: 0u32,
+        interrupt_scope_argument_count: 0u32,
+        interrupt_slot0_argument_count: 0u32,
+        interrupt_slot1_argument_count: 0u32,
+        select_machine_shape_valid: false
+    };
+    require_true(|legalization_projection|::project_retained_instruction(
+        control_only_cleanup,
+        5u32,
+        @facts[..],
+        2u64,
+        @empty_indices[..],
+        0u64,
+        @mutable test_buffers.legalized_indices[..]
+    ).error_code == |legalization_projection|::PROJECTION_ERR_CONTROL_ONLY_OPERATION);
+
+    // Negative twin 2: CleanupCall carrying source metadata rejected.
+    let sourced_cleanup_operations: [|legalization_projection|::BlockOperationSuffixRow; 2] = [
+        valid_block_operations[0u64],
+        |legalization_projection|::BlockOperationSuffixRow {
+            is_cleanup_call: true,
+            has_source_metadata: true,
+            has_owner_edge: true,
+            owner_edge: 101u32
+        }
+    ];
+    require_true(|legalization_projection|::project_block_terminator_and_cleanups(
+        valid_case_terminator,
+        @sourced_cleanup_operations[..],
+        2u64,
+        @successor_edges[..],
+        2u64
+    ) == |legalization_projection|::PROJECTION_ERR_CLEANUP_HAS_SOURCE_METADATA);
+
+    // Negative twin 3: Ordinary operation after CleanupCall breaks contiguous suffix.
+    let broken_suffix_operations: [|legalization_projection|::BlockOperationSuffixRow; 2] = [valid_block_operations[1u64], valid_block_operations[0u64]];
+    require_true(|legalization_projection|::project_block_terminator_and_cleanups(
+        valid_case_terminator,
+        @broken_suffix_operations[..],
+        2u64,
+        @successor_edges[..],
+        2u64
+    ) == |legalization_projection|::PROJECTION_ERR_CLEANUP_SUFFIX_BROKEN);
+
+    // Negative twin 4: CleanupCall on Crash terminator or unmatched edge rejected.
+    let crash_terminator: |legalization_projection|::TargetTerminatorRow = |legalization_projection|::TargetTerminatorRow {
+        terminator_kind: |legalization_projection|::TERMINATOR_KIND_CRASH,
+        psi_edge: 101u32,
+        psi_block: 2u32,
+        has_scalar_descriptor_slot: false,
+        byte_offset: 0u32,
+        layout_byte_size: 0u32,
+        region_byte_size: 0u32,
+        case_count: 0u32,
+        layout_case_count: 0u32
+    };
+    require_true(|legalization_projection|::project_block_terminator_and_cleanups(
+        crash_terminator,
+        @valid_block_operations[..],
+        2u64,
+        @successor_edges[..],
+        2u64
+    ) == |legalization_projection|::PROJECTION_ERR_CLEANUP_EDGE_UNMATCHED);
+
+    // Function ABI & publication roster validation (positive + negative twins).
+    let valid_abis: [|legalization_projection|::FunctionAbiRow; 2] = [
+        |legalization_projection|::FunctionAbiRow {
+            machine_identifier: 10u32,
+            structural_parameter_count: 2u32,
+            contract_parameter_count: 2u32,
+            scalar_parameter_count: 1u32,
+            has_borrowed_scalar_reference: true,
+            referent_is_primitive: true,
+            referent_closed: true
+        },
+        |legalization_projection|::FunctionAbiRow {
+            machine_identifier: 11u32,
+            structural_parameter_count: 0u32,
+            contract_parameter_count: 0u32,
+            scalar_parameter_count: 3u32,
+            has_borrowed_scalar_reference: false,
+            referent_is_primitive: false,
+            referent_closed: false
+        }
+    ];
+    let roster_order: [u32; 2] = [10u32, 11u32];
+    let swapped_roster: [u32; 2] = [11u32, 10u32];
+    require_true(|legalization_projection|::validate_function_abis_and_rosters(@valid_abis[..], 2u64, @roster_order[..], 2u64) == |legalization_projection|::PROJECTION_OK);
+    require_true(|legalization_projection|::validate_function_abis_and_rosters(@valid_abis[..], 2u64, @swapped_roster[..], 2u64) == |legalization_projection|::PROJECTION_ERR_ROSTER_ORDER_MISMATCH);
+
+    // Negative twin: borrowed scalar reference with 0 structural parameters fails closed.
+    let zero_structural_borrowed_abi: [|legalization_projection|::FunctionAbiRow; 1] = [|legalization_projection|::FunctionAbiRow { machine_identifier: 10u32, structural_parameter_count: 0u32, contract_parameter_count: 0u32, scalar_parameter_count: 1u32, has_borrowed_scalar_reference: true, referent_is_primitive: true, referent_closed: true }];
+    let single_roster: [u32; 1] = [10u32];
+    require_true(|legalization_projection|::validate_function_abis_and_rosters(@zero_structural_borrowed_abi[..], 1u64, @single_roster[..], 1u64) == |legalization_projection|::PROJECTION_ERR_ABI_BORROWED_SCALAR_UNCLOSED);
+}
+
+public machine test_invariant_block_parameters_structural_and_scalar_elimination(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    // CFG:
+    //   Block 0 (entry) -> Block 1 (outer loop header)
+    //   Block 1 -> Block 2 (inner loop header), Block 1 -> Block 1 (outer backedge)
+    //   Block 2 -> Block 2 (inner backedge), Block 2 -> Block 1 (inner exit)
+    //   Block 3 (unreachable!)
+    //
+    // Structural test cases:
+    //   - Parameter 10 on Block 1: invariant entry mutable borrow root 1 (via same-block view copy 50 in block 0!) -> ELIMINATED (Pass 1)
+    //   - Parameter 11 on Block 1: varying outer parameter (receives root 2 from entry, root 3 from backedge) -> SURVIVES (position 0)
+    //   - Parameter 12 on Block 2: inner-loop parameter invariant over varying outer Parameter 11 -> ELIMINATED (Pass 2!)
+    //   - Parameter 13 on Block 1: invariant entry borrow root 4, BUT referenced by unreachable Block 3 -> RETAINED by whole-function audit (position 1)
+    //   - Parameter 14 on Block 1: cross-block copy (copy 60 defined in Block 2, passed on edge 0->1) -> NOT unwrapped, so RETAINED (position 2)
+    let edges: [|invariant_parameters|::CfgEdge; 5] = [
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 1u32,
+            from_block: 0u64,
+            to_block: 1u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 2u32,
+            from_block: 1u64,
+            to_block: 2u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 3u32,
+            from_block: 2u64,
+            to_block: 2u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 4u32,
+            from_block: 2u64,
+            to_block: 1u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 5u32,
+            from_block: 1u64,
+            to_block: 1u64,
+            is_case_edge: false
+        }
+    ];
+    let parameters: [|invariant_parameters|::BlockParameterDeclaration; 5] = [
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 10u32,
+            block_index: 1u64,
+            position: 0u32,
+            contract_hash: 1000u64,
+            type_hash: 500u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 11u32,
+            block_index: 1u64,
+            position: 1u32,
+            contract_hash: 2000u64,
+            type_hash: 600u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 12u32,
+            block_index: 2u64,
+            position: 0u32,
+            contract_hash: 2000u64,
+            type_hash: 600u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 13u32,
+            block_index: 1u64,
+            position: 2u32,
+            contract_hash: 3000u64,
+            type_hash: 700u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 14u32,
+            block_index: 1u64,
+            position: 3u32,
+            contract_hash: 4000u64,
+            type_hash: 800u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        }
+    ];
+    let copies: [|invariant_parameters|::SameBlockCopyRow; 2] = [
+        |invariant_parameters|::SameBlockCopyRow {
+            block_index: 0u64,
+            destination_place: 50u32,
+            source_place: 1u32,
+            type_hash: 500u64,
+            is_transparent_shared_view: true
+        },
+        |invariant_parameters|::SameBlockCopyRow {
+            block_index: 2u64,
+            destination_place: 60u32,
+            source_place: 5u32,
+            type_hash: 800u64,
+            is_transparent_shared_view: true
+        }
+    ];
+    // Verify unwrap_same_block_view_copy directly: same-block unwraps, cross-block refuses!
+    require_true(|invariant_parameters|::unwrap_same_block_view_copy(50u32, 0u64, 500u64, @copies[..], 2u64) == 1u32);
+    require_true(|invariant_parameters|::unwrap_same_block_view_copy(60u32, 0u64, 800u64, @copies[..], 2u64) == 60u32);
+
+    // Negative twin: compute_cfg_dominance fails closed (returns 0u64) when an edge references an out-of-range block.
+    let invalid_bound_edges: [|invariant_parameters|::CfgEdge; 1] = [|invariant_parameters|::CfgEdge { edge_identifier: 99u32, from_block: 0u64, to_block: 4u64, is_case_edge: false }];
+    require_true(|invariant_parameters|::compute_cfg_dominance(4u64, 0u64, @invalid_bound_edges[..], 1u64, @mutable test_buffers.dominator_masks[..]) == 0u64);
+
+    let edge_bindings: [|invariant_parameters|::EdgeBindingRow; 14] = [
+        // Edge 1 (0 -> 1)
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 1u32,
+            predecessor_block: 0u64,
+            target_block: 1u64,
+            parameter_identifier: 10u32,
+            argument_identifier: 50u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 1u32,
+            predecessor_block: 0u64,
+            target_block: 1u64,
+            parameter_identifier: 11u32,
+            argument_identifier: 2u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 1u32,
+            predecessor_block: 0u64,
+            target_block: 1u64,
+            parameter_identifier: 13u32,
+            argument_identifier: 4u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 1u32,
+            predecessor_block: 0u64,
+            target_block: 1u64,
+            parameter_identifier: 14u32,
+            argument_identifier: 60u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        // Edge 4 (2 -> 1)
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 4u32,
+            predecessor_block: 2u64,
+            target_block: 1u64,
+            parameter_identifier: 10u32,
+            argument_identifier: 10u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 4u32,
+            predecessor_block: 2u64,
+            target_block: 1u64,
+            parameter_identifier: 11u32,
+            argument_identifier: 3u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 4u32,
+            predecessor_block: 2u64,
+            target_block: 1u64,
+            parameter_identifier: 13u32,
+            argument_identifier: 13u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 4u32,
+            predecessor_block: 2u64,
+            target_block: 1u64,
+            parameter_identifier: 14u32,
+            argument_identifier: 5u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        // Edge 5 (1 -> 1)
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 5u32,
+            predecessor_block: 1u64,
+            target_block: 1u64,
+            parameter_identifier: 10u32,
+            argument_identifier: 10u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 5u32,
+            predecessor_block: 1u64,
+            target_block: 1u64,
+            parameter_identifier: 11u32,
+            argument_identifier: 11u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 5u32,
+            predecessor_block: 1u64,
+            target_block: 1u64,
+            parameter_identifier: 13u32,
+            argument_identifier: 13u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 5u32,
+            predecessor_block: 1u64,
+            target_block: 1u64,
+            parameter_identifier: 14u32,
+            argument_identifier: 14u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        // Edge 2 (1 -> 2) & Edge 3 (2 -> 2) for inner-loop Parameter 12
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 2u32,
+            predecessor_block: 1u64,
+            target_block: 2u64,
+            parameter_identifier: 12u32,
+            argument_identifier: 11u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 3u32,
+            predecessor_block: 2u64,
+            target_block: 2u64,
+            parameter_identifier: 12u32,
+            argument_identifier: 12u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        }
+    ];
+    let definition_sites: [|invariant_parameters|::DefinitionSiteRow; 5] = [
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 1u32,
+            block_index: 0u64,
+            contract_hash: 1000u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 11u32,
+            block_index: 1u64,
+            contract_hash: 2000u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 4u32,
+            block_index: 0u64,
+            contract_hash: 3000u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 5u32,
+            block_index: 0u64,
+            contract_hash: 4000u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 60u32,
+            block_index: 2u64,
+            contract_hash: 4000u64,
+            root_compatible: true
+        }
+    ];
+    let uses: [|invariant_parameters|::ParameterUseRow; 3] = [
+        |invariant_parameters|::ParameterUseRow { identifier: 10u32, use_block: 1u64, is_supported_use: true },
+        |invariant_parameters|::ParameterUseRow { identifier: 12u32, use_block: 2u64, is_supported_use: true },
+        // Unreachable block 3 references ONLY Parameter 13, leaving Parameter 10 and Parameter 12 eliminated!
+        |invariant_parameters|::ParameterUseRow { identifier: 13u32, use_block: 3u64, is_supported_use: true }
+    ];
+
+    let structural_summary: |invariant_parameters|::EliminationSummary = |invariant_parameters|::solve_invariant_block_parameters(
+        4u64,
+        0u64,
+        @edges[..],
+        5u64,
+        @parameters[..],
+        5u64,
+        @edge_bindings[..],
+        14u64,
+        @copies[..],
+        2u64,
+        @definition_sites[..],
+        5u64,
+        @uses[..],
+        3u64,
+        false,
+        @mutable test_buffers.dominator_masks[..],
+        @mutable test_buffers.eligible_flags[..],
+        @mutable test_buffers.incoming_valid_flags[..],
+        @mutable test_buffers.pass1_states[..],
+        @mutable test_buffers.pass2_states[..],
+        @mutable test_buffers.resolved_flags[..],
+        @mutable test_buffers.resolved_roots[..],
+        @mutable test_buffers.resolved_root_blocks[..],
+        @mutable test_buffers.output_positions[..]
+    );
+    require_true(structural_summary.eliminated_count == 2u64);
+    require_true(structural_summary.surviving_count == 3u64);
+    require_true(test_buffers.resolved_flags[0u64]);
+    require_true(test_buffers.resolved_roots[0u64] == 1u32);
+    require_true(!test_buffers.resolved_flags[1u64]);
+    require_true(test_buffers.resolved_flags[2u64]);
+    require_true(test_buffers.resolved_roots[2u64] == 11u32);
+    require_true(!test_buffers.resolved_flags[3u64]);
+    require_true(!test_buffers.resolved_flags[4u64]);
+    // Verify sequential 0..k surviving position renumbering on Block 1:
+    // Parameter 10 eliminated, Parameter 11 -> 0, Parameter 13 -> 1, Parameter 14 -> 2; Parameter 12 on Block 2 eliminated.
+    require_true(test_buffers.output_positions[0u64] == |invariant_parameters|::ELIMINATED_POSITION);
+    require_true(test_buffers.output_positions[1u64] == 0u32);
+    require_true(test_buffers.output_positions[2u64] == |invariant_parameters|::ELIMINATED_POSITION);
+    require_true(test_buffers.output_positions[3u64] == 1u32);
+    require_true(test_buffers.output_positions[4u64] == 2u32);
+
+    // Order-independent chain-guard regression test: 4-level nested loop (p3 -> p2 -> p1 -> p0).
+    // BOTH natural order [p0, p1, p2, p3] and reversed order [p3, p2, p1, p0] MUST produce
+    // identical results matching Rust's simultaneous snapshot: eliminated_count == 1 (only p1 -> p0).
+    let nested_edges: [|invariant_parameters|::CfgEdge; 8] = [
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 1u32,
+            from_block: 0u64,
+            to_block: 1u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 2u32,
+            from_block: 1u64,
+            to_block: 1u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 3u32,
+            from_block: 1u64,
+            to_block: 2u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 4u32,
+            from_block: 2u64,
+            to_block: 2u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 5u32,
+            from_block: 2u64,
+            to_block: 3u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 6u32,
+            from_block: 3u64,
+            to_block: 3u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 7u32,
+            from_block: 3u64,
+            to_block: 4u64,
+            is_case_edge: false
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 8u32,
+            from_block: 4u64,
+            to_block: 4u64,
+            is_case_edge: false
+        }
+    ];
+    let nested_parameters_forward: [|invariant_parameters|::BlockParameterDeclaration; 4] = [
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 200u32,
+            block_index: 1u64,
+            position: 0u32,
+            contract_hash: 777u64,
+            type_hash: 777u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 201u32,
+            block_index: 2u64,
+            position: 0u32,
+            contract_hash: 777u64,
+            type_hash: 777u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 202u32,
+            block_index: 3u64,
+            position: 0u32,
+            contract_hash: 777u64,
+            type_hash: 777u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 203u32,
+            block_index: 4u64,
+            position: 0u32,
+            contract_hash: 777u64,
+            type_hash: 777u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        }
+    ];
+    let nested_parameters_reversed: [|invariant_parameters|::BlockParameterDeclaration; 4] = [
+        nested_parameters_forward[3u64],
+        nested_parameters_forward[2u64],
+        nested_parameters_forward[1u64],
+        nested_parameters_forward[0u64]
+    ];
+    let nested_bindings: [|invariant_parameters|::EdgeBindingRow; 8] = [
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 1u32,
+            predecessor_block: 0u64,
+            target_block: 1u64,
+            parameter_identifier: 200u32,
+            argument_identifier: 100u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 2u32,
+            predecessor_block: 1u64,
+            target_block: 1u64,
+            parameter_identifier: 200u32,
+            argument_identifier: 101u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 3u32,
+            predecessor_block: 1u64,
+            target_block: 2u64,
+            parameter_identifier: 201u32,
+            argument_identifier: 200u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 4u32,
+            predecessor_block: 2u64,
+            target_block: 2u64,
+            parameter_identifier: 201u32,
+            argument_identifier: 201u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 5u32,
+            predecessor_block: 2u64,
+            target_block: 3u64,
+            parameter_identifier: 202u32,
+            argument_identifier: 201u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 6u32,
+            predecessor_block: 3u64,
+            target_block: 3u64,
+            parameter_identifier: 202u32,
+            argument_identifier: 202u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 7u32,
+            predecessor_block: 3u64,
+            target_block: 4u64,
+            parameter_identifier: 203u32,
+            argument_identifier: 202u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 8u32,
+            predecessor_block: 4u64,
+            target_block: 4u64,
+            parameter_identifier: 203u32,
+            argument_identifier: 203u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        }
+    ];
+    let nested_definitions: [|invariant_parameters|::DefinitionSiteRow; 5] = [
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 100u32,
+            block_index: 0u64,
+            contract_hash: 777u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 101u32,
+            block_index: 0u64,
+            contract_hash: 777u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 200u32,
+            block_index: 1u64,
+            contract_hash: 777u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 201u32,
+            block_index: 2u64,
+            contract_hash: 777u64,
+            root_compatible: true
+        },
+        |invariant_parameters|::DefinitionSiteRow {
+            identifier: 202u32,
+            block_index: 3u64,
+            contract_hash: 777u64,
+            root_compatible: true
+        }
+    ];
+    let nested_forward_summary: |invariant_parameters|::EliminationSummary = |invariant_parameters|::solve_invariant_block_parameters(
+        5u64,
+        0u64,
+        @nested_edges[..],
+        8u64,
+        @nested_parameters_forward[..],
+        4u64,
+        @nested_bindings[..],
+        8u64,
+        @copies[..],
+        0u64,
+        @nested_definitions[..],
+        5u64,
+        @uses[..],
+        0u64,
+        false,
+        @mutable test_buffers.dominator_masks[..],
+        @mutable test_buffers.eligible_flags[..],
+        @mutable test_buffers.incoming_valid_flags[..],
+        @mutable test_buffers.pass1_states[..],
+        @mutable test_buffers.pass2_states[..],
+        @mutable test_buffers.resolved_flags[..],
+        @mutable test_buffers.resolved_roots[..],
+        @mutable test_buffers.resolved_root_blocks[..],
+        @mutable test_buffers.output_positions[..]
+    );
+    require_true(nested_forward_summary.eliminated_count == 1u64);
+    require_true(nested_forward_summary.surviving_count == 3u64);
+    require_true(!test_buffers.resolved_flags[0u64]);
+    require_true(test_buffers.resolved_flags[1u64] && test_buffers.resolved_roots[1u64] == 200u32);
+    require_true(!test_buffers.resolved_flags[2u64]);
+    require_true(!test_buffers.resolved_flags[3u64]);
+
+    let nested_reversed_summary: |invariant_parameters|::EliminationSummary = |invariant_parameters|::solve_invariant_block_parameters(
+        5u64,
+        0u64,
+        @nested_edges[..],
+        8u64,
+        @nested_parameters_reversed[..],
+        4u64,
+        @nested_bindings[..],
+        8u64,
+        @copies[..],
+        0u64,
+        @nested_definitions[..],
+        5u64,
+        @uses[..],
+        0u64,
+        false,
+        @mutable test_buffers.dominator_masks[..],
+        @mutable test_buffers.eligible_flags[..],
+        @mutable test_buffers.incoming_valid_flags[..],
+        @mutable test_buffers.pass1_states[..],
+        @mutable test_buffers.pass2_states[..],
+        @mutable test_buffers.resolved_flags[..],
+        @mutable test_buffers.resolved_roots[..],
+        @mutable test_buffers.resolved_root_blocks[..],
+        @mutable test_buffers.output_positions[..]
+    );
+    require_true(nested_reversed_summary.eliminated_count == 1u64);
+    require_true(nested_reversed_summary.surviving_count == 3u64);
+    require_true(!test_buffers.resolved_flags[0u64]);
+    require_true(!test_buffers.resolved_flags[1u64]);
+    require_true(test_buffers.resolved_flags[2u64] && test_buffers.resolved_roots[2u64] == 200u32);
+    require_true(!test_buffers.resolved_flags[3u64]);
+
+    // Scalar mode negative twin: StructuralCase edge excludes scalar candidates on target block,
+    // and unsupported use fails closed on ordinary block.
+    let scalar_edges: [|invariant_parameters|::CfgEdge; 2] = [
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 10u32,
+            from_block: 0u64,
+            to_block: 1u64,
+            is_case_edge: true
+        },
+        |invariant_parameters|::CfgEdge {
+            edge_identifier: 11u32,
+            from_block: 0u64,
+            to_block: 2u64,
+            is_case_edge: false
+        }
+    ];
+    let scalar_parameters: [|invariant_parameters|::BlockParameterDeclaration; 2] = [
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 20u32,
+            block_index: 1u64,
+            position: 0u32,
+            contract_hash: 900u64,
+            type_hash: 900u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 21u32,
+            block_index: 2u64,
+            position: 0u32,
+            contract_hash: 900u64,
+            type_hash: 900u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        }
+    ];
+    let scalar_bindings: [|invariant_parameters|::EdgeBindingRow; 2] = [
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 10u32,
+            predecessor_block: 0u64,
+            target_block: 1u64,
+            parameter_identifier: 20u32,
+            argument_identifier: 99u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        },
+        |invariant_parameters|::EdgeBindingRow {
+            edge_identifier: 11u32,
+            predecessor_block: 0u64,
+            target_block: 2u64,
+            parameter_identifier: 21u32,
+            argument_identifier: 99u32,
+            path_empty: true,
+            indices_empty: true,
+            access_matches: true
+        }
+    ];
+    let scalar_definitions: [|invariant_parameters|::DefinitionSiteRow; 1] = [|invariant_parameters|::DefinitionSiteRow { identifier: 99u32, block_index: 0u64, contract_hash: 900u64, root_compatible: true }];
+    let scalar_uses: [|invariant_parameters|::ParameterUseRow; 1] = [|invariant_parameters|::ParameterUseRow { identifier: 21u32, use_block: 2u64, is_supported_use: false }];
+    let scalar_summary: |invariant_parameters|::EliminationSummary = |invariant_parameters|::solve_invariant_block_parameters(
+        3u64,
+        0u64,
+        @scalar_edges[..],
+        2u64,
+        @scalar_parameters[..],
+        2u64,
+        @scalar_bindings[..],
+        2u64,
+        @copies[..],
+        0u64,
+        @scalar_definitions[..],
+        1u64,
+        @scalar_uses[..],
+        1u64,
+        true,
+        @mutable test_buffers.dominator_masks[..],
+        @mutable test_buffers.eligible_flags[..],
+        @mutable test_buffers.incoming_valid_flags[..],
+        @mutable test_buffers.pass1_states[..],
+        @mutable test_buffers.pass2_states[..],
+        @mutable test_buffers.resolved_flags[..],
+        @mutable test_buffers.resolved_roots[..],
+        @mutable test_buffers.resolved_root_blocks[..],
+        @mutable test_buffers.output_positions[..]
+    );
+    require_true(scalar_summary.eliminated_count == 0u64);
+    require_true(scalar_summary.surviving_count == 2u64);
+}
+
+public machine test_source_publication_escape_and_constant_pooling(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    // Inter-procedural escape analysis:
+    //   Machine 0 calls Machine 1 (direct escape) -> Machine 0 escapes backwards!
+    //   Machine 0 also calls Machine 2 (pure helper) -> Machine 2 gets returned_borrow_mask forwards,
+    //     but NOT escaping_mask!
+    //   Machine 3 is unrelated and clean -> neither mask bit set!
+    //   Machine 4 invokes Machine 1 with is_invoke_no_normal: true -> Machine 4 escapes backwards!
+    //   Machine 0 invokes Machine 5 with is_invoke_no_normal: true -> Machine 5 does NOT get
+    //     returned_borrow_mask forwards!
+    let call_edges: [|source_publication|::MachineCallEdge; 4] = [
+        |source_publication|::MachineCallEdge {
+            caller_index: 0u64,
+            callee_index: 1u64,
+            is_invoke_no_normal: false
+        },
+        |source_publication|::MachineCallEdge {
+            caller_index: 0u64,
+            callee_index: 2u64,
+            is_invoke_no_normal: false
+        },
+        |source_publication|::MachineCallEdge {
+            caller_index: 4u64,
+            callee_index: 1u64,
+            is_invoke_no_normal: true
+        },
+        |source_publication|::MachineCallEdge {
+            caller_index: 0u64,
+            callee_index: 5u64,
+            is_invoke_no_normal: true
+        }
+    ];
+    let escape_result: |source_publication|::EscapeAnalysisResult = |source_publication|::analyze_shared_borrow_escapes(6u64, 2u64, @call_edges[..], 4u64);
+    // escaping_mask: bits 0, 1, and 4 (0b010011 = 19)
+    require_true(escape_result.escaping_mask == 19u64);
+    // returned_borrow_mask: bits 0, 1, 2, and 4 (0b010111 = 23), NOT bit 3 and NOT bit 5!
+    require_true(escape_result.returned_borrow_mask == 23u64);
+
+    // Fail-closed check when machine_count > 64: conservatively marks all machines escaping.
+    let overflow_escape_result: |source_publication|::EscapeAnalysisResult = |source_publication|::analyze_shared_borrow_escapes(
+        65u64,
+        0u64,
+        @call_edges[..],
+        0u64
+    );
+    require_true(overflow_escape_result.escaping_mask == 18446744073709551615u64);
+    require_true(overflow_escape_result.returned_borrow_mask == 18446744073709551615u64);
+
+    // Alignment round-up (positive + negative twins).
+    let align_valid: |source_publication|::AlignResult = |source_publication|::checked_align_up_u32(13u32, 8u32);
+    require_true(align_valid.ok && align_valid.aligned_offset == 16u32);
+    require_true(!|source_publication|::checked_align_up_u32(13u32, 6u32).ok);
+    require_true(!|source_publication|::checked_align_up_u32(4294967290u32, 16u32).ok);
+
+    // Poolable aggregate checks (Unrestricted, plain Affine, non-plain Affine, Linear).
+    require_true(|source_publication|::is_plain_poolable_aggregate(|source_publication|::MULTIPLICITY_UNRESTRICTED, false, false, false, false, false, false));
+    require_true(|source_publication|::is_plain_poolable_aggregate(|source_publication|::MULTIPLICITY_AFFINE, false, false, true, true, false, false));
+    require_true(!|source_publication|::is_plain_poolable_aggregate(|source_publication|::MULTIPLICITY_AFFINE, false, false, true, true, true, false));
+    require_true(!|source_publication|::is_plain_poolable_aggregate(|source_publication|::MULTIPLICITY_LINEAR, false, false, true, true, false, false));
+
+    // Scalar constant little-endian encoding (positive + negative twins, including 8..=128-bit and invalid sign).
+    let specification_u32: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 32u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 305419896u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let encoded_u32: |source_publication|::EncodedScalar = |source_publication|::encode_scalar_constant(specification_u32);
+    require_true(encoded_u32.ok);
+    require_true(encoded_u32.byte_width == 4u64);
+    // 0x12345678 in little-endian: [0x78, 0x56, 0x34, 0x12]
+    require_true(encoded_u32.bytes[0u64] == 120u8);
+    require_true(encoded_u32.bytes[1u64] == 86u8);
+    require_true(encoded_u32.bytes[2u64] == 52u8);
+    require_true(encoded_u32.bytes[3u64] == 18u8);
+
+    let specification_i8_min: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED,
+        bits: 8u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: |source_publication|::signed_i64_low_word(-128i64),
+        signed_high: |source_publication|::signed_i64_high_word(-128i64),
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let encoded_i8: |source_publication|::EncodedScalar = |source_publication|::encode_scalar_constant(specification_i8_min);
+    require_true(encoded_i8.ok);
+    require_true(encoded_i8.byte_width == 1u64);
+    require_true(encoded_i8.bytes[0u64] == 128u8);
+
+    // Positive: 128-bit unsigned and 128-bit signed (i128::MIN and i128::MAX) + 72-bit integers.
+    let specification_u128: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 128u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 651345242494996240u64,
+        unsigned_high: 72623859790382856u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let encoded_u128: |source_publication|::EncodedScalar = |source_publication|::encode_scalar_constant(specification_u128);
+    require_true(encoded_u128.ok);
+    require_true(encoded_u128.byte_width == 16u64);
+    // low = 0x090A0B0C0D0E0F10, high = 0x0102030405060708
+    require_true(encoded_u128.bytes[0u64] == 16u8);
+    require_true(encoded_u128.bytes[7u64] == 9u8);
+    require_true(encoded_u128.bytes[8u64] == 8u8);
+    require_true(encoded_u128.bytes[15u64] == 1u8);
+
+    let specification_i128_min: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED,
+        bits: 128u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: -9223372036854775807i64 - 1i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let encoded_i128_min: |source_publication|::EncodedScalar = |source_publication|::encode_scalar_constant(specification_i128_min);
+    require_true(encoded_i128_min.ok && encoded_i128_min.byte_width == 16u64 && encoded_i128_min.bytes[0u64] == 0u8 && encoded_i128_min.bytes[15u64] == 128u8);
+
+    let specification_i72_valid: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED,
+        bits: 72u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: 1u64,
+        signed_high: -128i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let encoded_i72: |source_publication|::EncodedScalar = |source_publication|::encode_scalar_constant(specification_i72_valid);
+    require_true(encoded_i72.ok && encoded_i72.byte_width == 9u64 && encoded_i72.bytes[0u64] == 1u8 && encoded_i72.bytes[8u64] == 128u8);
+
+    // Negative twins: 72-bit signed underflow/overflow, 72-bit unsigned overflow, invalid sign = 99u8,
+    // u8 = 256 out of range, i8 = -129 out of range, observed constant rejected.
+    let specification_i72_underflow: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED,
+        bits: 72u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: -129i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let specification_u72_overflow: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 72u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 256u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let specification_invalid_sign: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: 99u8,
+        bits: 8u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 7u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let specification_u8_overflow: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 8u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 256u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let specification_i8_underflow: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED,
+        bits: 8u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: |source_publication|::signed_i64_low_word(-129i64),
+        signed_high: |source_publication|::signed_i64_high_word(-129i64),
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let specification_observed: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 32u16,
+        is_fixed_carrier: true,
+        is_observed: true,
+        unsigned_low: 1u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    require_true(!|source_publication|::encode_scalar_constant(specification_i72_underflow).ok);
+    require_true(!|source_publication|::encode_scalar_constant(specification_u72_overflow).ok);
+    require_true(!|source_publication|::encode_scalar_constant(specification_invalid_sign).ok);
+    require_true(!|source_publication|::encode_scalar_constant(specification_u8_overflow).ok);
+    require_true(!|source_publication|::encode_scalar_constant(specification_i8_underflow).ok);
+    require_true(!|source_publication|::encode_scalar_constant(specification_observed).ok);
+
+    // Positive + negative twins: bool, f32 bits, f64 bits, and non-byte-aligned u13 rejected.
+    let specification_bool_true: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+        sign: 0u8,
+        bits: 1u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: true,
+        float_bits: 0u64
+    };
+    let encoded_bool: |source_publication|::EncodedScalar = |source_publication|::encode_scalar_constant(specification_bool_true);
+    require_true(encoded_bool.ok && encoded_bool.byte_width == 1u64 && encoded_bool.bytes[0u64] == 1u8);
+
+    let specification_f32_one: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_FLOAT32,
+        sign: 0u8,
+        bits: 32u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 1065353216u64
+    };
+    let encoded_f32: |source_publication|::EncodedScalar = |source_publication|::encode_scalar_constant(specification_f32_one);
+    require_true(encoded_f32.ok && encoded_f32.byte_width == 4u64 && encoded_f32.bytes[3u64] == 63u8 && encoded_f32.bytes[2u64] == 128u8);
+
+    let specification_u13_unaligned: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 13u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 7u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    require_true(!|source_publication|::encode_scalar_constant(specification_u13_unaligned).ok);
+
+    // Read-only alias fixed point: shared view passed to non-escaping Machine 2 stays poolable;
+    // observing address of derived alias blocks pooling; passing to escaping Machine 1 blocks pooling.
+    let safe_events: [|source_publication|::PlaceUseEvent; 2] = [
+        |source_publication|::PlaceUseEvent {
+            operation_index: 1u64,
+            event_kind: |source_publication|::PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE,
+            place_identifier: 10u32,
+            target_place: 11u32,
+            has_target_place: true,
+            access_is_shared: true,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: false,
+            target_is_shared_borrow: true,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: false,
+            callee_index: 0u64
+        },
+        |source_publication|::PlaceUseEvent {
+            operation_index: 2u64,
+            event_kind: |source_publication|::PLACE_EVENT_CALL_MACHINE,
+            place_identifier: 11u32,
+            target_place: 0u32,
+            has_target_place: false,
+            access_is_shared: true,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: false,
+            target_is_shared_borrow: false,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: true,
+            callee_index: 2u64
+        }
+    ];
+    require_true(|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @safe_events[..],
+        2u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    // Negative twin: PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE with has_target_place == false fails closed
+    // regardless of alias_places capacity.
+    let missing_target_derive_events: [|source_publication|::PlaceUseEvent; 1] = [|source_publication|::PlaceUseEvent { operation_index: 1u64, event_kind: |source_publication|::PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE, place_identifier: 10u32, target_place: 99u32, has_target_place: false, access_is_shared: true, access_is_mutable_borrow: false, store_is_vacant_whole_owned_transfer: false, target_is_shared_borrow: true, target_is_arrival_parameter: false, callee_is_known_machine: false, callee_index: 0u64 }];
+    require_true(!|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @missing_target_derive_events[..],
+        1u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    // Negative twins: PLACE_EVENT_UPGRADE_MUTABILITY rejects via source_is_alias AND via target_is_alias.
+    let upgrade_source_events: [|source_publication|::PlaceUseEvent; 1] = [|source_publication|::PlaceUseEvent { operation_index: 1u64, event_kind: |source_publication|::PLACE_EVENT_UPGRADE_MUTABILITY, place_identifier: 10u32, target_place: 50u32, has_target_place: true, access_is_shared: true, access_is_mutable_borrow: false, store_is_vacant_whole_owned_transfer: false, target_is_shared_borrow: false, target_is_arrival_parameter: false, callee_is_known_machine: false, callee_index: 0u64 }];
+    let upgrade_target_events: [|source_publication|::PlaceUseEvent; 1] = [|source_publication|::PlaceUseEvent { operation_index: 1u64, event_kind: |source_publication|::PLACE_EVENT_UPGRADE_MUTABILITY, place_identifier: 50u32, target_place: 10u32, has_target_place: true, access_is_shared: true, access_is_mutable_borrow: false, store_is_vacant_whole_owned_transfer: false, target_is_shared_borrow: false, target_is_arrival_parameter: false, callee_is_known_machine: false, callee_index: 0u64 }];
+    require_true(!|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @upgrade_source_events[..],
+        1u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+    require_true(!|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @upgrade_target_events[..],
+        1u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    // Positive + Negative twins: PLACE_EVENT_STORE_STRUCTURAL_FIELD vacant owned-home transfer.
+    // Transferring owned home 10 -> 20 keeps pooling when 20 is only shared-read, but blocks pooling
+    // if 20 is later observed or mutated.
+    let vacant_transfer_safe_events: [|source_publication|::PlaceUseEvent; 2] = [
+        |source_publication|::PlaceUseEvent {
+            operation_index: 1u64,
+            event_kind: |source_publication|::PLACE_EVENT_STORE_STRUCTURAL_FIELD,
+            place_identifier: 10u32,
+            target_place: 20u32,
+            has_target_place: true,
+            access_is_shared: false,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: true,
+            target_is_shared_borrow: false,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: false,
+            callee_index: 0u64
+        },
+        |source_publication|::PlaceUseEvent {
+            operation_index: 2u64,
+            event_kind: |source_publication|::PLACE_EVENT_SHARED_READ,
+            place_identifier: 20u32,
+            target_place: 0u32,
+            has_target_place: false,
+            access_is_shared: true,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: false,
+            target_is_shared_borrow: false,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: false,
+            callee_index: 0u64
+        }
+    ];
+    require_true(|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @vacant_transfer_safe_events[..],
+        2u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    let vacant_transfer_observed_events: [|source_publication|::PlaceUseEvent; 2] = [
+        vacant_transfer_safe_events[0u64],
+        |source_publication|::PlaceUseEvent {
+            operation_index: 2u64,
+            event_kind: |source_publication|::PLACE_EVENT_OBSERVE_LOCATION,
+            place_identifier: 20u32,
+            target_place: 0u32,
+            has_target_place: false,
+            access_is_shared: true,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: false,
+            target_is_shared_borrow: false,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: false,
+            callee_index: 0u64
+        }
+    ];
+    require_true(!|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @vacant_transfer_observed_events[..],
+        2u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    let observed_alias_events: [|source_publication|::PlaceUseEvent; 2] = [
+        safe_events[0u64],
+        |source_publication|::PlaceUseEvent {
+            operation_index: 2u64,
+            event_kind: |source_publication|::PLACE_EVENT_OBSERVE_LOCATION,
+            place_identifier: 11u32,
+            target_place: 0u32,
+            has_target_place: false,
+            access_is_shared: true,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: false,
+            target_is_shared_borrow: false,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: false,
+            callee_index: 0u64
+        }
+    ];
+    require_true(!|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @observed_alias_events[..],
+        2u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    let escaping_call_events: [|source_publication|::PlaceUseEvent; 2] = [
+        safe_events[0u64],
+        |source_publication|::PlaceUseEvent {
+            operation_index: 2u64,
+            event_kind: |source_publication|::PLACE_EVENT_CALL_MACHINE,
+            place_identifier: 11u32,
+            target_place: 0u32,
+            has_target_place: false,
+            access_is_shared: true,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: false,
+            target_is_shared_borrow: false,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: true,
+            callee_index: 1u64
+        }
+    ];
+    require_true(!|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        false,
+        @escaping_call_events[..],
+        2u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    // Returned shared borrow from Machine 2 (in returned_borrow_mask) blocks pooling,
+    // whereas returning from clean Machine 3 (not in returned_borrow_mask) permits pooling.
+    let return_borrow_events: [|source_publication|::PlaceUseEvent; 2] = [
+        safe_events[0u64],
+        |source_publication|::PlaceUseEvent {
+            operation_index: 2u64,
+            event_kind: |source_publication|::PLACE_EVENT_RETURN_STRUCTURAL,
+            place_identifier: 11u32,
+            target_place: 0u32,
+            has_target_place: false,
+            access_is_shared: true,
+            access_is_mutable_borrow: false,
+            store_is_vacant_whole_owned_transfer: false,
+            target_is_shared_borrow: false,
+            target_is_arrival_parameter: false,
+            callee_is_known_machine: false,
+            callee_index: 0u64
+        }
+    ];
+    require_true(!|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        2u64,
+        true,
+        @return_borrow_events[..],
+        2u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+    require_true(|source_publication|::place_is_read_only_for_pool(
+        10u32,
+        false,
+        0u64,
+        3u64,
+        true,
+        @return_borrow_events[..],
+        2u64,
+        escape_result.escaping_mask,
+        escape_result.returned_borrow_mask,
+        @mutable test_buffers.alias_places[..]
+    ));
+
+    // Publication table parity audit (positive + negative twins for ordinal, literal, call target,
+    // and duplicate-key rejection preventing forged published rows).
+    let sites: [|source_publication|::PublicationSiteRow; 2] = [
+        |source_publication|::PublicationSiteRow {
+            provenance_kind: |source_publication|::PROVENANCE_OPERATION,
+            provenance_identifier: 1u32,
+            ordinal: 0u32
+        },
+        |source_publication|::PublicationSiteRow {
+            provenance_kind: |source_publication|::PROVENANCE_EDGE,
+            provenance_identifier: 2u32,
+            ordinal: 1u32
+        }
+    ];
+    let tampered_sites: [|source_publication|::PublicationSiteRow; 2] = [
+        sites[0u64],
+        |source_publication|::PublicationSiteRow {
+            provenance_kind: |source_publication|::PROVENANCE_EDGE,
+            provenance_identifier: 2u32,
+            ordinal: 9u32
+        }
+    ];
+    let duplicate_source_sites: [|source_publication|::PublicationSiteRow; 2] = [sites[0u64], sites[0u64]];
+    let forged_published_sites: [|source_publication|::PublicationSiteRow; 2] = [
+        sites[0u64],
+        |source_publication|::PublicationSiteRow {
+            provenance_kind: |source_publication|::PROVENANCE_OPERATION,
+            provenance_identifier: 999u32,
+            ordinal: 77u32
+        }
+    ];
+    let literals: [|source_publication|::ByteLiteralRow; 1] = [|source_publication|::ByteLiteralRow { operation_identifier: 1u32, place_identifier: 10u32, alignment: 4u8, content_hash: 7777u64, byte_length: 16u32 }];
+    let tampered_literals: [|source_publication|::ByteLiteralRow; 1] = [|source_publication|::ByteLiteralRow { operation_identifier: 1u32, place_identifier: 10u32, alignment: 4u8, content_hash: 8888u64, byte_length: 16u32 }];
+    let duplicate_source_literals: [|source_publication|::ByteLiteralRow; 2] = [literals[0u64], literals[0u64]];
+    let forged_published_literals: [|source_publication|::ByteLiteralRow; 2] = [
+        literals[0u64],
+        |source_publication|::ByteLiteralRow {
+            operation_identifier: 999u32,
+            place_identifier: 99u32,
+            alignment: 4u8,
+            content_hash: 1234u64,
+            byte_length: 8u32
+        }
+    ];
+    let calls: [|source_publication|::PublicationCallRow; 1] = [|source_publication|::PublicationCallRow { operation_identifier: 5u32, callee_is_machine: true, callee_machine: 2u32 }];
+    let tampered_calls: [|source_publication|::PublicationCallRow; 1] = [|source_publication|::PublicationCallRow { operation_identifier: 5u32, callee_is_machine: true, callee_machine: 99u32 }];
+    let duplicate_source_calls: [|source_publication|::PublicationCallRow; 2] = [calls[0u64], calls[0u64]];
+    let forged_published_calls: [|source_publication|::PublicationCallRow; 2] = [
+        calls[0u64],
+        |source_publication|::PublicationCallRow {
+            operation_identifier: 888u32,
+            callee_is_machine: true,
+            callee_machine: 42u32
+        }
+    ];
+
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        1u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_OK);
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @tampered_sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        1u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_SITE_ORDINAL_MISMATCH);
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        0u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_LITERAL_COUNT_MISMATCH);
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @tampered_literals[..],
+        1u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_LITERAL_CONTENT_MISMATCH);
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        1u64,
+        @calls[..],
+        1u64,
+        @tampered_calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_CALL_TARGET_MISMATCH);
+
+    // Negative twins: duplicate source keys can NEVER mask forged published rows (sites, literals, calls).
+    require_true(|source_publication|::verify_publication_tables(
+        @duplicate_source_sites[..],
+        2u64,
+        @forged_published_sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        1u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_DUPLICATE_SITE_KEY);
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @duplicate_source_sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        1u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_DUPLICATE_SITE_KEY);
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @sites[..],
+        2u64,
+        @duplicate_source_literals[..],
+        2u64,
+        @forged_published_literals[..],
+        2u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_DUPLICATE_LITERAL_KEY);
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @sites[..],
+        2u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        1u64,
+        @duplicate_source_calls[..],
+        2u64,
+        @forged_published_calls[..],
+        2u64
+    ) == |source_publication|::PUBLICATION_ERR_DUPLICATE_CALL_KEY);
+}

@@ -1,0 +1,1122 @@
+// Retained target-instruction legalization, trapping/arithmetic projection,
+// block terminator and cleanup-suffix projection, and function ABI / roster
+// verification.
+//
+// Mirrors:
+// - `preparation/legalization/legalization.rs`
+// - `preparation/legalization/control.rs`
+// - `preparation/legalization/instruction.rs`
+// - `preparation/legalization/scalar_graph/mod.rs`
+// - `preparation/legalization/source/scalar_graph/instruction.rs`
+// - `preparation/legalization/source/scalar_graph/instruction/call_instructions.rs`
+// - `preparation/legalization/source/scalar_graph/instruction/storage_instructions.rs`
+
+use native_geometry_and_bindings.omg as geometry_bindings;
+
+public const MAXIMUM_FIXED_INTEGER_WIDTH: u16 = 4096u16;
+
+public const CARRIER_NONE: u8 = 0u8;
+public const CARRIER_U8: u8 = 1u8;
+public const CARRIER_U16: u8 = 2u8;
+public const CARRIER_U32: u8 = 3u8;
+public const CARRIER_U64: u8 = 4u8;
+public const CARRIER_I8: u8 = 5u8;
+public const CARRIER_I16: u8 = 6u8;
+public const CARRIER_I32: u8 = 7u8;
+public const CARRIER_I64: u8 = 8u8;
+
+public const TRAPPING_ADD: u8 = 0u8;
+public const TRAPPING_SUBTRACT: u8 = 1u8;
+public const TRAPPING_MULTIPLY: u8 = 2u8;
+public const TRAPPING_DIVIDE: u8 = 3u8;
+public const TRAPPING_REMAINDER: u8 = 4u8;
+public const TRAPPING_SHIFT_LEFT: u8 = 5u8;
+public const TRAPPING_SHIFT_RIGHT: u8 = 6u8;
+public const TRAPPING_CONVERT: u8 = 7u8;
+
+public const ARITHMETIC_POLICY_WRAPPING: u8 = 0u8;
+public const ARITHMETIC_POLICY_SATURATING: u8 = 1u8;
+public const ARITHMETIC_POLICY_EXACT: u8 = 2u8;
+
+public const ARITHMETIC_OPERATOR_ADD: u8 = 0u8;
+public const ARITHMETIC_OPERATOR_SUBTRACT: u8 = 1u8;
+public const ARITHMETIC_OPERATOR_MULTIPLY: u8 = 2u8;
+public const ARITHMETIC_OPERATOR_DIVIDE: u8 = 3u8;
+public const ARITHMETIC_OPERATOR_REMAINDER: u8 = 4u8;
+
+public const OPERATION_KIND_CLEANUP_CALL: u8 = 0u8;
+public const OPERATION_KIND_CONTINUE: u8 = 1u8;
+public const OPERATION_KIND_RETURN: u8 = 2u8;
+public const OPERATION_KIND_STRUCTURAL_CASE_MEMBERSHIP: u8 = 3u8;
+public const OPERATION_KIND_STRUCTURAL_LEAF_COPY: u8 = 4u8;
+public const OPERATION_KIND_BORROW_AT: u8 = 5u8;
+public const OPERATION_KIND_ESTABLISH_REFERENCE: u8 = 6u8;
+public const OPERATION_KIND_ELEMENT_VIEW_FIXED_ARRAY: u8 = 7u8;
+public const OPERATION_KIND_SEQUENCE_LENGTH: u8 = 8u8;
+public const OPERATION_KIND_BYTE_SEQUENCE_READ: u8 = 9u8;
+public const OPERATION_KIND_ELEMENT_VIEW_READ: u8 = 10u8;
+public const OPERATION_KIND_SUBSLICE: u8 = 11u8;
+public const OPERATION_KIND_ESTABLISH_ELEMENT_VIEW: u8 = 12u8;
+public const OPERATION_KIND_DECOMPOSE_STRUCTURAL_VALUE: u8 = 13u8;
+public const OPERATION_KIND_SELECT_MACHINE: u8 = 14u8;
+public const OPERATION_KIND_BOUNDARY_SETTLEMENT: u8 = 15u8;
+public const OPERATION_KIND_INSTALL_STATIC_INTERRUPT: u8 = 16u8;
+
+public const VIEW_REGION_WHOLE_COLLECTION: u8 = 0u8;
+public const VIEW_REGION_WHOLE_REPRESENTATION: u8 = 1u8;
+public const VIEW_REGION_REPRESENTATION_BYTES: u8 = 2u8;
+
+public const SETTLEMENT_HOSTED_READ_BYTE: u8 = 0u8;
+public const SETTLEMENT_HOSTED_WRITE_BYTE_I32: u8 = 1u8;
+public const SETTLEMENT_OTHER: u8 = 2u8;
+
+public const TERMINATOR_KIND_RETURN: u8 = 0u8;
+public const TERMINATOR_KIND_JUMP: u8 = 1u8;
+public const TERMINATOR_KIND_CONDITIONAL: u8 = 2u8;
+public const TERMINATOR_KIND_STRUCTURAL_CASE: u8 = 3u8;
+public const TERMINATOR_KIND_CRASH: u8 = 4u8;
+public const TERMINATOR_KIND_ELIMINATE_EMPTY: u8 = 5u8;
+public const TERMINATOR_KIND_INVOKE_NO_NORMAL: u8 = 6u8;
+public const TERMINATOR_KIND_EXTERNAL_COMPLETION: u8 = 7u8;
+public const TERMINATOR_KIND_PRIVILEGE_EXIT: u8 = 8u8;
+
+public const PROJECTION_OK: u8 = 0u8;
+public const PROJECTION_ERR_MISSING_SOURCE_METADATA: u8 = 1u8;
+public const PROJECTION_ERR_CONTROL_ONLY_OPERATION: u8 = 2u8;
+public const PROJECTION_ERR_INVALID_CARRIER_OR_TYPE: u8 = 3u8;
+public const PROJECTION_ERR_MISSING_OBLIGATION_FACT: u8 = 4u8;
+public const PROJECTION_ERR_CUSTODY_MISMATCH: u8 = 5u8;
+public const PROJECTION_ERR_CLEANUP_HAS_SOURCE_METADATA: u8 = 6u8;
+public const PROJECTION_ERR_CLEANUP_SUFFIX_BROKEN: u8 = 7u8;
+public const PROJECTION_ERR_CLEANUP_EDGE_UNMATCHED: u8 = 8u8;
+public const PROJECTION_ERR_STRUCTURAL_CASE_BOUNDS: u8 = 9u8;
+public const PROJECTION_ERR_ABI_PARAMETER_MISMATCH: u8 = 10u8;
+public const PROJECTION_ERR_ABI_BORROWED_SCALAR_UNCLOSED: u8 = 11u8;
+public const PROJECTION_ERR_ABI_DUPLICATE_MACHINE: u8 = 12u8;
+public const PROJECTION_ERR_ROSTER_ORDER_MISMATCH: u8 = 13u8;
+public const PROJECTION_ERR_INVALID_TERMINATOR_KIND: u8 = 14u8;
+
+public data TrappingFormResult [copy] {
+    ok: bool;
+    operation_tag: u8;
+    carrier_tag: u8;
+    source_sign: u8;
+}
+
+public data ArithmeticSpecification [copy] {
+    policy: u8;
+    operator: u8;
+    has_obligation: bool;
+    obligation_identifier: u32;
+    scalar_kind: u8;
+    scalar_bits: u16;
+    scalar_sign: u8;
+}
+
+public data TargetOperationRow [copy] {
+    operation_kind: u8;
+    psi_operation: u32;
+    has_source_metadata: bool;
+    source_operation: u32;
+    source_has_result: bool;
+    source_result_value: u32;
+    source_result_scalar_kind: u8;
+    home_defining_operation: u32;
+    home_place: u32;
+    result_place: u32;
+    home_type: u32;
+    result_type: u32;
+    tag_byte_size: u8;
+    length_byte_offset: u8;
+    scalar_kind: u8;
+    scalar_sign: u8;
+    scalar_bits: u16;
+    has_static_path_only: bool;
+    view_region_kind: u8;
+    obligation_identifier: u32;
+    pointer_slot_has_scalar_descriptor: bool;
+    pointer_slot_bounds_valid: bool;
+    settlement_kind: u8;
+    settlement_has_structural_sum_home: bool;
+    settlement_scalar_argument_count: u32;
+    interrupt_scope_argument_count: u32;
+    interrupt_slot0_argument_count: u32;
+    interrupt_slot1_argument_count: u32;
+    select_machine_shape_valid: bool;
+}
+
+public data TargetTerminatorRow [copy] {
+    terminator_kind: u8;
+    psi_edge: u32;
+    psi_block: u32;
+    has_scalar_descriptor_slot: bool;
+    byte_offset: u32;
+    layout_byte_size: u32;
+    region_byte_size: u32;
+    case_count: u32;
+    layout_case_count: u32;
+}
+
+public data BlockOperationSuffixRow [copy] {
+    is_cleanup_call: bool;
+    has_source_metadata: bool;
+    has_owner_edge: bool;
+    owner_edge: u32;
+}
+
+public data FunctionAbiRow [copy] {
+    machine_identifier: u32;
+    structural_parameter_count: u32;
+    contract_parameter_count: u32;
+    scalar_parameter_count: u32;
+    has_borrowed_scalar_reference: bool;
+    referent_is_primitive: bool;
+    referent_closed: bool;
+}
+
+public data ProjectionStatus [copy] {
+    ok: bool;
+    error_code: u8;
+    accepted_fact: u64;
+    projected_index_count: u64;
+}
+
+// Exact port of `scalar_graph/mod.rs::physical_trapping_carrier`.
+public machine physical_trapping_carrier(
+    scalar_sign: u8,
+    scalar_bits: u16
+) -> u8 {
+    match scalar_bits == 0u16 || scalar_bits > MAXIMUM_FIXED_INTEGER_WIDTH {
+        true -> CARRIER_NONE,
+        _ ->
+            match scalar_sign == |geometry_bindings|::INTEGER_SIGN_SIGNED {
+                true ->
+                    match scalar_bits {
+                        8u16 -> CARRIER_I8,
+                        16u16 -> CARRIER_I16,
+                        32u16 -> CARRIER_I32,
+                        _ -> CARRIER_I64
+                    },
+                _ ->
+                    match scalar_sign == |geometry_bindings|::INTEGER_SIGN_UNSIGNED {
+                        true ->
+                            match scalar_bits {
+                                8u16 -> CARRIER_U8,
+                                16u16 -> CARRIER_U16,
+                                32u16 -> CARRIER_U32,
+                                _ -> CARRIER_U64
+                            },
+                        _ -> CARRIER_NONE
+                    }
+            }
+    }
+}
+
+// Exact port of `scalar_graph/mod.rs::trapping_form`.
+public machine classify_trapping_form(
+    destination_sign: u8,
+    destination_bits: u16,
+    operand_sign: u8,
+    operand_bits: u16,
+    primitive_tag: u8
+) -> TrappingFormResult {
+    let destination_carrier: u8 = physical_trapping_carrier(destination_sign, destination_bits);
+    let source_carrier: u8 = physical_trapping_carrier(operand_sign, operand_bits);
+    match destination_carrier == CARRIER_NONE || source_carrier == CARRIER_NONE {
+        true -> TrappingFormResult {
+                ok: false,
+                operation_tag: 0u8,
+                carrier_tag: CARRIER_NONE,
+                source_sign: 0u8
+            },
+        _ -> {
+            let operands_equal: bool = destination_sign == operand_sign && destination_bits == operand_bits;
+            let is_binary_same_type: bool = primitive_tag == TRAPPING_ADD || primitive_tag == TRAPPING_SUBTRACT || primitive_tag == TRAPPING_MULTIPLY
+                || primitive_tag == TRAPPING_DIVIDE || primitive_tag == TRAPPING_REMAINDER;
+            match is_binary_same_type && !operands_equal {
+                true -> TrappingFormResult {
+                        ok: false,
+                        operation_tag: 0u8,
+                        carrier_tag: CARRIER_NONE,
+                        source_sign: 0u8
+                    },
+                _ ->
+                    match primitive_tag <= TRAPPING_CONVERT {
+                        false -> TrappingFormResult {
+                                ok: false,
+                                operation_tag: 0u8,
+                                carrier_tag: CARRIER_NONE,
+                                source_sign: 0u8
+                            },
+                        _ -> TrappingFormResult {
+                                ok: true,
+                                operation_tag: primitive_tag,
+                                carrier_tag: destination_carrier,
+                                source_sign: operand_sign
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Exact port of `instruction.rs::arithmetic_instruction`.
+public machine project_arithmetic_operation(
+    specification: ArithmeticSpecification,
+    facts: @[|geometry_bindings|::ObligationFactRow],
+    fact_count: u64,
+    machine_identifier: u32,
+    psi_operation: u32
+) -> ProjectionStatus
+    requires fact_count <= facts.length
+{
+    let is_divide_or_remainder: bool = specification.operator == ARITHMETIC_OPERATOR_DIVIDE || specification.operator == ARITHMETIC_OPERATOR_REMAINDER;
+    let operator_valid: bool = specification.operator <= ARITHMETIC_OPERATOR_REMAINDER;
+    match operator_valid {
+        false -> ProjectionStatus {
+                ok: false,
+                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                accepted_fact: 0u64,
+                projected_index_count: 0u64
+            },
+        _ ->
+            match specification.policy == ARITHMETIC_POLICY_WRAPPING {
+                true ->
+                    match is_divide_or_remainder {
+                        false -> ProjectionStatus {
+                                ok: true,
+                                error_code: PROJECTION_OK,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ -> {
+                            let carrier_ok: bool = specification.scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER && physical_trapping_carrier(
+                                specification.scalar_sign,
+                                specification.scalar_bits
+                            ) != CARRIER_NONE;
+                            match specification.has_obligation && carrier_ok {
+                                false ->
+                                    match specification.has_obligation {
+                                        false ->
+                                            ProjectionStatus {
+                                                ok: false,
+                                                error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                                                accepted_fact: 0u64,
+                                                projected_index_count: 0u64
+                                            },
+                                        _ ->
+                                            ProjectionStatus {
+                                                ok: false,
+                                                error_code: PROJECTION_ERR_INVALID_CARRIER_OR_TYPE,
+                                                accepted_fact: 0u64,
+                                                projected_index_count: 0u64
+                                            }
+                                    },
+                                _ -> {
+                                    let lookup: |geometry_bindings|::ObligationLookup = |geometry_bindings|::lookup_retained_obligation_fact(
+                                        facts,
+                                        fact_count,
+                                        machine_identifier,
+                                        |geometry_bindings|::OWNER_KIND_OPERATION,
+                                        psi_operation,
+                                        specification.obligation_identifier
+                                    );
+                                    match lookup.found {
+                                        false ->
+                                            ProjectionStatus {
+                                                ok: false,
+                                                error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                                                accepted_fact: 0u64,
+                                                projected_index_count: 0u64
+                                            },
+                                        _ ->
+                                            ProjectionStatus {
+                                                ok: true,
+                                                error_code: PROJECTION_OK,
+                                                accepted_fact: lookup.fact_identity,
+                                                projected_index_count: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ ->
+                    match specification.policy == ARITHMETIC_POLICY_SATURATING {
+                        true ->
+                            match specification.scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER {
+                                false ->
+                                    ProjectionStatus {
+                                        ok: false,
+                                        error_code: PROJECTION_ERR_INVALID_CARRIER_OR_TYPE,
+                                        accepted_fact: 0u64,
+                                        projected_index_count: 0u64
+                                    },
+                                _ ->
+                                    match is_divide_or_remainder {
+                                        false -> ProjectionStatus {
+                                                ok: true,
+                                                error_code: PROJECTION_OK,
+                                                accepted_fact: 0u64,
+                                                projected_index_count: 0u64
+                                            },
+                                        _ ->
+                                            match specification.has_obligation {
+                                                false ->
+                                                    ProjectionStatus {
+                                                        ok: false,
+                                                        error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                                                        accepted_fact: 0u64,
+                                                        projected_index_count: 0u64
+                                                    },
+                                                _ -> {
+                                                    let lookup: |geometry_bindings|::ObligationLookup = |geometry_bindings|::lookup_retained_obligation_fact(
+                                                        facts,
+                                                        fact_count,
+                                                        machine_identifier,
+                                                        |geometry_bindings|::OWNER_KIND_OPERATION,
+                                                        psi_operation,
+                                                        specification.obligation_identifier
+                                                    );
+                                                    match lookup.found {
+                                                        false ->
+                                                            ProjectionStatus {
+                                                                ok: false,
+                                                                error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                                                                accepted_fact: 0u64,
+                                                                projected_index_count: 0u64
+                                                            },
+                                                        _ ->
+                                                            ProjectionStatus {
+                                                                ok: true,
+                                                                error_code: PROJECTION_OK,
+                                                                accepted_fact: lookup.fact_identity,
+                                                                projected_index_count: 0u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            },
+                        _ ->
+                            match specification.policy == ARITHMETIC_POLICY_EXACT {
+                                true ->
+                                    match specification.has_obligation {
+                                        false ->
+                                            ProjectionStatus {
+                                                ok: false,
+                                                error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                                                accepted_fact: 0u64,
+                                                projected_index_count: 0u64
+                                            },
+                                        _ -> {
+                                            let lookup: |geometry_bindings|::ObligationLookup = |geometry_bindings|::lookup_retained_obligation_fact(
+                                                facts,
+                                                fact_count,
+                                                machine_identifier,
+                                                |geometry_bindings|::OWNER_KIND_OPERATION,
+                                                psi_operation,
+                                                specification.obligation_identifier
+                                            );
+                                            match lookup.found {
+                                                false ->
+                                                    ProjectionStatus {
+                                                        ok: false,
+                                                        error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                                                        accepted_fact: 0u64,
+                                                        projected_index_count: 0u64
+                                                    },
+                                                _ ->
+                                                    ProjectionStatus {
+                                                        ok: true,
+                                                        error_code: PROJECTION_OK,
+                                                        accepted_fact: lookup.fact_identity,
+                                                        projected_index_count: 0u64
+                                                    }
+                                            }
+                                        }
+                                    },
+                                _ ->
+                                    ProjectionStatus {
+                                        ok: false,
+                                        error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                        accepted_fact: 0u64,
+                                        projected_index_count: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine project_indices_and_optional_obligation(
+    machine_identifier: u32,
+    psi_operation: u32,
+    needs_obligation: bool,
+    obligation_identifier: u32,
+    facts: @[|geometry_bindings|::ObligationFactRow],
+    fact_count: u64,
+    indices: @[|geometry_bindings|::RuntimeIndexRow],
+    index_count: u64,
+    output_indices: @mutable [|geometry_bindings|::LegalizedIndexRow]
+) -> ProjectionStatus
+    requires fact_count <= facts.length && index_count <= indices.length
+{
+    let index_resolution: |geometry_bindings|::IndexResolutionResult = |geometry_bindings|::resolve_retained_runtime_indices(
+        facts,
+        fact_count,
+        machine_identifier,
+        |geometry_bindings|::OWNER_KIND_OPERATION,
+        psi_operation,
+        indices,
+        index_count,
+        output_indices
+    );
+    match index_resolution.ok {
+        false -> ProjectionStatus {
+                ok: false,
+                error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                accepted_fact: 0u64,
+                projected_index_count: 0u64
+            },
+        _ ->
+            match needs_obligation {
+                false -> ProjectionStatus {
+                        ok: true,
+                        error_code: PROJECTION_OK,
+                        accepted_fact: 0u64,
+                        projected_index_count: index_resolution.resolved_count
+                    },
+                _ -> {
+                    let lookup: |geometry_bindings|::ObligationLookup = |geometry_bindings|::lookup_retained_obligation_fact(
+                        facts,
+                        fact_count,
+                        machine_identifier,
+                        |geometry_bindings|::OWNER_KIND_OPERATION,
+                        psi_operation,
+                        obligation_identifier
+                    );
+                    match lookup.found {
+                        false ->
+                            ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            ProjectionStatus {
+                                ok: true,
+                                error_code: PROJECTION_OK,
+                                accepted_fact: lookup.fact_identity,
+                                projected_index_count: index_resolution.resolved_count
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Exact port of custody and projection checks across `instruction.rs`,
+// `source/scalar_graph/instruction.rs`, and `storage_instructions.rs`.
+public machine project_retained_instruction(
+    row: TargetOperationRow,
+    machine_identifier: u32,
+    facts: @[|geometry_bindings|::ObligationFactRow],
+    fact_count: u64,
+    indices: @[|geometry_bindings|::RuntimeIndexRow],
+    index_count: u64,
+    output_indices: @mutable [|geometry_bindings|::LegalizedIndexRow]
+) -> ProjectionStatus
+    requires fact_count <= facts.length && index_count <= indices.length
+{
+    match row.has_source_metadata {
+        false -> ProjectionStatus {
+                ok: false,
+                error_code: PROJECTION_ERR_MISSING_SOURCE_METADATA,
+                accepted_fact: 0u64,
+                projected_index_count: 0u64
+            },
+        _ ->
+            match row.operation_kind {
+                0u8 ->
+                    // OPERATION_KIND_CLEANUP_CALL
+                    ProjectionStatus {
+                        ok: false,
+                        error_code: PROJECTION_ERR_CONTROL_ONLY_OPERATION,
+                        accepted_fact: 0u64,
+                        projected_index_count: 0u64
+                    },
+                1u8 ->
+                    // OPERATION_KIND_CONTINUE
+                    ProjectionStatus {
+                        ok: false,
+                        error_code: PROJECTION_ERR_CONTROL_ONLY_OPERATION,
+                        accepted_fact: 0u64,
+                        projected_index_count: 0u64
+                    },
+                2u8 ->
+                    // OPERATION_KIND_RETURN
+                    ProjectionStatus {
+                        ok: false,
+                        error_code: PROJECTION_ERR_CONTROL_ONLY_OPERATION,
+                        accepted_fact: 0u64,
+                        projected_index_count: 0u64
+                    },
+                3u8 -> {
+                    // OPERATION_KIND_STRUCTURAL_CASE_MEMBERSHIP
+                    let valid_tag_size: bool = row.tag_byte_size == 1u8 || row.tag_byte_size == 2u8 || row.tag_byte_size == 4u8 || row.tag_byte_size == 8u8;
+                    let valid_membership: bool = row.scalar_kind == |geometry_bindings|::SCALAR_KIND_BOOL && valid_tag_size && !row.pointer_slot_has_scalar_descriptor
+                        && row.pointer_slot_bounds_valid;
+                    match valid_membership {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.psi_operation,
+                                false,
+                                0u32,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    }
+                },
+                4u8 ->
+                    // OPERATION_KIND_STRUCTURAL_LEAF_COPY
+                    match row.home_defining_operation == row.psi_operation {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.psi_operation,
+                                false,
+                                0u32,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    },
+                5u8 ->
+                    // OPERATION_KIND_BORROW_AT
+                    match row.home_defining_operation == row.psi_operation {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.psi_operation,
+                                false,
+                                0u32,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    },
+                6u8 ->
+                    // OPERATION_KIND_ESTABLISH_REFERENCE
+                    match row.home_defining_operation == row.psi_operation {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.psi_operation,
+                                false,
+                                0u32,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    },
+                7u8 ->
+                    // OPERATION_KIND_ELEMENT_VIEW_FIXED_ARRAY
+                    match row.home_defining_operation == row.psi_operation {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.psi_operation,
+                                true,
+                                row.obligation_identifier,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    },
+                8u8 -> {
+                    // OPERATION_KIND_SEQUENCE_LENGTH
+                    let valid_length: bool = row.home_defining_operation == row.source_operation && row.psi_operation == row.source_operation
+                        && row.scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER && row.scalar_sign == |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+                        && row.scalar_bits == 64u16 && (row.length_byte_offset == 0u8 || row.length_byte_offset == 8u8);
+                    match valid_length {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.source_operation,
+                                false,
+                                0u32,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    }
+                },
+                9u8 -> {
+                    // OPERATION_KIND_BYTE_SEQUENCE_READ
+                    let valid_width: bool = row.scalar_bits == 8u16 || row.scalar_bits == 32u16 || row.scalar_bits == 64u16;
+                    let valid_read: bool = row.psi_operation == row.source_operation && row.home_defining_operation == row.source_operation && row.scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER
+                        && row.scalar_sign == |geometry_bindings|::INTEGER_SIGN_UNSIGNED && valid_width;
+                    match valid_read {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.source_operation,
+                                true,
+                                row.obligation_identifier,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    }
+                },
+                10u8 -> {
+                    // OPERATION_KIND_ELEMENT_VIEW_READ
+                    let valid_view_read: bool = row.psi_operation == row.source_operation && row.home_defining_operation == row.source_operation
+                        && row.has_static_path_only;
+                    match valid_view_read {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.source_operation,
+                                true,
+                                row.obligation_identifier,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    }
+                },
+                11u8 ->
+                    // OPERATION_KIND_SUBSLICE
+                    match row.home_place == row.result_place {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.psi_operation,
+                                true,
+                                row.obligation_identifier,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    },
+                12u8 -> {
+                    // OPERATION_KIND_ESTABLISH_ELEMENT_VIEW
+                    let places_and_types_match: bool = row.home_place == row.result_place && row.home_type == row.result_type && row.view_region_kind <= VIEW_REGION_REPRESENTATION_BYTES;
+                    match places_and_types_match {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ -> {
+                            let region_needs_fact: bool = row.view_region_kind != VIEW_REGION_WHOLE_COLLECTION;
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.psi_operation,
+                                region_needs_fact,
+                                row.obligation_identifier,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                        }
+                    }
+                },
+                13u8 ->
+                    // OPERATION_KIND_DECOMPOSE_STRUCTURAL_VALUE
+                    match row.source_has_result {
+                        true -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ -> ProjectionStatus {
+                                ok: true,
+                                error_code: PROJECTION_OK,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            }
+                    },
+                14u8 -> {
+                    // OPERATION_KIND_SELECT_MACHINE
+                    let valid_select: bool = row.source_has_result && row.home_defining_operation == row.source_operation && row.home_place == row.source_result_value
+                        && row.scalar_kind == |geometry_bindings|::SCALAR_KIND_CALLABLE && row.source_result_scalar_kind == |geometry_bindings|::SCALAR_KIND_CALLABLE
+                        && row.select_machine_shape_valid;
+                    match valid_select {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ -> ProjectionStatus {
+                                ok: true,
+                                error_code: PROJECTION_OK,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            }
+                    }
+                },
+                15u8 ->
+                    // OPERATION_KIND_BOUNDARY_SETTLEMENT
+                    match row.settlement_kind == SETTLEMENT_HOSTED_READ_BYTE {
+                        true ->
+                            match row.settlement_has_structural_sum_home {
+                                false ->
+                                    ProjectionStatus {
+                                        ok: false,
+                                        error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                        accepted_fact: 0u64,
+                                        projected_index_count: 0u64
+                                    },
+                                _ -> ProjectionStatus {
+                                        ok: true,
+                                        error_code: PROJECTION_OK,
+                                        accepted_fact: 0u64,
+                                        projected_index_count: 0u64
+                                    }
+                            },
+                        _ ->
+                            match row.settlement_kind == SETTLEMENT_HOSTED_WRITE_BYTE_I32 {
+                                true ->
+                                    match row.settlement_scalar_argument_count == 1u32 {
+                                        false ->
+                                            ProjectionStatus {
+                                                ok: false,
+                                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                                accepted_fact: 0u64,
+                                                projected_index_count: 0u64
+                                            },
+                                        _ -> ProjectionStatus {
+                                                ok: true,
+                                                error_code: PROJECTION_OK,
+                                                accepted_fact: 0u64,
+                                                projected_index_count: 0u64
+                                            }
+                                    },
+                                _ ->
+                                    ProjectionStatus {
+                                        ok: false,
+                                        error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                        accepted_fact: 0u64,
+                                        projected_index_count: 0u64
+                                    }
+                            }
+                    },
+                16u8 -> {
+                    // OPERATION_KIND_INSTALL_STATIC_INTERRUPT
+                    let expected_slot1_arguments: u32 = match row.interrupt_scope_argument_count == 7u32 {
+                        true -> 2u32,
+                        _ -> 1u32
+                    };
+                    let helper_slots_ok: bool = row.interrupt_scope_argument_count >= 6u32 && row.interrupt_slot0_argument_count == 1u32 && row.interrupt_slot1_argument_count == expected_slot1_arguments;
+                    match helper_slots_ok {
+                        false -> ProjectionStatus {
+                                ok: false,
+                                error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                                accepted_fact: 0u64,
+                                projected_index_count: 0u64
+                            },
+                        _ ->
+                            project_indices_and_optional_obligation(
+                                machine_identifier,
+                                row.source_operation,
+                                false,
+                                0u32,
+                                facts,
+                                fact_count,
+                                indices,
+                                index_count,
+                                output_indices
+                            )
+                    }
+                },
+                _ -> ProjectionStatus {
+                        ok: false,
+                        error_code: PROJECTION_ERR_CUSTODY_MISMATCH,
+                        accepted_fact: 0u64,
+                        projected_index_count: 0u64
+                    }
+            }
+    }
+}
+
+machine edge_in_successors_loop(
+    successor_edges: @[u32],
+    successor_count: u64,
+    target_edge: u32,
+    cursor: u64
+) -> bool
+    requires successor_count <= successor_edges.length && cursor <= successor_count
+    terminates by successor_count - cursor
+{
+    transition cursor < successor_count {
+        false -> false,
+        _ ->
+            match successor_edges[cursor] == target_edge {
+                true -> true,
+                _ -> edge_in_successors_loop(successor_edges, successor_count, target_edge, cursor + 1u64)
+            }
+    }
+}
+
+machine validate_cleanup_suffix_loop(
+    terminator_kind: u8,
+    block_operations: @[BlockOperationSuffixRow],
+    operation_count: u64,
+    successor_edges: @[u32],
+    successor_count: u64,
+    cursor: u64,
+    entered_cleanup_suffix: bool
+) -> u8
+    requires operation_count <= block_operations.length
+    requires successor_count <= successor_edges.length
+    requires cursor <= operation_count
+    terminates by operation_count - cursor
+{
+    transition cursor < operation_count {
+        false -> PROJECTION_OK,
+        _ -> {
+            let current_operation: BlockOperationSuffixRow = block_operations[cursor];
+            match current_operation.is_cleanup_call {
+                false ->
+                    match entered_cleanup_suffix {
+                        true -> PROJECTION_ERR_CLEANUP_SUFFIX_BROKEN,
+                        _ ->
+                            validate_cleanup_suffix_loop(
+                                terminator_kind,
+                                block_operations,
+                                operation_count,
+                                successor_edges,
+                                successor_count,
+                                cursor + 1u64,
+                                false
+                            )
+                    },
+                _ ->
+                    match current_operation.has_source_metadata {
+                        true -> PROJECTION_ERR_CLEANUP_HAS_SOURCE_METADATA,
+                        _ ->
+                            match current_operation.has_owner_edge {
+                                false -> PROJECTION_ERR_CLEANUP_EDGE_UNMATCHED,
+                                _ -> {
+                                    let is_branching_terminator: bool = terminator_kind == TERMINATOR_KIND_JUMP || terminator_kind == TERMINATOR_KIND_CONDITIONAL
+                                        || terminator_kind == TERMINATOR_KIND_STRUCTURAL_CASE;
+                                    let edge_attached: bool = match terminator_kind == TERMINATOR_KIND_RETURN {
+                                        true -> true,
+                                        _ ->
+                                            match is_branching_terminator {
+                                                true -> edge_in_successors_loop(successor_edges, successor_count, current_operation.owner_edge, 0u64),
+                                                _ -> false
+                                            }
+                                    };
+                                    match edge_attached {
+                                        false -> PROJECTION_ERR_CLEANUP_EDGE_UNMATCHED,
+                                        _ ->
+                                            validate_cleanup_suffix_loop(
+                                                terminator_kind,
+                                                block_operations,
+                                                operation_count,
+                                                successor_edges,
+                                                successor_count,
+                                                cursor + 1u64,
+                                                true
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Exact port of `control.rs::project` invariants: valid terminator kind,
+// `StructuralCase` checked bounds, slot validation, case-count parity,
+// strict contiguous no-source `CleanupCall` suffix, and fail-closed cleanup
+// edge attachment.
+public machine project_block_terminator_and_cleanups(
+    terminator: TargetTerminatorRow,
+    block_operations: @[BlockOperationSuffixRow],
+    operation_count: u64,
+    successor_edges: @[u32],
+    successor_count: u64
+) -> u8
+    requires operation_count <= block_operations.length
+    requires successor_count <= successor_edges.length
+{
+    match terminator.terminator_kind <= TERMINATOR_KIND_PRIVILEGE_EXIT {
+        false -> PROJECTION_ERR_INVALID_TERMINATOR_KIND,
+        _ -> {
+            let case_ok: bool = match terminator.terminator_kind == TERMINATOR_KIND_STRUCTURAL_CASE {
+                false -> true,
+                _ -> {
+                    let no_overflow: bool = terminator.byte_offset <= 4294967295u32 - terminator.layout_byte_size;
+                    let within_region: bool = match no_overflow {
+                        false -> false,
+                        _ -> terminator.byte_offset + terminator.layout_byte_size <= terminator.region_byte_size
+                    };
+                    !terminator.has_scalar_descriptor_slot && within_region && terminator.case_count == terminator.layout_case_count
+                }
+            };
+            match case_ok {
+                false -> PROJECTION_ERR_STRUCTURAL_CASE_BOUNDS,
+                _ -> validate_cleanup_suffix_loop(terminator.terminator_kind, block_operations, operation_count, successor_edges, successor_count, 0u64, false)
+            }
+        }
+    }
+}
+
+machine machine_seen_earlier_loop(
+    abis: @[FunctionAbiRow],
+    current_index: u64,
+    machine_identifier: u32,
+    cursor: u64
+) -> bool
+    requires current_index <= abis.length && cursor <= current_index
+    terminates by current_index - cursor
+{
+    transition cursor < current_index {
+        false -> false,
+        _ ->
+            match abis[cursor].machine_identifier == machine_identifier {
+                true -> true,
+                _ -> machine_seen_earlier_loop(abis, current_index, machine_identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine validate_function_abis_loop(
+    abis: @[FunctionAbiRow],
+    abi_count: u64,
+    publication_machines: @[u32],
+    publication_count: u64,
+    cursor: u64
+) -> u8
+    requires abi_count <= abis.length && publication_count <= publication_machines.length
+    requires abi_count == publication_count && cursor <= abi_count
+    terminates by abi_count - cursor
+{
+    transition cursor < abi_count {
+        false -> PROJECTION_OK,
+        _ -> {
+            let abi_row: FunctionAbiRow = abis[cursor];
+            match abi_row.structural_parameter_count == abi_row.contract_parameter_count {
+                false -> PROJECTION_ERR_ABI_PARAMETER_MISMATCH,
+                _ -> {
+                    let borrowed_reference_ok: bool = !abi_row.has_borrowed_scalar_reference || (abi_row.structural_parameter_count > 0u32 && abi_row.referent_is_primitive
+                        && abi_row.referent_closed);
+                    match borrowed_reference_ok {
+                        false -> PROJECTION_ERR_ABI_BORROWED_SCALAR_UNCLOSED,
+                        _ ->
+                            match machine_seen_earlier_loop(abis, cursor, abi_row.machine_identifier, 0u64) {
+                                true -> PROJECTION_ERR_ABI_DUPLICATE_MACHINE,
+                                _ ->
+                                    match publication_machines[cursor] == abi_row.machine_identifier {
+                                        false -> PROJECTION_ERR_ROSTER_ORDER_MISMATCH,
+                                        _ -> validate_function_abis_loop(abis, abi_count, publication_machines, publication_count, cursor + 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact port of `legalization.rs::{entry_scalar_codecs, function_abis, prepare_execution_plan}`
+// function ABI and publication roster verification.
+public machine validate_function_abis_and_rosters(
+    abis: @[FunctionAbiRow],
+    abi_count: u64,
+    publication_machines: @[u32],
+    publication_count: u64
+) -> u8
+    requires abi_count <= abis.length && publication_count <= publication_machines.length
+{
+    match abi_count == publication_count {
+        false -> PROJECTION_ERR_ROSTER_ORDER_MISMATCH,
+        _ -> validate_function_abis_loop(abis, abi_count, publication_machines, publication_count, 0u64)
+    }
+}

@@ -1,0 +1,8 @@
+use preparation_test.omg as preparation_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_lowering_preparation" };
+    _ = builder.tests.group::<|preparation_tests|::PreparationTests::run, |preparation_tests|::with_preparation_buffers>();
+}

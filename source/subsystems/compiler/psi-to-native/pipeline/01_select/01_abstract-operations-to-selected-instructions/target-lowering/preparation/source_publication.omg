@@ -1,0 +1,1445 @@
+// Source publication capture, inter-procedural shared-borrow escape analysis,
+// constant aggregate pooling eligibility, scalar constant little-endian
+// encoding, read-only alias fixed-point verification, and publication table
+// parity audit.
+//
+// Mirrors `preparation/publication.rs`.
+
+use native_geometry_and_bindings.omg as geometry_bindings;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const PLACE_EVENT_SHARED_READ: u8 = 0u8;
+public const PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE: u8 = 1u8;
+public const PLACE_EVENT_BIND_ARRIVAL_PARAMETER: u8 = 2u8;
+public const PLACE_EVENT_OBSERVE_LOCATION: u8 = 3u8;
+public const PLACE_EVENT_UPGRADE_MUTABILITY: u8 = 4u8;
+public const PLACE_EVENT_REESTABLISH: u8 = 5u8;
+public const PLACE_EVENT_CALL_MACHINE: u8 = 6u8;
+public const PLACE_EVENT_BOUNDARY_OR_EXTERNAL: u8 = 7u8;
+public const PLACE_EVENT_CLEANUP_RESIDUAL_OR_OWNED: u8 = 8u8;
+public const PLACE_EVENT_RETURN_STRUCTURAL: u8 = 9u8;
+public const PLACE_EVENT_STORE_STRUCTURAL_FIELD: u8 = 10u8;
+public const PLACE_EVENT_MUTATE_OR_OTHER: u8 = 11u8;
+
+public const PROVENANCE_OPERATION: u8 = 0u8;
+public const PROVENANCE_EDGE: u8 = 1u8;
+
+public const PUBLICATION_OK: u8 = 0u8;
+public const PUBLICATION_ERR_SITE_COUNT_MISMATCH: u8 = 1u8;
+public const PUBLICATION_ERR_SITE_ORDINAL_MISMATCH: u8 = 2u8;
+public const PUBLICATION_ERR_LITERAL_COUNT_MISMATCH: u8 = 3u8;
+public const PUBLICATION_ERR_LITERAL_CONTENT_MISMATCH: u8 = 4u8;
+public const PUBLICATION_ERR_CALL_COUNT_MISMATCH: u8 = 5u8;
+public const PUBLICATION_ERR_CALL_TARGET_MISMATCH: u8 = 6u8;
+public const PUBLICATION_ERR_DUPLICATE_SITE_KEY: u8 = 7u8;
+public const PUBLICATION_ERR_DUPLICATE_LITERAL_KEY: u8 = 8u8;
+public const PUBLICATION_ERR_DUPLICATE_CALL_KEY: u8 = 9u8;
+
+public data MachineCallEdge [copy] {
+    caller_index: u64;
+    callee_index: u64;
+    is_invoke_no_normal: bool;
+}
+
+public data EscapeAnalysisResult [copy] {
+    escaping_mask: u64;
+    returned_borrow_mask: u64;
+}
+
+public data AlignResult [copy] {
+    ok: bool;
+    aligned_offset: u32;
+}
+
+public data ScalarConstantSpecification [copy] {
+    kind: u8;
+    sign: u8;
+    bits: u16;
+    is_fixed_carrier: bool;
+    is_observed: bool;
+    unsigned_low: u64;
+    unsigned_high: u64;
+    signed_low: u64;
+    signed_high: i64;
+    bool_value: bool;
+    float_bits: u64;
+}
+
+public data EncodedScalar [copy] {
+    ok: bool;
+    byte_width: u64;
+    bytes: [u8; 16];
+}
+
+public data PlaceUseEvent [copy] {
+    operation_index: u64;
+    event_kind: u8;
+    place_identifier: u32;
+    target_place: u32;
+    has_target_place: bool;
+    access_is_shared: bool;
+    access_is_mutable_borrow: bool;
+    store_is_vacant_whole_owned_transfer: bool;
+    target_is_shared_borrow: bool;
+    target_is_arrival_parameter: bool;
+    callee_is_known_machine: bool;
+    callee_index: u64;
+}
+
+public data PublicationSiteRow [copy] {
+    provenance_kind: u8;
+    provenance_identifier: u32;
+    ordinal: u32;
+}
+
+public data ByteLiteralRow [copy] {
+    operation_identifier: u32;
+    place_identifier: u32;
+    alignment: u8;
+    content_hash: u64;
+    byte_length: u32;
+}
+
+public data PublicationCallRow [copy] {
+    operation_identifier: u32;
+    callee_is_machine: bool;
+    callee_machine: u32;
+}
+
+machine bit_for_machine(
+    machine_index: u64
+) -> u64
+    requires machine_index < 64u64
+{
+    1u64 << machine_index
+}
+
+machine mask_has_machine(
+    mask: u64,
+    machine_index: u64
+) -> bool
+    requires machine_index < 64u64
+{
+    (mask & (1u64 << machine_index)) != 0u64
+}
+
+machine backward_escape_step_loop(
+    machine_count: u64,
+    call_edges: @[MachineCallEdge],
+    edge_count: u64,
+    escaping_mask: u64,
+    cursor: u64
+) -> u64
+    requires machine_count <= 64u64 && edge_count <= call_edges.length && cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count {
+        false -> escaping_mask,
+        _ -> {
+            let current_edge: MachineCallEdge = call_edges[cursor];
+            let callee_escapes: bool = current_edge.caller_index < machine_count && current_edge.callee_index < machine_count && mask_has_machine(
+                escaping_mask,
+                current_edge.callee_index
+            );
+            let next_mask: u64 = match callee_escapes {
+                true -> escaping_mask | bit_for_machine(current_edge.caller_index),
+                _ -> escaping_mask
+            };
+            backward_escape_step_loop(machine_count, call_edges, edge_count, next_mask, cursor + 1u64)
+        }
+    }
+}
+
+machine backward_escape_fixpoint_loop(
+    machine_count: u64,
+    call_edges: @[MachineCallEdge],
+    edge_count: u64,
+    escaping_mask: u64,
+    remaining_rounds: u64
+) -> u64
+    requires machine_count <= 64u64 && edge_count <= call_edges.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        false -> escaping_mask,
+        _ -> {
+            let next_mask: u64 = backward_escape_step_loop(machine_count, call_edges, edge_count, escaping_mask, 0u64);
+            backward_escape_fixpoint_loop(machine_count, call_edges, edge_count, next_mask, remaining_rounds - 1u64)
+        }
+    }
+}
+
+machine forward_returned_borrow_step_loop(
+    machine_count: u64,
+    call_edges: @[MachineCallEdge],
+    edge_count: u64,
+    returned_borrow_mask: u64,
+    cursor: u64
+) -> u64
+    requires machine_count <= 64u64 && edge_count <= call_edges.length && cursor <= edge_count
+    terminates by edge_count - cursor
+{
+    transition cursor < edge_count {
+        false -> returned_borrow_mask,
+        _ -> {
+            let current_edge: MachineCallEdge = call_edges[cursor];
+            let caller_escapes_return: bool = !current_edge.is_invoke_no_normal && current_edge.caller_index < machine_count && current_edge.callee_index < machine_count
+                && mask_has_machine(returned_borrow_mask, current_edge.caller_index);
+            let next_mask: u64 = match caller_escapes_return {
+                true -> returned_borrow_mask | bit_for_machine(current_edge.callee_index),
+                _ -> returned_borrow_mask
+            };
+            forward_returned_borrow_step_loop(machine_count, call_edges, edge_count, next_mask, cursor + 1u64)
+        }
+    }
+}
+
+machine forward_returned_borrow_fixpoint_loop(
+    machine_count: u64,
+    call_edges: @[MachineCallEdge],
+    edge_count: u64,
+    returned_borrow_mask: u64,
+    remaining_rounds: u64
+) -> u64
+    requires machine_count <= 64u64 && edge_count <= call_edges.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        false -> returned_borrow_mask,
+        _ -> {
+            let next_mask: u64 = forward_returned_borrow_step_loop(machine_count, call_edges, edge_count, returned_borrow_mask, 0u64);
+            forward_returned_borrow_fixpoint_loop(machine_count, call_edges, edge_count, next_mask, remaining_rounds - 1u64)
+        }
+    }
+}
+
+// Exact port of `publication.rs::analyze_shared_borrow_escapes`.
+public machine analyze_shared_borrow_escapes(
+    machine_count: u64,
+    direct_escape_mask: u64,
+    call_edges: @[MachineCallEdge],
+    edge_count: u64
+) -> EscapeAnalysisResult
+    requires edge_count <= call_edges.length
+{
+    match machine_count == 0u64 {
+        true -> EscapeAnalysisResult { escaping_mask: 0u64, returned_borrow_mask: 0u64 },
+        _ ->
+            match machine_count > 64u64 {
+                true -> EscapeAnalysisResult {
+                        escaping_mask: 18446744073709551615u64,
+                        returned_borrow_mask: 18446744073709551615u64
+                    },
+                _ -> {
+                    let escaping_mask: u64 = backward_escape_fixpoint_loop(machine_count, call_edges, edge_count, direct_escape_mask, machine_count);
+                    let returned_borrow_mask: u64 = forward_returned_borrow_fixpoint_loop(machine_count, call_edges, edge_count, escaping_mask, machine_count);
+                    EscapeAnalysisResult {
+                        escaping_mask: escaping_mask,
+                        returned_borrow_mask: returned_borrow_mask
+                    }
+                }
+            }
+    }
+}
+
+// Exact port of `publication.rs::checked_align_up_u32`.
+public machine checked_align_up_u32(
+    offset: u32,
+    alignment: u32
+) -> AlignResult {
+    match alignment == 0u32 {
+        true -> AlignResult { ok: false, aligned_offset: 0u32 },
+        _ -> {
+            let mask: u32 = alignment - 1u32;
+            match (alignment & mask) == 0u32 {
+                false -> AlignResult { ok: false, aligned_offset: 0u32 },
+                _ ->
+                    match offset <= 4294967295u32 - mask {
+                        false -> AlignResult { ok: false, aligned_offset: 0u32 },
+                        _ -> {
+                            let inverted_mask: u32 = 4294967295u32 ^ mask;
+                            AlignResult { ok: true, aligned_offset: (offset + mask) & inverted_mask }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Exact port of `publication.rs::is_plain_poolable_aggregate`.
+public machine is_plain_poolable_aggregate(
+    multiplicity: u8,
+    has_claims: bool,
+    has_qualification_establishments: bool,
+    has_declaration: bool,
+    no_code_affine_cleanup: bool,
+    owns_linear_claim: bool,
+    has_nominal_cleanup: bool
+) -> bool {
+    match has_claims || has_qualification_establishments {
+        true -> false,
+        _ ->
+            match multiplicity == MULTIPLICITY_UNRESTRICTED {
+                true -> true,
+                _ ->
+                    match multiplicity == MULTIPLICITY_AFFINE {
+                        true -> has_declaration && no_code_affine_cleanup && !owns_linear_claim && !has_nominal_cleanup,
+                        _ -> false
+                    }
+            }
+    }
+}
+
+machine signed_high_fits_bits(
+    signed_high: i64,
+    bits: u16
+) -> bool {
+    match bits {
+        8u16 -> signed_high >= -128i64 && signed_high <= 127i64,
+        16u16 -> signed_high >= -32768i64 && signed_high <= 32767i64,
+        24u16 -> signed_high >= -8388608i64 && signed_high <= 8388607i64,
+        32u16 -> signed_high >= -2147483648i64 && signed_high <= 2147483647i64,
+        40u16 -> signed_high >= -549755813888i64 && signed_high <= 549755813887i64,
+        48u16 -> signed_high >= -140737488355328i64 && signed_high <= 140737488355327i64,
+        56u16 -> signed_high >= -36028797018963968i64 && signed_high <= 36028797018963967i64,
+        64u16 -> true,
+        _ -> false
+    }
+}
+
+machine signed_value_fits_bits(
+    signed_low: u64,
+    signed_high: i64,
+    bits: u16
+) -> bool {
+    match bits {
+        8u16 -> (signed_high == 0i64 && signed_low <= 127u64) || (signed_high == -1i64 && signed_low >= 18446744073709551488u64),
+        16u16 -> (signed_high == 0i64 && signed_low <= 32767u64) || (signed_high == -1i64 && signed_low >= 18446744073709518848u64),
+        24u16 -> (signed_high == 0i64 && signed_low <= 8388607u64) || (signed_high == -1i64 && signed_low >= 18446744073701163008u64),
+        32u16 -> (signed_high == 0i64 && signed_low <= 2147483647u64) || (signed_high == -1i64 && signed_low >= 18446744071562067968u64),
+        40u16 -> (signed_high == 0i64 && signed_low <= 549755813887u64) || (signed_high == -1i64 && signed_low >= 18446743523953737728u64),
+        48u16 -> (signed_high == 0i64 && signed_low <= 140737488355327u64) || (signed_high == -1i64 && signed_low >= 18446603336221196288u64),
+        56u16 -> (signed_high == 0i64 && signed_low <= 36028797018963967u64) || (signed_high == -1i64 && signed_low >= 18410715276690587648u64),
+        64u16 -> (signed_high == 0i64 && signed_low <= 9223372036854775807u64) || (signed_high == -1i64 && signed_low >= 9223372036854775808u64),
+        72u16 -> signed_high_fits_bits(signed_high, 8u16),
+        80u16 -> signed_high_fits_bits(signed_high, 16u16),
+        88u16 -> signed_high_fits_bits(signed_high, 24u16),
+        96u16 -> signed_high_fits_bits(signed_high, 32u16),
+        104u16 -> signed_high_fits_bits(signed_high, 40u16),
+        112u16 -> signed_high_fits_bits(signed_high, 48u16),
+        120u16 -> signed_high_fits_bits(signed_high, 56u16),
+        128u16 -> true,
+        _ -> false
+    }
+}
+
+machine unsigned_value_fits_bits(
+    unsigned_low: u64,
+    unsigned_high: u64,
+    bits: u16
+) -> bool {
+    match bits {
+        8u16 -> unsigned_high == 0u64 && unsigned_low <= 255u64,
+        16u16 -> unsigned_high == 0u64 && unsigned_low <= 65535u64,
+        24u16 -> unsigned_high == 0u64 && unsigned_low <= 16777215u64,
+        32u16 -> unsigned_high == 0u64 && unsigned_low <= 4294967295u64,
+        40u16 -> unsigned_high == 0u64 && unsigned_low <= 1099511627775u64,
+        48u16 -> unsigned_high == 0u64 && unsigned_low <= 281474976710655u64,
+        56u16 -> unsigned_high == 0u64 && unsigned_low <= 72057594037927935u64,
+        64u16 -> unsigned_high == 0u64,
+        72u16 -> unsigned_high <= 255u64,
+        80u16 -> unsigned_high <= 65535u64,
+        88u16 -> unsigned_high <= 16777215u64,
+        96u16 -> unsigned_high <= 4294967295u64,
+        104u16 -> unsigned_high <= 1099511627775u64,
+        112u16 -> unsigned_high <= 281474976710655u64,
+        120u16 -> unsigned_high <= 72057594037927935u64,
+        128u16 -> true,
+        _ -> false
+    }
+}
+
+machine signed_to_twos_complement_bits(
+    signed_value: i64
+) -> u64 {
+    match signed_value >= 0i64 {
+        true -> signed_value as u64,
+        _ -> {
+            let shifted_negative: i64 = signed_value + 1i64;
+            let negated_magnitude: i64 = 0i64 - shifted_negative;
+            let unsigned_magnitude: u64 = negated_magnitude as u64;
+            unsigned_magnitude ^ 18446744073709551615u64
+        }
+    }
+}
+
+// Helper for sign-extending a 64-bit signed integer into the low 64-bit word
+// of a 128-bit two's-complement representation.
+public machine signed_i64_low_word(
+    signed_value: i64
+) -> u64 {
+    signed_to_twos_complement_bits(signed_value)
+}
+
+// Helper for sign-extending a 64-bit signed integer into the high 64-bit word
+// of a 128-bit two's-complement representation.
+public machine signed_i64_high_word(
+    signed_value: i64
+) -> i64 {
+    match signed_value < 0i64 {
+        true -> -1i64,
+        _ -> 0i64
+    }
+}
+
+machine encode_u128_little_endian(
+    low_word: u64,
+    high_word: u64,
+    byte_width: u64
+) -> EncodedScalar
+    requires byte_width >= 1u64 && byte_width <= 16u64
+{
+    let byte0: u8 = (low_word & 255u64) as u8;
+    let byte1: u8 = match byte_width >= 2u64 {
+        true -> ((low_word >> 8u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte2: u8 = match byte_width >= 3u64 {
+        true -> ((low_word >> 16u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte3: u8 = match byte_width >= 4u64 {
+        true -> ((low_word >> 24u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte4: u8 = match byte_width >= 5u64 {
+        true -> ((low_word >> 32u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte5: u8 = match byte_width >= 6u64 {
+        true -> ((low_word >> 40u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte6: u8 = match byte_width >= 7u64 {
+        true -> ((low_word >> 48u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte7: u8 = match byte_width >= 8u64 {
+        true -> ((low_word >> 56u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte8: u8 = match byte_width >= 9u64 {
+        true -> (high_word & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte9: u8 = match byte_width >= 10u64 {
+        true -> ((high_word >> 8u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte10: u8 = match byte_width >= 11u64 {
+        true -> ((high_word >> 16u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte11: u8 = match byte_width >= 12u64 {
+        true -> ((high_word >> 24u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte12: u8 = match byte_width >= 13u64 {
+        true -> ((high_word >> 32u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte13: u8 = match byte_width >= 14u64 {
+        true -> ((high_word >> 40u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte14: u8 = match byte_width >= 15u64 {
+        true -> ((high_word >> 48u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    let byte15: u8 = match byte_width >= 16u64 {
+        true -> ((high_word >> 56u64) & 255u64) as u8,
+        _ -> 0u8
+    };
+    EncodedScalar {
+        ok: true,
+        byte_width: byte_width,
+        bytes: [
+            byte0,
+            byte1,
+            byte2,
+            byte3,
+            byte4,
+            byte5,
+            byte6,
+            byte7,
+            byte8,
+            byte9,
+            byte10,
+            byte11,
+            byte12,
+            byte13,
+            byte14,
+            byte15
+        ]
+    }
+}
+
+machine invalid_encoded_scalar(
+) -> EncodedScalar {
+    EncodedScalar {
+        ok: false,
+        byte_width: 0u64,
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ]
+    }
+}
+
+// Exact port of `publication.rs::encode_scalar_constant` (full 8..=128-bit
+// byte-aligned fixed integers, bool, f32, f64, failing closed on invalid sign).
+public machine encode_scalar_constant(
+    specification: ScalarConstantSpecification
+) -> EncodedScalar {
+    match specification.is_observed {
+        true -> invalid_encoded_scalar(),
+        _ ->
+            match specification.kind == |geometry_bindings|::SCALAR_KIND_BOOL {
+                true -> {
+                    let encoded_bool: u8 = match specification.bool_value {
+                        true -> 1u8,
+                        _ -> 0u8
+                    };
+                    EncodedScalar {
+                        ok: true,
+                        byte_width: 1u64,
+                        bytes: [
+                            encoded_bool,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8
+                        ]
+                    }
+                },
+                _ ->
+                    match specification.kind == |geometry_bindings|::SCALAR_KIND_FLOAT32 {
+                        true -> encode_u128_little_endian(specification.float_bits, 0u64, 4u64),
+                        _ ->
+                            match specification.kind == |geometry_bindings|::SCALAR_KIND_FLOAT64 {
+                                true -> encode_u128_little_endian(specification.float_bits, 0u64, 8u64),
+                                _ ->
+                                    match specification.kind == |geometry_bindings|::SCALAR_KIND_INTEGER {
+                                        false -> invalid_encoded_scalar(),
+                                        _ ->
+                                            match specification.is_fixed_carrier && specification.bits >= 8u16 && specification.bits <= 128u16
+                                                    && (specification.bits % 8u16) == 0u16 {
+                                                false -> invalid_encoded_scalar(),
+                                                _ -> {
+                                                    let byte_width: u64 = (specification.bits / 8u16) as u64;
+                                                    match specification.sign == |geometry_bindings|::INTEGER_SIGN_SIGNED {
+                                                        true ->
+                                                            match signed_value_fits_bits(
+                                                                    specification.signed_low,
+                                                                    specification.signed_high,
+                                                                    specification.bits
+                                                                ) {
+                                                                false -> invalid_encoded_scalar(),
+                                                                _ ->
+                                                                    encode_u128_little_endian(
+                                                                        specification.signed_low,
+                                                                        signed_to_twos_complement_bits(specification.signed_high),
+                                                                        byte_width
+                                                                    )
+                                                            },
+                                                        _ ->
+                                                            match specification.sign == |geometry_bindings|::INTEGER_SIGN_UNSIGNED {
+                                                                true ->
+                                                                    match unsigned_value_fits_bits(
+                                                                            specification.unsigned_low,
+                                                                            specification.unsigned_high,
+                                                                            specification.bits
+                                                                        ) {
+                                                                        false -> invalid_encoded_scalar(),
+                                                                        _ ->
+                                                                            encode_u128_little_endian(
+                                                                                specification.unsigned_low,
+                                                                                specification.unsigned_high,
+                                                                                byte_width
+                                                                            )
+                                                                    },
+                                                                _ -> invalid_encoded_scalar()
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine place_in_aliases_loop(
+    alias_places: @[u32],
+    alias_count: u64,
+    place_identifier: u32,
+    cursor: u64
+) -> bool
+    requires alias_count <= alias_places.length && cursor <= alias_count
+    terminates by alias_count - cursor
+{
+    transition cursor < alias_count {
+        false -> false,
+        _ ->
+            match alias_places[cursor] == place_identifier {
+                true -> true,
+                _ -> place_in_aliases_loop(alias_places, alias_count, place_identifier, cursor + 1u64)
+            }
+    }
+}
+
+data AliasStepResult [copy] {
+    still_read_only: bool;
+    alias_count: u64;
+}
+
+machine scan_place_events_once_loop(
+    owner_operation_index: u64,
+    current_machine_index: u64,
+    returns_shared_borrow: bool,
+    events: @[PlaceUseEvent],
+    event_count: u64,
+    escaping_mask: u64,
+    returned_borrow_mask: u64,
+    alias_places: @mutable [u32],
+    alias_count: u64,
+    cursor: u64
+) -> AliasStepResult
+    requires event_count <= events.length && alias_count <= alias_places.length && cursor <= event_count
+    ensures result.alias_count <= alias_places.length
+    terminates by event_count - cursor
+{
+    transition cursor < event_count {
+        false -> AliasStepResult { still_read_only: true, alias_count: alias_count },
+        _ -> {
+            let current_event: PlaceUseEvent = events[cursor];
+            let source_is_alias: bool = place_in_aliases_loop(@alias_places[..], alias_count, current_event.place_identifier, 0u64);
+            let target_is_alias: bool = current_event.has_target_place && place_in_aliases_loop(
+                @alias_places[..],
+                alias_count,
+                current_event.target_place,
+                0u64
+            );
+            match current_event.event_kind {
+                0u8 ->
+                    // PLACE_EVENT_SHARED_READ
+                    match source_is_alias && !current_event.access_is_shared {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    },
+                1u8 ->
+                    // PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE
+                    match source_is_alias {
+                        true ->
+                            match current_event.has_target_place && current_event.access_is_shared && current_event.target_is_shared_borrow {
+                                false -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                _ ->
+                                    match target_is_alias {
+                                        true ->
+                                            scan_place_events_once_loop(
+                                                owner_operation_index,
+                                                current_machine_index,
+                                                returns_shared_borrow,
+                                                events,
+                                                event_count,
+                                                escaping_mask,
+                                                returned_borrow_mask,
+                                                alias_places,
+                                                alias_count,
+                                                cursor + 1u64
+                                            ),
+                                        _ ->
+                                            match alias_count < alias_places.length {
+                                                false -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                                _ -> {
+                                                    alias_places[alias_count] = current_event.target_place;
+                                                    scan_place_events_once_loop(
+                                                        owner_operation_index,
+                                                        current_machine_index,
+                                                        returns_shared_borrow,
+                                                        events,
+                                                        event_count,
+                                                        escaping_mask,
+                                                        returned_borrow_mask,
+                                                        alias_places,
+                                                        alias_count + 1u64,
+                                                        cursor + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            },
+                        _ ->
+                            match target_is_alias {
+                                true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                _ ->
+                                    scan_place_events_once_loop(
+                                        owner_operation_index,
+                                        current_machine_index,
+                                        returns_shared_borrow,
+                                        events,
+                                        event_count,
+                                        escaping_mask,
+                                        returned_borrow_mask,
+                                        alias_places,
+                                        alias_count,
+                                        cursor + 1u64
+                                    )
+                            }
+                    },
+                2u8 ->
+                    // PLACE_EVENT_BIND_ARRIVAL_PARAMETER
+                    match source_is_alias {
+                        true ->
+                            match current_event.has_target_place && current_event.access_is_shared && current_event.target_is_shared_borrow && current_event.target_is_arrival_parameter {
+                                false -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                _ ->
+                                    match target_is_alias {
+                                        true ->
+                                            scan_place_events_once_loop(
+                                                owner_operation_index,
+                                                current_machine_index,
+                                                returns_shared_borrow,
+                                                events,
+                                                event_count,
+                                                escaping_mask,
+                                                returned_borrow_mask,
+                                                alias_places,
+                                                alias_count,
+                                                cursor + 1u64
+                                            ),
+                                        _ ->
+                                            match alias_count < alias_places.length {
+                                                false -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                                _ -> {
+                                                    alias_places[alias_count] = current_event.target_place;
+                                                    scan_place_events_once_loop(
+                                                        owner_operation_index,
+                                                        current_machine_index,
+                                                        returns_shared_borrow,
+                                                        events,
+                                                        event_count,
+                                                        escaping_mask,
+                                                        returned_borrow_mask,
+                                                        alias_places,
+                                                        alias_count + 1u64,
+                                                        cursor + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            },
+                        _ ->
+                            match target_is_alias {
+                                true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                _ ->
+                                    scan_place_events_once_loop(
+                                        owner_operation_index,
+                                        current_machine_index,
+                                        returns_shared_borrow,
+                                        events,
+                                        event_count,
+                                        escaping_mask,
+                                        returned_borrow_mask,
+                                        alias_places,
+                                        alias_count,
+                                        cursor + 1u64
+                                    )
+                            }
+                    },
+                3u8 ->
+                    // PLACE_EVENT_OBSERVE_LOCATION
+                    match source_is_alias {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    },
+                4u8 ->
+                    // PLACE_EVENT_UPGRADE_MUTABILITY
+                    match source_is_alias || target_is_alias {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    },
+                5u8 ->
+                    // PLACE_EVENT_REESTABLISH
+                    match current_event.operation_index != owner_operation_index && source_is_alias {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    },
+                6u8 -> {
+                    // PLACE_EVENT_CALL_MACHINE
+                    let callee_escapes: bool = !current_event.callee_is_known_machine || current_event.callee_index >= 64u64 || mask_has_machine(
+                        escaping_mask,
+                        current_event.callee_index
+                    );
+                    let call_forbidden: bool = target_is_alias || (source_is_alias && (!current_event.access_is_shared || callee_escapes));
+                    match call_forbidden {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    }
+                },
+                7u8 ->
+                    // PLACE_EVENT_BOUNDARY_OR_EXTERNAL
+                    match source_is_alias || target_is_alias {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    },
+                8u8 ->
+                    // PLACE_EVENT_CLEANUP_RESIDUAL_OR_OWNED
+                    match source_is_alias {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    },
+                9u8 -> {
+                    // PLACE_EVENT_RETURN_STRUCTURAL
+                    let return_escapes: bool = current_machine_index >= 64u64 || mask_has_machine(returned_borrow_mask, current_machine_index);
+                    match source_is_alias && returns_shared_borrow && return_escapes {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    }
+                },
+                10u8 ->
+                    // PLACE_EVENT_STORE_STRUCTURAL_FIELD
+                    match source_is_alias && current_event.store_is_vacant_whole_owned_transfer {
+                        true ->
+                            match current_event.has_target_place {
+                                false -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                _ ->
+                                    match target_is_alias {
+                                        true ->
+                                            scan_place_events_once_loop(
+                                                owner_operation_index,
+                                                current_machine_index,
+                                                returns_shared_borrow,
+                                                events,
+                                                event_count,
+                                                escaping_mask,
+                                                returned_borrow_mask,
+                                                alias_places,
+                                                alias_count,
+                                                cursor + 1u64
+                                            ),
+                                        _ ->
+                                            match alias_count < alias_places.length {
+                                                false -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                                _ -> {
+                                                    alias_places[alias_count] = current_event.target_place;
+                                                    scan_place_events_once_loop(
+                                                        owner_operation_index,
+                                                        current_machine_index,
+                                                        returns_shared_borrow,
+                                                        events,
+                                                        event_count,
+                                                        escaping_mask,
+                                                        returned_borrow_mask,
+                                                        alias_places,
+                                                        alias_count + 1u64,
+                                                        cursor + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            },
+                        _ ->
+                            match target_is_alias || (source_is_alias && current_event.access_is_mutable_borrow) {
+                                true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                                _ ->
+                                    scan_place_events_once_loop(
+                                        owner_operation_index,
+                                        current_machine_index,
+                                        returns_shared_borrow,
+                                        events,
+                                        event_count,
+                                        escaping_mask,
+                                        returned_borrow_mask,
+                                        alias_places,
+                                        alias_count,
+                                        cursor + 1u64
+                                    )
+                            }
+                    },
+                _ ->
+                    match source_is_alias || target_is_alias {
+                        true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
+                        _ ->
+                            scan_place_events_once_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                alias_count,
+                                cursor + 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine alias_fixpoint_loop(
+    owner_operation_index: u64,
+    current_machine_index: u64,
+    returns_shared_borrow: bool,
+    events: @[PlaceUseEvent],
+    event_count: u64,
+    escaping_mask: u64,
+    returned_borrow_mask: u64,
+    alias_places: @mutable [u32],
+    alias_count: u64,
+    remaining_rounds: u64
+) -> bool
+    requires event_count <= events.length && alias_count <= alias_places.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        false -> false,
+        _ -> {
+            let step: AliasStepResult = scan_place_events_once_loop(
+                owner_operation_index,
+                current_machine_index,
+                returns_shared_borrow,
+                events,
+                event_count,
+                escaping_mask,
+                returned_borrow_mask,
+                alias_places,
+                alias_count,
+                0u64
+            );
+            match step.still_read_only {
+                false -> false,
+                _ ->
+                    match step.alias_count == alias_count {
+                        true -> true,
+                        _ ->
+                            alias_fixpoint_loop(
+                                owner_operation_index,
+                                current_machine_index,
+                                returns_shared_borrow,
+                                events,
+                                event_count,
+                                escaping_mask,
+                                returned_borrow_mask,
+                                alias_places,
+                                step.alias_count,
+                                remaining_rounds - 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+// Exact port of `publication.rs::scalar_array_is_read_only`.
+public machine place_is_read_only_for_pool(
+    root_place: u32,
+    is_arrival_parameter: bool,
+    owner_operation_index: u64,
+    current_machine_index: u64,
+    returns_shared_borrow: bool,
+    events: @[PlaceUseEvent],
+    event_count: u64,
+    escaping_mask: u64,
+    returned_borrow_mask: u64,
+    alias_places: @mutable [u32]
+) -> bool
+    requires event_count <= events.length
+{
+    match is_arrival_parameter || alias_places.length == 0u64 || event_count == 18446744073709551615u64 {
+        true -> false,
+        _ -> {
+            alias_places[0u64] = root_place;
+            alias_fixpoint_loop(
+                owner_operation_index,
+                current_machine_index,
+                returns_shared_borrow,
+                events,
+                event_count,
+                escaping_mask,
+                returned_borrow_mask,
+                alias_places,
+                1u64,
+                event_count + 1u64
+            )
+        }
+    }
+}
+
+machine find_published_site_loop(
+    sites: @[PublicationSiteRow],
+    site_count: u64,
+    provenance_kind: u8,
+    provenance_identifier: u32,
+    cursor: u64
+) -> u64
+    requires site_count <= sites.length && cursor <= site_count
+    ensures result <= site_count
+    terminates by site_count - cursor
+{
+    transition cursor < site_count {
+        false -> site_count,
+        _ -> {
+            let site_row: PublicationSiteRow = sites[cursor];
+            match site_row.provenance_kind == provenance_kind && site_row.provenance_identifier == provenance_identifier {
+                true -> cursor,
+                _ -> find_published_site_loop(sites, site_count, provenance_kind, provenance_identifier, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine has_duplicate_site_keys_loop(
+    sites: @[PublicationSiteRow],
+    site_count: u64,
+    cursor: u64
+) -> bool
+    requires site_count <= sites.length && cursor <= site_count
+    terminates by site_count - cursor
+{
+    transition cursor < site_count {
+        false -> false,
+        _ -> {
+            let current_site: PublicationSiteRow = sites[cursor];
+            let prior_index: u64 = find_published_site_loop(sites, cursor, current_site.provenance_kind, current_site.provenance_identifier, 0u64);
+            match prior_index < cursor {
+                true -> true,
+                _ -> has_duplicate_site_keys_loop(sites, site_count, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_sites_direction_loop(
+    expected_sites: @[PublicationSiteRow],
+    expected_site_count: u64,
+    actual_sites: @[PublicationSiteRow],
+    actual_site_count: u64,
+    cursor: u64
+) -> u8
+    requires expected_site_count <= expected_sites.length && actual_site_count <= actual_sites.length
+    requires cursor <= expected_site_count
+    terminates by expected_site_count - cursor
+{
+    transition cursor < expected_site_count {
+        false -> PUBLICATION_OK,
+        _ -> {
+            let expected_site: PublicationSiteRow = expected_sites[cursor];
+            let matched_index: u64 = find_published_site_loop(
+                actual_sites,
+                actual_site_count,
+                expected_site.provenance_kind,
+                expected_site.provenance_identifier,
+                0u64
+            );
+            match matched_index < actual_site_count && actual_sites[matched_index].ordinal == expected_site.ordinal {
+                false -> PUBLICATION_ERR_SITE_ORDINAL_MISMATCH,
+                _ -> verify_sites_direction_loop(expected_sites, expected_site_count, actual_sites, actual_site_count, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine find_published_literal_loop(
+    literals: @[ByteLiteralRow],
+    literal_count: u64,
+    operation_identifier: u32,
+    cursor: u64
+) -> u64
+    requires literal_count <= literals.length && cursor <= literal_count
+    ensures result <= literal_count
+    terminates by literal_count - cursor
+{
+    transition cursor < literal_count {
+        false -> literal_count,
+        _ ->
+            match literals[cursor].operation_identifier == operation_identifier {
+                true -> cursor,
+                _ -> find_published_literal_loop(literals, literal_count, operation_identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_literal_keys_loop(
+    literals: @[ByteLiteralRow],
+    literal_count: u64,
+    cursor: u64
+) -> bool
+    requires literal_count <= literals.length && cursor <= literal_count
+    terminates by literal_count - cursor
+{
+    transition cursor < literal_count {
+        false -> false,
+        _ -> {
+            let prior_index: u64 = find_published_literal_loop(literals, cursor, literals[cursor].operation_identifier, 0u64);
+            match prior_index < cursor {
+                true -> true,
+                _ -> has_duplicate_literal_keys_loop(literals, literal_count, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_literals_direction_loop(
+    expected_literals: @[ByteLiteralRow],
+    expected_literal_count: u64,
+    actual_literals: @[ByteLiteralRow],
+    actual_literal_count: u64,
+    cursor: u64
+) -> u8
+    requires expected_literal_count <= expected_literals.length && actual_literal_count <= actual_literals.length
+    requires cursor <= expected_literal_count
+    terminates by expected_literal_count - cursor
+{
+    transition cursor < expected_literal_count {
+        false -> PUBLICATION_OK,
+        _ -> {
+            let expected_literal: ByteLiteralRow = expected_literals[cursor];
+            let matched_index: u64 = find_published_literal_loop(actual_literals, actual_literal_count, expected_literal.operation_identifier, 0u64);
+            match matched_index < actual_literal_count {
+                false -> PUBLICATION_ERR_LITERAL_CONTENT_MISMATCH,
+                _ -> {
+                    let matched_row: ByteLiteralRow = actual_literals[matched_index];
+                    let literal_matches: bool = matched_row.place_identifier == expected_literal.place_identifier && matched_row.alignment == expected_literal.alignment
+                        && matched_row.content_hash == expected_literal.content_hash && matched_row.byte_length == expected_literal.byte_length;
+                    match literal_matches {
+                        false -> PUBLICATION_ERR_LITERAL_CONTENT_MISMATCH,
+                        _ -> verify_literals_direction_loop(expected_literals, expected_literal_count, actual_literals, actual_literal_count, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_published_call_loop(
+    calls: @[PublicationCallRow],
+    call_count: u64,
+    operation_identifier: u32,
+    cursor: u64
+) -> u64
+    requires call_count <= calls.length && cursor <= call_count
+    ensures result <= call_count
+    terminates by call_count - cursor
+{
+    transition cursor < call_count {
+        false -> call_count,
+        _ ->
+            match calls[cursor].operation_identifier == operation_identifier {
+                true -> cursor,
+                _ -> find_published_call_loop(calls, call_count, operation_identifier, cursor + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_call_keys_loop(
+    calls: @[PublicationCallRow],
+    call_count: u64,
+    cursor: u64
+) -> bool
+    requires call_count <= calls.length && cursor <= call_count
+    terminates by call_count - cursor
+{
+    transition cursor < call_count {
+        false -> false,
+        _ -> {
+            let prior_index: u64 = find_published_call_loop(calls, cursor, calls[cursor].operation_identifier, 0u64);
+            match prior_index < cursor {
+                true -> true,
+                _ -> has_duplicate_call_keys_loop(calls, call_count, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_calls_direction_loop(
+    expected_calls: @[PublicationCallRow],
+    expected_call_count: u64,
+    actual_calls: @[PublicationCallRow],
+    actual_call_count: u64,
+    cursor: u64
+) -> u8
+    requires expected_call_count <= expected_calls.length && actual_call_count <= actual_calls.length
+    requires cursor <= expected_call_count
+    terminates by expected_call_count - cursor
+{
+    transition cursor < expected_call_count {
+        false -> PUBLICATION_OK,
+        _ -> {
+            let expected_call: PublicationCallRow = expected_calls[cursor];
+            let matched_index: u64 = find_published_call_loop(actual_calls, actual_call_count, expected_call.operation_identifier, 0u64);
+            match matched_index < actual_call_count {
+                false -> PUBLICATION_ERR_CALL_TARGET_MISMATCH,
+                _ -> {
+                    let matched_row: PublicationCallRow = actual_calls[matched_index];
+                    let call_matches: bool = matched_row.callee_is_machine == expected_call.callee_is_machine && matched_row.callee_machine == expected_call.callee_machine;
+                    match call_matches {
+                        false -> PUBLICATION_ERR_CALL_TARGET_MISMATCH,
+                        _ -> verify_calls_direction_loop(expected_calls, expected_call_count, actual_calls, actual_call_count, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact port of `publication.rs::verify_source_publication` table parity checks,
+// enforcing key uniqueness on both sides and an exact bidirectional bijection
+// across sites, byte literals, and call targets.
+public machine verify_publication_tables(
+    source_sites: @[PublicationSiteRow],
+    source_site_count: u64,
+    published_sites: @[PublicationSiteRow],
+    published_site_count: u64,
+    source_literals: @[ByteLiteralRow],
+    source_literal_count: u64,
+    published_literals: @[ByteLiteralRow],
+    published_literal_count: u64,
+    source_calls: @[PublicationCallRow],
+    source_call_count: u64,
+    published_calls: @[PublicationCallRow],
+    published_call_count: u64
+) -> u8
+    requires source_site_count <= source_sites.length && published_site_count <= published_sites.length
+    requires source_literal_count <= source_literals.length && published_literal_count <= published_literals.length
+    requires source_call_count <= source_calls.length && published_call_count <= published_calls.length
+{
+    match source_site_count == published_site_count {
+        false -> PUBLICATION_ERR_SITE_COUNT_MISMATCH,
+        _ ->
+            match source_literal_count == published_literal_count {
+                false -> PUBLICATION_ERR_LITERAL_COUNT_MISMATCH,
+                _ ->
+                    match source_call_count == published_call_count {
+                        false -> PUBLICATION_ERR_CALL_COUNT_MISMATCH,
+                        _ ->
+                            match has_duplicate_site_keys_loop(source_sites, source_site_count, 0u64) || has_duplicate_site_keys_loop(
+                                    published_sites,
+                                    published_site_count,
+                                    0u64
+                                ) {
+                                true -> PUBLICATION_ERR_DUPLICATE_SITE_KEY,
+                                _ ->
+                                    match has_duplicate_literal_keys_loop(source_literals, source_literal_count, 0u64) || has_duplicate_literal_keys_loop(
+                                            published_literals,
+                                            published_literal_count,
+                                            0u64
+                                        ) {
+                                        true -> PUBLICATION_ERR_DUPLICATE_LITERAL_KEY,
+                                        _ ->
+                                            match has_duplicate_call_keys_loop(source_calls, source_call_count, 0u64) || has_duplicate_call_keys_loop(
+                                                    published_calls,
+                                                    published_call_count,
+                                                    0u64
+                                                ) {
+                                                true -> PUBLICATION_ERR_DUPLICATE_CALL_KEY,
+                                                _ -> {
+                                                    let forward_site_status: u8 = verify_sites_direction_loop(
+                                                        source_sites,
+                                                        source_site_count,
+                                                        published_sites,
+                                                        published_site_count,
+                                                        0u64
+                                                    );
+                                                    let reverse_site_status: u8 = match forward_site_status == PUBLICATION_OK {
+                                                        false -> forward_site_status,
+                                                        _ ->
+                                                            verify_sites_direction_loop(
+                                                                published_sites,
+                                                                published_site_count,
+                                                                source_sites,
+                                                                source_site_count,
+                                                                0u64
+                                                            )
+                                                    };
+                                                    match reverse_site_status == PUBLICATION_OK {
+                                                        false -> reverse_site_status,
+                                                        _ -> {
+                                                            let forward_literal_status: u8 = verify_literals_direction_loop(
+                                                                source_literals,
+                                                                source_literal_count,
+                                                                published_literals,
+                                                                published_literal_count,
+                                                                0u64
+                                                            );
+                                                            let reverse_literal_status: u8 = match forward_literal_status == PUBLICATION_OK {
+                                                                false -> forward_literal_status,
+                                                                _ ->
+                                                                    verify_literals_direction_loop(
+                                                                        published_literals,
+                                                                        published_literal_count,
+                                                                        source_literals,
+                                                                        source_literal_count,
+                                                                        0u64
+                                                                    )
+                                                            };
+                                                            match reverse_literal_status == PUBLICATION_OK {
+                                                                false -> reverse_literal_status,
+                                                                _ -> {
+                                                                    let forward_call_status: u8 = verify_calls_direction_loop(
+                                                                        source_calls,
+                                                                        source_call_count,
+                                                                        published_calls,
+                                                                        published_call_count,
+                                                                        0u64
+                                                                    );
+                                                                    match forward_call_status == PUBLICATION_OK {
+                                                                        false -> forward_call_status,
+                                                                        _ ->
+                                                                            verify_calls_direction_loop(
+                                                                                published_calls,
+                                                                                published_call_count,
+                                                                                source_calls,
+                                                                                source_call_count,
+                                                                                0u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
