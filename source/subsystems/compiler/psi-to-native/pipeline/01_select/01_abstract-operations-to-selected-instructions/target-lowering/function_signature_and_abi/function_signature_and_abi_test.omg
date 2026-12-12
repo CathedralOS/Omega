@@ -1,0 +1,1931 @@
+// Positive and negative twin tests for `function_signature_and_abi/`.
+//
+// Ports edge cases from Rust `native_region_geometry_tests.rs`, `function_contract.rs::tests`,
+// `scalar_abi.rs`, `structural_signature.rs`, `structural_type_lookup.rs`, and `native_boundaries.rs`
+// with full positive and negative twins for every public machine.
+
+use scalar_and_structural_shapes.omg as abi_shapes;
+use signature_and_contract_preparation.omg as signature_preparation;
+
+public data SignatureTestBuffers {
+    derived_shapes: [|abi_shapes|::ValueShape; 8];
+    scratch_scalar_shapes: [|abi_shapes|::ValueShape; 8];
+    scratch_formals: [|abi_shapes|::StructuralFormalInput; 8];
+    scratch_signature_shapes: [|abi_shapes|::ValueShape; 8];
+    prepared_scalars: [|signature_preparation|::PreparedScalarParameter; 8];
+    prepared_structurals: [|signature_preparation|::PreparedStructuralParameter; 8];
+    known_integers: [|signature_preparation|::KnownIntegerParameter; 8];
+    retained_instructions: [|signature_preparation|::RetainedInstructionRow; 8];
+    structural_contract_flags: [bool; 8];
+}
+
+public data SignatureTestFunction = machine(test_buffers: @mutable SignatureTestBuffers) crashes? Trap;
+
+public machine with_signature_test_buffers<const Test: SignatureTestFunction>()
+    crashes? Trap
+{
+    mutable test_buffers: SignatureTestBuffers;
+    Test(@mutable test_buffers);
+}
+
+public trait FunctionSignatureAndAbiTests {
+    machine run(
+        test_buffers: @mutable SignatureTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_fixed_integer(
+    bits: u16,
+    is_signed: bool,
+    is_closed: bool
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_FIXED,
+        integer_sign: match is_signed {
+            true -> |abi_shapes|::INTEGER_SIGN_SIGNED,
+            false -> |abi_shapes|::INTEGER_SIGN_UNSIGNED
+        },
+        integer_bits: bits,
+        float_format: 0u8,
+        is_closed: is_closed
+    }
+}
+
+machine make_address_integer(
+    bits: u16
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_ADDRESS,
+        integer_sign: |abi_shapes|::INTEGER_SIGN_UNSIGNED,
+        integer_bits: bits,
+        float_format: 0u8,
+        is_closed: true
+    }
+}
+
+machine make_boolean_descriptor(
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_BOOLEAN,
+        integer_carrier: 0u8,
+        integer_sign: 0u8,
+        integer_bits: 1u16,
+        float_format: 0u8,
+        is_closed: true
+    }
+}
+
+machine make_callable_descriptor(
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_CALLABLE,
+        integer_carrier: 0u8,
+        integer_sign: 0u8,
+        integer_bits: 64u16,
+        float_format: 0u8,
+        is_closed: true
+    }
+}
+
+machine make_float_descriptor(
+    float_format: u8
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_IEEE_FLOAT,
+        integer_carrier: 0u8,
+        integer_sign: 0u8,
+        integer_bits: 0u16,
+        float_format: float_format,
+        is_closed: true
+    }
+}
+
+public machine test_scalar_and_internal_value_shapes(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    let boolean_shape: |abi_shapes|::ValueShapeResult = |abi_shapes|::fixed_native_scalar_shape(make_boolean_descriptor());
+    require_true(boolean_shape.valid && boolean_shape.shape.byte_size == 1u32 && boolean_shape.shape.alignment == 1u16 && boolean_shape.shape.value_class == |abi_shapes|::VALUE_CLASS_INTEGER);
+
+    let callable_shape: |abi_shapes|::ValueShapeResult = |abi_shapes|::fixed_native_scalar_shape(make_callable_descriptor());
+    require_true(callable_shape.valid && callable_shape.shape.byte_size == 8u32 && callable_shape.shape.alignment == 8u16);
+
+    let float32_shape: |abi_shapes|::ValueShapeResult = |abi_shapes|::fixed_native_scalar_shape(make_float_descriptor(|abi_shapes|::FLOAT_FORMAT_BINARY32));
+    require_true(float32_shape.valid && float32_shape.shape.value_class == |abi_shapes|::VALUE_CLASS_FLOAT && float32_shape.shape.byte_size == 4u32
+        && float32_shape.shape.alignment == 4u16);
+
+    let float64_shape: |abi_shapes|::ValueShapeResult = |abi_shapes|::fixed_native_scalar_shape(make_float_descriptor(|abi_shapes|::FLOAT_FORMAT_BINARY64));
+    require_true(float64_shape.valid && float64_shape.shape.value_class == |abi_shapes|::VALUE_CLASS_FLOAT && float64_shape.shape.byte_size == 8u32
+        && float64_shape.shape.alignment == 8u16);
+
+    let address64_shape: |abi_shapes|::ValueShapeResult = |abi_shapes|::fixed_native_integer_shape(make_address_integer(64u16));
+    require_true(address64_shape.valid && address64_shape.shape.byte_size == 8u32 && address64_shape.shape.alignment == 8u16);
+
+    // Internal scalar value shapes: 1..=64 power-of-two carrier, 65..=4096 64-bit limbs.
+    let u1_internal: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(make_fixed_integer(1u16, false, true));
+    require_true(u1_internal.valid && u1_internal.shape.byte_size == 1u32 && u1_internal.shape.alignment == 1u16);
+    let u13_internal: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(make_fixed_integer(13u16, false, true));
+    require_true(u13_internal.valid && u13_internal.shape.byte_size == 2u32 && u13_internal.shape.alignment == 2u16);
+    let u24_internal: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(make_fixed_integer(24u16, false, true));
+    require_true(u24_internal.valid && u24_internal.shape.byte_size == 4u32 && u24_internal.shape.alignment == 4u16);
+    let u65_internal: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(make_fixed_integer(65u16, false, true));
+    require_true(u65_internal.valid && u65_internal.shape.byte_size == 16u32 && u65_internal.shape.alignment == 8u16);
+    let u4096_internal: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(make_fixed_integer(4096u16, false, true));
+    require_true(u4096_internal.valid && u4096_internal.shape.byte_size == 512u32 && u4096_internal.shape.alignment == 8u16);
+
+    // Expression shape (require_native_parameter = false) uses exact ceil(bits/8) bytes.
+    let u24_expression: |abi_shapes|::ValueShapeResult = |abi_shapes|::scalar_expression_shape(make_fixed_integer(24u16, false, true), false);
+    require_true(u24_expression.valid && u24_expression.shape.byte_size == 3u32 && u24_expression.shape.alignment == 4u16);
+
+    // Negative twins: 0 bits, 4097 bits, unbounded, Address(16), unclosed, non-power-of-two fixed native, bad tags.
+    require_true(!|abi_shapes|::internal_scalar_value_shape(make_fixed_integer(0u16, false, true)).valid);
+    require_true(!|abi_shapes|::internal_scalar_value_shape(make_fixed_integer(4097u16, false, true)).valid);
+    require_true(!|abi_shapes|::fixed_native_integer_shape(make_fixed_integer(13u16, false, true)).valid);
+    require_true(!|abi_shapes|::fixed_native_integer_shape(make_address_integer(16u16)).valid);
+    require_true(!|abi_shapes|::internal_scalar_value_shape(make_fixed_integer(32u16, false, false)).valid);
+    require_true(!|abi_shapes|::fixed_native_scalar_shape(make_float_descriptor(2u8)).valid);
+
+    let unbounded_descriptor: |abi_shapes|::ScalarTypeDescriptor = |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_UNBOUNDED,
+        integer_sign: |abi_shapes|::INTEGER_SIGN_SIGNED,
+        integer_bits: 64u16,
+        float_format: 0u8,
+        is_closed: true
+    };
+    require_true(!|abi_shapes|::internal_scalar_value_shape(unbounded_descriptor).valid);
+
+    let bad_sign_descriptor: |abi_shapes|::ScalarTypeDescriptor = |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_FIXED,
+        integer_sign: 2u8,
+        integer_bits: 32u16,
+        float_format: 0u8,
+        is_closed: true
+    };
+    require_true(!|abi_shapes|::internal_scalar_value_shape(bad_sign_descriptor).valid);
+
+    let bad_kind_descriptor: |abi_shapes|::ScalarTypeDescriptor = |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: 9u8,
+        integer_carrier: 0u8,
+        integer_sign: 0u8,
+        integer_bits: 0u16,
+        float_format: 0u8,
+        is_closed: true
+    };
+    require_true(!|abi_shapes|::fixed_native_scalar_shape(bad_kind_descriptor).valid);
+
+    // Finding 1 regression: signed INTEGER_CARRIER_ADDRESS (64-bit and 32-bit) rejected across all scalar shape entry points.
+    let signed_address64_descriptor: |abi_shapes|::ScalarTypeDescriptor = |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_ADDRESS,
+        integer_sign: |abi_shapes|::INTEGER_SIGN_SIGNED,
+        integer_bits: 64u16,
+        float_format: 0u8,
+        is_closed: true
+    };
+    let signed_address32_descriptor: |abi_shapes|::ScalarTypeDescriptor = |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_ADDRESS,
+        integer_sign: |abi_shapes|::INTEGER_SIGN_SIGNED,
+        integer_bits: 32u16,
+        float_format: 0u8,
+        is_closed: true
+    };
+    require_true(!|abi_shapes|::fixed_native_integer_shape(signed_address64_descriptor).valid);
+    require_true(!|abi_shapes|::fixed_native_integer_shape(signed_address32_descriptor).valid);
+    require_true(!|abi_shapes|::internal_scalar_value_shape(signed_address64_descriptor).valid);
+    require_true(!|abi_shapes|::scalar_expression_shape(signed_address64_descriptor, false).valid);
+    require_true(!|abi_shapes|::scalar_expression_shape(signed_address32_descriptor, false).valid);
+    require_true(!|abi_shapes|::is_valid_scalar_descriptor_tags(signed_address64_descriptor));
+}
+
+public machine test_structural_signature_opaque_borrow_and_vector128(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `native_region_geometry_tests.rs::an_opaque_formal_transports_only_its_borrowed_pointer`.
+    let catalog: [|abi_shapes|::StructuralTypeLayoutEntry; 3] = [
+        // 1: Opaque
+        |abi_shapes|::StructuralTypeLayoutEntry {
+            structural_type: 1u32,
+            shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_OPAQUE,
+            has_scalar_storage: false,
+            is_internal_vector128: false,
+            stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_UNCLOSED_OPAQUE,
+            stored_shape: |abi_shapes|::empty_value_shape(),
+            has_slice_element: false,
+            slice_element_type: 0u32
+        },
+        // 2: Scalar storage record (4, 4)
+        |abi_shapes|::StructuralTypeLayoutEntry {
+            structural_type: 2u32,
+            shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_PRIMITIVE_SCALAR,
+            has_scalar_storage: true,
+            is_internal_vector128: false,
+            stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_SUCCESS,
+            stored_shape: |abi_shapes|::ValueShape {
+                value_class: |abi_shapes|::VALUE_CLASS_INTEGER,
+                byte_size: 4u32,
+                alignment: 4u16
+            },
+            has_slice_element: false,
+            slice_element_type: 0u32
+        },
+        // 3: 16-byte SIMD vector128 owned record
+        |abi_shapes|::StructuralTypeLayoutEntry {
+            structural_type: 3u32,
+            shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_RECORD,
+            has_scalar_storage: false,
+            is_internal_vector128: true,
+            stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_SUCCESS,
+            stored_shape: |abi_shapes|::ValueShape {
+                value_class: |abi_shapes|::VALUE_CLASS_INTEGER_AGGREGATE,
+                byte_size: 16u32,
+                alignment: 16u16
+            },
+            has_slice_element: false,
+            slice_element_type: 0u32
+        }
+    ];
+
+    let empty_scalars: [|abi_shapes|::ValueShape; 0] = [];
+    let opaque_shared: [|abi_shapes|::StructuralFormalInput; 1] = [|abi_shapes|::StructuralFormalInput { structural_type: 1u32, access_kind: |abi_shapes|::STRUCTURAL_ACCESS_SHARED_BORROW }];
+    let opaque_derived: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+        @empty_scalars[..],
+        0u64,
+        @opaque_shared[..],
+        1u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        @catalog[..],
+        3u64,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @mutable test_buffers.derived_shapes[..]
+    );
+    require_true(opaque_derived.status == |abi_shapes|::SIGNATURE_STATUS_SUCCESS && opaque_derived.total_parameter_count == 1u64);
+    require_true(test_buffers.derived_shapes[0u64].value_class == |abi_shapes|::VALUE_CLASS_INTEGER && test_buffers.derived_shapes[0u64].byte_size == 8u32
+        && test_buffers.derived_shapes[0u64].alignment == 8u16);
+
+    // Negative twin: Opaque with Owned fails closed with UNCLOSED_OPAQUE.
+    let opaque_owned: [|abi_shapes|::StructuralFormalInput; 1] = [|abi_shapes|::StructuralFormalInput { structural_type: 1u32, access_kind: |abi_shapes|::STRUCTURAL_ACCESS_OWNED }];
+    let opaque_owned_derived: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+        @empty_scalars[..],
+        0u64,
+        @opaque_owned[..],
+        1u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        @catalog[..],
+        3u64,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @mutable test_buffers.derived_shapes[..]
+    );
+    require_true(opaque_owned_derived.status == |abi_shapes|::SIGNATURE_STATUS_UNCLOSED_OPAQUE);
+
+    // Internal vs Foreign lane for borrowed scalar storage.
+    let internal_borrowed_scalar: |abi_shapes|::ValueShapeResult = |abi_shapes|::structural_parameter_shape(
+        |abi_shapes|::PARAMETER_LANE_INTERNAL,
+        catalog[1u64],
+        catalog[1u64].stored_shape,
+        |abi_shapes|::STRUCTURAL_ACCESS_SHARED_BORROW
+    );
+    require_true(internal_borrowed_scalar.valid && internal_borrowed_scalar.shape.value_class == |abi_shapes|::VALUE_CLASS_BORROWED_SCALAR_REFERENCE
+        && internal_borrowed_scalar.shape.byte_size == 16u32 && internal_borrowed_scalar.shape.alignment == 8u16);
+
+    let foreign_borrowed_scalar: |abi_shapes|::ValueShapeResult = |abi_shapes|::structural_parameter_shape(
+        |abi_shapes|::PARAMETER_LANE_FOREIGN,
+        catalog[1u64],
+        catalog[1u64].stored_shape,
+        |abi_shapes|::STRUCTURAL_ACCESS_SHARED_BORROW
+    );
+    require_true(foreign_borrowed_scalar.valid && foreign_borrowed_scalar.shape.value_class == |abi_shapes|::VALUE_CLASS_BORROWED_REFERENCE && foreign_borrowed_scalar.shape.byte_size == 4u32
+        && foreign_borrowed_scalar.shape.alignment == 4u16);
+
+    // Owned 16-byte vector128 promotion on SystemVAMD64 vs disabled / Win64.
+    let vector_formal: [|abi_shapes|::StructuralFormalInput; 1] = [|abi_shapes|::StructuralFormalInput { structural_type: 3u32, access_kind: |abi_shapes|::STRUCTURAL_ACCESS_OWNED }];
+    let vector_sysv: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+        @empty_scalars[..],
+        0u64,
+        @vector_formal[..],
+        1u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        @catalog[..],
+        3u64,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @mutable test_buffers.derived_shapes[..]
+    );
+    require_true(vector_sysv.status == |abi_shapes|::SIGNATURE_STATUS_SUCCESS && test_buffers.derived_shapes[0u64].value_class == |abi_shapes|::VALUE_CLASS_VECTOR128);
+
+    let vector_sysv_disabled: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+        @empty_scalars[..],
+        0u64,
+        @vector_formal[..],
+        1u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        @catalog[..],
+        3u64,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        true,
+        @mutable test_buffers.derived_shapes[..]
+    );
+    require_true(vector_sysv_disabled.status == |abi_shapes|::SIGNATURE_STATUS_SUCCESS && test_buffers.derived_shapes[0u64].value_class == |abi_shapes|::VALUE_CLASS_INTEGER_AGGREGATE);
+
+    let vector_win64: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+        @empty_scalars[..],
+        0u64,
+        @vector_formal[..],
+        1u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        @catalog[..],
+        3u64,
+        |abi_shapes|::CALLING_POLICY_WIN64,
+        false,
+        @mutable test_buffers.derived_shapes[..]
+    );
+    require_true(vector_win64.status == |abi_shapes|::SIGNATURE_STATUS_SUCCESS && test_buffers.derived_shapes[0u64].value_class == |abi_shapes|::VALUE_CLASS_INTEGER_AGGREGATE);
+
+    // Negative twins: invalid lane, invalid access, invalid policy.
+    require_true(!|abi_shapes|::structural_parameter_shape(2u8, catalog[1u64], catalog[1u64].stored_shape, |abi_shapes|::STRUCTURAL_ACCESS_OWNED).valid);
+    require_true(!|abi_shapes|::structural_parameter_shape(|abi_shapes|::PARAMETER_LANE_INTERNAL, catalog[1u64], catalog[1u64].stored_shape, 4u8).valid);
+    let bad_policy: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+        @empty_scalars[..],
+        0u64,
+        @opaque_shared[..],
+        1u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        @catalog[..],
+        3u64,
+        9u8,
+        false,
+        @mutable test_buffers.derived_shapes[..]
+    );
+    require_true(bad_policy.status == |abi_shapes|::SIGNATURE_STATUS_INVALID_POLICY);
+
+    // bind_scalar_call_plan positive and negative twins.
+    let word_shape: |abi_shapes|::ValueShape = |abi_shapes|::ValueShape {
+        value_class: |abi_shapes|::VALUE_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let scalar_only: [|abi_shapes|::ValueShape; 1] = [word_shape];
+    require_true(|abi_shapes|::bind_scalar_call_plan(
+        @scalar_only[..],
+        1u64,
+        1u64,
+        true,
+        word_shape,
+        |abi_shapes|::CALLING_POLICY_AAPCS64,
+        @scalar_only[..],
+        1u64,
+        true,
+        word_shape,
+        |abi_shapes|::CALLING_POLICY_AAPCS64
+    ));
+    // Reject non-empty structural shapes (total > scalar), wrong policy, and missing result.
+    require_true(!|abi_shapes|::bind_scalar_call_plan(
+        @scalar_only[..],
+        0u64,
+        1u64,
+        true,
+        word_shape,
+        |abi_shapes|::CALLING_POLICY_AAPCS64,
+        @scalar_only[..],
+        1u64,
+        true,
+        word_shape,
+        |abi_shapes|::CALLING_POLICY_AAPCS64
+    ));
+    require_true(!|abi_shapes|::bind_scalar_call_plan(
+        @scalar_only[..],
+        1u64,
+        1u64,
+        true,
+        word_shape,
+        |abi_shapes|::CALLING_POLICY_WIN64,
+        @scalar_only[..],
+        1u64,
+        true,
+        word_shape,
+        |abi_shapes|::CALLING_POLICY_AAPCS64
+    ));
+    require_true(!|abi_shapes|::bind_scalar_call_plan(
+        @scalar_only[..],
+        1u64,
+        1u64,
+        true,
+        word_shape,
+        |abi_shapes|::CALLING_POLICY_AAPCS64,
+        @scalar_only[..],
+        1u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        |abi_shapes|::CALLING_POLICY_AAPCS64
+    ));
+}
+
+public machine test_structural_type_lookup_geometry_and_error_mapping(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    // permits_extended_arguments positive and negative twins.
+    require_true(|abi_shapes|::permits_extended_arguments(true, true, false));
+    require_true(!|abi_shapes|::permits_extended_arguments(true, true, true));
+    require_true(!|abi_shapes|::permits_extended_arguments(false, true, false));
+
+    // validate_runtime_subtree_path positive and negative twins.
+    let valid_subtree: [u8; 4] = [
+        |abi_shapes|::PATH_SEGMENT_FIELD,
+        |abi_shapes|::PATH_SEGMENT_FIXED_INDEX,
+        |abi_shapes|::PATH_SEGMENT_RUNTIME_INDEX,
+        |abi_shapes|::PATH_SEGMENT_CASE
+    ];
+    require_true(|abi_shapes|::validate_runtime_subtree_path(@valid_subtree[..], 4u64));
+    let invalid_range_subtree: [u8; 2] = [
+        |abi_shapes|::PATH_SEGMENT_FIELD,
+        |abi_shapes|::PATH_SEGMENT_FIXED_RANGE
+    ];
+    require_true(!|abi_shapes|::validate_runtime_subtree_path(@invalid_range_subtree[..], 2u64));
+    let invalid_tag_subtree: [u8; 1] = [99u8];
+    require_true(!|abi_shapes|::validate_runtime_subtree_path(@invalid_tag_subtree[..], 1u64));
+
+    // All 12 TerminalLayoutError mappings + SUCCESS + unknown tag fail-closed.
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_SUCCESS) == |abi_shapes|::STORAGE_GEOMETRY_SUCCESS);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_UNKNOWN_TYPE) == |abi_shapes|::STORAGE_GEOMETRY_MISSING_TYPE);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_RECURSIVE_TYPE) == |abi_shapes|::STORAGE_GEOMETRY_RECURSIVE_TYPE);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_TYPE_TOO_LARGE) == |abi_shapes|::STORAGE_GEOMETRY_OVERFLOW);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_UNCLOSED_SCALAR) == |abi_shapes|::STORAGE_GEOMETRY_UNSUPPORTED_SCALAR);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_UNCLOSED_ARRAY_EXTENT) == |abi_shapes|::STORAGE_GEOMETRY_UNRESOLVED_LAYOUT);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_UNCLOSED_OWNED_SEQUENCE) == |abi_shapes|::STORAGE_GEOMETRY_UNRESOLVED_LAYOUT);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_UNCLOSED_TARGET_LAYOUT) == |abi_shapes|::STORAGE_GEOMETRY_UNRESOLVED_LAYOUT);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_REENTRANT_QUERY) == |abi_shapes|::STORAGE_GEOMETRY_UNRESOLVED_LAYOUT);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_INVALID_STORAGE_GEOMETRY) == |abi_shapes|::STORAGE_GEOMETRY_INVALID_RECORD_STORAGE);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_UNCLOSED_OPAQUE) == |abi_shapes|::STORAGE_GEOMETRY_UNSUPPORTED_TYPE);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_UNSUPPORTED_SUM) == |abi_shapes|::STORAGE_GEOMETRY_UNSUPPORTED_TYPE);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(|abi_shapes|::TERMINAL_LAYOUT_EMPTY_TYPE) == |abi_shapes|::STORAGE_GEOMETRY_UNSUPPORTED_TYPE);
+    require_true(|abi_shapes|::map_terminal_layout_error_to_geometry_error(99u8) == |abi_shapes|::STORAGE_GEOMETRY_UNSUPPORTED_TYPE);
+
+    // Native region geometry compatibility checks (mirrors `native_region_geometry_tests.rs`).
+    let aligned_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 16u16,
+        source_region_offset: 16u64,
+        source_region_bytes: 64u64,
+        source_layout_available: true,
+        source_is_byte_window_eligible: true
+    };
+    let target_thirty_two: |abi_shapes|::NativeRegionTargetDescriptor = |abi_shapes|::NativeRegionTargetDescriptor {
+        target_byte_size: 32u64,
+        target_alignment: 16u16,
+        target_layout_available: true,
+        target_contains_invalid_carrier: false
+    };
+    let full_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor { has_fixed_range: true, range_start: 0u64, range_end: 32u64 };
+    require_true(|abi_shapes|::storage_reference_compatibility_check(aligned_source, full_window, target_thirty_two, false, true));
+
+    // Negative twin: short 31-byte window and oversized 33-byte fixed-range window rejected (exact equality required for fixed ranges).
+    let short_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor { has_fixed_range: true, range_start: 0u64, range_end: 31u64 };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, short_window, target_thirty_two, false, true));
+    let oversized_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: true,
+        range_start: 0u64,
+        range_end: 33u64
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, oversized_window, target_thirty_two, false, true));
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, oversized_window, target_thirty_two, false, false));
+
+    // Negative twin: misaligned offset 24 for alignment 16 rejected.
+    let misaligned_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: true,
+        range_start: 8u64,
+        range_end: 40u64
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, misaligned_window, target_thirty_two, false, true));
+
+    // Negative twin: weaker enclosing container alignment (8 < 16) rejected.
+    let weak_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 8u16,
+        source_region_offset: 16u64,
+        source_region_bytes: 64u64,
+        source_layout_available: true,
+        source_is_byte_window_eligible: true
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(weak_source, full_window, target_thirty_two, false, true));
+
+    // Negative twin: inverted range and fixed-range with stored scalar (both byte-window and non-byte-window) rejected.
+    let inverted_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: true,
+        range_start: 32u64,
+        range_end: 16u64
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, inverted_window, target_thirty_two, false, true));
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, full_window, target_thirty_two, true, true));
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, full_window, target_thirty_two, true, false));
+
+    // Finding 2 regressions: zero alignment, non-power-of-two alignment (12 vs 8), layout unavailable, invalid carrier, u64 overflow, whole-field positive & misaligned negative.
+    let target_eight: |abi_shapes|::NativeRegionTargetDescriptor = |abi_shapes|::NativeRegionTargetDescriptor {
+        target_byte_size: 32u64,
+        target_alignment: 8u16,
+        target_layout_available: true,
+        target_contains_invalid_carrier: false
+    };
+    let non_power_of_two_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 12u16,
+        source_region_offset: 0u64,
+        source_region_bytes: 64u64,
+        source_layout_available: true,
+        source_is_byte_window_eligible: true
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(non_power_of_two_source, full_window, target_eight, false, true));
+
+    let zero_alignment_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 0u16,
+        source_region_offset: 0u64,
+        source_region_bytes: 64u64,
+        source_layout_available: true,
+        source_is_byte_window_eligible: true
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(zero_alignment_source, full_window, target_eight, false, true));
+
+    let zero_alignment_target: |abi_shapes|::NativeRegionTargetDescriptor = |abi_shapes|::NativeRegionTargetDescriptor {
+        target_byte_size: 32u64,
+        target_alignment: 0u16,
+        target_layout_available: true,
+        target_contains_invalid_carrier: false
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, full_window, zero_alignment_target, false, true));
+
+    let unavailable_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 16u16,
+        source_region_offset: 16u64,
+        source_region_bytes: 64u64,
+        source_layout_available: false,
+        source_is_byte_window_eligible: true
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(unavailable_source, full_window, target_thirty_two, false, true));
+
+    let unavailable_target: |abi_shapes|::NativeRegionTargetDescriptor = |abi_shapes|::NativeRegionTargetDescriptor {
+        target_byte_size: 32u64,
+        target_alignment: 16u16,
+        target_layout_available: false,
+        target_contains_invalid_carrier: false
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, full_window, unavailable_target, false, true));
+
+    let invalid_carrier_target: |abi_shapes|::NativeRegionTargetDescriptor = |abi_shapes|::NativeRegionTargetDescriptor {
+        target_byte_size: 32u64,
+        target_alignment: 16u16,
+        target_layout_available: true,
+        target_contains_invalid_carrier: true
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, full_window, invalid_carrier_target, false, true));
+
+    // Overflow & out-of-bounds fixed ranges: range_end == u64::MAX, range_end > source_region_bytes, source_region_offset + range_start overflow.
+    let maximum_end_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: true,
+        range_start: 0u64,
+        range_end: 18446744073709551615u64
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, maximum_end_window, target_thirty_two, false, true));
+
+    let beyond_extent_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: true,
+        range_start: 40u64,
+        range_end: 72u64
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, beyond_extent_window, target_thirty_two, false, true));
+
+    let near_maximum_offset_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 16u16,
+        source_region_offset: 18446744073709551600u64,
+        source_region_bytes: 64u64,
+        source_layout_available: true,
+        source_is_byte_window_eligible: true
+    };
+    let overflow_start_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: true,
+        range_start: 32u64,
+        range_end: 64u64
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(near_maximum_offset_source, overflow_start_window, target_thirty_two, false, true));
+
+    // Whole-field (has_fixed_range == false) positive & misaligned negative (`offset = 17` vs align `8`), plus exact size match when !is_byte_window.
+    let whole_field_window: |abi_shapes|::WindowSliceDescriptor = |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: false,
+        range_start: 0u64,
+        range_end: 0u64
+    };
+    let exact_whole_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 8u16,
+        source_region_offset: 16u64,
+        source_region_bytes: 32u64,
+        source_layout_available: true,
+        source_is_byte_window_eligible: false
+    };
+    require_true(|abi_shapes|::storage_reference_compatibility_check(exact_whole_source, whole_field_window, target_eight, false, false));
+    require_true(|abi_shapes|::storage_reference_compatibility_check(exact_whole_source, whole_field_window, target_eight, true, false));
+    // Whole-field non-byte-window requires exact byte size (64 != 32 rejected), while byte-window accepts 64 >= 32.
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(aligned_source, whole_field_window, target_eight, false, false));
+    require_true(|abi_shapes|::storage_reference_compatibility_check(aligned_source, whole_field_window, target_eight, false, true));
+
+    let misaligned_whole_source: |abi_shapes|::NativeRegionSourceDescriptor = |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: 8u16,
+        source_region_offset: 17u64,
+        source_region_bytes: 32u64,
+        source_layout_available: true,
+        source_is_byte_window_eligible: false
+    };
+    require_true(!|abi_shapes|::storage_reference_compatibility_check(misaligned_whole_source, whole_field_window, target_eight, false, false));
+}
+
+public machine test_prepare_function_signature_and_scalar_abis(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    // Positive: collect_integer_parameters filters out bool/callable/float and preserves indices.
+    let mixed_scalars: [|signature_preparation|::ScalarParameterInput; 4] = [
+        |signature_preparation|::ScalarParameterInput { value_id: 10u32, scalar_type: make_boolean_descriptor() },
+        |signature_preparation|::ScalarParameterInput {
+            value_id: 11u32,
+            scalar_type: make_fixed_integer(32u16, false, true)
+        },
+        |signature_preparation|::ScalarParameterInput {
+            value_id: 12u32,
+            scalar_type: make_float_descriptor(|abi_shapes|::FLOAT_FORMAT_BINARY64)
+        },
+        |signature_preparation|::ScalarParameterInput {
+            value_id: 13u32,
+            scalar_type: make_fixed_integer(64u16, true, true)
+        }
+    ];
+    let collected: |signature_preparation|::IntegerParametersResult = |signature_preparation|::collect_integer_parameters(
+        1u32,
+        @mixed_scalars[..],
+        4u64,
+        @mutable test_buffers.known_integers[..]
+    );
+    require_true(collected.status == |signature_preparation|::ABI_STATUS_SUCCESS && collected.count == 2u64);
+    require_true(test_buffers.known_integers[0u64].value_id == 11u32 && test_buffers.known_integers[0u64].parameter_index == 1u32);
+    require_true(test_buffers.known_integers[1u64].value_id == 13u32 && test_buffers.known_integers[1u64].parameter_index == 3u32);
+
+    // Positive: prepare_function_signature + derive_mixed_structural_scalar_function_abi.
+    let scalar_one: [|signature_preparation|::ScalarParameterInput; 1] = [|signature_preparation|::ScalarParameterInput { value_id: 20u32, scalar_type: make_fixed_integer(64u16, false, true) }];
+    let structural_one: [|signature_preparation|::StructuralParameterInput; 1] = [|signature_preparation|::StructuralParameterInput { place_id: 77u32, structural_type: 1u32, multiplicity: 0u8, access_kind: |abi_shapes|::STRUCTURAL_ACCESS_SHARED_BORROW, qualification_hash: 555u64 }];
+    let catalog: [|abi_shapes|::StructuralTypeLayoutEntry; 1] = [|abi_shapes|::StructuralTypeLayoutEntry { structural_type: 1u32, shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_RECORD, has_scalar_storage: false, is_internal_vector128: false, stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_SUCCESS, stored_shape: |abi_shapes|::ValueShape { value_class: |abi_shapes|::VALUE_CLASS_INTEGER_AGGREGATE, byte_size: 16u32, alignment: 8u16 }, has_slice_element: false, slice_element_type: 0u32 }];
+    let word_shape: |abi_shapes|::ValueShape = |abi_shapes|::ValueShape {
+        value_class: |abi_shapes|::VALUE_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let borrowed_shape: |abi_shapes|::ValueShape = |abi_shapes|::ValueShape {
+        value_class: |abi_shapes|::VALUE_CLASS_BORROWED_REFERENCE,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let plan_shapes: [|abi_shapes|::ValueShape; 2] = [word_shape, borrowed_shape];
+    let active_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 2u64,
+        has_result: true,
+        result_shape: word_shape
+    };
+    let scalar_result: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_SCALAR,
+        scalar_value_id: 30u32,
+        scalar_type: make_fixed_integer(64u16, false, true),
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    };
+
+    let mixed_abi: |signature_preparation|::MixedStructuralScalarAbiResult = |signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @structural_one[..],
+        1u64,
+        scalar_result,
+        @catalog[..],
+        1u64,
+        active_plan,
+        @plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(mixed_abi.status == |signature_preparation|::ABI_STATUS_SUCCESS && mixed_abi.scalar_parameter_count == 1u64 && mixed_abi.structural_parameter_count == 1u64
+        && mixed_abi.result_value_id == 30u32);
+    require_true(|signature_preparation|::find_structural_parameter_by_place(@test_buffers.prepared_structurals[..], 1u64, 77u32) == 0u64);
+    require_true(|signature_preparation|::find_structural_parameter_by_place(@test_buffers.prepared_structurals[..], 1u64, 99u32) == 1u64);
+
+    // Negative twin: plan missing result returns FIXED_SCALAR_PLAN_MISSING_RESULT.
+    let missing_result_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 2u64,
+        has_result: false,
+        result_shape: |abi_shapes|::empty_value_shape()
+    };
+    let mixed_missing_result: |signature_preparation|::MixedStructuralScalarAbiResult = |signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @structural_one[..],
+        1u64,
+        scalar_result,
+        @catalog[..],
+        1u64,
+        missing_result_plan,
+        @plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(mixed_missing_result.status == |signature_preparation|::ABI_STATUS_FIXED_SCALAR_PLAN_MISSING_RESULT);
+
+    // Positive & Negative twins for derive_fixed_scalar_function_abi.
+    let fixed_plan_shapes: [|abi_shapes|::ValueShape; 1] = [word_shape];
+    let fixed_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 1u64,
+        has_result: true,
+        result_shape: word_shape
+    };
+    let fixed_result: |signature_preparation|::FixedScalarAbiResult = |signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        scalar_result,
+        fixed_plan,
+        @fixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    );
+    require_true(fixed_result.status == |signature_preparation|::ABI_STATUS_SUCCESS && fixed_result.has_result && fixed_result.result_value_id == 30u32);
+
+    // Entry claims > 0 makes fixed scalar ABI NOT_APPLICABLE.
+    let fixed_with_claims: |signature_preparation|::FixedScalarAbiResult = |signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        1u64,
+        @scalar_one[..],
+        1u64,
+        scalar_result,
+        fixed_plan,
+        @fixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    );
+    require_true(fixed_with_claims.status == |signature_preparation|::ABI_STATUS_NOT_APPLICABLE);
+
+    // Unknown result_kind tag fails closed with INVALID_RESULT_KIND.
+    let bad_result_kind: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: 9u8,
+        scalar_value_id: 0u32,
+        scalar_type: make_boolean_descriptor(),
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    };
+    let fixed_bad_kind: |signature_preparation|::FixedScalarAbiResult = |signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        bad_result_kind,
+        fixed_plan,
+        @fixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    );
+    require_true(fixed_bad_kind.status == |signature_preparation|::ABI_STATUS_INVALID_RESULT_KIND);
+}
+
+public machine test_function_contract_instructions_and_plan_retention(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `function_contract.rs::tests::decomposition_keeps_its_instruction_slot_and_annotations`.
+    let nodes: [|signature_preparation|::OptimizationNodeSummary; 3] = [
+        |signature_preparation|::OptimizationNodeSummary {
+            has_psi_operation: true,
+            psi_operation: 2u32,
+            definition_count: 0u32,
+            single_definition_value: 0u32,
+            work_units: 1u64,
+            effect_input: 3u32,
+            effect_output: 3u32,
+            ownership_count: 0u32
+        },
+        |signature_preparation|::OptimizationNodeSummary {
+            has_psi_operation: true,
+            psi_operation: 3u32,
+            definition_count: 1u32,
+            single_definition_value: 11u32,
+            work_units: 1u64,
+            effect_input: 3u32,
+            effect_output: 3u32,
+            ownership_count: 0u32
+        },
+        // Terminator node
+        |signature_preparation|::OptimizationNodeSummary {
+            has_psi_operation: false,
+            psi_operation: 0u32,
+            definition_count: 0u32,
+            single_definition_value: 0u32,
+            work_units: 0u64,
+            effect_input: 3u32,
+            effect_output: 3u32,
+            ownership_count: 0u32
+        }
+    ];
+    let operations: [|signature_preparation|::TargetOperationSummary; 3] = [
+        |signature_preparation|::TargetOperationSummary { is_cleanup_call: false, operation_tag: 100u32 },
+        |signature_preparation|::TargetOperationSummary { is_cleanup_call: false, operation_tag: 101u32 },
+        |signature_preparation|::TargetOperationSummary { is_cleanup_call: true, operation_tag: 200u32 }
+    ];
+    let retained: |signature_preparation|::InstructionContractResult = |signature_preparation|::retain_block_instruction_contracts(
+        @nodes[..],
+        3u64,
+        @operations[..],
+        3u64,
+        @mutable test_buffers.retained_instructions[..]
+    );
+    require_true(retained.status == |signature_preparation|::CONTRACT_STATUS_SUCCESS && retained.ordinary_count == 2u64 && retained.total_count == 3u64);
+    require_true(test_buffers.retained_instructions[0u64].has_source && test_buffers.retained_instructions[0u64].psi_operation == 2u32 && !test_buffers.retained_instructions[0u64].has_result);
+    require_true(test_buffers.retained_instructions[1u64].has_source && test_buffers.retained_instructions[1u64].has_result && test_buffers.retained_instructions[1u64].result_value == 11u32);
+    require_true(!test_buffers.retained_instructions[2u64].has_source && test_buffers.retained_instructions[2u64].operation_tag == 200u32);
+
+    // Negative twins: empty block (NO_TERMINATOR), roster mismatch, multiple definitions, ordinary after cleanup.
+    let empty_result: |signature_preparation|::InstructionContractResult = |signature_preparation|::retain_block_instruction_contracts(
+        @nodes[..],
+        0u64,
+        @operations[..],
+        0u64,
+        @mutable test_buffers.retained_instructions[..]
+    );
+    require_true(empty_result.status == |signature_preparation|::CONTRACT_STATUS_NO_TERMINATOR);
+
+    let missing_operation: |signature_preparation|::InstructionContractResult = |signature_preparation|::retain_block_instruction_contracts(
+        @nodes[..],
+        3u64,
+        @operations[..],
+        1u64,
+        @mutable test_buffers.retained_instructions[..]
+    );
+    require_true(missing_operation.status == |signature_preparation|::CONTRACT_STATUS_ROSTER_MISMATCH);
+
+    let ordinary_after_cleanup_operations: [|signature_preparation|::TargetOperationSummary; 4] = [
+        operations[0u64],
+        operations[1u64],
+        operations[2u64],
+        |signature_preparation|::TargetOperationSummary { is_cleanup_call: false, operation_tag: 102u32 }
+    ];
+    let after_cleanup: |signature_preparation|::InstructionContractResult = |signature_preparation|::retain_block_instruction_contracts(
+        @nodes[..],
+        3u64,
+        @ordinary_after_cleanup_operations[..],
+        4u64,
+        @mutable test_buffers.retained_instructions[..]
+    );
+    require_true(after_cleanup.status == |signature_preparation|::CONTRACT_STATUS_ORDINARY_AFTER_CLEANUP);
+
+    // Function contract retention positive & negative twins.
+    let function_entries: [|signature_preparation|::FunctionContractInput; 2] = [
+        |signature_preparation|::FunctionContractInput {
+            source_machine: 1u32,
+            unit_machine: 1u32,
+            target_machine: 1u32,
+            has_mixed_structural_scalar_abi: false,
+            graph_parameter_count: 0u32,
+            declared_place_count: 1u32
+        },
+        |signature_preparation|::FunctionContractInput {
+            source_machine: 2u32,
+            unit_machine: 2u32,
+            target_machine: 2u32,
+            has_mixed_structural_scalar_abi: false,
+            graph_parameter_count: 0u32,
+            declared_place_count: 0u32
+        }
+    ];
+    let plan_retained: |signature_preparation|::FunctionContractResult = |signature_preparation|::retain_plan_function_contracts(
+        1u32,
+        2u64,
+        2u64,
+        2u64,
+        @function_entries[..],
+        @mutable test_buffers.structural_contract_flags[..]
+    );
+    require_true(plan_retained.status == |signature_preparation|::CONTRACT_STATUS_SUCCESS);
+    require_true(test_buffers.structural_contract_flags[0u64] && !test_buffers.structural_contract_flags[1u64]);
+
+    let roster_differs: |signature_preparation|::FunctionContractResult = |signature_preparation|::retain_plan_function_contracts(
+        1u32,
+        2u64,
+        1u64,
+        2u64,
+        @function_entries[..],
+        @mutable test_buffers.structural_contract_flags[..]
+    );
+    require_true(roster_differs.status == |signature_preparation|::CONTRACT_STATUS_FUNCTION_ROSTER_DIFFERS && roster_differs.offending_machine == 1u32);
+}
+
+public machine test_unsupported_scalar_boundary_calls(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    // Positive: all 8 allowed builtin realizations and NormalizedForeignCall permit scalar arguments.
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(|signature_preparation|::REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL, 0u8));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_HOSTED_EXIT_PROCESS_I32
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_HOSTED_WRITE_BYTE_I32
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_ACCESSOR_SCALAR_ACCESS
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_RUN_PARTITION
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_RUN_SLICE
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_BYTE_RUN
+    ));
+    require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_ZEROED_RUN
+    ));
+
+    // Negative twins: disallowed builtins and invalid tags fail closed.
+    require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_CLAIM_COMPLETION_ONLY
+    ));
+    require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_LINUX_WRITE_LINE
+    ));
+    require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(
+        |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+        |signature_preparation|::BUILTIN_HOSTED_READ_BYTE
+    ));
+    require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(2u8, 0u8));
+    require_true(!|signature_preparation|::realization_allows_scalar_boundary_arguments(|signature_preparation|::REALIZATION_FAMILY_BUILTIN, 99u8));
+
+    let operations: [|signature_preparation|::BoundaryCallOperationEntry; 3] = [
+        // 0: zero scalar arguments -> allowed regardless of realization
+        |signature_preparation|::BoundaryCallOperationEntry {
+            is_boundary_call: true,
+            psi_operation: 10u32,
+            boundary_id: 1u32,
+            scalar_argument_count: 0u32
+        },
+        // 1: scalar args covered by selected_calls -> allowed
+        |signature_preparation|::BoundaryCallOperationEntry {
+            is_boundary_call: true,
+            psi_operation: 11u32,
+            boundary_id: 2u32,
+            scalar_argument_count: 2u32
+        },
+        // 2: scalar args on disallowed ClaimCompletionOnly -> unsupported!
+        |signature_preparation|::BoundaryCallOperationEntry {
+            is_boundary_call: true,
+            psi_operation: 12u32,
+            boundary_id: 3u32,
+            scalar_argument_count: 1u32
+        }
+    ];
+    let settlements: [|signature_preparation|::SettlementRealizationEntry; 2] = [
+        |signature_preparation|::SettlementRealizationEntry {
+            boundary_id: 1u32,
+            realization_family: |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+            builtin_kind: |signature_preparation|::BUILTIN_CLAIM_COMPLETION_ONLY
+        },
+        |signature_preparation|::SettlementRealizationEntry {
+            boundary_id: 3u32,
+            realization_family: |signature_preparation|::REALIZATION_FAMILY_BUILTIN,
+            builtin_kind: |signature_preparation|::BUILTIN_CLAIM_COMPLETION_ONLY
+        }
+    ];
+    let selected_calls: [|signature_preparation|::SelectedCallKey; 1] = [|signature_preparation|::SelectedCallKey { machine_id: 5u32, invocation_site_kind: |signature_preparation|::INVOCATION_SITE_OPERATION, invocation_site_id: 11u32, boundary_id: 2u32 }];
+
+    // First 2 operations pass cleanly.
+    let allowed_prefix: |signature_preparation|::UnsupportedScalarCallResult = |signature_preparation|::find_unsupported_scalar_boundary_call(
+        5u32,
+        @operations[..],
+        2u64,
+        @settlements[..],
+        2u64,
+        @selected_calls[..],
+        1u64
+    );
+    require_true(!allowed_prefix.found_unsupported);
+
+    // Full 3 operations catch operation 12 / boundary 3.
+    let unsupported_call: |signature_preparation|::UnsupportedScalarCallResult = |signature_preparation|::find_unsupported_scalar_boundary_call(
+        5u32,
+        @operations[..],
+        3u64,
+        @settlements[..],
+        2u64,
+        @selected_calls[..],
+        1u64
+    );
+    require_true(unsupported_call.found_unsupported && unsupported_call.psi_operation == 12u32 && unsupported_call.boundary_id == 3u32);
+
+    // Positive twin: NormalizedForeignCall in settlements permits scalar arguments without appearing in selected_calls.
+    let foreign_operation: [|signature_preparation|::BoundaryCallOperationEntry; 1] = [|signature_preparation|::BoundaryCallOperationEntry { is_boundary_call: true, psi_operation: 20u32, boundary_id: 40u32, scalar_argument_count: 1u32 }];
+    let foreign_settlement: [|signature_preparation|::SettlementRealizationEntry; 1] = [|signature_preparation|::SettlementRealizationEntry { boundary_id: 40u32, realization_family: |signature_preparation|::REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL, builtin_kind: 0u8 }];
+    let empty_selected_calls: [|signature_preparation|::SelectedCallKey; 0] = [];
+    let allowed_foreign: |signature_preparation|::UnsupportedScalarCallResult = |signature_preparation|::find_unsupported_scalar_boundary_call(
+        5u32,
+        @foreign_operation[..],
+        1u64,
+        @foreign_settlement[..],
+        1u64,
+        @empty_selected_calls[..],
+        0u64
+    );
+    require_true(!allowed_foreign.found_unsupported);
+
+    // Negative twin: missing settlement (unknown boundary ID 999) fails closed as unsupported.
+    let missing_settlement_operation: [|signature_preparation|::BoundaryCallOperationEntry; 1] = [|signature_preparation|::BoundaryCallOperationEntry { is_boundary_call: true, psi_operation: 21u32, boundary_id: 999u32, scalar_argument_count: 1u32 }];
+    let missing_settlement_result: |signature_preparation|::UnsupportedScalarCallResult = |signature_preparation|::find_unsupported_scalar_boundary_call(
+        5u32,
+        @missing_settlement_operation[..],
+        1u64,
+        @foreign_settlement[..],
+        1u64,
+        @empty_selected_calls[..],
+        0u64
+    );
+    require_true(missing_settlement_result.found_unsupported && missing_settlement_result.psi_operation == 21u32 && missing_settlement_result.boundary_id == 999u32);
+}
+
+public machine test_direct_signature_preparation_borrowed_layouts_and_contracts(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    // 1. lookup_borrowed_storage_layout: positive found + negative not-found + negative layout_count > layouts.length.
+    let borrowed_layouts: [|abi_shapes|::BorrowedStorageLayoutEntry; 2] = [
+        |abi_shapes|::BorrowedStorageLayoutEntry {
+            structural_type: 10u32,
+            byte_size: 24u32,
+            alignment: 8u16,
+            field_count: 3u32,
+            opaque_region_count: 1u32
+        },
+        |abi_shapes|::BorrowedStorageLayoutEntry {
+            structural_type: 20u32,
+            byte_size: 16u32,
+            alignment: 4u16,
+            field_count: 2u32,
+            opaque_region_count: 0u32
+        }
+    ];
+    let found_layout: |abi_shapes|::BorrowedLayoutLookupResult = |abi_shapes|::lookup_borrowed_storage_layout(@borrowed_layouts[..], 2u64, 20u32);
+    require_true(found_layout.found && found_layout.layout.byte_size == 16u32 && found_layout.layout.alignment == 4u16 && found_layout.layout.field_count == 2u32
+        && found_layout.layout.opaque_region_count == 0u32);
+    require_true(!|abi_shapes|::lookup_borrowed_storage_layout(@borrowed_layouts[..], 2u64, 99u32).found);
+    require_true(!|abi_shapes|::lookup_borrowed_storage_layout(@borrowed_layouts[..], 3u64, 10u32).found);
+
+    // 2. formal_storage_shape: borrowed slice element positive + missing element + invalid access + layout error + capacity exceeded.
+    let word_shape: |abi_shapes|::ValueShape = |abi_shapes|::ValueShape {
+        value_class: |abi_shapes|::VALUE_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let vector_aggregate_shape: |abi_shapes|::ValueShape = |abi_shapes|::ValueShape {
+        value_class: |abi_shapes|::VALUE_CLASS_INTEGER_AGGREGATE,
+        byte_size: 16u32,
+        alignment: 16u16
+    };
+    let borrowed_reference_shape: |abi_shapes|::ValueShape = |abi_shapes|::ValueShape {
+        value_class: |abi_shapes|::VALUE_CLASS_BORROWED_REFERENCE,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let extended_catalog: [|abi_shapes|::StructuralTypeLayoutEntry; 4] = [
+        // 1: Record (valid, vector128-eligible 16B)
+        |abi_shapes|::StructuralTypeLayoutEntry {
+            structural_type: 1u32,
+            shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_RECORD,
+            has_scalar_storage: false,
+            is_internal_vector128: true,
+            stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_SUCCESS,
+            stored_shape: vector_aggregate_shape,
+            has_slice_element: false,
+            slice_element_type: 0u32
+        },
+        // 2: ElementView borrowed slice with present element type 1
+        |abi_shapes|::StructuralTypeLayoutEntry {
+            structural_type: 2u32,
+            shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_ELEMENT_VIEW_BORROWED,
+            has_scalar_storage: false,
+            is_internal_vector128: false,
+            stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_SUCCESS,
+            stored_shape: borrowed_reference_shape,
+            has_slice_element: true,
+            slice_element_type: 1u32
+        },
+        // 3: ElementView borrowed slice with missing element type 999
+        |abi_shapes|::StructuralTypeLayoutEntry {
+            structural_type: 3u32,
+            shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_ELEMENT_VIEW_BORROWED,
+            has_scalar_storage: false,
+            is_internal_vector128: false,
+            stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_SUCCESS,
+            stored_shape: borrowed_reference_shape,
+            has_slice_element: true,
+            slice_element_type: 999u32
+        },
+        // 4: Record with stored layout error
+        |abi_shapes|::StructuralTypeLayoutEntry {
+            structural_type: 4u32,
+            shape_kind: |abi_shapes|::STRUCTURAL_SHAPE_RECORD,
+            has_scalar_storage: false,
+            is_internal_vector128: false,
+            stored_layout_error: |abi_shapes|::TERMINAL_LAYOUT_RECURSIVE_TYPE,
+            stored_shape: |abi_shapes|::empty_value_shape(),
+            has_slice_element: false,
+            slice_element_type: 0u32
+        }
+    ];
+
+    let borrowed_slice_shape: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::formal_storage_shape(
+        @extended_catalog[..],
+        4u64,
+        2u32,
+        |abi_shapes|::STRUCTURAL_ACCESS_SHARED_BORROW
+    );
+    require_true(borrowed_slice_shape.status == |abi_shapes|::SIGNATURE_STATUS_SUCCESS && borrowed_slice_shape.result_shape.value_class == |abi_shapes|::VALUE_CLASS_INTEGER
+        && borrowed_slice_shape.result_shape.byte_size == 16u32 && borrowed_slice_shape.result_shape.alignment == 8u16);
+
+    let missing_slice_element: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::formal_storage_shape(
+        @extended_catalog[..],
+        4u64,
+        3u32,
+        |abi_shapes|::STRUCTURAL_ACCESS_SHARED_BORROW
+    );
+    require_true(missing_slice_element.status == |abi_shapes|::SIGNATURE_STATUS_UNKNOWN_TYPE && missing_slice_element.offending_type == 999u32);
+
+    require_true(|abi_shapes|::formal_storage_shape(@extended_catalog[..], 4u64, 1u32, 99u8).status == |abi_shapes|::SIGNATURE_STATUS_INVALID_ACCESS);
+    require_true(|abi_shapes|::formal_storage_shape(@extended_catalog[..], 4u64, 4u32, |abi_shapes|::STRUCTURAL_ACCESS_OWNED).status == |abi_shapes|::SIGNATURE_STATUS_LAYOUT_ERROR);
+    require_true(|abi_shapes|::formal_storage_shape(@extended_catalog[..], 5u64, 1u32, |abi_shapes|::STRUCTURAL_ACCESS_OWNED).status == |abi_shapes|::SIGNATURE_STATUS_CAPACITY_EXCEEDED);
+
+    // Finding 3: derive_structural_call_signature rejects catalog_count > type_catalog.length upfront even when formal_count == 0.
+    let empty_shapes: [|abi_shapes|::ValueShape; 0] = [];
+    let empty_formals: [|abi_shapes|::StructuralFormalInput; 0] = [];
+    let bad_catalog_bound: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+        @empty_shapes[..],
+        0u64,
+        @empty_formals[..],
+        0u64,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        @extended_catalog[..],
+        5u64,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @mutable test_buffers.derived_shapes[..]
+    );
+    require_true(bad_catalog_bound.status == |abi_shapes|::SIGNATURE_STATUS_CAPACITY_EXCEEDED);
+
+    // 3. Direct prepare_function_signature calls covering all branches and status codes.
+    let scalar_one: [|signature_preparation|::ScalarParameterInput; 1] = [|signature_preparation|::ScalarParameterInput { value_id: 20u32, scalar_type: make_fixed_integer(64u16, false, true) }];
+    let empty_scalars: [|signature_preparation|::ScalarParameterInput; 0] = [];
+    let empty_structurals: [|signature_preparation|::StructuralParameterInput; 0] = [];
+    let structural_one: [|signature_preparation|::StructuralParameterInput; 1] = [|signature_preparation|::StructuralParameterInput { place_id: 77u32, structural_type: 1u32, multiplicity: 0u8, access_kind: |abi_shapes|::STRUCTURAL_ACCESS_SHARED_BORROW, qualification_hash: 555u64 }];
+    let single_word_plan_shapes: [|abi_shapes|::ValueShape; 1] = [word_shape];
+    let mixed_plan_shapes: [|abi_shapes|::ValueShape; 2] = [word_shape, borrowed_reference_shape];
+    let scalar_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 1u64,
+        has_result: true,
+        result_shape: word_shape
+    };
+    let scalar_result_input: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_SCALAR,
+        scalar_value_id: 30u32,
+        scalar_type: make_fixed_integer(64u16, false, true),
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    };
+
+    // (a) has_scalar_abi = true positive + negative (ABI_STATUS_UNIT_SCALAR_CALL_TARGET_ABI_MISMATCH on policy mismatch).
+    let direct_scalar_abi_valid: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        true,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(direct_scalar_abi_valid.status == |signature_preparation|::ABI_STATUS_SUCCESS && direct_scalar_abi_valid.scalar_count == 1u64
+        && direct_scalar_abi_valid.has_result);
+
+    let win64_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_WIN64,
+        parameter_count: 1u64,
+        has_result: true,
+        result_shape: word_shape
+    };
+    let direct_scalar_abi_mismatch: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        true,
+        win64_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(direct_scalar_abi_mismatch.status == |signature_preparation|::ABI_STATUS_UNIT_SCALAR_CALL_TARGET_ABI_MISMATCH);
+
+    // Finding 3: has_scalar_abi = false rejects mismatched active_plan.calling_policy and invalid calling_policy tag with SIGNATURE_ERROR!
+    let direct_non_scalar_policy_mismatch: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        win64_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(direct_non_scalar_policy_mismatch.status == |signature_preparation|::ABI_STATUS_SIGNATURE_ERROR);
+
+    let invalid_policy_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: 99u8,
+        parameter_count: 1u64,
+        has_result: true,
+        result_shape: word_shape
+    };
+    let direct_invalid_plan_policy: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        invalid_policy_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(direct_invalid_plan_policy.status == |signature_preparation|::ABI_STATUS_SIGNATURE_ERROR);
+
+    // (b) FUNCTION_RESULT_STRUCTURAL positive (with vector128 promotion) + negative (structural_home_valid = false).
+    let vector128_shape: |abi_shapes|::ValueShape = |abi_shapes|::ValueShape {
+        value_class: |abi_shapes|::VALUE_CLASS_VECTOR128,
+        byte_size: 16u32,
+        alignment: 16u16
+    };
+    let structural_result_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 0u64,
+        has_result: true,
+        result_shape: vector128_shape
+    };
+    let structural_result_valid: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_STRUCTURAL,
+        scalar_value_id: 0u32,
+        scalar_type: make_boolean_descriptor(),
+        structural_type: 1u32,
+        structural_home_valid: true,
+        structural_home_shape: vector_aggregate_shape
+    };
+    let prepared_structural_result: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @empty_scalars[..],
+        0u64,
+        @empty_structurals[..],
+        0u64,
+        structural_result_valid,
+        @extended_catalog[..],
+        4u64,
+        true,
+        structural_result_plan,
+        @empty_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(prepared_structural_result.status == |signature_preparation|::ABI_STATUS_SUCCESS && prepared_structural_result.has_result && prepared_structural_result.result_shape.value_class == |abi_shapes|::VALUE_CLASS_VECTOR128);
+
+    let structural_result_invalid_home: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_STRUCTURAL,
+        scalar_value_id: 0u32,
+        scalar_type: make_boolean_descriptor(),
+        structural_type: 1u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    };
+    let prepared_invalid_home: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @empty_scalars[..],
+        0u64,
+        @empty_structurals[..],
+        0u64,
+        structural_result_invalid_home,
+        @extended_catalog[..],
+        4u64,
+        false,
+        structural_result_plan,
+        @empty_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(prepared_invalid_home.status == |signature_preparation|::ABI_STATUS_SIGNATURE_ERROR);
+
+    // (c) VALUE_TYPE_MISMATCH (unclosed scalar parameter & unclosed scalar result), UNIT_FUNCTION_HAS_SCALAR_PARAMETERS (unbounded scalar),
+    //     FUNCTION_RESULT_SCALAR fallback SIGNATURE_ERROR (unbounded scalar result), ABI_PARAMETER_COUNT_MISMATCH,
+    //     UNSUPPORTED_SCALAR_PARAMETER_PLACEMENT, CAPACITY_EXCEEDED.
+    let unclosed_scalar_parameter: [|signature_preparation|::ScalarParameterInput; 1] = [|signature_preparation|::ScalarParameterInput { value_id: 88u32, scalar_type: make_fixed_integer(32u16, false, false) }];
+    let unclosed_parameter_result: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @unclosed_scalar_parameter[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(unclosed_parameter_result.status == |signature_preparation|::ABI_STATUS_VALUE_TYPE_MISMATCH && unclosed_parameter_result.offending_id == 88u32);
+
+    let unclosed_scalar_result_input: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_SCALAR,
+        scalar_value_id: 91u32,
+        scalar_type: make_fixed_integer(32u16, false, false),
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    };
+    let unclosed_result_status: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        unclosed_scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(unclosed_result_status.status == |signature_preparation|::ABI_STATUS_VALUE_TYPE_MISMATCH && unclosed_result_status.offending_id == 91u32);
+
+    let unbounded_scalar_descriptor: |abi_shapes|::ScalarTypeDescriptor = |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_UNBOUNDED,
+        integer_sign: |abi_shapes|::INTEGER_SIGN_SIGNED,
+        integer_bits: 0u16,
+        float_format: 0u8,
+        is_closed: true
+    };
+    let unbounded_scalar_result_input: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_SCALAR,
+        scalar_value_id: 92u32,
+        scalar_type: unbounded_scalar_descriptor,
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    };
+    let unbounded_result_status: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        unbounded_scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(unbounded_result_status.status == |signature_preparation|::ABI_STATUS_SIGNATURE_ERROR && unbounded_result_status.offending_id == 92u32);
+
+    let unbounded_scalar_parameter: [|signature_preparation|::ScalarParameterInput; 1] = [|signature_preparation|::ScalarParameterInput { value_id: 89u32, scalar_type: unbounded_scalar_descriptor }];
+    let unsupported_parameter_result: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @unbounded_scalar_parameter[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(unsupported_parameter_result.status == |signature_preparation|::ABI_STATUS_UNIT_FUNCTION_HAS_SCALAR_PARAMETERS);
+
+    let wrong_count_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 2u64,
+        has_result: true,
+        result_shape: word_shape
+    };
+    let count_mismatch_result: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        wrong_count_plan,
+        @mixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(count_mismatch_result.status == |signature_preparation|::ABI_STATUS_ABI_PARAMETER_COUNT_MISMATCH);
+
+    let mismatched_placement_shapes: [|abi_shapes|::ValueShape; 1] = [|abi_shapes|::ValueShape { value_class: |abi_shapes|::VALUE_CLASS_FLOAT, byte_size: 8u32, alignment: 8u16 }];
+    let placement_mismatch_result: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        false,
+        scalar_plan,
+        @mismatched_placement_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(placement_mismatch_result.status == |signature_preparation|::ABI_STATUS_UNSUPPORTED_SCALAR_PARAMETER_PLACEMENT && placement_mismatch_result.offending_id == 20u32);
+
+    let capacity_exceeded_result: |signature_preparation|::PreparedSignatureResult = |signature_preparation|::prepare_function_signature(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        5u64,
+        false,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    );
+    require_true(capacity_exceeded_result.status == |signature_preparation|::ABI_STATUS_CAPACITY_EXCEEDED);
+
+    // 4. derive_fixed_scalar_function_abi: positive FUNCTION_RESULT_UNIT with normalized empty result_shape + negative twins.
+    let unit_result_input: |signature_preparation|::FunctionResultInput = |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_UNIT,
+        scalar_value_id: 0u32,
+        scalar_type: make_boolean_descriptor(),
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    };
+    let unit_plan_with_stale_shape: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 1u64,
+        has_result: false,
+        result_shape: word_shape
+    };
+    let fixed_unit_result: |signature_preparation|::FixedScalarAbiResult = |signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        unit_result_input,
+        unit_plan_with_stale_shape,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    );
+    require_true(fixed_unit_result.status == |signature_preparation|::ABI_STATUS_SUCCESS && !fixed_unit_result.has_result && |abi_shapes|::value_shapes_equal(
+        fixed_unit_result.result_shape,
+        |abi_shapes|::empty_value_shape()
+    ));
+
+    require_true(|signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        scalar_result_input,
+        invalid_policy_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    ).status == |signature_preparation|::ABI_STATUS_SIGNATURE_ERROR);
+
+    require_true(|signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        1u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        scalar_result_input,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    ).status == |signature_preparation|::ABI_STATUS_NOT_APPLICABLE);
+
+    require_true(|signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        scalar_result_input,
+        unit_plan_with_stale_shape,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    ).status == |signature_preparation|::ABI_STATUS_FIXED_SCALAR_PLAN_MISSING_RESULT);
+
+    require_true(|signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        scalar_result_input,
+        wrong_count_plan,
+        @mixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    ).status == |signature_preparation|::ABI_STATUS_ABI_PARAMETER_COUNT_MISMATCH);
+
+    require_true(|signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        0u64,
+        0u64,
+        @scalar_one[..],
+        1u64,
+        scalar_result_input,
+        scalar_plan,
+        @mismatched_placement_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.prepared_scalars[..]
+    ).status == |signature_preparation|::ABI_STATUS_UNSUPPORTED_SCALAR_PARAMETER_PLACEMENT);
+
+    // 5. derive_mixed_structural_scalar_function_abi negative twins (NOT_APPLICABLE + Finding 3 invalid/mismatched policy SIGNATURE_ERROR).
+    let mixed_plan: |signature_preparation|::EvaluatedCallPlan = |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        parameter_count: 2u64,
+        has_result: true,
+        result_shape: word_shape
+    };
+    require_true(|signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        mixed_plan,
+        @mixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    ).status == |signature_preparation|::ABI_STATUS_NOT_APPLICABLE);
+
+    require_true(|signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @structural_one[..],
+        1u64,
+        unit_result_input,
+        @extended_catalog[..],
+        4u64,
+        mixed_plan,
+        @mixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    ).status == |signature_preparation|::ABI_STATUS_NOT_APPLICABLE);
+
+    // Prepare failure (e.g., wrong parameter count) in mixed ABI yields NOT_APPLICABLE.
+    require_true(|signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @structural_one[..],
+        1u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        scalar_plan,
+        @single_word_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    ).status == |signature_preparation|::ABI_STATUS_NOT_APPLICABLE);
+
+    // Finding 3: invalid policy or mismatched active_plan.calling_policy MUST return SIGNATURE_ERROR, never swallowed into NOT_APPLICABLE.
+    require_true(|signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        99u8,
+        false,
+        @scalar_one[..],
+        1u64,
+        @empty_structurals[..],
+        0u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        mixed_plan,
+        @mixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    ).status == |signature_preparation|::ABI_STATUS_SIGNATURE_ERROR);
+
+    require_true(|signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        |abi_shapes|::CALLING_POLICY_SYSTEM_V_AMD64,
+        false,
+        @scalar_one[..],
+        1u64,
+        @structural_one[..],
+        1u64,
+        scalar_result_input,
+        @extended_catalog[..],
+        4u64,
+        win64_plan,
+        @mixed_plan_shapes[..],
+        @mutable test_buffers.scratch_scalar_shapes[..],
+        @mutable test_buffers.scratch_formals[..],
+        @mutable test_buffers.scratch_signature_shapes[..],
+        @mutable test_buffers.prepared_scalars[..],
+        @mutable test_buffers.prepared_structurals[..]
+    ).status == |signature_preparation|::ABI_STATUS_SIGNATURE_ERROR);
+
+    // Advisory 1: collect_integer_parameters rejects invalid sub-tags (bad float format, bad integer carrier).
+    let bad_subtag_scalars: [|signature_preparation|::ScalarParameterInput; 1] = [|signature_preparation|::ScalarParameterInput { value_id: 50u32, scalar_type: make_float_descriptor(9u8) }];
+    require_true(|signature_preparation|::collect_integer_parameters(1u32, @bad_subtag_scalars[..], 1u64, @mutable test_buffers.known_integers[..]).status == |signature_preparation|::ABI_STATUS_VALUE_TYPE_MISMATCH);
+
+    // 6. retain_block_instruction_contracts & retain_plan_function_contracts missing error codes.
+    let single_operation: [|signature_preparation|::TargetOperationSummary; 1] = [|signature_preparation|::TargetOperationSummary { is_cleanup_call: false, operation_tag: 100u32 }];
+    let multiple_definition_nodes: [|signature_preparation|::OptimizationNodeSummary; 2] = [
+        |signature_preparation|::OptimizationNodeSummary {
+            has_psi_operation: true,
+            psi_operation: 2u32,
+            definition_count: 2u32,
+            single_definition_value: 11u32,
+            work_units: 1u64,
+            effect_input: 3u32,
+            effect_output: 3u32,
+            ownership_count: 0u32
+        },
+        |signature_preparation|::OptimizationNodeSummary {
+            has_psi_operation: false,
+            psi_operation: 0u32,
+            definition_count: 0u32,
+            single_definition_value: 0u32,
+            work_units: 0u64,
+            effect_input: 3u32,
+            effect_output: 3u32,
+            ownership_count: 0u32
+        }
+    ];
+    require_true(|signature_preparation|::retain_block_instruction_contracts(
+        @multiple_definition_nodes[..],
+        2u64,
+        @single_operation[..],
+        1u64,
+        @mutable test_buffers.retained_instructions[..]
+    ).status == |signature_preparation|::CONTRACT_STATUS_MULTIPLE_SCALAR_DEFINITIONS);
+
+    let missing_operation_identity_nodes: [|signature_preparation|::OptimizationNodeSummary; 2] = [
+        |signature_preparation|::OptimizationNodeSummary {
+            has_psi_operation: false,
+            psi_operation: 0u32,
+            definition_count: 0u32,
+            single_definition_value: 0u32,
+            work_units: 1u64,
+            effect_input: 3u32,
+            effect_output: 3u32,
+            ownership_count: 0u32
+        },
+        multiple_definition_nodes[1u64]
+    ];
+    require_true(|signature_preparation|::retain_block_instruction_contracts(
+        @missing_operation_identity_nodes[..],
+        2u64,
+        @single_operation[..],
+        1u64,
+        @mutable test_buffers.retained_instructions[..]
+    ).status == |signature_preparation|::CONTRACT_STATUS_MISSING_OPERATION_IDENTITY);
+
+    require_true(|signature_preparation|::retain_block_instruction_contracts(
+        @multiple_definition_nodes[..],
+        9u64,
+        @single_operation[..],
+        1u64,
+        @mutable test_buffers.retained_instructions[..]
+    ).status == |signature_preparation|::CONTRACT_STATUS_CAPACITY_EXCEEDED);
+
+    let differing_function_entries: [|signature_preparation|::FunctionContractInput; 1] = [|signature_preparation|::FunctionContractInput { source_machine: 1u32, unit_machine: 2u32, target_machine: 1u32, has_mixed_structural_scalar_abi: false, graph_parameter_count: 0u32, declared_place_count: 0u32 }];
+    require_true(|signature_preparation|::retain_plan_function_contracts(
+        1u32,
+        1u64,
+        1u64,
+        1u64,
+        @differing_function_entries[..],
+        @mutable test_buffers.structural_contract_flags[..]
+    ).status == |signature_preparation|::CONTRACT_STATUS_FUNCTION_IDENTITY_DIFFERS);
+
+    require_true(|signature_preparation|::retain_plan_function_contracts(
+        1u32,
+        9u64,
+        9u64,
+        9u64,
+        @differing_function_entries[..],
+        @mutable test_buffers.structural_contract_flags[..]
+    ).status == |signature_preparation|::CONTRACT_STATUS_CAPACITY_EXCEEDED);
+}

@@ -1,0 +1,1069 @@
+// Canonical tag vocabularies, flat structural layout tables, alignment
+// arithmetic, scalar storage codecs, and borrowed-slice / opaque transport
+// leaf rules for target-lowering structural layout.
+//
+// Mirrors `target_lowering/structural_layout/structural_layout.rs` (lines
+// 15-56, 377-457, 1115-1117) plus upstream `terminal_layout` / `authored_storage`
+// leaf rules with total structural termination proofs and fail-closed tag/bounds validation.
+// Lowering status and error codes.
+public const LOWERING_STATUS_SUCCESS: u8 = 0u8;
+public const LOWERING_ERROR_RECURSIVE_STRUCTURAL_TYPE: u8 = 1u8;
+public const LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE: u8 = 2u8;
+public const LOWERING_ERROR_UNCLOSED_TARGET_LAYOUT: u8 = 3u8;
+public const LOWERING_ERROR_UNCLOSED_ARRAY_EXTENT: u8 = 4u8;
+public const LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE: u8 = 5u8;
+public const LOWERING_ERROR_EMPTY_STRUCTURAL_TYPE: u8 = 6u8;
+public const LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM: u8 = 7u8;
+public const LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE: u8 = 8u8;
+public const LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT: u8 = 9u8;
+public const LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED: u8 = 10u8;
+public const LOWERING_ERROR_INVALID_TAG_OR_TABLE: u8 = 11u8;
+
+// TerminalLayoutError codes (calling_conventions::terminal_layout).
+public const TERMINAL_LAYOUT_STATUS_SUCCESS: u8 = 0u8;
+public const TERMINAL_LAYOUT_ERROR_RECURSIVE_STRUCTURAL_TYPE: u8 = 1u8;
+public const TERMINAL_LAYOUT_ERROR_UNKNOWN_STRUCTURAL_TYPE: u8 = 2u8;
+public const TERMINAL_LAYOUT_ERROR_UNCLOSED_TARGET_LAYOUT: u8 = 3u8;
+public const TERMINAL_LAYOUT_ERROR_UNCLOSED_ARRAY_EXTENT: u8 = 4u8;
+public const TERMINAL_LAYOUT_ERROR_UNCLOSED_OWNED_SEQUENCE: u8 = 5u8;
+public const TERMINAL_LAYOUT_ERROR_STRUCTURAL_TYPE_TOO_LARGE: u8 = 6u8;
+public const TERMINAL_LAYOUT_ERROR_EMPTY_STRUCTURAL_TYPE: u8 = 7u8;
+public const TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM: u8 = 8u8;
+public const TERMINAL_LAYOUT_ERROR_UNCLOSED_SCALAR_TYPE: u8 = 9u8;
+public const TERMINAL_LAYOUT_ERROR_UNCLOSED_OPAQUE_REPRESENTATION: u8 = 10u8;
+public const TERMINAL_LAYOUT_ERROR_INVALID_STORAGE_GEOMETRY: u8 = 11u8;
+public const TERMINAL_LAYOUT_ERROR_REENTRANT_LAYOUT_QUERY: u8 = 12u8;
+
+// Structural access modes.
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+public const ACCESS_NONE: u8 = 4u8;
+
+// Scalar type descriptor tags.
+public const SCALAR_KIND_BOOLEAN: u8 = 0u8;
+public const SCALAR_KIND_FIXED_INTEGER: u8 = 1u8;
+public const SCALAR_KIND_ADDRESS_INTEGER: u8 = 2u8;
+public const SCALAR_KIND_FLOAT32: u8 = 3u8;
+public const SCALAR_KIND_FLOAT64: u8 = 4u8;
+public const SCALAR_KIND_CALLABLE: u8 = 5u8;
+public const SCALAR_KIND_SYMBOLIC_OR_UNCLOSED: u8 = 6u8;
+
+public const SCALAR_SIGN_UNSIGNED: u8 = 0u8;
+public const SCALAR_SIGN_SIGNED: u8 = 1u8;
+
+// Structural type shape tags.
+public const SHAPE_KIND_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_KIND_RECORD: u8 = 1u8;
+public const SHAPE_KIND_SUM: u8 = 2u8;
+public const SHAPE_KIND_MIXED: u8 = 3u8;
+public const SHAPE_KIND_TARGET_SUM: u8 = 4u8;
+public const SHAPE_KIND_FIXED_ARRAY: u8 = 5u8;
+public const SHAPE_KIND_ELEMENT_VIEW: u8 = 6u8;
+public const SHAPE_KIND_BYTE_SEQUENCE: u8 = 7u8;
+public const SHAPE_KIND_REFERENCE: u8 = 8u8;
+public const SHAPE_KIND_ATOMIC_CELL: u8 = 9u8;
+public const SHAPE_KIND_OPAQUE: u8 = 10u8;
+public const SHAPE_KIND_BORROWING_OPAQUE: u8 = 11u8;
+
+// ByteSequenceCarrier kinds.
+public const BYTE_CARRIER_BOUNDED_OWNED: u8 = 0u8;
+public const BYTE_CARRIER_BOUNDED_VIEW: u8 = 1u8;
+public const BYTE_CARRIER_BORROWED_VIEW: u8 = 2u8;
+
+// StructuralFieldType kinds.
+public const FIELD_TYPE_SCALAR: u8 = 0u8;
+public const FIELD_TYPE_ATOMIC: u8 = 1u8;
+public const FIELD_TYPE_ATOMIC_BOUNDED_INTEGER: u8 = 2u8;
+public const FIELD_TYPE_BOUNDED_INTEGER: u8 = 3u8;
+public const FIELD_TYPE_REFINED_SCALAR: u8 = 4u8;
+public const FIELD_TYPE_IEEE_FLOAT: u8 = 5u8;
+public const FIELD_TYPE_BYTE_SEQUENCE: u8 = 6u8;
+public const FIELD_TYPE_PREDICATE_BYTE_SEQUENCE: u8 = 7u8;
+public const FIELD_TYPE_STRUCTURAL: u8 = 8u8;
+public const FIELD_TYPE_ERASED: u8 = 9u8;
+
+// AuthoredFieldStorage kinds.
+public const STORAGE_KIND_NONE: u8 = 0u8;
+public const STORAGE_KIND_SCALAR: u8 = 1u8;
+public const STORAGE_KIND_REPEATED: u8 = 2u8;
+public const STORAGE_KIND_DIRECT: u8 = 3u8;
+public const STORAGE_KIND_FRAGMENTED: u8 = 4u8;
+
+// StructuralPathSegment kinds.
+public const SEGMENT_KIND_FIELD: u8 = 0u8;
+public const SEGMENT_KIND_CASE: u8 = 1u8;
+public const SEGMENT_KIND_FIXED_INDEX: u8 = 2u8;
+public const SEGMENT_KIND_RUNTIME_INDEX: u8 = 3u8;
+public const SEGMENT_KIND_REFERENT: u8 = 4u8;
+public const SEGMENT_KIND_FIXED_RANGE: u8 = 5u8;
+public const SEGMENT_KIND_REPRESENTATION_VIEW: u8 = 6u8;
+public const SEGMENT_KIND_ALL_ELEMENTS: u8 = 7u8;
+
+public const MAXIMUM_U32_AS_U64: u64 = 4294967295u64;
+public const MAXIMUM_U32: u32 = 4294967295u32;
+public const MAXIMUM_U64: u64 = 18446744073709551615u64;
+
+public data ScalarDescriptor [copy] {
+    kind: u8;
+    sign: u8;
+    bit_width: u16;
+    is_compare_exchange_only: bool;
+    is_atomic_supported: bool;
+}
+
+public data ValueShape [copy] {
+    byte_size: u32;
+    alignment: u16;
+    is_valid: bool;
+}
+
+public data RuntimeIndex [copy] {
+    index_value: u64;
+    stride: u32;
+    has_extent: bool;
+    extent: u64;
+    obligation_identity: u64;
+}
+
+public data StorageProjection [copy] {
+    byte_offset: u32;
+    index_start: u64;
+    index_count: u64;
+    scalar_descriptor: bool;
+}
+
+public data PathSegment [copy] {
+    kind: u8;
+    field_identity: u32;
+    case_identity: u32;
+    fixed_index: u64;
+    index_value: u64;
+    obligation_identity: u64;
+    range_start: u64;
+    range_end: u64;
+}
+
+public data StructuralTypeRow [copy] {
+    type_identity: u64;
+    shape_kind: u8;
+    shape: ValueShape;
+    shape_layout_error: u8;
+    has_scalar_storage: bool;
+    scalar: ScalarDescriptor;
+    has_scalar_restriction: bool;
+    scalar_restriction_field_kind: u8;
+    element_or_referent_type: u64;
+    access_kind: u8;
+    has_literal_length: bool;
+    literal_length: u64;
+    byte_carrier_kind: u8;
+    byte_capacity: u64;
+    owned_elements_offset: u32;
+    owned_sequence_error: u8;
+    field_start: u64;
+    field_count: u64;
+    case_start: u64;
+    case_count: u64;
+    common_layout_start: u64;
+    common_layout_count: u64;
+    has_sum_layout: bool;
+    sum_layout_error: u8;
+}
+
+public data StructuralFieldRow [copy] {
+    field_identity: u32;
+    field_identifier: u32;
+    is_erased_relevance: bool;
+    field_type_kind: u8;
+    scalar: ScalarDescriptor;
+    structural_target: u64;
+    inline_carrier_type: u64;
+    byte_carrier_kind: u8;
+    byte_carrier_access: u8;
+    byte_capacity: u64;
+    storage_kind: u8;
+    storage_byte_offset: u64;
+    has_stored_scalar: bool;
+    stored_scalar: ScalarDescriptor;
+    storage_element_stride: u64;
+    fragment_start: u64;
+    fragment_count: u64;
+    field_shape: ValueShape;
+    field_shape_error: u8;
+}
+
+public data SumCaseRow [copy] {
+    case_identity: u32;
+    field_start: u64;
+    field_count: u64;
+    placed_offset_start: u64;
+    placed_offset_count: u64;
+}
+
+public data PlacedFieldLayoutRow [copy] {
+    byte_offset: u32;
+    shape: ValueShape;
+}
+
+public data AuthoredBitFragmentRow [copy] {
+    container_byte_offset: u64;
+    container_width_bits: u64;
+    destination_least_significant_bit: u64;
+    source_least_significant_bit: u64;
+    width: u64;
+}
+
+public data StructuralParameterRow [copy] {
+    structural_type: u64;
+    access_kind: u8;
+}
+
+public data CheckedU32Result [copy] {
+    valid: bool;
+    value: u32;
+}
+
+public data ByteEnvelopeResult [copy] {
+    valid: bool;
+    start_offset: u64;
+    byte_width: u64;
+}
+
+public data TypeRowLookupResult [copy] {
+    found: bool;
+    row_index: u64;
+    row: StructuralTypeRow;
+}
+
+public data ShapeLookupResult [copy] {
+    status: u8;
+    offending_type: u64;
+    shape: ValueShape;
+}
+
+public data ScalarLookupResult [copy] {
+    found: bool;
+    scalar: ScalarDescriptor;
+}
+
+public data OffsetLookupResult [copy] {
+    status: u8;
+    offending_type: u64;
+    byte_offset: u32;
+}
+
+public data SumLayoutLookupResult [copy] {
+    status: u8;
+    offending_type: u64;
+    common_layout_start: u64;
+    common_layout_count: u64;
+    case_start: u64;
+    case_count: u64;
+}
+
+public data BorrowedSliceElementResult [copy] {
+    found: bool;
+    element_type: u64;
+}
+
+public data BorrowedElementIndexResult [copy] {
+    valid: bool;
+    fixed_offset: u32;
+    has_selector: bool;
+    selector: RuntimeIndex;
+    remaining_start: u64;
+}
+
+public machine invalid_value_shape(
+) -> ValueShape {
+    ValueShape { byte_size: 0u32, alignment: 0u16, is_valid: false }
+}
+
+public machine valid_value_shape(
+    byte_size: u32,
+    alignment: u16
+) -> ValueShape {
+    ValueShape { byte_size: byte_size, alignment: alignment, is_valid: true }
+}
+
+public machine empty_scalar_descriptor(
+) -> ScalarDescriptor {
+    ScalarDescriptor {
+        kind: SCALAR_KIND_SYMBOLIC_OR_UNCLOSED,
+        sign: SCALAR_SIGN_UNSIGNED,
+        bit_width: 0u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: false
+    }
+}
+
+public machine is_valid_access_kind(
+    access_kind: u8
+) -> bool {
+    access_kind <= ACCESS_WRITE_ONLY_BORROW
+}
+
+public machine is_valid_optional_access_kind(
+    access_kind: u8
+) -> bool {
+    access_kind <= ACCESS_NONE
+}
+
+public machine is_valid_shape_kind(
+    shape_kind: u8
+) -> bool {
+    shape_kind <= SHAPE_KIND_BORROWING_OPAQUE
+}
+
+public machine is_valid_field_type_kind(
+    field_type_kind: u8
+) -> bool {
+    field_type_kind <= FIELD_TYPE_ERASED
+}
+
+public machine is_valid_storage_kind(
+    storage_kind: u8
+) -> bool {
+    storage_kind <= STORAGE_KIND_FRAGMENTED
+}
+
+public machine is_valid_segment_kind(
+    segment_kind: u8
+) -> bool {
+    segment_kind <= SEGMENT_KIND_ALL_ELEMENTS
+}
+
+public machine is_valid_byte_carrier_kind(
+    byte_carrier_kind: u8
+) -> bool {
+    byte_carrier_kind <= BYTE_CARRIER_BORROWED_VIEW
+}
+
+public machine is_borrowed_byte_carrier(
+    byte_carrier_kind: u8
+) -> bool {
+    byte_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW || byte_carrier_kind == BYTE_CARRIER_BORROWED_VIEW
+}
+
+public machine scalars_equal(
+    left_scalar: ScalarDescriptor,
+    right_scalar: ScalarDescriptor
+) -> bool {
+    left_scalar.kind == right_scalar.kind && left_scalar.sign == right_scalar.sign && left_scalar.bit_width == right_scalar.bit_width
+}
+
+public machine scalar_descriptor_is_valid(
+    scalar: ScalarDescriptor
+) -> bool {
+    match {
+        scalar.kind == SCALAR_KIND_BOOLEAN -> scalar.bit_width == 1u16 && scalar.sign == SCALAR_SIGN_UNSIGNED,
+        scalar.kind == SCALAR_KIND_FIXED_INTEGER -> scalar.sign <= SCALAR_SIGN_SIGNED && scalar.bit_width >= 1u16 && scalar.bit_width <= 4096u16,
+        scalar.kind == SCALAR_KIND_ADDRESS_INTEGER -> scalar.sign == SCALAR_SIGN_UNSIGNED && (scalar.bit_width == 32u16 || scalar.bit_width == 64u16),
+        scalar.kind == SCALAR_KIND_FLOAT32 -> scalar.bit_width == 32u16,
+        scalar.kind == SCALAR_KIND_FLOAT64 -> scalar.bit_width == 64u16,
+        scalar.kind == SCALAR_KIND_CALLABLE -> scalar.bit_width == 64u16,
+        _ -> false
+    }
+}
+
+public machine field_has_scalar_type(
+    field_type_kind: u8
+) -> bool {
+    field_type_kind == FIELD_TYPE_SCALAR || field_type_kind == FIELD_TYPE_ATOMIC || field_type_kind == FIELD_TYPE_ATOMIC_BOUNDED_INTEGER || field_type_kind == FIELD_TYPE_BOUNDED_INTEGER
+        || field_type_kind == FIELD_TYPE_REFINED_SCALAR || field_type_kind == FIELD_TYPE_IEEE_FLOAT
+}
+
+public machine field_is_atomic_kind(
+    field_type_kind: u8
+) -> bool {
+    field_type_kind == FIELD_TYPE_ATOMIC || field_type_kind == FIELD_TYPE_ATOMIC_BOUNDED_INTEGER
+}
+
+public machine field_has_scalar_restriction(
+    field_type_kind: u8
+) -> bool {
+    field_type_kind == FIELD_TYPE_BOUNDED_INTEGER || field_type_kind == FIELD_TYPE_REFINED_SCALAR
+}
+
+public machine field_is_plain_scalar_leaf(
+    field_type_kind: u8
+) -> bool {
+    field_type_kind == FIELD_TYPE_SCALAR || field_type_kind == FIELD_TYPE_IEEE_FLOAT
+}
+
+public machine field_has_byte_sequence_carrier(
+    field_type_kind: u8
+) -> bool {
+    field_type_kind == FIELD_TYPE_BYTE_SEQUENCE || field_type_kind == FIELD_TYPE_PREDICATE_BYTE_SEQUENCE
+}
+
+public machine shape_has_direct_fields(
+    shape_kind: u8
+) -> bool {
+    shape_kind == SHAPE_KIND_RECORD || shape_kind == SHAPE_KIND_MIXED || shape_kind == SHAPE_KIND_TARGET_SUM
+}
+
+public machine shape_has_sum_cases(
+    shape_kind: u8
+) -> bool {
+    shape_kind == SHAPE_KIND_SUM || shape_kind == SHAPE_KIND_MIXED || shape_kind == SHAPE_KIND_TARGET_SUM
+}
+
+public machine geometry_error_from_layout_error(
+    layout_error: u8
+) -> u8 {
+    match {
+        layout_error == TERMINAL_LAYOUT_STATUS_SUCCESS -> LOWERING_STATUS_SUCCESS,
+        layout_error == TERMINAL_LAYOUT_ERROR_RECURSIVE_STRUCTURAL_TYPE -> LOWERING_ERROR_RECURSIVE_STRUCTURAL_TYPE,
+        layout_error == TERMINAL_LAYOUT_ERROR_UNKNOWN_STRUCTURAL_TYPE -> LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+        layout_error == TERMINAL_LAYOUT_ERROR_UNCLOSED_TARGET_LAYOUT -> LOWERING_ERROR_UNCLOSED_TARGET_LAYOUT,
+        layout_error == TERMINAL_LAYOUT_ERROR_UNCLOSED_ARRAY_EXTENT -> LOWERING_ERROR_UNCLOSED_ARRAY_EXTENT,
+        layout_error == TERMINAL_LAYOUT_ERROR_UNCLOSED_OWNED_SEQUENCE -> LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT,
+        layout_error == TERMINAL_LAYOUT_ERROR_STRUCTURAL_TYPE_TOO_LARGE -> LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+        layout_error == TERMINAL_LAYOUT_ERROR_EMPTY_STRUCTURAL_TYPE -> LOWERING_ERROR_EMPTY_STRUCTURAL_TYPE,
+        layout_error == TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM -> LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM,
+        layout_error == TERMINAL_LAYOUT_ERROR_UNCLOSED_SCALAR_TYPE -> LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT,
+        layout_error == TERMINAL_LAYOUT_ERROR_UNCLOSED_OPAQUE_REPRESENTATION -> LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT,
+        layout_error == TERMINAL_LAYOUT_ERROR_INVALID_STORAGE_GEOMETRY -> LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT,
+        layout_error == TERMINAL_LAYOUT_ERROR_REENTRANT_LAYOUT_QUERY -> LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT,
+        _ -> LOWERING_ERROR_INVALID_TAG_OR_TABLE
+    }
+}
+
+public machine checked_add_u32(
+    left_value: u32,
+    right_value: u32
+) -> CheckedU32Result {
+    match left_value <= MAXIMUM_U32 - right_value {
+        false -> CheckedU32Result { valid: false, value: 0u32 },
+        true -> CheckedU32Result { valid: true, value: left_value + right_value }
+    }
+}
+
+public machine checked_mul_u64_to_u32(
+    left_factor: u64,
+    right_factor: u64
+) -> CheckedU32Result {
+    match left_factor == 0u64 || right_factor == 0u64 {
+        true -> CheckedU32Result { valid: true, value: 0u32 },
+        false ->
+            match left_factor <= 4294967295u64 && right_factor <= 4294967295u64 {
+                false -> CheckedU32Result { valid: false, value: 0u32 },
+                true -> {
+                    let product: u64 = left_factor * right_factor;
+                    match product <= 4294967295u64 {
+                        false -> CheckedU32Result { valid: false, value: 0u32 },
+                        true -> CheckedU32Result { valid: true, value: product as u32 }
+                    }
+                }
+            }
+    }
+}
+
+public machine checked_align_up_u32(
+    byte_value: u32,
+    alignment: u32
+) -> CheckedU32Result {
+    match alignment == 0u32 {
+        true -> CheckedU32Result { valid: false, value: 0u32 },
+        false -> {
+            let remainder: u32 = byte_value % alignment;
+            match remainder == 0u32 {
+                true -> CheckedU32Result { valid: true, value: byte_value },
+                false -> {
+                    let padding: u32 = alignment - remainder;
+                    checked_add_u32(byte_value, padding)
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_storage_codec_byte_size(
+    scalar: ScalarDescriptor
+) -> CheckedU32Result {
+    match {
+        scalar.kind == SCALAR_KIND_BOOLEAN ->
+            match scalar.bit_width == 1u16 && scalar.sign == SCALAR_SIGN_UNSIGNED {
+                true -> CheckedU32Result { valid: true, value: 1u32 },
+                false -> CheckedU32Result { valid: false, value: 0u32 }
+            },
+        scalar.kind == SCALAR_KIND_CALLABLE ->
+            match scalar.bit_width == 64u16 {
+                true -> CheckedU32Result { valid: true, value: 8u32 },
+                false -> CheckedU32Result { valid: false, value: 0u32 }
+            },
+        scalar.kind == SCALAR_KIND_FLOAT32 ->
+            match scalar.bit_width == 32u16 {
+                true -> CheckedU32Result { valid: true, value: 4u32 },
+                false -> CheckedU32Result { valid: false, value: 0u32 }
+            },
+        scalar.kind == SCALAR_KIND_FLOAT64 ->
+            match scalar.bit_width == 64u16 {
+                true -> CheckedU32Result { valid: true, value: 8u32 },
+                false -> CheckedU32Result { valid: false, value: 0u32 }
+            },
+        scalar.kind == SCALAR_KIND_ADDRESS_INTEGER ->
+            match scalar.sign <= SCALAR_SIGN_SIGNED {
+                false -> CheckedU32Result { valid: false, value: 0u32 },
+                true ->
+                    match scalar.bit_width {
+                        32u16 -> CheckedU32Result { valid: true, value: 4u32 },
+                        64u16 -> CheckedU32Result { valid: true, value: 8u32 },
+                        _ -> CheckedU32Result { valid: false, value: 0u32 }
+                    }
+            },
+        scalar.kind == SCALAR_KIND_FIXED_INTEGER ->
+            match scalar.sign <= SCALAR_SIGN_SIGNED && scalar.bit_width >= 1u16 && scalar.bit_width <= 64u16 {
+                false -> CheckedU32Result { valid: false, value: 0u32 },
+                true -> CheckedU32Result {
+                        valid: true,
+                        value: ((scalar.bit_width + 7u16) / 8u16) as u32
+                    }
+            },
+        _ -> CheckedU32Result { valid: false, value: 0u32 }
+    }
+}
+
+machine fragments_envelope_loop(
+    fragments: @[AuthoredBitFragmentRow],
+    fragment_start: u64,
+    fragment_count: u64,
+    cursor_index: u64,
+    current_start: u64,
+    current_end: u64
+) -> ByteEnvelopeResult
+    requires fragment_start <= fragments.length && fragment_count <= fragments.length - fragment_start
+    requires cursor_index <= fragment_count
+    terminates by fragment_count - cursor_index
+{
+    match cursor_index == fragment_count {
+        true ->
+            match current_end >= current_start {
+                false -> ByteEnvelopeResult { valid: false, start_offset: 0u64, byte_width: 0u64 },
+                true -> ByteEnvelopeResult {
+                        valid: true,
+                        start_offset: current_start,
+                        byte_width: current_end - current_start
+                    }
+            },
+        false -> {
+            let fragment: AuthoredBitFragmentRow = fragments[fragment_start + cursor_index];
+            match fragment.container_width_bits > 0u64 && (fragment.container_width_bits % 8u64) == 0u64 {
+                false -> ByteEnvelopeResult { valid: false, start_offset: 0u64, byte_width: 0u64 },
+                true -> {
+                    let container_bytes: u64 = fragment.container_width_bits / 8u64;
+                    match fragment.container_byte_offset <= MAXIMUM_U64 - container_bytes {
+                        false -> ByteEnvelopeResult { valid: false, start_offset: 0u64, byte_width: 0u64 },
+                        true -> {
+                            let fragment_end: u64 = fragment.container_byte_offset + container_bytes;
+                            let next_start: u64 = match fragment.container_byte_offset < current_start {
+                                true -> fragment.container_byte_offset,
+                                false -> current_start
+                            };
+                            let next_end: u64 = match fragment_end > current_end {
+                                true -> fragment_end,
+                                false -> current_end
+                            };
+                            fragments_envelope_loop(fragments, fragment_start, fragment_count, cursor_index + 1u64, next_start, next_end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine authored_fragments_byte_envelope(
+    fragments: @[AuthoredBitFragmentRow],
+    fragment_start: u64,
+    fragment_count: u64
+) -> ByteEnvelopeResult {
+    match fragment_count > 0u64 && fragment_start <= fragments.length && fragment_count <= fragments.length - fragment_start {
+        false -> ByteEnvelopeResult { valid: false, start_offset: 0u64, byte_width: 0u64 },
+        true -> fragments_envelope_loop(fragments, fragment_start, fragment_count, 0u64, MAXIMUM_U64, 0u64)
+    }
+}
+
+public machine opaque_borrow_transport(
+    shape_kind: u8,
+    access_kind: u8
+) -> ValueShape {
+    match is_valid_access_kind(access_kind) && access_kind != ACCESS_OWNED && (shape_kind == SHAPE_KIND_OPAQUE || shape_kind == SHAPE_KIND_BORROWING_OPAQUE) {
+        true -> valid_value_shape(8u32, 8u16),
+        false -> invalid_value_shape()
+    }
+}
+
+public machine borrowed_slice_element(
+    type_row: StructuralTypeRow,
+    access_kind: u8
+) -> BorrowedSliceElementResult {
+    match is_valid_access_kind(access_kind) && access_kind != ACCESS_OWNED && type_row.shape_kind == SHAPE_KIND_ELEMENT_VIEW && type_row.access_kind == ACCESS_NONE {
+        true -> BorrowedSliceElementResult { found: true, element_type: type_row.element_or_referent_type },
+        false -> BorrowedSliceElementResult { found: false, element_type: 0u64 }
+    }
+}
+
+public machine borrowed_element_index(
+    element_shape: ValueShape,
+    segments: @[PathSegment],
+    segment_start: u64,
+    segment_end: u64
+) -> BorrowedElementIndexResult {
+    match element_shape.is_valid && segment_start < segment_end && segment_end <= segments.length {
+        false ->
+            BorrowedElementIndexResult {
+                valid: false,
+                fixed_offset: 0u32,
+                has_selector: false,
+                selector: RuntimeIndex {
+                    index_value: 0u64,
+                    stride: 0u32,
+                    has_extent: false,
+                    extent: 0u64,
+                    obligation_identity: 0u64
+                },
+                remaining_start: segment_start
+            },
+        true -> {
+            let stride_result: CheckedU32Result = checked_align_up_u32(element_shape.byte_size, element_shape.alignment as u32);
+            match stride_result.valid {
+                false ->
+                    BorrowedElementIndexResult {
+                        valid: false,
+                        fixed_offset: 0u32,
+                        has_selector: false,
+                        selector: RuntimeIndex {
+                            index_value: 0u64,
+                            stride: 0u32,
+                            has_extent: false,
+                            extent: 0u64,
+                            obligation_identity: 0u64
+                        },
+                        remaining_start: segment_start
+                    },
+                true -> {
+                    let first_segment: PathSegment = segments[segment_start];
+                    match {
+                        first_segment.kind == SEGMENT_KIND_FIXED_INDEX -> {
+                            let multiplied: CheckedU32Result = checked_mul_u64_to_u32(stride_result.value as u64, first_segment.fixed_index);
+                            match multiplied.valid {
+                                false ->
+                                    BorrowedElementIndexResult {
+                                        valid: false,
+                                        fixed_offset: 0u32,
+                                        has_selector: false,
+                                        selector: RuntimeIndex {
+                                            index_value: 0u64,
+                                            stride: 0u32,
+                                            has_extent: false,
+                                            extent: 0u64,
+                                            obligation_identity: 0u64
+                                        },
+                                        remaining_start: segment_start
+                                    },
+                                true ->
+                                    BorrowedElementIndexResult {
+                                        valid: true,
+                                        fixed_offset: multiplied.value,
+                                        has_selector: false,
+                                        selector: RuntimeIndex {
+                                            index_value: 0u64,
+                                            stride: 0u32,
+                                            has_extent: false,
+                                            extent: 0u64,
+                                            obligation_identity: 0u64
+                                        },
+                                        remaining_start: segment_start + 1u64
+                                    }
+                            }
+                        },
+                        first_segment.kind == SEGMENT_KIND_RUNTIME_INDEX ->
+                            BorrowedElementIndexResult {
+                                valid: true,
+                                fixed_offset: 0u32,
+                                has_selector: true,
+                                selector: RuntimeIndex {
+                                    index_value: first_segment.index_value,
+                                    stride: stride_result.value,
+                                    has_extent: false,
+                                    extent: 0u64,
+                                    obligation_identity: first_segment.obligation_identity
+                                },
+                                remaining_start: segment_start + 1u64
+                            },
+                        _ ->
+                            BorrowedElementIndexResult {
+                                valid: false,
+                                fixed_offset: 0u32,
+                                has_selector: false,
+                                selector: RuntimeIndex {
+                                    index_value: 0u64,
+                                    stride: 0u32,
+                                    has_extent: false,
+                                    extent: 0u64,
+                                    obligation_identity: 0u64
+                                },
+                                remaining_start: segment_start
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine empty_type_row(
+) -> StructuralTypeRow {
+    StructuralTypeRow {
+        type_identity: 0u64,
+        shape_kind: SHAPE_KIND_OPAQUE,
+        shape: invalid_value_shape(),
+        shape_layout_error: TERMINAL_LAYOUT_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+        has_scalar_storage: false,
+        scalar: empty_scalar_descriptor(),
+        has_scalar_restriction: false,
+        scalar_restriction_field_kind: FIELD_TYPE_ERASED,
+        element_or_referent_type: 0u64,
+        access_kind: ACCESS_NONE,
+        has_literal_length: false,
+        literal_length: 0u64,
+        byte_carrier_kind: BYTE_CARRIER_BORROWED_VIEW,
+        byte_capacity: 0u64,
+        owned_elements_offset: 0u32,
+        owned_sequence_error: TERMINAL_LAYOUT_STATUS_SUCCESS,
+        field_start: 0u64,
+        field_count: 0u64,
+        case_start: 0u64,
+        case_count: 0u64,
+        common_layout_start: 0u64,
+        common_layout_count: 0u64,
+        has_sum_layout: false,
+        sum_layout_error: TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+    }
+}
+
+machine find_type_row_loop(
+    type_rows: @[StructuralTypeRow],
+    type_count: u64,
+    type_identity: u64,
+    cursor_index: u64
+) -> TypeRowLookupResult
+    requires cursor_index <= type_count && type_count <= type_rows.length
+    terminates by type_count - cursor_index
+{
+    match cursor_index == type_count {
+        true -> TypeRowLookupResult { found: false, row_index: type_count, row: empty_type_row() },
+        false -> {
+            let candidate_row: StructuralTypeRow = type_rows[cursor_index];
+            match candidate_row.type_identity == type_identity {
+                true -> TypeRowLookupResult { found: true, row_index: cursor_index, row: candidate_row },
+                false -> find_type_row_loop(type_rows, type_count, type_identity, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine lookup_structural_type_row(
+    type_rows: @[StructuralTypeRow],
+    type_count: u64,
+    type_identity: u64
+) -> TypeRowLookupResult {
+    match type_count <= type_rows.length && type_identity != 0u64 {
+        false -> TypeRowLookupResult { found: false, row_index: 0u64, row: empty_type_row() },
+        true -> find_type_row_loop(type_rows, type_count, type_identity, 0u64)
+    }
+}
+
+public machine structural_shape(
+    type_rows: @[StructuralTypeRow],
+    type_count: u64,
+    structural_type: u64
+) -> ShapeLookupResult {
+    let found: TypeRowLookupResult = lookup_structural_type_row(type_rows, type_count, structural_type);
+    match found.found {
+        false -> ShapeLookupResult {
+                status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                offending_type: structural_type,
+                shape: invalid_value_shape()
+            },
+        true ->
+            match is_valid_shape_kind(found.row.shape_kind) {
+                false -> ShapeLookupResult {
+                        status: LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                        offending_type: structural_type,
+                        shape: invalid_value_shape()
+                    },
+                true ->
+                    match found.row.shape_layout_error == TERMINAL_LAYOUT_STATUS_SUCCESS && found.row.shape.is_valid {
+                        true -> ShapeLookupResult {
+                                status: LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                shape: found.row.shape
+                            },
+                        false -> {
+                            let mapped_error: u8 = match found.row.shape_layout_error == TERMINAL_LAYOUT_STATUS_SUCCESS {
+                                true -> LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                false -> geometry_error_from_layout_error(found.row.shape_layout_error)
+                            };
+                            ShapeLookupResult {
+                                status: mapped_error,
+                                offending_type: structural_type,
+                                shape: invalid_value_shape()
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine parameter_storage_shape(
+    type_rows: @[StructuralTypeRow],
+    type_count: u64,
+    parameter: StructuralParameterRow
+) -> ShapeLookupResult {
+    match is_valid_access_kind(parameter.access_kind) {
+        false -> ShapeLookupResult {
+                status: LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: parameter.structural_type,
+                shape: invalid_value_shape()
+            },
+        true -> {
+            let found: TypeRowLookupResult = lookup_structural_type_row(type_rows, type_count, parameter.structural_type);
+            match found.found {
+                false ->
+                    ShapeLookupResult {
+                        status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                        offending_type: parameter.structural_type,
+                        shape: invalid_value_shape()
+                    },
+                true -> {
+                    let opaque_transport: ValueShape = opaque_borrow_transport(found.row.shape_kind, parameter.access_kind);
+                    match opaque_transport.is_valid {
+                        true -> ShapeLookupResult {
+                                status: LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                shape: opaque_transport
+                            },
+                        false -> {
+                            let slice_element: BorrowedSliceElementResult = borrowed_slice_element(found.row, parameter.access_kind);
+                            match slice_element.found {
+                                true -> {
+                                    let element_lookup: TypeRowLookupResult = lookup_structural_type_row(type_rows, type_count, slice_element.element_type);
+                                    match element_lookup.found {
+                                        false ->
+                                            ShapeLookupResult {
+                                                status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                offending_type: slice_element.element_type,
+                                                shape: invalid_value_shape()
+                                            },
+                                        true ->
+                                            ShapeLookupResult {
+                                                status: LOWERING_STATUS_SUCCESS,
+                                                offending_type: 0u64,
+                                                shape: valid_value_shape(16u32, 8u16)
+                                            }
+                                    }
+                                },
+                                false -> structural_shape(type_rows, type_count, parameter.structural_type)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_storage_type(
+    type_rows: @[StructuralTypeRow],
+    type_count: u64,
+    structural_type: u64
+) -> ScalarLookupResult {
+    let found: TypeRowLookupResult = lookup_structural_type_row(type_rows, type_count, structural_type);
+    match found.found && found.row.has_scalar_storage && scalar_descriptor_is_valid(found.row.scalar) {
+        true -> ScalarLookupResult { found: true, scalar: found.row.scalar },
+        false -> ScalarLookupResult { found: false, scalar: empty_scalar_descriptor() }
+    }
+}
+
+public machine structural_sum_layout_lookup(
+    type_rows: @[StructuralTypeRow],
+    type_count: u64,
+    structural_type: u64
+) -> SumLayoutLookupResult {
+    let found: TypeRowLookupResult = lookup_structural_type_row(type_rows, type_count, structural_type);
+    match found.found {
+        false ->
+            SumLayoutLookupResult {
+                status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                offending_type: structural_type,
+                common_layout_start: 0u64,
+                common_layout_count: 0u64,
+                case_start: 0u64,
+                case_count: 0u64
+            },
+        true ->
+            match found.row.has_sum_layout && found.row.sum_layout_error == TERMINAL_LAYOUT_STATUS_SUCCESS {
+                true ->
+                    SumLayoutLookupResult {
+                        status: LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        common_layout_start: found.row.common_layout_start,
+                        common_layout_count: found.row.common_layout_count,
+                        case_start: found.row.case_start,
+                        case_count: found.row.case_count
+                    },
+                false -> {
+                    let mapped_error: u8 = match found.row.sum_layout_error == TERMINAL_LAYOUT_STATUS_SUCCESS {
+                        true -> LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM,
+                        false -> geometry_error_from_layout_error(found.row.sum_layout_error)
+                    };
+                    SumLayoutLookupResult {
+                        status: mapped_error,
+                        offending_type: structural_type,
+                        common_layout_start: 0u64,
+                        common_layout_count: 0u64,
+                        case_start: 0u64,
+                        case_count: 0u64
+                    }
+                }
+            }
+    }
+}
+
+public machine structural_field_shape(
+    field_row: StructuralFieldRow,
+    owner_type: u64,
+    type_rows: @[StructuralTypeRow],
+    type_count: u64
+) -> ShapeLookupResult {
+    match is_valid_field_type_kind(field_row.field_type_kind) {
+        false -> ShapeLookupResult {
+                status: LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: owner_type,
+                shape: invalid_value_shape()
+            },
+        true ->
+            match field_row.field_type_kind == FIELD_TYPE_STRUCTURAL {
+                true -> structural_shape(type_rows, type_count, field_row.structural_target),
+                false ->
+                    match field_row.field_shape_error == TERMINAL_LAYOUT_STATUS_SUCCESS && field_row.field_shape.is_valid {
+                        true -> ShapeLookupResult {
+                                status: LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                shape: field_row.field_shape
+                            },
+                        false -> {
+                            let mapped_error: u8 = match field_row.field_shape_error == TERMINAL_LAYOUT_STATUS_SUCCESS {
+                                true -> LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                false -> geometry_error_from_layout_error(field_row.field_shape_error)
+                            };
+                            ShapeLookupResult {
+                                status: mapped_error,
+                                offending_type: owner_type,
+                                shape: invalid_value_shape()
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine structural_field_storage_shape(
+    field_row: StructuralFieldRow,
+    owner_type: u64,
+    type_rows: @[StructuralTypeRow],
+    type_count: u64
+) -> ShapeLookupResult {
+    match is_valid_storage_kind(field_row.storage_kind) {
+        false -> ShapeLookupResult {
+                status: LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: owner_type,
+                shape: invalid_value_shape()
+            },
+        true ->
+            match field_row.storage_kind == STORAGE_KIND_FRAGMENTED {
+                true -> ShapeLookupResult {
+                        status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                        offending_type: owner_type,
+                        shape: invalid_value_shape()
+                    },
+                false ->
+                    match field_row.storage_kind == STORAGE_KIND_SCALAR && field_row.has_stored_scalar {
+                        true -> {
+                            let codec_bytes: CheckedU32Result = scalar_storage_codec_byte_size(field_row.stored_scalar);
+                            match codec_bytes.valid {
+                                false ->
+                                    ShapeLookupResult {
+                                        status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                        offending_type: owner_type,
+                                        shape: invalid_value_shape()
+                                    },
+                                true ->
+                                    ShapeLookupResult {
+                                        status: LOWERING_STATUS_SUCCESS,
+                                        offending_type: 0u64,
+                                        shape: valid_value_shape(codec_bytes.value, 1u16)
+                                    }
+                            }
+                        },
+                        false -> structural_field_shape(field_row, owner_type, type_rows, type_count)
+                    }
+            }
+    }
+}
+
+public machine structural_field_offset(
+    field_row: StructuralFieldRow,
+    conventional_offset: u32,
+    alignment: u16,
+    owner_type: u64
+) -> OffsetLookupResult {
+    match is_valid_storage_kind(field_row.storage_kind) {
+        false -> OffsetLookupResult {
+                status: LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: owner_type,
+                byte_offset: 0u32
+            },
+        true ->
+            match {
+                field_row.storage_kind == STORAGE_KIND_NONE -> {
+                    let aligned: CheckedU32Result = checked_align_up_u32(conventional_offset, alignment as u32);
+                    match aligned.valid {
+                        false -> OffsetLookupResult {
+                                status: LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                offending_type: owner_type,
+                                byte_offset: 0u32
+                            },
+                        true -> OffsetLookupResult {
+                                status: LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                byte_offset: aligned.value
+                            }
+                    }
+                },
+                field_row.storage_kind == STORAGE_KIND_SCALAR || field_row.storage_kind == STORAGE_KIND_REPEATED || field_row.storage_kind == STORAGE_KIND_DIRECT ->
+                    match field_row.storage_byte_offset <= MAXIMUM_U32_AS_U64 {
+                        false -> OffsetLookupResult {
+                                status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                offending_type: owner_type,
+                                byte_offset: 0u32
+                            },
+                        true -> OffsetLookupResult {
+                                status: LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                byte_offset: field_row.storage_byte_offset as u32
+                            }
+                    },
+                _ -> OffsetLookupResult {
+                        status: LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                        offending_type: owner_type,
+                        byte_offset: 0u32
+                    }
+            }
+    }
+}

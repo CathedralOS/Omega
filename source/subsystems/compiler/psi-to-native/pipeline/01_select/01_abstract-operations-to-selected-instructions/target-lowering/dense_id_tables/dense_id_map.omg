@@ -1,0 +1,561 @@
+// Flat offset-based dense numeric ID map for target-lowering tables.
+//
+// Mirrors `target_lowering/dense_id_map.rs::DenseIdMap` 1:1 with explicit
+// fail-closed bounds, overflow, and header invariants and total structural
+// termination proofs.
+
+public const TABLE_STATUS_SUCCESS: u8 = 0u8;
+public const TABLE_STATUS_INVALID_IDENTITY: u8 = 1u8;
+public const TABLE_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
+public const TABLE_STATUS_ARITHMETIC_OVERFLOW: u8 = 3u8;
+public const TABLE_STATUS_INVALID_HEADER: u8 = 4u8;
+
+const MAXIMUM_U64: u64 = 18446744073709551615u64;
+
+public data DenseIdSlot [copy] {
+    occupied: bool;
+    payload: u64;
+}
+
+public data DenseIdMapHeader [copy] {
+    first_identity: u64;
+    slot_count: u64;
+    entry_count: u64;
+}
+
+public data DenseIdLookupResult [copy] {
+    found: bool;
+    payload: u64;
+}
+
+public data DenseIdMutateResult [copy] {
+    status: u8;
+    header: DenseIdMapHeader;
+    had_previous: bool;
+    previous_payload: u64;
+}
+
+public data DenseIdPair [copy] {
+    identity: u64;
+    payload: u64;
+}
+
+public data DenseIdExportResult [copy] {
+    status: u8;
+    exported_count: u64;
+}
+
+public machine dense_id_map_empty(
+) -> DenseIdMapHeader {
+    DenseIdMapHeader { first_identity: 0u64, slot_count: 0u64, entry_count: 0u64 }
+}
+
+public machine dense_id_map_header_valid(
+    header: DenseIdMapHeader,
+    backing_capacity: u64
+) -> bool {
+    match header.slot_count <= backing_capacity && header.entry_count <= header.slot_count {
+        false -> false,
+        true ->
+            match header.slot_count == 0u64 {
+                true -> header.entry_count == 0u64,
+                false -> header.first_identity != 0u64 && header.first_identity <= MAXIMUM_U64 - (header.slot_count - 1u64)
+            }
+    }
+}
+
+public machine dense_id_map_get(
+    header: DenseIdMapHeader,
+    slots: @[DenseIdSlot],
+    identity: u64
+) -> DenseIdLookupResult {
+    match dense_id_map_header_valid(header, slots.length) && header.slot_count <= slots.length && identity != 0u64 && header.slot_count > 0u64
+            && identity >= header.first_identity {
+        false -> DenseIdLookupResult { found: false, payload: 0u64 },
+        true -> {
+            let slot_offset: u64 = identity - header.first_identity;
+            match slot_offset < header.slot_count && slot_offset < slots.length {
+                false -> DenseIdLookupResult { found: false, payload: 0u64 },
+                true -> {
+                    let slot: DenseIdSlot = slots[slot_offset];
+                    match slot.occupied {
+                        true -> DenseIdLookupResult { found: true, payload: slot.payload },
+                        false -> DenseIdLookupResult { found: false, payload: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine dense_id_map_contains(
+    header: DenseIdMapHeader,
+    slots: @[DenseIdSlot],
+    identity: u64
+) -> bool {
+    dense_id_map_get(header, slots, identity).found
+}
+
+machine shift_slots_right(
+    slots: @mutable [DenseIdSlot],
+    shift_distance: u64,
+    remaining_slots: u64
+)
+    requires remaining_slots <= slots.length
+    terminates by remaining_slots
+{
+    match remaining_slots == 0u64 {
+        true -> {
+        },
+        false -> {
+            let source_index: u64 = remaining_slots - 1u64;
+            match shift_distance <= 18446744073709551615u64 - source_index {
+                false -> {
+                },
+                true -> {
+                    let destination_index: u64 = shift_distance + source_index;
+                    match destination_index < slots.length {
+                        false -> {
+                        },
+                        true -> {
+                            slots[destination_index] = slots[source_index];
+                            shift_slots_right(slots, shift_distance, source_index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_slot_range(
+    slots: @mutable [DenseIdSlot],
+    cursor_index: u64,
+    end_index: u64
+)
+    requires cursor_index <= end_index && end_index <= slots.length
+    terminates by end_index - cursor_index
+{
+    match cursor_index == end_index {
+        true -> {
+        },
+        false -> {
+            slots[cursor_index] = DenseIdSlot { occupied: false, payload: 0u64 };
+            clear_slot_range(slots, cursor_index + 1u64, end_index)
+        }
+    }
+}
+
+public machine dense_id_map_insert(
+    header: DenseIdMapHeader,
+    slots: @mutable [DenseIdSlot],
+    identity: u64,
+    payload: u64
+) -> DenseIdMutateResult {
+    match dense_id_map_header_valid(header, slots.length) && header.slot_count <= slots.length && header.entry_count <= header.slot_count {
+        false -> DenseIdMutateResult {
+                status: TABLE_STATUS_INVALID_HEADER,
+                header: header,
+                had_previous: false,
+                previous_payload: 0u64
+            },
+        true ->
+            match identity == 0u64 {
+                true -> DenseIdMutateResult {
+                        status: TABLE_STATUS_INVALID_IDENTITY,
+                        header: header,
+                        had_previous: false,
+                        previous_payload: 0u64
+                    },
+                false ->
+                    match header.slot_count == 0u64 {
+                        true ->
+                            match slots.length >= 1u64 {
+                                false ->
+                                    DenseIdMutateResult {
+                                        status: TABLE_STATUS_CAPACITY_EXCEEDED,
+                                        header: header,
+                                        had_previous: false,
+                                        previous_payload: 0u64
+                                    },
+                                true -> {
+                                    slots[0u64] = DenseIdSlot { occupied: true, payload: payload };
+                                    DenseIdMutateResult {
+                                        status: TABLE_STATUS_SUCCESS,
+                                        header: DenseIdMapHeader {
+                                            first_identity: identity,
+                                            slot_count: 1u64,
+                                            entry_count: 1u64
+                                        },
+                                        had_previous: false,
+                                        previous_payload: 0u64
+                                    }
+                                }
+                            },
+                        false ->
+                            match identity < header.first_identity {
+                                true -> {
+                                    let shift_distance: u64 = header.first_identity - identity;
+                                    match shift_distance <= MAXIMUM_U64 - header.slot_count && header.entry_count < MAXIMUM_U64 {
+                                        false ->
+                                            DenseIdMutateResult {
+                                                status: TABLE_STATUS_ARITHMETIC_OVERFLOW,
+                                                header: header,
+                                                had_previous: false,
+                                                previous_payload: 0u64
+                                            },
+                                        true -> {
+                                            let grown_slot_count: u64 = shift_distance + header.slot_count;
+                                            match grown_slot_count <= slots.length && shift_distance >= 1u64 && shift_distance <= slots.length {
+                                                false ->
+                                                    DenseIdMutateResult {
+                                                        status: TABLE_STATUS_CAPACITY_EXCEEDED,
+                                                        header: header,
+                                                        had_previous: false,
+                                                        previous_payload: 0u64
+                                                    },
+                                                true -> {
+                                                    shift_slots_right(slots, shift_distance, header.slot_count);
+                                                    clear_slot_range(slots, 1u64, shift_distance);
+                                                    slots[0u64] = DenseIdSlot { occupied: true, payload: payload };
+                                                    DenseIdMutateResult {
+                                                        status: TABLE_STATUS_SUCCESS,
+                                                        header: DenseIdMapHeader {
+                                                            first_identity: identity,
+                                                            slot_count: grown_slot_count,
+                                                            entry_count: header.entry_count + 1u64
+                                                        },
+                                                        had_previous: false,
+                                                        previous_payload: 0u64
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let target_offset: u64 = identity - header.first_identity;
+                                    match target_offset <= 18446744073709551614u64 && header.entry_count < MAXIMUM_U64 {
+                                        false ->
+                                            DenseIdMutateResult {
+                                                status: TABLE_STATUS_ARITHMETIC_OVERFLOW,
+                                                header: header,
+                                                had_previous: false,
+                                                previous_payload: 0u64
+                                            },
+                                        true ->
+                                            match target_offset >= header.slot_count {
+                                                true -> {
+                                                    let required_slots: u64 = target_offset + 1u64;
+                                                    match required_slots <= slots.length && header.slot_count <= required_slots && target_offset < slots.length
+                                                            && header.entry_count < 18446744073709551615u64 {
+                                                        false ->
+                                                            DenseIdMutateResult {
+                                                                status: TABLE_STATUS_CAPACITY_EXCEEDED,
+                                                                header: header,
+                                                                had_previous: false,
+                                                                previous_payload: 0u64
+                                                            },
+                                                        true -> {
+                                                            clear_slot_range(slots, header.slot_count, required_slots);
+                                                            slots[target_offset] = DenseIdSlot { occupied: true, payload: payload };
+                                                            DenseIdMutateResult {
+                                                                status: TABLE_STATUS_SUCCESS,
+                                                                header: DenseIdMapHeader {
+                                                                    first_identity: header.first_identity,
+                                                                    slot_count: required_slots,
+                                                                    entry_count: header.entry_count + 1u64
+                                                                },
+                                                                had_previous: false,
+                                                                previous_payload: 0u64
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match target_offset < slots.length {
+                                                        false ->
+                                                            DenseIdMutateResult {
+                                                                status: TABLE_STATUS_INVALID_HEADER,
+                                                                header: header,
+                                                                had_previous: false,
+                                                                previous_payload: 0u64
+                                                            },
+                                                        true -> {
+                                                            let previous_slot: DenseIdSlot = slots[target_offset];
+                                                            match previous_slot.occupied {
+                                                                true -> {
+                                                                    slots[target_offset] = DenseIdSlot { occupied: true, payload: payload };
+                                                                    DenseIdMutateResult {
+                                                                        status: TABLE_STATUS_SUCCESS,
+                                                                        header: header,
+                                                                        had_previous: true,
+                                                                        previous_payload: previous_slot.payload
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match header.entry_count < header.slot_count {
+                                                                        false ->
+                                                                            DenseIdMutateResult {
+                                                                                status: TABLE_STATUS_INVALID_HEADER,
+                                                                                header: header,
+                                                                                had_previous: false,
+                                                                                previous_payload: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            slots[target_offset] = DenseIdSlot { occupied: true, payload: payload };
+                                                                            DenseIdMutateResult {
+                                                                                status: TABLE_STATUS_SUCCESS,
+                                                                                header: DenseIdMapHeader {
+                                                                                    first_identity: header.first_identity,
+                                                                                    slot_count: header.slot_count,
+                                                                                    entry_count: header.entry_count + 1u64
+                                                                                },
+                                                                                had_previous: false,
+                                                                                previous_payload: 0u64
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine dense_id_map_remove(
+    header: DenseIdMapHeader,
+    slots: @mutable [DenseIdSlot],
+    identity: u64
+) -> DenseIdMutateResult {
+    match dense_id_map_header_valid(header, slots.length) && header.slot_count <= slots.length {
+        false -> DenseIdMutateResult {
+                status: TABLE_STATUS_INVALID_HEADER,
+                header: header,
+                had_previous: false,
+                previous_payload: 0u64
+            },
+        true ->
+            match identity == 0u64 {
+                true -> DenseIdMutateResult {
+                        status: TABLE_STATUS_INVALID_IDENTITY,
+                        header: header,
+                        had_previous: false,
+                        previous_payload: 0u64
+                    },
+                false ->
+                    match header.slot_count > 0u64 && identity >= header.first_identity {
+                        false -> DenseIdMutateResult {
+                                status: TABLE_STATUS_SUCCESS,
+                                header: header,
+                                had_previous: false,
+                                previous_payload: 0u64
+                            },
+                        true -> {
+                            let target_offset: u64 = identity - header.first_identity;
+                            match target_offset < header.slot_count && target_offset < slots.length {
+                                false -> DenseIdMutateResult {
+                                        status: TABLE_STATUS_SUCCESS,
+                                        header: header,
+                                        had_previous: false,
+                                        previous_payload: 0u64
+                                    },
+                                true -> {
+                                    let existing_slot: DenseIdSlot = slots[target_offset];
+                                    match existing_slot.occupied {
+                                        false ->
+                                            DenseIdMutateResult {
+                                                status: TABLE_STATUS_SUCCESS,
+                                                header: header,
+                                                had_previous: false,
+                                                previous_payload: 0u64
+                                            },
+                                        true ->
+                                            match header.entry_count > 0u64 {
+                                                false ->
+                                                    DenseIdMutateResult {
+                                                        status: TABLE_STATUS_INVALID_HEADER,
+                                                        header: header,
+                                                        had_previous: false,
+                                                        previous_payload: 0u64
+                                                    },
+                                                true -> {
+                                                    slots[target_offset] = DenseIdSlot { occupied: false, payload: 0u64 };
+                                                    DenseIdMutateResult {
+                                                        status: TABLE_STATUS_SUCCESS,
+                                                        header: DenseIdMapHeader {
+                                                            first_identity: header.first_identity,
+                                                            slot_count: header.slot_count,
+                                                            entry_count: header.entry_count - 1u64
+                                                        },
+                                                        had_previous: true,
+                                                        previous_payload: existing_slot.payload
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine export_dense_slots_loop(
+    first_identity: u64,
+    slot_count: u64,
+    slots: @[DenseIdSlot],
+    slot_offset: u64,
+    output_pairs: @mutable [DenseIdPair],
+    written_count: u64
+) -> DenseIdExportResult
+    requires slot_offset <= slot_count && slot_count <= slots.length
+    requires written_count <= output_pairs.length
+    terminates by slot_count - slot_offset
+{
+    match slot_offset == slot_count {
+        true -> DenseIdExportResult { status: TABLE_STATUS_SUCCESS, exported_count: written_count },
+        false -> {
+            let slot: DenseIdSlot = slots[slot_offset];
+            match slot.occupied {
+                false -> export_dense_slots_loop(first_identity, slot_count, slots, slot_offset + 1u64, output_pairs, written_count),
+                true ->
+                    match first_identity <= MAXIMUM_U64 - slot_offset {
+                        false -> DenseIdExportResult {
+                                status: TABLE_STATUS_ARITHMETIC_OVERFLOW,
+                                exported_count: written_count
+                            },
+                        true ->
+                            match written_count < output_pairs.length {
+                                false -> DenseIdExportResult {
+                                        status: TABLE_STATUS_CAPACITY_EXCEEDED,
+                                        exported_count: written_count
+                                    },
+                                true -> {
+                                    output_pairs[written_count] = DenseIdPair {
+                                        identity: first_identity + slot_offset,
+                                        payload: slot.payload
+                                    };
+                                    export_dense_slots_loop(first_identity, slot_count, slots, slot_offset + 1u64, output_pairs, written_count + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine dense_id_map_export_ascending(
+    header: DenseIdMapHeader,
+    slots: @[DenseIdSlot],
+    output_pairs: @mutable [DenseIdPair]
+) -> DenseIdExportResult {
+    match dense_id_map_header_valid(header, slots.length) && header.slot_count <= slots.length {
+        false -> DenseIdExportResult { status: TABLE_STATUS_INVALID_HEADER, exported_count: 0u64 },
+        true -> export_dense_slots_loop(header.first_identity, header.slot_count, slots, 0u64, output_pairs, 0u64)
+    }
+}
+
+machine find_next_occupied_slot(
+    slots: @[DenseIdSlot],
+    slot_count: u64,
+    cursor_index: u64
+) -> u64
+    requires cursor_index <= slot_count && slot_count <= slots.length
+    ensures result >= cursor_index && result <= slot_count
+    terminates by slot_count - cursor_index
+{
+    match cursor_index == slot_count {
+        true -> slot_count,
+        false ->
+            match slots[cursor_index].occupied {
+                true -> cursor_index,
+                false -> find_next_occupied_slot(slots, slot_count, cursor_index + 1u64)
+            }
+    }
+}
+
+machine compare_occupied_streams(
+    left_first_identity: u64,
+    left_slot_count: u64,
+    left_slots: @[DenseIdSlot],
+    left_cursor: u64,
+    right_first_identity: u64,
+    right_slot_count: u64,
+    right_slots: @[DenseIdSlot],
+    right_cursor: u64,
+    remaining_steps: u64
+) -> bool
+    requires left_cursor <= left_slot_count && left_slot_count <= left_slots.length
+    requires right_cursor <= right_slot_count && right_slot_count <= right_slots.length
+    terminates by remaining_steps
+{
+    let next_left: u64 = find_next_occupied_slot(left_slots, left_slot_count, left_cursor);
+    let next_right: u64 = find_next_occupied_slot(right_slots, right_slot_count, right_cursor);
+    match next_left == left_slot_count && next_right == right_slot_count {
+        true -> true,
+        false ->
+            match remaining_steps > 0u64 && next_left < left_slot_count && next_right < right_slot_count {
+                false -> false,
+                true ->
+                    match left_first_identity <= MAXIMUM_U64 - next_left && right_first_identity <= MAXIMUM_U64 - next_right {
+                        false -> false,
+                        true -> {
+                            let left_identity: u64 = left_first_identity + next_left;
+                            let right_identity: u64 = right_first_identity + next_right;
+                            let left_payload: u64 = left_slots[next_left].payload;
+                            let right_payload: u64 = right_slots[next_right].payload;
+                            match left_identity == right_identity && left_payload == right_payload {
+                                false -> false,
+                                true ->
+                                    compare_occupied_streams(
+                                        left_first_identity,
+                                        left_slot_count,
+                                        left_slots,
+                                        next_left + 1u64,
+                                        right_first_identity,
+                                        right_slot_count,
+                                        right_slots,
+                                        next_right + 1u64,
+                                        remaining_steps - 1u64
+                                    )
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine dense_id_map_equals_canonical(
+    left_header: DenseIdMapHeader,
+    left_slots: @[DenseIdSlot],
+    right_header: DenseIdMapHeader,
+    right_slots: @[DenseIdSlot]
+) -> bool {
+    match dense_id_map_header_valid(left_header, left_slots.length) && dense_id_map_header_valid(right_header, right_slots.length) && left_header.slot_count <= left_slots.length
+            && right_header.slot_count <= right_slots.length {
+        false -> false,
+        true ->
+            match left_header.entry_count == right_header.entry_count {
+                false -> false,
+                true ->
+                    compare_occupied_streams(
+                        left_header.first_identity,
+                        left_header.slot_count,
+                        left_slots,
+                        0u64,
+                        right_header.first_identity,
+                        right_header.slot_count,
+                        right_slots,
+                        0u64,
+                        left_header.slot_count
+                    )
+            }
+    }
+}

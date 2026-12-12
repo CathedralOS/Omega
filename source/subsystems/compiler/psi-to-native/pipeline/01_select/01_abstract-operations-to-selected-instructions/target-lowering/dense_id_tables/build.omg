@@ -1,0 +1,8 @@
+use dense_id_tables_test.omg as dense_id_tables_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_lowering_dense_id_tables" };
+    _ = builder.tests.group::<|dense_id_tables_tests|::DenseIdTablesTests::run, |dense_id_tables_tests|::with_dense_id_table_buffers>();
+}

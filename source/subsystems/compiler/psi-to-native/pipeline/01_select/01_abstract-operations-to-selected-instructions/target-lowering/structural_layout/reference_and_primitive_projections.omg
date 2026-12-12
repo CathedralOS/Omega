@@ -1,0 +1,2543 @@
+// Reference projection regions, referent forwarding, primitive leaf/read
+// projections, borrowed/leaf-copy projections, case projections, and
+// reference-formation / storage-address selector indices.
+//
+// Mirrors `target_lowering/structural_layout/structural_layout.rs` (lines
+// 57-370, 567-585, 862-1068) 1:1 with fail-closed validation and structural
+// total structural termination proofs.
+
+use layout_types_and_alignment.omg as layout_base;
+use runtime_storage_projection.omg as storage_projection;
+use scalar_and_atomic_fields.omg as scalar_fields;
+
+// ReferenceEndpoint kinds.
+public const ENDPOINT_STORAGE_UNCONSTRAINED: u8 = 0u8;
+public const ENDPOINT_STORAGE_EXPECTED: u8 = 1u8;
+public const ENDPOINT_BORROWED_ARGUMENT: u8 = 2u8;
+
+public data ReferenceEndpoint [copy] {
+    kind: u8;
+    expected_type: u64;
+}
+
+public data ReferenceProjectionRegionsResult [copy] {
+    valid: bool;
+    root_type: u64;
+    path_start: u64;
+    path_end: u64;
+    pointer_slot_count: u64;
+    total_index_count: u64;
+    readable: bool;
+}
+
+public data ContiguousPrimitiveResult [copy] {
+    valid: bool;
+    scalar: |layout_base|::ScalarDescriptor;
+    byte_offset: u32;
+    index_count: u64;
+}
+
+public data PrimitiveProjectionResult [copy] {
+    valid: bool;
+    scalar: |layout_base|::ScalarDescriptor;
+    pointer_slot_count: u64;
+    leaf: |layout_base|::StorageProjection;
+    total_index_count: u64;
+}
+
+public data IndicesResult [copy] {
+    status: u8;
+    offending_type: u64;
+    index_count: u64;
+}
+
+public machine is_valid_endpoint_kind(
+    endpoint_kind: u8
+) -> bool {
+    endpoint_kind <= ENDPOINT_BORROWED_ARGUMENT
+}
+
+machine copy_runtime_indices_loop(
+    source_indices: @[|layout_base|::RuntimeIndex],
+    source_count: u64,
+    cursor_index: u64,
+    destination_indices: @mutable [|layout_base|::RuntimeIndex],
+    destination_start: u64
+)
+    requires cursor_index <= source_count && source_count <= source_indices.length
+    requires destination_start <= destination_indices.length && source_count <= destination_indices.length - destination_start
+    terminates by source_count - cursor_index
+{
+    match cursor_index == source_count {
+        true -> {
+        },
+        false -> {
+            destination_indices[destination_start + cursor_index] = source_indices[cursor_index];
+            copy_runtime_indices_loop(source_indices, source_count, cursor_index + 1u64, destination_indices, destination_start)
+        }
+    }
+}
+
+machine path_contains_segment_kind_loop(
+    segments: @[|layout_base|::PathSegment],
+    segment_end: u64,
+    target_kind: u8,
+    cursor_index: u64
+) -> bool
+    requires cursor_index <= segment_end && segment_end <= segments.length
+    terminates by segment_end - cursor_index
+{
+    match cursor_index == segment_end {
+        true -> false,
+        false ->
+            match segments[cursor_index].kind == target_kind {
+                true -> true,
+                false -> path_contains_segment_kind_loop(segments, segment_end, target_kind, cursor_index + 1u64)
+            }
+    }
+}
+
+machine find_first_referent_loop(
+    segments: @[|layout_base|::PathSegment],
+    segment_end: u64,
+    cursor_index: u64
+) -> u64
+    requires cursor_index <= segment_end && segment_end <= segments.length
+    ensures result >= cursor_index && result <= segment_end
+    terminates by segment_end - cursor_index
+{
+    match cursor_index == segment_end {
+        true -> segment_end,
+        false ->
+            match segments[cursor_index].kind == |layout_base|::SEGMENT_KIND_REFERENT {
+                true -> cursor_index,
+                false -> find_first_referent_loop(segments, segment_end, cursor_index + 1u64)
+            }
+    }
+}
+
+machine reference_regions_walk_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    current_root: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    position: u64,
+    readable: bool,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    written_slots: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    written_indices: u64,
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ReferenceProjectionRegionsResult
+    requires segment_start <= position && position <= segment_end && segment_end <= segments.length
+    requires written_slots <= output_pointer_slots.length
+    requires written_indices <= output_indices.length
+    terminates by segment_end - position
+{
+    match position == segment_end {
+        true ->
+            ReferenceProjectionRegionsResult {
+                valid: true,
+                root_type: current_root,
+                path_start: segment_start,
+                path_end: segment_end,
+                pointer_slot_count: written_slots,
+                total_index_count: written_indices,
+                readable: readable
+            },
+        false -> {
+            let segment: |layout_base|::PathSegment = segments[position];
+            match |layout_base|::is_valid_segment_kind(segment.kind) {
+                false ->
+                    ReferenceProjectionRegionsResult {
+                        valid: false,
+                        root_type: 0u64,
+                        path_start: 0u64,
+                        path_end: 0u64,
+                        pointer_slot_count: 0u64,
+                        total_index_count: 0u64,
+                        readable: false
+                    },
+                true -> {
+                    let is_boundary_segment: bool = segment.kind == |layout_base|::SEGMENT_KIND_REFERENT || segment.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX
+                        || segment.kind == |layout_base|::SEGMENT_KIND_RUNTIME_INDEX;
+                    match is_boundary_segment {
+                        false ->
+                            reference_regions_walk_loop(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                current_root,
+                                segments,
+                                segment_start,
+                                segment_end,
+                                position + 1u64,
+                                readable,
+                                output_pointer_slots,
+                                written_slots,
+                                output_indices,
+                                written_indices,
+                                scratch_indices
+                            ),
+                        true -> {
+                            let descriptor: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_descriptor_projection(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                current_root,
+                                segments,
+                                segment_start,
+                                position,
+                                scratch_indices
+                            );
+                            match descriptor.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                false ->
+                                    match segment.kind == |layout_base|::SEGMENT_KIND_REFERENT {
+                                        true ->
+                                            ReferenceProjectionRegionsResult {
+                                                valid: false,
+                                                root_type: 0u64,
+                                                path_start: 0u64,
+                                                path_end: 0u64,
+                                                pointer_slot_count: 0u64,
+                                                total_index_count: 0u64,
+                                                readable: false
+                                            },
+                                        false ->
+                                            reference_regions_walk_loop(
+                                                type_rows,
+                                                type_count,
+                                                field_rows,
+                                                sum_cases,
+                                                placed_layouts,
+                                                current_root,
+                                                segments,
+                                                segment_start,
+                                                segment_end,
+                                                position + 1u64,
+                                                readable,
+                                                output_pointer_slots,
+                                                written_slots,
+                                                output_indices,
+                                                written_indices,
+                                                scratch_indices
+                                            )
+                                    },
+                                true -> {
+                                    let carrier_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        descriptor.selected_type
+                                    );
+                                    match carrier_lookup.found {
+                                        false ->
+                                            ReferenceProjectionRegionsResult {
+                                                valid: false,
+                                                root_type: 0u64,
+                                                path_start: 0u64,
+                                                path_end: 0u64,
+                                                pointer_slot_count: 0u64,
+                                                total_index_count: 0u64,
+                                                readable: false
+                                            },
+                                        true -> {
+                                            let is_referent_crossing: bool = segment.kind == |layout_base|::SEGMENT_KIND_REFERENT && carrier_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_REFERENCE;
+                                            let is_borrowed_element_view: bool = (segment.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX || segment.kind == |layout_base|::SEGMENT_KIND_RUNTIME_INDEX)
+                                                && carrier_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_ELEMENT_VIEW && carrier_lookup.row.access_kind != |layout_base|::ACCESS_NONE;
+                                            let is_borrowed_byte_sequence: bool = (segment.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX || segment.kind == |layout_base|::SEGMENT_KIND_RUNTIME_INDEX)
+                                                && carrier_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE && |layout_base|::is_borrowed_byte_carrier(carrier_lookup.row.byte_carrier_kind);
+                                            match is_referent_crossing {
+                                                true -> {
+                                                    let reference_access_valid: bool = |layout_base|::is_valid_access_kind(carrier_lookup.row.access_kind);
+                                                    let reference_shape_valid: bool = (descriptor.shape.byte_size == 8u32 || descriptor.shape.byte_size == 16u32)
+                                                        && descriptor.shape.alignment == 8u16;
+                                                    let next_readable: bool = readable && (carrier_lookup.row.access_kind == |layout_base|::ACCESS_SHARED_BORROW
+                                                        || carrier_lookup.row.access_kind == |layout_base|::ACCESS_MUTABLE_BORROW);
+                                                    match reference_access_valid && reference_shape_valid && written_slots < output_pointer_slots.length
+                                                            && descriptor.index_count <= scratch_indices.length && descriptor.index_count <= output_indices.length - written_indices {
+                                                        false ->
+                                                            ReferenceProjectionRegionsResult {
+                                                                valid: false,
+                                                                root_type: 0u64,
+                                                                path_start: 0u64,
+                                                                path_end: 0u64,
+                                                                pointer_slot_count: 0u64,
+                                                                total_index_count: 0u64,
+                                                                readable: false
+                                                            },
+                                                        true -> {
+                                                            copy_runtime_indices_loop(
+                                                                @scratch_indices[..],
+                                                                descriptor.index_count,
+                                                                0u64,
+                                                                output_indices,
+                                                                written_indices
+                                                            );
+                                                            let next_root: u64 = carrier_lookup.row.element_or_referent_type;
+                                                            let is_scalar_descriptor: bool = |layout_base|::scalar_storage_type(
+                                                                type_rows,
+                                                                type_count,
+                                                                next_root
+                                                            ).found;
+                                                            output_pointer_slots[written_slots] = |layout_base|::StorageProjection {
+                                                                byte_offset: descriptor.byte_offset,
+                                                                index_start: written_indices,
+                                                                index_count: descriptor.index_count,
+                                                                scalar_descriptor: is_scalar_descriptor
+                                                            };
+                                                            reference_regions_walk_loop(
+                                                                type_rows,
+                                                                type_count,
+                                                                field_rows,
+                                                                sum_cases,
+                                                                placed_layouts,
+                                                                next_root,
+                                                                segments,
+                                                                position + 1u64,
+                                                                segment_end,
+                                                                position + 1u64,
+                                                                next_readable,
+                                                                output_pointer_slots,
+                                                                written_slots + 1u64,
+                                                                output_indices,
+                                                                written_indices + descriptor.index_count,
+                                                                scratch_indices
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match segment.kind == |layout_base|::SEGMENT_KIND_REFERENT {
+                                                        true ->
+                                                            ReferenceProjectionRegionsResult {
+                                                                valid: false,
+                                                                root_type: 0u64,
+                                                                path_start: 0u64,
+                                                                path_end: 0u64,
+                                                                pointer_slot_count: 0u64,
+                                                                total_index_count: 0u64,
+                                                                readable: false
+                                                            },
+                                                        false ->
+                                                            match is_borrowed_element_view || is_borrowed_byte_sequence {
+                                                                false ->
+                                                                    reference_regions_walk_loop(
+                                                                        type_rows,
+                                                                        type_count,
+                                                                        field_rows,
+                                                                        sum_cases,
+                                                                        placed_layouts,
+                                                                        current_root,
+                                                                        segments,
+                                                                        segment_start,
+                                                                        segment_end,
+                                                                        position + 1u64,
+                                                                        readable,
+                                                                        output_pointer_slots,
+                                                                        written_slots,
+                                                                        output_indices,
+                                                                        written_indices,
+                                                                        scratch_indices
+                                                                    ),
+                                                                true -> {
+                                                                    let view_shape_valid: bool = match is_borrowed_element_view {
+                                                                        true ->
+                                                                            descriptor.shape.byte_size == 16u32 && descriptor.shape.alignment == 8u16
+                                                                                && |layout_base|::is_valid_access_kind(carrier_lookup.row.access_kind),
+                                                                        false -> true
+                                                                    };
+                                                                    match view_shape_valid && written_slots < output_pointer_slots.length && descriptor.index_count <= scratch_indices.length
+                                                                            && descriptor.index_count <= output_indices.length - written_indices {
+                                                                        false ->
+                                                                            ReferenceProjectionRegionsResult {
+                                                                                valid: false,
+                                                                                root_type: 0u64,
+                                                                                path_start: 0u64,
+                                                                                path_end: 0u64,
+                                                                                pointer_slot_count: 0u64,
+                                                                                total_index_count: 0u64,
+                                                                                readable: false
+                                                                            },
+                                                                        true -> {
+                                                                            copy_runtime_indices_loop(
+                                                                                @scratch_indices[..],
+                                                                                descriptor.index_count,
+                                                                                0u64,
+                                                                                output_indices,
+                                                                                written_indices
+                                                                            );
+                                                                            output_pointer_slots[written_slots] = |layout_base|::StorageProjection {
+                                                                                byte_offset: descriptor.byte_offset,
+                                                                                index_start: written_indices,
+                                                                                index_count: descriptor.index_count,
+                                                                                scalar_descriptor: false
+                                                                            };
+                                                                            reference_regions_walk_loop(
+                                                                                type_rows,
+                                                                                type_count,
+                                                                                field_rows,
+                                                                                sum_cases,
+                                                                                placed_layouts,
+                                                                                descriptor.selected_type,
+                                                                                segments,
+                                                                                position,
+                                                                                segment_end,
+                                                                                position + 1u64,
+                                                                                readable,
+                                                                                output_pointer_slots,
+                                                                                written_slots + 1u64,
+                                                                                output_indices,
+                                                                                written_indices + descriptor.index_count,
+                                                                                scratch_indices
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reference_projection_regions(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ReferenceProjectionRegionsResult {
+    match segment_start <= segment_end && segment_end <= segments.length {
+        false ->
+            ReferenceProjectionRegionsResult {
+                valid: false,
+                root_type: 0u64,
+                path_start: 0u64,
+                path_end: 0u64,
+                pointer_slot_count: 0u64,
+                total_index_count: 0u64,
+                readable: false
+            },
+        true ->
+            reference_regions_walk_loop(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                root_type,
+                segments,
+                segment_start,
+                segment_end,
+                segment_start,
+                true,
+                output_pointer_slots,
+                0u64,
+                output_indices,
+                0u64,
+                scratch_indices
+            )
+    }
+}
+
+public machine contiguous_primitive_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ContiguousPrimitiveResult {
+    match segment_start <= segment_end && segment_end <= segments.length {
+        false -> ContiguousPrimitiveResult {
+                valid: false,
+                scalar: |layout_base|::empty_scalar_descriptor(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true -> {
+            let byte_element: |storage_projection|::ByteElementProjectionResult = match path_contains_segment_kind_loop(
+                    segments,
+                    segment_end,
+                    |layout_base|::SEGMENT_KIND_CASE,
+                    segment_start
+                ) {
+                true ->
+                    |storage_projection|::ByteElementProjectionResult {
+                        valid: false,
+                        scalar: |layout_base|::empty_scalar_descriptor(),
+                        byte_offset: 0u32,
+                        index_count: 0u64
+                    },
+                false ->
+                    |storage_projection|::contiguous_byte_sequence_element(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        root_type,
+                        segments,
+                        segment_start,
+                        segment_end,
+                        output_indices
+                    )
+            };
+            match byte_element.valid {
+                true ->
+                    ContiguousPrimitiveResult {
+                        valid: true,
+                        scalar: byte_element.scalar,
+                        byte_offset: byte_element.byte_offset,
+                        index_count: byte_element.index_count
+                    },
+                false -> {
+                    let has_float_field_candidate: bool = segment_start < segment_end && segments[segment_end - 1u64].kind == |layout_base|::SEGMENT_KIND_FIELD;
+                    let float_attempt: ContiguousPrimitiveResult = match has_float_field_candidate {
+                        false ->
+                            ContiguousPrimitiveResult {
+                                valid: false,
+                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                byte_offset: 0u32,
+                                index_count: 0u64
+                            },
+                        true -> {
+                            let last_index: u64 = segment_end - 1u64;
+                            let field_identity: u32 = segments[last_index].field_identity;
+                            let carrier_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                root_type,
+                                segments,
+                                segment_start,
+                                last_index,
+                                output_indices
+                            );
+                            match carrier_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                false ->
+                                    ContiguousPrimitiveResult {
+                                        valid: false,
+                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let carrier_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        carrier_projection.selected_type
+                                    );
+                                    match carrier_lookup.found && |layout_base|::shape_has_direct_fields(carrier_lookup.row.shape_kind) {
+                                        false ->
+                                            ContiguousPrimitiveResult {
+                                                valid: false,
+                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                byte_offset: 0u32,
+                                                index_count: 0u64
+                                            },
+                                        true -> {
+                                            let found_field: |storage_projection|::LiveFieldLookupResult = |storage_projection|::find_live_field_by_identity(
+                                                field_rows,
+                                                carrier_lookup.row.field_start,
+                                                carrier_lookup.row.field_count,
+                                                field_identity
+                                            );
+                                            match found_field.found && found_field.field_row_index < field_rows.length {
+                                                false ->
+                                                    ContiguousPrimitiveResult {
+                                                        valid: false,
+                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                        byte_offset: 0u32,
+                                                        index_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let field_row: |layout_base|::StructuralFieldRow = field_rows[found_field.field_row_index];
+                                                    let is_float_field: bool = (field_row.field_type_kind == |layout_base|::FIELD_TYPE_SCALAR
+                                                        || field_row.field_type_kind == |layout_base|::FIELD_TYPE_IEEE_FLOAT) && (field_row.scalar.kind == |layout_base|::SCALAR_KIND_FLOAT32
+                                                        || field_row.scalar.kind == |layout_base|::SCALAR_KIND_FLOAT64);
+                                                    match is_float_field {
+                                                        false ->
+                                                            ContiguousPrimitiveResult {
+                                                                valid: false,
+                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                byte_offset: 0u32,
+                                                                index_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let field_offset: |layout_base|::OffsetLookupResult = |scalar_fields|::direct_scalar_field_offset(
+                                                                type_rows,
+                                                                type_count,
+                                                                field_rows,
+                                                                placed_layouts,
+                                                                fragments,
+                                                                carrier_projection.selected_type,
+                                                                field_row.field_identifier,
+                                                                field_row.scalar
+                                                            );
+                                                            match field_offset.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                                false ->
+                                                                    ContiguousPrimitiveResult {
+                                                                        valid: false,
+                                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                        byte_offset: 0u32,
+                                                                        index_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    let combined: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                        carrier_projection.byte_offset,
+                                                                        field_offset.byte_offset
+                                                                    );
+                                                                    match combined.valid {
+                                                                        false ->
+                                                                            ContiguousPrimitiveResult {
+                                                                                valid: false,
+                                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                                byte_offset: 0u32,
+                                                                                index_count: 0u64
+                                                                            },
+                                                                        true ->
+                                                                            ContiguousPrimitiveResult {
+                                                                                valid: true,
+                                                                                scalar: field_row.scalar,
+                                                                                byte_offset: combined.value,
+                                                                                index_count: carrier_projection.index_count
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match float_attempt.valid {
+                        true -> float_attempt,
+                        false -> {
+                            let full_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                root_type,
+                                segments,
+                                segment_start,
+                                segment_end,
+                                output_indices
+                            );
+                            match full_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                false ->
+                                    ContiguousPrimitiveResult {
+                                        valid: false,
+                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let leaf_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        full_projection.selected_type
+                                    );
+                                    match leaf_lookup.found && leaf_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR {
+                                        false ->
+                                            ContiguousPrimitiveResult {
+                                                valid: false,
+                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                byte_offset: 0u32,
+                                                index_count: 0u64
+                                            },
+                                        true ->
+                                            ContiguousPrimitiveResult {
+                                                valid: true,
+                                                scalar: leaf_lookup.row.scalar,
+                                                byte_offset: full_projection.byte_offset,
+                                                index_count: full_projection.index_count
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine contiguous_primitive_read_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ContiguousPrimitiveResult {
+    let direct: ContiguousPrimitiveResult = contiguous_primitive_projection(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        fragments,
+        root_type,
+        segments,
+        segment_start,
+        segment_end,
+        output_indices
+    );
+    match direct.valid {
+        true -> direct,
+        false ->
+            match segment_start < segment_end && segment_end <= segments.length && segments[segment_end - 1u64].kind == |layout_base|::SEGMENT_KIND_FIELD {
+                false -> ContiguousPrimitiveResult {
+                        valid: false,
+                        scalar: |layout_base|::empty_scalar_descriptor(),
+                        byte_offset: 0u32,
+                        index_count: 0u64
+                    },
+                true -> {
+                    let field_segment_index: u64 = segment_end - 1u64;
+                    let field_identity: u32 = segments[field_segment_index].field_identity;
+                    let has_case_namespace: bool = field_segment_index > segment_start && segments[field_segment_index - 1u64].kind == |layout_base|::SEGMENT_KIND_CASE;
+                    let carrier_prefix_end: u64 = match has_case_namespace {
+                        true -> field_segment_index - 1u64,
+                        false -> field_segment_index
+                    };
+                    let carrier_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        root_type,
+                        segments,
+                        segment_start,
+                        carrier_prefix_end,
+                        output_indices
+                    );
+                    match carrier_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false ->
+                            ContiguousPrimitiveResult {
+                                valid: false,
+                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                byte_offset: 0u32,
+                                index_count: 0u64
+                            },
+                        true -> {
+                            let carrier_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                type_rows,
+                                type_count,
+                                carrier_projection.selected_type
+                            );
+                            match carrier_lookup.found {
+                                false ->
+                                    ContiguousPrimitiveResult {
+                                        valid: false,
+                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true ->
+                                    match has_case_namespace {
+                                        false -> {
+                                            let found_field: |storage_projection|::LiveFieldLookupResult = |storage_projection|::find_live_field_by_identity(
+                                                field_rows,
+                                                carrier_lookup.row.field_start,
+                                                carrier_lookup.row.field_count,
+                                                field_identity
+                                            );
+                                            match found_field.found && found_field.field_row_index < field_rows.length {
+                                                false ->
+                                                    ContiguousPrimitiveResult {
+                                                        valid: false,
+                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                        byte_offset: 0u32,
+                                                        index_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let field_row: |layout_base|::StructuralFieldRow = field_rows[found_field.field_row_index];
+                                                    match |layout_base|::field_has_scalar_type(field_row.field_type_kind) && !|layout_base|::field_is_atomic_kind(field_row.field_type_kind) {
+                                                        false ->
+                                                            ContiguousPrimitiveResult {
+                                                                valid: false,
+                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                byte_offset: 0u32,
+                                                                index_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let geometry: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::direct_scalar_field_geometry(
+                                                                type_rows,
+                                                                type_count,
+                                                                field_rows,
+                                                                placed_layouts,
+                                                                fragments,
+                                                                carrier_projection.selected_type,
+                                                                field_row.field_identifier,
+                                                                field_row.scalar
+                                                            );
+                                                            match geometry.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                                false ->
+                                                                    ContiguousPrimitiveResult {
+                                                                        valid: false,
+                                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                        byte_offset: 0u32,
+                                                                        index_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    let combined: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                        carrier_projection.byte_offset,
+                                                                        geometry.byte_offset
+                                                                    );
+                                                                    match combined.valid {
+                                                                        false ->
+                                                                            ContiguousPrimitiveResult {
+                                                                                valid: false,
+                                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                                byte_offset: 0u32,
+                                                                                index_count: 0u64
+                                                                            },
+                                                                        true ->
+                                                                            ContiguousPrimitiveResult {
+                                                                                valid: true,
+                                                                                scalar: field_row.scalar,
+                                                                                byte_offset: combined.value,
+                                                                                index_count: carrier_projection.index_count
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        true -> {
+                                            let case_segment: |layout_base|::PathSegment = segments[carrier_prefix_end];
+                                            let sum_layout: |layout_base|::SumLayoutLookupResult = |layout_base|::structural_sum_layout_lookup(
+                                                type_rows,
+                                                type_count,
+                                                carrier_projection.selected_type
+                                            );
+                                            match sum_layout.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false ->
+                                                    ContiguousPrimitiveResult {
+                                                        valid: false,
+                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                        byte_offset: 0u32,
+                                                        index_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let found_case: |storage_projection|::SumCaseLookupResult = |storage_projection|::find_sum_case_by_identity(
+                                                        sum_cases,
+                                                        sum_layout.case_start,
+                                                        sum_layout.case_count,
+                                                        case_segment.case_identity
+                                                    );
+                                                    match found_case.found && found_case.case_row_index < sum_cases.length {
+                                                        false ->
+                                                            ContiguousPrimitiveResult {
+                                                                valid: false,
+                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                byte_offset: 0u32,
+                                                                index_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let case_row: |layout_base|::SumCaseRow = sum_cases[found_case.case_row_index];
+                                                            let found_field: |storage_projection|::LiveFieldLookupResult = |storage_projection|::find_live_field_by_identity(
+                                                                field_rows,
+                                                                case_row.field_start,
+                                                                case_row.field_count,
+                                                                field_identity
+                                                            );
+                                                            match found_field.found && found_field.field_row_index < field_rows.length {
+                                                                false ->
+                                                                    ContiguousPrimitiveResult {
+                                                                        valid: false,
+                                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                        byte_offset: 0u32,
+                                                                        index_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    let field_row: |layout_base|::StructuralFieldRow = field_rows[found_field.field_row_index];
+                                                                    match |layout_base|::field_has_scalar_type(field_row.field_type_kind) && !|layout_base|::field_is_atomic_kind(field_row.field_type_kind) {
+                                                                        false ->
+                                                                            ContiguousPrimitiveResult {
+                                                                                valid: false,
+                                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                                byte_offset: 0u32,
+                                                                                index_count: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            let single_case_path: [|layout_base|::PathSegment; 1] = [case_segment];
+                                                                            let geometry: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_field_geometry(
+                                                                                type_rows,
+                                                                                type_count,
+                                                                                field_rows,
+                                                                                sum_cases,
+                                                                                placed_layouts,
+                                                                                fragments,
+                                                                                carrier_projection.selected_type,
+                                                                                @single_case_path[..],
+                                                                                1u64,
+                                                                                field_row.field_identifier,
+                                                                                field_row.scalar,
+                                                                                scratch_indices
+                                                                            );
+                                                                            match geometry.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                                                false ->
+                                                                                    ContiguousPrimitiveResult {
+                                                                                        valid: false,
+                                                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                                        byte_offset: 0u32,
+                                                                                        index_count: 0u64
+                                                                                    },
+                                                                                true -> {
+                                                                                    let combined: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                                        carrier_projection.byte_offset,
+                                                                                        geometry.byte_offset
+                                                                                    );
+                                                                                    match combined.valid {
+                                                                                        false ->
+                                                                                            ContiguousPrimitiveResult {
+                                                                                                valid: false,
+                                                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                                                byte_offset: 0u32,
+                                                                                                index_count: 0u64
+                                                                                            },
+                                                                                        true ->
+                                                                                            ContiguousPrimitiveResult {
+                                                                                                valid: true,
+                                                                                                scalar: field_row.scalar,
+                                                                                                byte_offset: combined.value,
+                                                                                                index_count: carrier_projection.index_count
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine primitive_leaf_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> PrimitiveProjectionResult {
+    let regions: ReferenceProjectionRegionsResult = reference_projection_regions(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        root_type,
+        segments,
+        0u64,
+        segment_count,
+        output_pointer_slots,
+        output_indices,
+        scratch_indices
+    );
+    match regions.valid {
+        false ->
+            PrimitiveProjectionResult {
+                valid: false,
+                scalar: |layout_base|::empty_scalar_descriptor(),
+                pointer_slot_count: 0u64,
+                leaf: |layout_base|::StorageProjection {
+                    byte_offset: 0u32,
+                    index_start: 0u64,
+                    index_count: 0u64,
+                    scalar_descriptor: false
+                },
+                total_index_count: 0u64
+            },
+        true -> {
+            let leaf_result: ContiguousPrimitiveResult = contiguous_primitive_projection(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                fragments,
+                regions.root_type,
+                segments,
+                regions.path_start,
+                regions.path_end,
+                scratch_indices
+            );
+            match leaf_result.valid && leaf_result.index_count <= scratch_indices.length && regions.total_index_count <= output_indices.length
+                    && leaf_result.index_count <= output_indices.length - regions.total_index_count {
+                false ->
+                    PrimitiveProjectionResult {
+                        valid: false,
+                        scalar: |layout_base|::empty_scalar_descriptor(),
+                        pointer_slot_count: 0u64,
+                        leaf: |layout_base|::StorageProjection {
+                            byte_offset: 0u32,
+                            index_start: 0u64,
+                            index_count: 0u64,
+                            scalar_descriptor: false
+                        },
+                        total_index_count: 0u64
+                    },
+                true -> {
+                    copy_runtime_indices_loop(@scratch_indices[..], leaf_result.index_count, 0u64, output_indices, regions.total_index_count);
+                    PrimitiveProjectionResult {
+                        valid: true,
+                        scalar: leaf_result.scalar,
+                        pointer_slot_count: regions.pointer_slot_count,
+                        leaf: |layout_base|::StorageProjection {
+                            byte_offset: leaf_result.byte_offset,
+                            index_start: regions.total_index_count,
+                            index_count: leaf_result.index_count,
+                            scalar_descriptor: false
+                        },
+                        total_index_count: regions.total_index_count + leaf_result.index_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine primitive_read_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex],
+    secondary_scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> PrimitiveProjectionResult {
+    let regions: ReferenceProjectionRegionsResult = reference_projection_regions(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        root_type,
+        segments,
+        0u64,
+        segment_count,
+        output_pointer_slots,
+        output_indices,
+        scratch_indices
+    );
+    match regions.valid {
+        false ->
+            PrimitiveProjectionResult {
+                valid: false,
+                scalar: |layout_base|::empty_scalar_descriptor(),
+                pointer_slot_count: 0u64,
+                leaf: |layout_base|::StorageProjection {
+                    byte_offset: 0u32,
+                    index_start: 0u64,
+                    index_count: 0u64,
+                    scalar_descriptor: false
+                },
+                total_index_count: 0u64
+            },
+        true -> {
+            let leaf_result: ContiguousPrimitiveResult = contiguous_primitive_read_projection(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                fragments,
+                regions.root_type,
+                segments,
+                regions.path_start,
+                regions.path_end,
+                scratch_indices,
+                secondary_scratch_indices
+            );
+            match leaf_result.valid && leaf_result.index_count <= scratch_indices.length && regions.total_index_count <= output_indices.length
+                    && leaf_result.index_count <= output_indices.length - regions.total_index_count {
+                false ->
+                    PrimitiveProjectionResult {
+                        valid: false,
+                        scalar: |layout_base|::empty_scalar_descriptor(),
+                        pointer_slot_count: 0u64,
+                        leaf: |layout_base|::StorageProjection {
+                            byte_offset: 0u32,
+                            index_start: 0u64,
+                            index_count: 0u64,
+                            scalar_descriptor: false
+                        },
+                        total_index_count: 0u64
+                    },
+                true -> {
+                    copy_runtime_indices_loop(@scratch_indices[..], leaf_result.index_count, 0u64, output_indices, regions.total_index_count);
+                    PrimitiveProjectionResult {
+                        valid: true,
+                        scalar: leaf_result.scalar,
+                        pointer_slot_count: regions.pointer_slot_count,
+                        leaf: |layout_base|::StorageProjection {
+                            byte_offset: leaf_result.byte_offset,
+                            index_start: regions.total_index_count,
+                            index_count: leaf_result.index_count,
+                            scalar_descriptor: false
+                        },
+                        total_index_count: regions.total_index_count + leaf_result.index_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine runtime_borrowed_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    access_kind: u8,
+    has_expected_type: bool,
+    expected_type: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> |storage_projection|::RuntimeProjectionResult {
+    match |layout_base|::is_valid_access_kind(access_kind) {
+        false ->
+            |storage_projection|::RuntimeProjectionResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: structural_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true ->
+            match access_kind == |layout_base|::ACCESS_OWNED {
+                true ->
+                    |storage_projection|::RuntimeProjectionResult {
+                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                        offending_type: structural_type,
+                        selected_type: 0u64,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32,
+                        index_count: 0u64
+                    },
+                false -> {
+                    let regions: ReferenceProjectionRegionsResult = reference_projection_regions(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        structural_type,
+                        segments,
+                        segment_start,
+                        segment_end,
+                        output_pointer_slots,
+                        output_indices,
+                        scratch_indices
+                    );
+                    match regions.valid {
+                        false ->
+                            |storage_projection|::RuntimeProjectionResult {
+                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                offending_type: structural_type,
+                                selected_type: 0u64,
+                                shape: |layout_base|::invalid_value_shape(),
+                                byte_offset: 0u32,
+                                index_count: 0u64
+                            },
+                        true -> {
+                            let expected_exists: bool = match has_expected_type {
+                                false -> true,
+                                true -> |layout_base|::lookup_structural_type_row(type_rows, type_count, expected_type).found
+                            };
+                            match expected_exists {
+                                false ->
+                                    |storage_projection|::RuntimeProjectionResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                        offending_type: expected_type,
+                                        selected_type: 0u64,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let leaf_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection_with_leaf_mode(
+                                        type_rows,
+                                        type_count,
+                                        field_rows,
+                                        sum_cases,
+                                        placed_layouts,
+                                        regions.root_type,
+                                        segments,
+                                        regions.path_start,
+                                        regions.path_end,
+                                        has_expected_type,
+                                        expected_type,
+                                        |storage_projection|::LEAF_MODE_BORROWED,
+                                        access_kind,
+                                        scratch_indices
+                                    );
+                                    match leaf_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                        false -> leaf_projection,
+                                        true ->
+                                            match leaf_projection.index_count <= scratch_indices.length && regions.total_index_count <= output_indices.length
+                                                    && leaf_projection.index_count <= output_indices.length - regions.total_index_count {
+                                                false ->
+                                                    |storage_projection|::RuntimeProjectionResult {
+                                                        status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                                        offending_type: structural_type,
+                                                        selected_type: 0u64,
+                                                        shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        index_count: 0u64
+                                                    },
+                                                true -> {
+                                                    copy_runtime_indices_loop(
+                                                        @scratch_indices[..],
+                                                        leaf_projection.index_count,
+                                                        0u64,
+                                                        output_indices,
+                                                        regions.total_index_count
+                                                    );
+                                                    |storage_projection|::RuntimeProjectionResult {
+                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                        offending_type: 0u64,
+                                                        selected_type: leaf_projection.selected_type,
+                                                        shape: leaf_projection.shape,
+                                                        byte_offset: leaf_projection.byte_offset,
+                                                        index_count: regions.total_index_count + leaf_projection.index_count
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine runtime_borrowed_projection_at(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    root_access_kind: u8,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    access_kind: u8,
+    has_expected_type: bool,
+    expected_type: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    tail_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> |storage_projection|::RuntimeProjectionResult {
+    match |layout_base|::is_valid_access_kind(root_access_kind) && |layout_base|::is_valid_access_kind(access_kind) && segment_start <= segment_end
+            && segment_end <= segments.length {
+        false ->
+            |storage_projection|::RuntimeProjectionResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: structural_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true ->
+            match access_kind == |layout_base|::ACCESS_OWNED {
+                true ->
+                    |storage_projection|::RuntimeProjectionResult {
+                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                        offending_type: structural_type,
+                        selected_type: 0u64,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32,
+                        index_count: 0u64
+                    },
+                false -> {
+                    let root_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, structural_type);
+                    let slice_element: |layout_base|::BorrowedSliceElementResult = match segment_start < segment_end && root_lookup.found {
+                        true -> |layout_base|::borrowed_slice_element(root_lookup.row, root_access_kind),
+                        false -> |layout_base|::BorrowedSliceElementResult { found: false, element_type: 0u64 }
+                    };
+                    match slice_element.found {
+                        false ->
+                            runtime_borrowed_projection(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                structural_type,
+                                segments,
+                                segment_start,
+                                segment_end,
+                                access_kind,
+                                has_expected_type,
+                                expected_type,
+                                output_pointer_slots,
+                                output_indices,
+                                scratch_indices
+                            ),
+                        true -> {
+                            let element_shape: |layout_base|::ShapeLookupResult = |layout_base|::structural_shape(
+                                type_rows,
+                                type_count,
+                                slice_element.element_type
+                            );
+                            match element_shape.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                false ->
+                                    |storage_projection|::RuntimeProjectionResult {
+                                        status: element_shape.status,
+                                        offending_type: element_shape.offending_type,
+                                        selected_type: 0u64,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let first_step: |layout_base|::BorrowedElementIndexResult = |layout_base|::borrowed_element_index(
+                                        element_shape.shape,
+                                        segments,
+                                        segment_start,
+                                        segment_end
+                                    );
+                                    match first_step.valid {
+                                        false ->
+                                            |storage_projection|::RuntimeProjectionResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                                offending_type: structural_type,
+                                                selected_type: 0u64,
+                                                shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                index_count: 0u64
+                                            },
+                                        true -> {
+                                            let tail_projection: |storage_projection|::RuntimeProjectionResult = runtime_borrowed_projection(
+                                                type_rows,
+                                                type_count,
+                                                field_rows,
+                                                sum_cases,
+                                                placed_layouts,
+                                                slice_element.element_type,
+                                                segments,
+                                                first_step.remaining_start,
+                                                segment_end,
+                                                access_kind,
+                                                has_expected_type,
+                                                expected_type,
+                                                output_pointer_slots,
+                                                tail_indices,
+                                                scratch_indices
+                                            );
+                                            match tail_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false -> tail_projection,
+                                                true -> {
+                                                    let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                        first_step.fixed_offset,
+                                                        tail_projection.byte_offset
+                                                    );
+                                                    match combined_offset.valid {
+                                                        false ->
+                                                            |storage_projection|::RuntimeProjectionResult {
+                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                offending_type: structural_type,
+                                                                selected_type: 0u64,
+                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                byte_offset: 0u32,
+                                                                index_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let lead_count: u64 = match first_step.has_selector {
+                                                                true -> 1u64,
+                                                                false -> 0u64
+                                                            };
+                                                            match lead_count <= output_indices.length && tail_projection.index_count <= tail_indices.length
+                                                                    && tail_projection.index_count <= output_indices.length - lead_count {
+                                                                false ->
+                                                                    |storage_projection|::RuntimeProjectionResult {
+                                                                        status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                                                        offending_type: structural_type,
+                                                                        selected_type: 0u64,
+                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                        byte_offset: 0u32,
+                                                                        index_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    match first_step.has_selector && output_indices.length > 0u64 {
+                                                                        true -> {
+                                                                            output_indices[0u64] = first_step.selector;
+                                                                        },
+                                                                        false -> {
+                                                                        }
+                                                                    };
+                                                                    copy_runtime_indices_loop(
+                                                                        @tail_indices[..],
+                                                                        tail_projection.index_count,
+                                                                        0u64,
+                                                                        output_indices,
+                                                                        lead_count
+                                                                    );
+                                                                    |storage_projection|::RuntimeProjectionResult {
+                                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                        offending_type: 0u64,
+                                                                        selected_type: tail_projection.selected_type,
+                                                                        shape: tail_projection.shape,
+                                                                        byte_offset: combined_offset.value,
+                                                                        index_count: lead_count + tail_projection.index_count
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+data LeafCopyProjectionInternal [copy] {
+    projection: |storage_projection|::RuntimeProjectionResult;
+    pointer_slot_count: u64;
+}
+
+machine shift_pointer_slots_for_slice_lead_loop(
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    pointer_slot_count: u64,
+    slot_index: u64,
+    lead_count: u64
+) -> bool
+    requires slot_index <= pointer_slot_count && pointer_slot_count <= output_pointer_slots.length
+    terminates by pointer_slot_count - slot_index
+{
+    match slot_index == pointer_slot_count {
+        true -> true,
+        false -> {
+            let existing_slot: |layout_base|::StorageProjection = output_pointer_slots[slot_index];
+            match slot_index == 0u64 {
+                true ->
+                    match existing_slot.index_count <= |layout_base|::MAXIMUM_U64 - lead_count {
+                        false -> false,
+                        true -> {
+                            output_pointer_slots[slot_index] = |layout_base|::StorageProjection {
+                                byte_offset: existing_slot.byte_offset,
+                                index_start: 0u64,
+                                index_count: existing_slot.index_count + lead_count,
+                                scalar_descriptor: existing_slot.scalar_descriptor
+                            };
+                            shift_pointer_slots_for_slice_lead_loop(output_pointer_slots, pointer_slot_count, slot_index + 1u64, lead_count)
+                        }
+                    },
+                false ->
+                    match existing_slot.index_start <= |layout_base|::MAXIMUM_U64 - lead_count {
+                        false -> false,
+                        true -> {
+                            output_pointer_slots[slot_index] = |layout_base|::StorageProjection {
+                                byte_offset: existing_slot.byte_offset,
+                                index_start: existing_slot.index_start + lead_count,
+                                index_count: existing_slot.index_count,
+                                scalar_descriptor: existing_slot.scalar_descriptor
+                            };
+                            shift_pointer_slots_for_slice_lead_loop(output_pointer_slots, pointer_slot_count, slot_index + 1u64, lead_count)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine runtime_leaf_copy_projection_internal(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    expected_type: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> LeafCopyProjectionInternal {
+    let expected_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, expected_type);
+    match expected_lookup.found {
+        false ->
+            LeafCopyProjectionInternal {
+                projection: |storage_projection|::RuntimeProjectionResult {
+                    status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                    offending_type: expected_type,
+                    selected_type: 0u64,
+                    shape: |layout_base|::invalid_value_shape(),
+                    byte_offset: 0u32,
+                    index_count: 0u64
+                },
+                pointer_slot_count: 0u64
+            },
+        true -> {
+            let regions: ReferenceProjectionRegionsResult = reference_projection_regions(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                structural_type,
+                segments,
+                segment_start,
+                segment_end,
+                output_pointer_slots,
+                output_indices,
+                scratch_indices
+            );
+            match regions.valid && regions.readable {
+                false ->
+                    LeafCopyProjectionInternal {
+                        projection: |storage_projection|::RuntimeProjectionResult {
+                            status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                            offending_type: structural_type,
+                            selected_type: 0u64,
+                            shape: |layout_base|::invalid_value_shape(),
+                            byte_offset: 0u32,
+                            index_count: 0u64
+                        },
+                        pointer_slot_count: 0u64
+                    },
+                true -> {
+                    let leaf_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection_with_leaf_mode(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        regions.root_type,
+                        segments,
+                        regions.path_start,
+                        regions.path_end,
+                        true,
+                        expected_type,
+                        |storage_projection|::LEAF_MODE_LEAF_COPY,
+                        |layout_base|::ACCESS_NONE,
+                        scratch_indices
+                    );
+                    match leaf_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false -> LeafCopyProjectionInternal { projection: leaf_projection, pointer_slot_count: 0u64 },
+                        true ->
+                            match leaf_projection.index_count <= scratch_indices.length && regions.total_index_count <= output_indices.length
+                                    && leaf_projection.index_count <= output_indices.length - regions.total_index_count {
+                                false ->
+                                    LeafCopyProjectionInternal {
+                                        projection: |storage_projection|::RuntimeProjectionResult {
+                                            status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                            offending_type: structural_type,
+                                            selected_type: 0u64,
+                                            shape: |layout_base|::invalid_value_shape(),
+                                            byte_offset: 0u32,
+                                            index_count: 0u64
+                                        },
+                                        pointer_slot_count: 0u64
+                                    },
+                                true -> {
+                                    copy_runtime_indices_loop(
+                                        @scratch_indices[..],
+                                        leaf_projection.index_count,
+                                        0u64,
+                                        output_indices,
+                                        regions.total_index_count
+                                    );
+                                    LeafCopyProjectionInternal {
+                                        projection: |storage_projection|::RuntimeProjectionResult {
+                                            status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                            offending_type: 0u64,
+                                            selected_type: leaf_projection.selected_type,
+                                            shape: leaf_projection.shape,
+                                            byte_offset: leaf_projection.byte_offset,
+                                            index_count: regions.total_index_count + leaf_projection.index_count
+                                        },
+                                        pointer_slot_count: regions.pointer_slot_count
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine runtime_leaf_copy_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    expected_type: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> |storage_projection|::RuntimeProjectionResult {
+    runtime_leaf_copy_projection_internal(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        structural_type,
+        segments,
+        segment_start,
+        segment_end,
+        expected_type,
+        output_pointer_slots,
+        output_indices,
+        scratch_indices
+    ).projection
+}
+
+public machine runtime_leaf_copy_projection_at(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    root_type: u64,
+    has_formal: bool,
+    formal: |layout_base|::StructuralParameterRow,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    expected_type: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    tail_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> |storage_projection|::RuntimeProjectionResult {
+    match segment_count <= segments.length && (!has_formal || |layout_base|::is_valid_access_kind(formal.access_kind)) {
+        false ->
+            |storage_projection|::RuntimeProjectionResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: root_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true ->
+            match has_formal && (formal.structural_type != root_type || formal.access_kind == |layout_base|::ACCESS_WRITE_ONLY_BORROW) {
+                true ->
+                    |storage_projection|::RuntimeProjectionResult {
+                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                        offending_type: root_type,
+                        selected_type: 0u64,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32,
+                        index_count: 0u64
+                    },
+                false -> {
+                    let root_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, root_type);
+                    let slice_element: |layout_base|::BorrowedSliceElementResult = match has_formal && segment_count > 0u64 && root_lookup.found {
+                        true -> |layout_base|::borrowed_slice_element(root_lookup.row, formal.access_kind),
+                        false -> |layout_base|::BorrowedSliceElementResult { found: false, element_type: 0u64 }
+                    };
+                    match slice_element.found {
+                        false ->
+                            runtime_leaf_copy_projection(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                root_type,
+                                segments,
+                                0u64,
+                                segment_count,
+                                expected_type,
+                                output_pointer_slots,
+                                output_indices,
+                                scratch_indices
+                            ),
+                        true -> {
+                            let element_shape: |layout_base|::ShapeLookupResult = |layout_base|::structural_shape(
+                                type_rows,
+                                type_count,
+                                slice_element.element_type
+                            );
+                            match element_shape.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                false ->
+                                    |storage_projection|::RuntimeProjectionResult {
+                                        status: element_shape.status,
+                                        offending_type: element_shape.offending_type,
+                                        selected_type: 0u64,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let first_step: |layout_base|::BorrowedElementIndexResult = |layout_base|::borrowed_element_index(
+                                        element_shape.shape,
+                                        segments,
+                                        0u64,
+                                        segment_count
+                                    );
+                                    match first_step.valid {
+                                        false ->
+                                            |storage_projection|::RuntimeProjectionResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                                offending_type: root_type,
+                                                selected_type: 0u64,
+                                                shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                index_count: 0u64
+                                            },
+                                        true -> {
+                                            let tail_internal: LeafCopyProjectionInternal = runtime_leaf_copy_projection_internal(
+                                                type_rows,
+                                                type_count,
+                                                field_rows,
+                                                sum_cases,
+                                                placed_layouts,
+                                                slice_element.element_type,
+                                                segments,
+                                                first_step.remaining_start,
+                                                segment_count,
+                                                expected_type,
+                                                output_pointer_slots,
+                                                tail_indices,
+                                                scratch_indices
+                                            );
+                                            let tail_projection: |storage_projection|::RuntimeProjectionResult = tail_internal.projection;
+                                            match tail_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false -> tail_projection,
+                                                true -> {
+                                                    let lead_count: u64 = match first_step.has_selector {
+                                                        true -> 1u64,
+                                                        false -> 0u64
+                                                    };
+                                                    match lead_count <= output_indices.length && tail_projection.index_count <= tail_indices.length
+                                                            && tail_projection.index_count <= output_indices.length - lead_count && tail_internal.pointer_slot_count <= output_pointer_slots.length {
+                                                        false ->
+                                                            |storage_projection|::RuntimeProjectionResult {
+                                                                status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                                                offending_type: root_type,
+                                                                selected_type: 0u64,
+                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                byte_offset: 0u32,
+                                                                index_count: 0u64
+                                                            },
+                                                        true ->
+                                                            match tail_internal.pointer_slot_count > 0u64 {
+                                                                true -> {
+                                                                    let first_slot: |layout_base|::StorageProjection = output_pointer_slots[0u64];
+                                                                    let slot_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                        first_slot.byte_offset,
+                                                                        first_step.fixed_offset
+                                                                    );
+                                                                    match slot_offset.valid {
+                                                                        false ->
+                                                                            |storage_projection|::RuntimeProjectionResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                offending_type: root_type,
+                                                                                selected_type: 0u64,
+                                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                                byte_offset: 0u32,
+                                                                                index_count: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            output_pointer_slots[0u64] = |layout_base|::StorageProjection {
+                                                                                byte_offset: slot_offset.value,
+                                                                                index_start: first_slot.index_start,
+                                                                                index_count: first_slot.index_count,
+                                                                                scalar_descriptor: first_slot.scalar_descriptor
+                                                                            };
+                                                                            match shift_pointer_slots_for_slice_lead_loop(
+                                                                                    output_pointer_slots,
+                                                                                    tail_internal.pointer_slot_count,
+                                                                                    0u64,
+                                                                                    lead_count
+                                                                                ) {
+                                                                                false ->
+                                                                                    |storage_projection|::RuntimeProjectionResult {
+                                                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                        offending_type: root_type,
+                                                                                        selected_type: 0u64,
+                                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                                        byte_offset: 0u32,
+                                                                                        index_count: 0u64
+                                                                                    },
+                                                                                true -> {
+                                                                                    match first_step.has_selector && output_indices.length > 0u64 {
+                                                                                        true -> {
+                                                                                            output_indices[0u64] = first_step.selector;
+                                                                                        },
+                                                                                        false -> {
+                                                                                        }
+                                                                                    };
+                                                                                    copy_runtime_indices_loop(
+                                                                                        @tail_indices[..],
+                                                                                        tail_projection.index_count,
+                                                                                        0u64,
+                                                                                        output_indices,
+                                                                                        lead_count
+                                                                                    );
+                                                                                    |storage_projection|::RuntimeProjectionResult {
+                                                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                                        offending_type: 0u64,
+                                                                                        selected_type: tail_projection.selected_type,
+                                                                                        shape: tail_projection.shape,
+                                                                                        byte_offset: tail_projection.byte_offset,
+                                                                                        index_count: lead_count + tail_projection.index_count
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                        first_step.fixed_offset,
+                                                                        tail_projection.byte_offset
+                                                                    );
+                                                                    match combined_offset.valid {
+                                                                        false ->
+                                                                            |storage_projection|::RuntimeProjectionResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                offending_type: root_type,
+                                                                                selected_type: 0u64,
+                                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                                byte_offset: 0u32,
+                                                                                index_count: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            match first_step.has_selector && output_indices.length > 0u64 {
+                                                                                true -> {
+                                                                                    output_indices[0u64] = first_step.selector;
+                                                                                },
+                                                                                false -> {
+                                                                                }
+                                                                            };
+                                                                            copy_runtime_indices_loop(
+                                                                                @tail_indices[..],
+                                                                                tail_projection.index_count,
+                                                                                0u64,
+                                                                                output_indices,
+                                                                                lead_count
+                                                                            );
+                                                                            |storage_projection|::RuntimeProjectionResult {
+                                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                                offending_type: 0u64,
+                                                                                selected_type: tail_projection.selected_type,
+                                                                                shape: tail_projection.shape,
+                                                                                byte_offset: combined_offset.value,
+                                                                                index_count: lead_count + tail_projection.index_count
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine case_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    root_type: u64,
+    storage_segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    endpoint_type: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> |storage_projection|::StaticProjectionResult {
+    match segment_count <= storage_segments.length {
+        false ->
+            |storage_projection|::StaticProjectionResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: root_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32
+            },
+        true -> {
+            let projected: |storage_projection|::RuntimeProjectionResult = runtime_leaf_copy_projection(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                root_type,
+                storage_segments,
+                0u64,
+                segment_count,
+                endpoint_type,
+                output_pointer_slots,
+                output_indices,
+                scratch_indices
+            );
+            match projected.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                false ->
+                    |storage_projection|::StaticProjectionResult {
+                        status: projected.status,
+                        offending_type: projected.offending_type,
+                        selected_type: 0u64,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32
+                    },
+                true ->
+                    match projected.selected_type == endpoint_type && projected.index_count == 0u64 {
+                        false ->
+                            |storage_projection|::StaticProjectionResult {
+                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM,
+                                offending_type: root_type,
+                                selected_type: 0u64,
+                                shape: |layout_base|::invalid_value_shape(),
+                                byte_offset: 0u32
+                            },
+                        true ->
+                            |storage_projection|::StaticProjectionResult {
+                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                selected_type: endpoint_type,
+                                shape: projected.shape,
+                                byte_offset: projected.byte_offset
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine reference_referent_crossing_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    current_root: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    requested_access: u8,
+    endpoint: ReferenceEndpoint,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    written_indices: u64,
+    tail_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex],
+    remaining_steps: u64
+) -> |storage_projection|::RuntimeProjectionResult
+    requires segment_start <= segment_end && segment_end <= segments.length
+    requires written_indices <= output_indices.length
+    terminates by remaining_steps
+{
+    let crossing_position: u64 = find_first_referent_loop(segments, segment_end, segment_start);
+    match crossing_position < segment_end && remaining_steps > 0u64 {
+        true -> {
+            let prefix_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                current_root,
+                segments,
+                segment_start,
+                crossing_position,
+                scratch_indices
+            );
+            match prefix_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                false -> prefix_projection,
+                true -> {
+                    let carrier_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                        type_rows,
+                        type_count,
+                        prefix_projection.selected_type
+                    );
+                    match carrier_lookup.found && carrier_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_REFERENCE && |layout_base|::is_valid_access_kind(carrier_lookup.row.access_kind) {
+                        false ->
+                            |storage_projection|::RuntimeProjectionResult {
+                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                offending_type: current_root,
+                                selected_type: 0u64,
+                                shape: |layout_base|::invalid_value_shape(),
+                                byte_offset: 0u32,
+                                index_count: 0u64
+                            },
+                        true -> {
+                            let reference_access: u8 = carrier_lookup.row.access_kind;
+                            let access_compatible: bool = reference_access == requested_access || (reference_access == |layout_base|::ACCESS_MUTABLE_BORROW
+                                && (requested_access == |layout_base|::ACCESS_SHARED_BORROW || requested_access == |layout_base|::ACCESS_WRITE_ONLY_BORROW));
+                            match access_compatible {
+                                false ->
+                                    |storage_projection|::RuntimeProjectionResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                        offending_type: current_root,
+                                        selected_type: 0u64,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let next_start: u64 = crossing_position + 1u64;
+                                    let next_root: u64 = carrier_lookup.row.element_or_referent_type;
+                                    let has_chained_write_only_referent: bool = reference_access == |layout_base|::ACCESS_WRITE_ONLY_BORROW && path_contains_segment_kind_loop(
+                                        segments,
+                                        segment_end,
+                                        |layout_base|::SEGMENT_KIND_REFERENT,
+                                        next_start
+                                    );
+                                    match has_chained_write_only_referent {
+                                        true ->
+                                            |storage_projection|::RuntimeProjectionResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                                offending_type: next_root,
+                                                selected_type: 0u64,
+                                                shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                index_count: 0u64
+                                            },
+                                        false ->
+                                            match prefix_projection.index_count <= scratch_indices.length && prefix_projection.index_count <= output_indices.length - written_indices {
+                                                false ->
+                                                    |storage_projection|::RuntimeProjectionResult {
+                                                        status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                                        offending_type: current_root,
+                                                        selected_type: 0u64,
+                                                        shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        index_count: 0u64
+                                                    },
+                                                true -> {
+                                                    copy_runtime_indices_loop(
+                                                        @scratch_indices[..],
+                                                        prefix_projection.index_count,
+                                                        0u64,
+                                                        output_indices,
+                                                        written_indices
+                                                    );
+                                                    reference_referent_crossing_loop(
+                                                        type_rows,
+                                                        type_count,
+                                                        field_rows,
+                                                        sum_cases,
+                                                        placed_layouts,
+                                                        next_root,
+                                                        segments,
+                                                        next_start,
+                                                        segment_end,
+                                                        requested_access,
+                                                        endpoint,
+                                                        output_pointer_slots,
+                                                        output_indices,
+                                                        written_indices + prefix_projection.index_count,
+                                                        tail_indices,
+                                                        scratch_indices,
+                                                        remaining_steps - 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let root_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, current_root);
+            let opaque_forward: |layout_base|::ValueShape = match endpoint.kind == ENDPOINT_BORROWED_ARGUMENT && segment_start == segment_end
+                    && current_root == endpoint.expected_type && root_lookup.found {
+                true -> |layout_base|::opaque_borrow_transport(root_lookup.row.shape_kind, requested_access),
+                false -> |layout_base|::invalid_value_shape()
+            };
+            match opaque_forward.is_valid {
+                true ->
+                    |storage_projection|::RuntimeProjectionResult {
+                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        selected_type: current_root,
+                        shape: opaque_forward,
+                        byte_offset: 0u32,
+                        index_count: written_indices
+                    },
+                false -> {
+                    let has_expected: bool = endpoint.kind == ENDPOINT_STORAGE_EXPECTED || endpoint.kind == ENDPOINT_BORROWED_ARGUMENT;
+                    let borrowed: |storage_projection|::RuntimeProjectionResult = runtime_borrowed_projection(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        current_root,
+                        segments,
+                        segment_start,
+                        segment_end,
+                        requested_access,
+                        has_expected,
+                        endpoint.expected_type,
+                        output_pointer_slots,
+                        tail_indices,
+                        scratch_indices
+                    );
+                    match borrowed.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false -> borrowed,
+                        true ->
+                            match borrowed.index_count <= tail_indices.length && borrowed.index_count <= output_indices.length - written_indices {
+                                false ->
+                                    |storage_projection|::RuntimeProjectionResult {
+                                        status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                        offending_type: current_root,
+                                        selected_type: 0u64,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    copy_runtime_indices_loop(@tail_indices[..], borrowed.index_count, 0u64, output_indices, written_indices);
+                                    |storage_projection|::RuntimeProjectionResult {
+                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                        offending_type: 0u64,
+                                        selected_type: borrowed.selected_type,
+                                        shape: borrowed.shape,
+                                        byte_offset: borrowed.byte_offset,
+                                        index_count: written_indices + borrowed.index_count
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reference_referent_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    requested_access: u8,
+    endpoint: ReferenceEndpoint,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    tail_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> |storage_projection|::RuntimeProjectionResult {
+    match segment_count <= segments.length && |layout_base|::is_valid_access_kind(requested_access) && is_valid_endpoint_kind(endpoint.kind) {
+        false ->
+            |storage_projection|::RuntimeProjectionResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: root_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true ->
+            reference_referent_crossing_loop(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                root_type,
+                segments,
+                0u64,
+                segment_count,
+                requested_access,
+                endpoint,
+                output_pointer_slots,
+                output_indices,
+                0u64,
+                tail_indices,
+                scratch_indices,
+                segment_count
+            )
+    }
+}
+
+public machine storage_address_indices(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> IndicesResult {
+    let regions: ReferenceProjectionRegionsResult = reference_projection_regions(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        structural_type,
+        segments,
+        segment_start,
+        segment_end,
+        output_pointer_slots,
+        output_indices,
+        scratch_indices
+    );
+    match regions.valid {
+        false -> IndicesResult {
+                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                offending_type: structural_type,
+                index_count: 0u64
+            },
+        true -> {
+            let root_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, regions.root_type);
+            let is_byte_sequence_leaf: bool = regions.path_start < regions.path_end && root_lookup.found && root_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE;
+            match is_byte_sequence_leaf {
+                true -> {
+                    let primitive_leaf: ContiguousPrimitiveResult = contiguous_primitive_projection(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        fragments,
+                        regions.root_type,
+                        segments,
+                        regions.path_start,
+                        regions.path_end,
+                        scratch_indices
+                    );
+                    match primitive_leaf.valid {
+                        false ->
+                            IndicesResult {
+                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                offending_type: structural_type,
+                                index_count: 0u64
+                            },
+                        true ->
+                            match primitive_leaf.index_count <= scratch_indices.length && regions.total_index_count <= output_indices.length && primitive_leaf.index_count <= output_indices.length - regions.total_index_count {
+                                false ->
+                                    IndicesResult {
+                                        status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                        offending_type: structural_type,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    copy_runtime_indices_loop(@scratch_indices[..], primitive_leaf.index_count, 0u64, output_indices, regions.total_index_count);
+                                    IndicesResult {
+                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                        offending_type: 0u64,
+                                        index_count: regions.total_index_count + primitive_leaf.index_count
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let storage_result: |storage_projection|::RuntimeStorageProjectionResult = |storage_projection|::runtime_storage_projection(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        regions.root_type,
+                        segments,
+                        regions.path_start,
+                        regions.path_end,
+                        scratch_indices
+                    );
+                    match storage_result.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false -> IndicesResult {
+                                status: storage_result.status,
+                                offending_type: storage_result.offending_type,
+                                index_count: 0u64
+                            },
+                        true ->
+                            match storage_result.index_count <= scratch_indices.length && regions.total_index_count <= output_indices.length && storage_result.index_count <= output_indices.length - regions.total_index_count {
+                                false ->
+                                    IndicesResult {
+                                        status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                        offending_type: structural_type,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    copy_runtime_indices_loop(@scratch_indices[..], storage_result.index_count, 0u64, output_indices, regions.total_index_count);
+                                    IndicesResult {
+                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                        offending_type: 0u64,
+                                        index_count: regions.total_index_count + storage_result.index_count
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reference_formation_indices(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    structural_type: u64,
+    has_formal: bool,
+    formal: |layout_base|::StructuralParameterRow,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    output_pointer_slots: @mutable [|layout_base|::StorageProjection],
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    tail_indices: @mutable [|layout_base|::RuntimeIndex],
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> IndicesResult {
+    match segment_count <= segments.length && (!has_formal || |layout_base|::is_valid_access_kind(formal.access_kind)) {
+        false -> IndicesResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: structural_type,
+                index_count: 0u64
+            },
+        true -> {
+            let after_referent_end: u64 = match segment_count > 0u64 && segments[segment_count - 1u64].kind == |layout_base|::SEGMENT_KIND_REFERENT {
+                true -> segment_count - 1u64,
+                false -> segment_count
+            };
+            let trimmed_end: u64 = match after_referent_end > 0u64 && segments[after_referent_end - 1u64].kind == |layout_base|::SEGMENT_KIND_FIXED_RANGE {
+                true -> after_referent_end - 1u64,
+                false -> after_referent_end
+            };
+            let root_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, structural_type);
+            let slice_element: |layout_base|::BorrowedSliceElementResult = match has_formal && formal.structural_type == structural_type && root_lookup.found {
+                true -> |layout_base|::borrowed_slice_element(root_lookup.row, formal.access_kind),
+                false -> |layout_base|::BorrowedSliceElementResult { found: false, element_type: 0u64 }
+            };
+            match slice_element.found {
+                false ->
+                    storage_address_indices(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        fragments,
+                        structural_type,
+                        segments,
+                        0u64,
+                        trimmed_end,
+                        output_pointer_slots,
+                        output_indices,
+                        scratch_indices
+                    ),
+                true ->
+                    match trimmed_end == 0u64 {
+                        true -> IndicesResult {
+                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                index_count: 0u64
+                            },
+                        false -> {
+                            let element_shape: |layout_base|::ShapeLookupResult = |layout_base|::structural_shape(
+                                type_rows,
+                                type_count,
+                                slice_element.element_type
+                            );
+                            match element_shape.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                false -> IndicesResult {
+                                        status: element_shape.status,
+                                        offending_type: element_shape.offending_type,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let first_step: |layout_base|::BorrowedElementIndexResult = |layout_base|::borrowed_element_index(
+                                        element_shape.shape,
+                                        segments,
+                                        0u64,
+                                        trimmed_end
+                                    );
+                                    match first_step.valid {
+                                        false ->
+                                            IndicesResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                                offending_type: structural_type,
+                                                index_count: 0u64
+                                            },
+                                        true -> {
+                                            let tail_result: IndicesResult = storage_address_indices(
+                                                type_rows,
+                                                type_count,
+                                                field_rows,
+                                                sum_cases,
+                                                placed_layouts,
+                                                fragments,
+                                                slice_element.element_type,
+                                                segments,
+                                                first_step.remaining_start,
+                                                trimmed_end,
+                                                output_pointer_slots,
+                                                tail_indices,
+                                                scratch_indices
+                                            );
+                                            match tail_result.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false -> tail_result,
+                                                true -> {
+                                                    let lead_count: u64 = match first_step.has_selector {
+                                                        true -> 1u64,
+                                                        false -> 0u64
+                                                    };
+                                                    match lead_count <= output_indices.length && tail_result.index_count <= tail_indices.length
+                                                            && tail_result.index_count <= output_indices.length - lead_count {
+                                                        false ->
+                                                            IndicesResult {
+                                                                status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                                                offending_type: structural_type,
+                                                                index_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            match first_step.has_selector && output_indices.length > 0u64 {
+                                                                true -> {
+                                                                    output_indices[0u64] = first_step.selector;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            copy_runtime_indices_loop(
+                                                                @tail_indices[..],
+                                                                tail_result.index_count,
+                                                                0u64,
+                                                                output_indices,
+                                                                lead_count
+                                                            );
+                                                            IndicesResult {
+                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                offending_type: 0u64,
+                                                                index_count: lead_count + tail_result.index_count
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

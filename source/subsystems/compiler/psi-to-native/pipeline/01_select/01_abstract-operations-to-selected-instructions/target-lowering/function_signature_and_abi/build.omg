@@ -1,0 +1,8 @@
+use function_signature_and_abi_test.omg as signature_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_lowering_function_signature_and_abi" };
+    _ = builder.tests.group::<|signature_tests|::FunctionSignatureAndAbiTests::run, |signature_tests|::with_signature_test_buffers>();
+}
