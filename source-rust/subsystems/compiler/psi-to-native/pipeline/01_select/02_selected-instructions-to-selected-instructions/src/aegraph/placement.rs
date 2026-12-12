@@ -5,6 +5,7 @@ use super::{AeGraph, DpExtraction, EClassId, ENode, VirtualRegisterId};
 #[derive(Clone, Copy, Default)]
 struct Action {
     predecessors: u64,
+    blocked_writers: u64,
     dependencies: u64,
     consumers: u64,
     destination_position: Option<usize>,
@@ -15,6 +16,35 @@ pub(super) struct Placement {
     pub(super) order: Vec<EClassId>,
     pub(super) deferred: Vec<bool>,
     pub(super) literals: Vec<Option<u64>>,
+}
+
+/// Once all computations are ready, a write cycle contains a mutually
+/// blocking pair. The latest destination in the cycle blocks its successor,
+/// and the successor's read must also block that latest destination.
+///
+/// Take the earliest destination in any such pair. Its partners all need
+/// to read before its write, so they also block each other's later writes.
+/// At most one of the group can write directly. Keeping the earliest is
+/// safe: replacing any surviving partner by it introduces no new conflict,
+/// since every partner was already in the group.
+fn cycle_partners(actions: &[Action], pending: u64) -> Option<u64> {
+    let mut first = None;
+    for (index, action) in actions.iter().enumerate() {
+        if pending & (1 << index) == 0 {
+            continue;
+        }
+        if pending & action.dependencies != 0 {
+            return None;
+        }
+        let partners = pending & action.predecessors & action.blocked_writers;
+        if partners != 0 {
+            let position = action.destination_position?;
+            if first.is_none_or(|(earlier, _)| position < earlier) {
+                first = Some((position, partners));
+            }
+        }
+    }
+    first.map(|(_, partners)| partners)
 }
 
 /// The caller makes all external inputs available before issuing any action.
@@ -87,11 +117,14 @@ pub(super) fn schedule(
         // original definition. Finish all such reads before the write. The
         // same instruction reads its operands before defining its result.
         if let Some(last) = earliest {
+            let mut blocked_writers = 0;
             for (writer, other) in actions.iter_mut().enumerate() {
                 if writer != index && other.destination_position.is_some_and(|pos| last <= pos) {
                     other.predecessors |= 1 << index;
+                    blocked_writers |= 1 << writer;
                 }
             }
+            actions[index].blocked_writers = blocked_writers;
         }
     }
 
@@ -128,15 +161,17 @@ pub(super) fn schedule(
                 })
             {
                 literals[graph.find_const(order[reader]).0 as usize] = Some(value);
+                actions[reader].blocked_writers = 0;
                 for action in &mut actions {
                     action.predecessors &= !(1 << reader);
                 }
                 continue;
             }
-            // Preserve a late destination first. Earlier destinations
-            // overlap fewer raw inputs and can break the remaining cycle.
+            // Break the earliest mutual hazard first. With outstanding
+            // data dependencies, retain the late-destination heuristic.
+            let candidates = cycle_partners(&actions, pending).unwrap_or(blockers);
             let index = (0..actions.len())
-                .filter(|&index| blocking(index))
+                .filter(|&index| ready(index) && candidates & (1 << index) != 0)
                 .max_by_key(|&index| actions[index].destination_position)?;
             deferred[graph.find_const(order[index]).0 as usize] = true;
             index
@@ -239,6 +274,85 @@ mod tests {
             placed(&graph, &roots, &[Some(2), Some(0)]),
             Some(vec![second, first])
         );
+    }
+
+    #[test]
+    fn save_the_copy_that_breaks_both_overwrite_cycles() {
+        // Output 1 conflicts with both neighbours. Saving output 2
+        // first would leave outputs 0 and 1 waiting on each other.
+        let mut graph = AeGraph::with_capacity(3);
+        let roots = [0, 1, 2].map(|index| graph.add(ENode::External(VirtualRegisterId(index))));
+        let outputs = [0, 1, 2].map(|index| (VirtualRegisterId(3 + index), index as usize));
+        for architecture in [Architecture::X86_64, Architecture::Aarch64] {
+            let model = TargetCostModel::for_architecture(architecture);
+            let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+            let plan = schedule(
+                &graph,
+                &extraction,
+                &roots,
+                &outputs,
+                &roots,
+                &[Some(0), Some(0), Some(1)],
+                |_| None,
+            )
+            .unwrap();
+            assert_eq!(plan.order, [roots[1], roots[0], roots[2]]);
+            assert_eq!(plan.deferred, [false, true, false]);
+        }
+    }
+
+    #[test]
+    fn independent_copies_minimize_saves_over_every_four_output_cutoff() {
+        // Exhaust all issue orders. Writing directly would clobber a
+        // future read exactly when its cutoff reaches this destination.
+        fn fewest_saves(order: &mut [usize], cutoffs: &[usize; 4]) -> usize {
+            if order.is_empty() {
+                return 0;
+            }
+            let mut best = order.len();
+            for candidate in 0..order.len() {
+                order.swap(0, candidate);
+                let save = order[1..].iter().any(|&later| cutoffs[later] <= order[0]);
+                best = best.min(usize::from(save) + fewest_saves(&mut order[1..], cutoffs));
+                order.swap(0, candidate);
+            }
+            best
+        }
+        let mut graph = AeGraph::with_capacity(4);
+        let roots = [0, 1, 2, 3].map(|index| graph.add(ENode::External(VirtualRegisterId(index))));
+        let outputs = [0, 1, 2, 3].map(|index| (VirtualRegisterId(4 + index), index as usize));
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+        // Shuffle the input schedule so the class order cannot stand in
+        // for the original destination positions.
+        let order = [roots[2], roots[0], roots[3], roots[1]];
+        for pattern in 0..5usize.pow(4) {
+            let cutoffs = [0, 1, 2, 3].map(|digit| pattern / 5usize.pow(digit) % 5);
+            let plan = schedule(
+                &graph,
+                &extraction,
+                &order,
+                &outputs,
+                &roots,
+                &cutoffs.map(Some),
+                |_| None,
+            )
+            .unwrap();
+            let saves = plan.deferred.iter().filter(|&&saved| saved).count();
+            assert_eq!(
+                saves,
+                fewest_saves(&mut [0, 1, 2, 3], &cutoffs),
+                "{cutoffs:?}"
+            );
+            for (index, &writer) in plan.order.iter().enumerate() {
+                let destination = writer.0 as usize;
+                if !plan.deferred[destination] {
+                    for &later in &plan.order[index + 1..] {
+                        assert!(cutoffs[later.0 as usize] > destination, "{cutoffs:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
