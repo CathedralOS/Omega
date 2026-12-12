@@ -420,12 +420,12 @@ machine scan_proof_dag_loop(
     stack_len: u64,
     needs: TierNeeds,
     visited_count: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> DagScanResult
-    requires stack_len <= 64u64
-    terminates by fuel
+    requires stack_len <= 64u64 && rem_unvisited <= FLAT_U64_TABLE_CAP
+    terminates by 2u64 * rem_unvisited + stack_len
 {
-    match fuel == 0u64 || stack_len == 0u64 {
+    match stack_len == 0u64 {
         true -> DagScanResult {
                 tier: tier_needs_resolve(needs),
                 visited_count: visited_count
@@ -434,33 +434,40 @@ machine scan_proof_dag_loop(
             let top: u64 = stack_len - 1u64;
             let idx: u64 = stack[top];
             match idx >= nodes.length {
-                true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, fuel - 1u64),
+                true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, rem_unvisited),
                 false -> {
                     let node: ProofDagNode = nodes[idx];
                     match !flat_u64_set_insert(visited, node.node_id) {
-                        true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, fuel - 1u64),
-                        false -> {
-                            let next_needs: TierNeeds = tier_needs_need(needs, node.tier);
-                            let next_count: u64 = match visited_count < 1000000u64 {
-                                true -> visited_count + 1u64,
-                                false -> visited_count
-                            };
-                            let after_a: u64 = match node.has_child_a && top < 64u64 {
-                                true -> {
-                                    stack[top] = node.child_a;
-                                    top + 1u64
-                                },
-                                false -> top
-                            };
-                            let after_b: u64 = match node.has_child_b && after_a < 64u64 {
-                                true -> {
-                                    stack[after_a] = node.child_b;
-                                    after_a + 1u64
-                                },
-                                false -> after_a
-                            };
-                            scan_proof_dag_loop(nodes, visited, stack, after_b, next_needs, next_count, fuel - 1u64)
-                        }
+                        true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> DagScanResult {
+                                        tier: tier_needs_resolve(needs),
+                                        visited_count: visited_count
+                                    },
+                                false -> {
+                                    let next_needs: TierNeeds = tier_needs_need(needs, node.tier);
+                                    let next_count: u64 = match visited_count < 1000000u64 {
+                                        true -> visited_count + 1u64,
+                                        false -> visited_count
+                                    };
+                                    let after_a: u64 = match node.has_child_a && top < 64u64 {
+                                        true -> {
+                                            stack[top] = node.child_a;
+                                            top + 1u64
+                                        },
+                                        false -> top
+                                    };
+                                    let after_b: u64 = match node.has_child_b && after_a < 64u64 {
+                                        true -> {
+                                            stack[after_a] = node.child_b;
+                                            after_a + 1u64
+                                        },
+                                        false -> after_a
+                                    };
+                                    scan_proof_dag_loop(nodes, visited, stack, after_b, next_needs, next_count, rem_unvisited - 1u64)
+                                }
+                            }
                     }
                 }
             }
@@ -476,7 +483,7 @@ public machine scan_proof_dag_tier(
 ) -> DagScanResult {
     mutable stack: [u64; 64] = zero_value::<[u64; 64]>();
     stack[0u64] = root;
-    scan_proof_dag_loop(nodes, visited, @mutable stack, 1u64, tier_needs_new(), 0u64, 256u64)
+    scan_proof_dag_loop(nodes, visited, @mutable stack, 1u64, tier_needs_new(), 0u64, FLAT_U64_TABLE_CAP)
 }
 
 // Mirrors `equality.rs::IdentityGraph::paths_to` + `failed_pairs` `FlatU64Set` memoization 1:1.
@@ -537,13 +544,12 @@ machine bfs_loop(
     queue_hops: @mutable [u64; 64],
     head: u64,
     tail: u64,
-    seen: @mutable FlatU64Set,
-    fuel: u64
+    seen: @mutable FlatU64Set
 ) -> PathSearchResult
     requires head <= 64u64 && tail <= 64u64
-    terminates by fuel
+    terminates by 64u64 - head
 {
-    match fuel == 0u64 || head >= tail {
+    match head >= tail {
         true -> PathSearchResult { found: false, hops: 0u64, cached_failure: false },
         false -> {
             let at: u32 = queue_node[head];
@@ -552,7 +558,7 @@ machine bfs_loop(
                 true -> PathSearchResult { found: true, hops: hops, cached_failure: false },
                 false -> {
                     let next_tail: u64 = bfs_expand_edges(edges, carrier, at, hops, queue_node, queue_hops, tail, seen, 0u64);
-                    bfs_loop(edges, carrier, target, queue_node, queue_hops, head + 1u64, next_tail, seen, fuel - 1u64)
+                    bfs_loop(edges, carrier, target, queue_node, queue_hops, head + 1u64, next_tail, seen)
                 }
             }
         }
@@ -579,7 +585,7 @@ public machine identity_graph_find_path(
                     _ = flat_u64_set_insert(@mutable seen, start as u64);
                     queue_node[0u64] = start;
                     queue_hops[0u64] = 0u64;
-                    let res: PathSearchResult = bfs_loop(edges, carrier, end, @mutable queue_node, @mutable queue_hops, 0u64, 1u64, @mutable seen, 64u64);
+                    let res: PathSearchResult = bfs_loop(edges, carrier, end, @mutable queue_node, @mutable queue_hops, 0u64, 1u64, @mutable seen);
                     match res.found {
                         true -> res,
                         false -> {

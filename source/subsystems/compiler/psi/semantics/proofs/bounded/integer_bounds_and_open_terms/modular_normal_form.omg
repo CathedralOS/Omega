@@ -78,85 +78,73 @@ machine push_term(
 machine merge_step(
     lhs: @[MonomialTerm],
     lhs_bound: u64,
-    li: u64,
+    rem_l: u64,
     rhs: @[MonomialTerm],
     rhs_bound: u64,
-    ri: u64,
+    rem_r: u64,
     negate_rhs: bool,
     modulus: i64,
     out: @mutable [MonomialTerm],
-    out_len: u64,
-    fuel: u64
+    out_len: u64
 ) -> u64
-    terminates by fuel
+    requires lhs_bound <= lhs.length
+        && rhs_bound <= rhs.length
+        && rem_l <= lhs_bound
+        && rem_r <= rhs_bound
+        && lhs_bound <= 4294967295u64
+        && rhs_bound <= 4294967295u64
+    terminates by rem_l + rem_r
 {
-    match fuel == 0u64 {
+    let has_l: bool = rem_l > 0u64;
+    let has_r: bool = rem_r > 0u64;
+    match !has_l && !has_r {
         true -> out_len,
-        false -> {
-            let has_l: bool = li < lhs_bound && li < lhs.length;
-            let has_r: bool = ri < rhs_bound && ri < rhs.length;
-            match !has_l && !has_r {
-                true -> out_len,
+        false ->
+            match has_l && !has_r {
+                true -> {
+                    let tl: MonomialTerm = lhs[lhs_bound - rem_l];
+                    let next_len: u64 = push_term(out, out_len, tl.var_id, tl.coeff, modulus);
+                    merge_step(lhs, lhs_bound, rem_l - 1u64, rhs, rhs_bound, rem_r, negate_rhs, modulus, out, next_len)
+                },
                 false ->
-                    match has_l && !has_r {
+                    match !has_l && has_r {
                         true -> {
-                            let tl: MonomialTerm = lhs[li];
-                            let next_len: u64 = push_term(out, out_len, tl.var_id, tl.coeff, modulus);
-                            merge_step(lhs, lhs_bound, li + 1u64, rhs, rhs_bound, ri, negate_rhs, modulus, out, next_len, fuel - 1u64)
+                            let tr: MonomialTerm = rhs[rhs_bound - rem_r];
+                            let rc: i64 = match negate_rhs {
+                                true -> negate_i64(tr.coeff),
+                                false -> tr.coeff
+                            };
+                            let next_len: u64 = push_term(out, out_len, tr.var_id, rc, modulus);
+                            merge_step(lhs, lhs_bound, rem_l, rhs, rhs_bound, rem_r - 1u64, negate_rhs, modulus, out, next_len)
                         },
-                        false ->
-                            match !has_l && has_r {
+                        false -> {
+                            let tl: MonomialTerm = lhs[lhs_bound - rem_l];
+                            let tr: MonomialTerm = rhs[rhs_bound - rem_r];
+                            match tl.var_id < tr.var_id {
                                 true -> {
-                                    let tr: MonomialTerm = rhs[ri];
-                                    let rc: i64 = match negate_rhs {
-                                        true -> negate_i64(tr.coeff),
-                                        false -> tr.coeff
-                                    };
-                                    let next_len: u64 = push_term(out, out_len, tr.var_id, rc, modulus);
-                                    merge_step(lhs, lhs_bound, li, rhs, rhs_bound, ri + 1u64, negate_rhs, modulus, out, next_len, fuel - 1u64)
+                                    let next_len: u64 = push_term(out, out_len, tl.var_id, tl.coeff, modulus);
+                                    merge_step(lhs, lhs_bound, rem_l - 1u64, rhs, rhs_bound, rem_r, negate_rhs, modulus, out, next_len)
                                 },
-                                false -> {
-                                    let tl: MonomialTerm = lhs[li];
-                                    let tr: MonomialTerm = rhs[ri];
-                                    match tl.var_id < tr.var_id {
+                                false ->
+                                    match tr.var_id < tl.var_id {
                                         true -> {
-                                            let next_len: u64 = push_term(out, out_len, tl.var_id, tl.coeff, modulus);
-                                            merge_step(lhs, lhs_bound, li + 1u64, rhs, rhs_bound, ri, negate_rhs, modulus, out, next_len, fuel - 1u64)
+                                            let rc: i64 = match negate_rhs {
+                                                true -> negate_i64(tr.coeff),
+                                                false -> tr.coeff
+                                            };
+                                            let next_len: u64 = push_term(out, out_len, tr.var_id, rc, modulus);
+                                            merge_step(lhs, lhs_bound, rem_l, rhs, rhs_bound, rem_r - 1u64, negate_rhs, modulus, out, next_len)
                                         },
-                                        false ->
-                                            match tr.var_id < tl.var_id {
-                                                true -> {
-                                                    let rc: i64 = match negate_rhs {
-                                                        true -> negate_i64(tr.coeff),
-                                                        false -> tr.coeff
-                                                    };
-                                                    let next_len: u64 = push_term(out, out_len, tr.var_id, rc, modulus);
-                                                    merge_step(lhs, lhs_bound, li, rhs, rhs_bound, ri + 1u64, negate_rhs, modulus, out, next_len, fuel - 1u64)
-                                                },
-                                                false -> {
-                                                    let combined: i64 = combine_i64(tl.coeff, tr.coeff, negate_rhs);
-                                                    let next_len: u64 = push_term(out, out_len, tl.var_id, combined, modulus);
-                                                    merge_step(
-                                                        lhs,
-                                                        lhs_bound,
-                                                        li + 1u64,
-                                                        rhs,
-                                                        rhs_bound,
-                                                        ri + 1u64,
-                                                        negate_rhs,
-                                                        modulus,
-                                                        out,
-                                                        next_len,
-                                                        fuel - 1u64
-                                                    )
-                                                }
-                                            }
+                                        false -> {
+                                            let combined: i64 = combine_i64(tl.coeff, tr.coeff, negate_rhs);
+                                            let next_len: u64 = push_term(out, out_len, tl.var_id, combined, modulus);
+                                            merge_step(lhs, lhs_bound, rem_l - 1u64, rhs, rhs_bound, rem_r - 1u64, negate_rhs, modulus, out, next_len)
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
             }
-        }
     }
 }
 
@@ -179,7 +167,7 @@ public machine merge_normal_forms(
     };
     match lb > 4294967295u64 || rb > 4294967295u64 {
         true -> 0u64,
-        false -> merge_step(lhs, lb, 0u64, rhs, rb, 0u64, negate_rhs, modulus, out, 0u64, lb + rb)
+        false -> merge_step(lhs, lb, lb, rhs, rb, rb, negate_rhs, modulus, out, 0u64)
     }
 }
 
