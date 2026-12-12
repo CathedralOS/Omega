@@ -17,7 +17,7 @@ impl DependencyReach {
     /// Callers supply the full canonical application identities and their normalized parents.
     pub fn from_checked_services(services: impl IntoIterator<Item = String>) -> Self {
         let mut services: Vec<_> = services.into_iter().collect();
-        if services.len() > 1 {
+        if !services.windows(2).all(|pair| pair[0] < pair[1]) {
             services.sort_unstable();
             services.dedup();
         }
@@ -60,7 +60,27 @@ impl DependencyReach {
     }
 
     pub fn admits(&self, service: &str) -> bool {
-        self.services
+        let Some(first) = self.services.first() else {
+            return false;
+        };
+        match first.as_str().cmp(service) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.services.len() - 1;
+        if last_index == 0 {
+            return false;
+        }
+        match self.services[last_index].as_str().cmp(service) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        self.services[1..last_index]
             .binary_search_by(|candidate| candidate.as_str().cmp(service))
             .is_ok()
     }
@@ -110,17 +130,42 @@ pub struct ExecutionReachPolicy {
     pub enabled_unsafe: Vec<(Option<crate::PackageKeyIdentity>, UnsafeAtomSet)>,
 }
 
+fn find_sorted_pair_key<K: Ord, V>(entries: &[(K, V)], target: &K) -> Result<usize, usize> {
+    let Some((first, _)) = entries.first() else {
+        return Err(0);
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match entries[last_index].0.cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(entries.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match entries[1..last_index].binary_search_by(|(key, _)| key.cmp(target)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 impl ExecutionReachPolicy {
     pub fn package_name(&self, package: crate::PackageKeyIdentity) -> Option<&str> {
-        self.package_names
-            .binary_search_by_key(&package, |(key, _)| *key)
+        find_sorted_pair_key(&self.package_names, &package)
             .ok()
             .map(|index| self.package_names[index].1.as_str())
     }
 
     pub fn enabled_unsafe_for(&self, owner: Option<crate::PackageKeyIdentity>) -> UnsafeAtomSet {
-        self.enabled_unsafe
-            .binary_search_by_key(&owner, |(key, _)| *key)
+        find_sorted_pair_key(&self.enabled_unsafe, &owner)
             .ok()
             .map_or(UnsafeAtomSet::new(), |index| self.enabled_unsafe[index].1)
     }
@@ -130,20 +175,18 @@ impl ExecutionReachPolicy {
         owner: Option<crate::PackageKeyIdentity>,
         atoms: UnsafeAtomSet,
     ) {
-        if self
-            .enabled_unsafe
-            .last()
-            .is_none_or(|(last, _)| *last < owner)
-        {
-            self.enabled_unsafe.push((owner, atoms));
-        } else {
-            match self
-                .enabled_unsafe
-                .binary_search_by_key(&owner, |(key, _)| *key)
-            {
-                Ok(index) => self.enabled_unsafe[index].1 = atoms,
-                Err(index) => self.enabled_unsafe.insert(index, (owner, atoms)),
-            }
+        match self.enabled_unsafe.last_mut() {
+            None => self.enabled_unsafe.push((owner, atoms)),
+            Some((last, last_atoms)) => match (*last).cmp(&owner) {
+                std::cmp::Ordering::Less => self.enabled_unsafe.push((owner, atoms)),
+                std::cmp::Ordering::Equal => *last_atoms = atoms,
+                std::cmp::Ordering::Greater => {
+                    match find_sorted_pair_key(&self.enabled_unsafe, &owner) {
+                        Ok(index) => self.enabled_unsafe[index].1 = atoms,
+                        Err(index) => self.enabled_unsafe.insert(index, (owner, atoms)),
+                    }
+                }
+            },
         }
     }
 
@@ -152,20 +195,18 @@ impl ExecutionReachPolicy {
         entries: impl IntoIterator<Item = (crate::PackageKeyIdentity, String)>,
     ) {
         for (package, name) in entries {
-            if self
-                .package_names
-                .last()
-                .is_none_or(|(last, _)| *last < package)
-            {
-                self.package_names.push((package, name));
-            } else {
-                match self
-                    .package_names
-                    .binary_search_by_key(&package, |(key, _)| *key)
-                {
-                    Ok(index) => self.package_names[index].1 = name,
-                    Err(index) => self.package_names.insert(index, (package, name)),
-                }
+            match self.package_names.last_mut() {
+                None => self.package_names.push((package, name)),
+                Some((last, last_name)) => match (*last).cmp(&package) {
+                    std::cmp::Ordering::Less => self.package_names.push((package, name)),
+                    std::cmp::Ordering::Equal => *last_name = name,
+                    std::cmp::Ordering::Greater => {
+                        match find_sorted_pair_key(&self.package_names, &package) {
+                            Ok(index) => self.package_names[index].1 = name,
+                            Err(index) => self.package_names.insert(index, (package, name)),
+                        }
+                    }
+                },
             }
         }
     }
@@ -216,7 +257,27 @@ impl<'a> DependencyCallOriginList<'a> {
     }
 
     pub fn contains(self, origin: &DependencyCallOrigin) -> bool {
-        self.entries
+        let Some((_, first)) = self.entries.first() else {
+            return false;
+        };
+        match first.cmp(origin) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.entries.len() - 1;
+        if last_index == 0 {
+            return false;
+        }
+        match self.entries[last_index].1.cmp(origin) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        self.entries[1..last_index]
             .binary_search_by(|(_, candidate)| candidate.cmp(origin))
             .is_ok()
     }
@@ -262,8 +323,10 @@ impl DependencyCallOrigins {
     }
 
     pub fn from_entries(mut entries: Vec<(DependencyCallSite, DependencyCallOrigin)>) -> Self {
-        entries.sort();
-        entries.dedup();
+        if !entries.windows(2).all(|pair| pair[0] < pair[1]) {
+            entries.sort();
+            entries.dedup();
+        }
         Self { entries }
     }
 
@@ -277,7 +340,42 @@ impl DependencyCallOrigins {
     }
 
     pub fn get(&self, key: &DependencyCallSite) -> Option<DependencyCallOriginList<'_>> {
-        let start = self.entries.partition_point(|(site, _)| site < key);
+        let (first_site, _) = self.entries.first()?;
+        if key < first_site {
+            return None;
+        }
+        let last_index = self.entries.len() - 1;
+        let last_site = &self.entries[last_index].0;
+        if key > last_site {
+            return None;
+        }
+        if first_site == last_site {
+            return Some(DependencyCallOriginList {
+                entries: &self.entries,
+            });
+        }
+        if first_site == key {
+            let mut end = 1;
+            while end < self.entries.len() && &self.entries[end].0 == key {
+                end += 1;
+            }
+            return Some(DependencyCallOriginList {
+                entries: &self.entries[..end],
+            });
+        }
+        if last_site == key {
+            let mut start = last_index;
+            while start > 0 && &self.entries[start - 1].0 == key {
+                start -= 1;
+            }
+            return Some(DependencyCallOriginList {
+                entries: &self.entries[start..],
+            });
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        let start = 1 + self.entries[1..last_index].partition_point(|(site, _)| site < key);
         if self.entries.get(start).is_none_or(|(site, _)| site != key) {
             return None;
         }

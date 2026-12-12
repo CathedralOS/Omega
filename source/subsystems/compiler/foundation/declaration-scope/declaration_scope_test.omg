@@ -277,4 +277,48 @@ public machine test_package_name_table_sorting_dedup_and_formatting(
     let exp_miss: [u8; 4] = "0404";
     require_true(r_miss.ok && r_miss.written == 64u64);
     require_true(bytes_eq(@bufs.label_buf[..4u64], @exp_miss[..]));
+
+    // Edge cases for sorted fast paths: empty, 1-element, 2-element gap, and 4-element interior lookups.
+    let p0: |prov|::PackageKeyIdentity = fill_pkg(0u8);
+    let p5: |prov|::PackageKeyIdentity = fill_pkg(5u8);
+    let p7: |prov|::PackageKeyIdentity = fill_pkg(7u8);
+    let p6: |prov|::PackageKeyIdentity = fill_pkg(6u8);
+    let p8: |prov|::PackageKeyIdentity = fill_pkg(8u8);
+    let empty_pkgs: [|prov|::PackageKeyIdentity; 0] = [];
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @empty_pkgs[..], @empty_pkgs[..], @empty_pkgs[..]));
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == |ds|::SCOPE_MAX_PACKAGES);
+
+    let one_pkg: [|prov|::PackageKeyIdentity; 1] = [p2];
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @one_pkg[..], @empty_pkgs[..], @empty_pkgs[..]));
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p2) == 0u64);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p3) == |ds|::SCOPE_MAX_PACKAGES);
+
+    let two_pkgs: [|prov|::PackageKeyIdentity; 2] = [p1, p3];
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @two_pkgs[..], @empty_pkgs[..], @empty_pkgs[..]));
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p0) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == 0u64);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p2) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p3) == 1u64);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, missing) == |ds|::SCOPE_MAX_PACKAGES);
+
+    let four_pkgs: [|prov|::PackageKeyIdentity; 4] = [p1, p3, p5, p7];
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @four_pkgs[..], @empty_pkgs[..], @empty_pkgs[..]));
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == 0u64);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p3) == 1u64);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p5) == 2u64);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p7) == 3u64);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p6) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_find_package(@bufs.scope_a, p8) == |ds|::SCOPE_MAX_PACKAGES);
+
+    |ds|::name_table_activate(@mutable bufs.name_table);
+    require_true(|ds|::name_table_find(@bufs.name_table, p1) == |ds|::NAME_TABLE_MAX_ENTRIES);
+    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p3, @n_gamma[..]));
+    require_true(|ds|::name_table_find(@bufs.name_table, p3) == 0u64);
+    require_true(|ds|::name_table_find(@bufs.name_table, p1) == |ds|::NAME_TABLE_MAX_ENTRIES);
+    require_true(|ds|::name_table_find(@bufs.name_table, p5) == |ds|::NAME_TABLE_MAX_ENTRIES);
+    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p1, @n_alpha[..]));
+    require_true(|ds|::name_table_find(@bufs.name_table, p1) == 0u64);
+    require_true(|ds|::name_table_find(@bufs.name_table, p2) == |ds|::NAME_TABLE_MAX_ENTRIES);
+    require_true(|ds|::name_table_find(@bufs.name_table, p3) == 1u64);
 }
