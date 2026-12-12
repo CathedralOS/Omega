@@ -31,27 +31,31 @@ machine binary_search_machine(
     roster: MachineRoster,
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
     requires roster.len <= 8u64
     requires lo <= 8u64
-    requires hi <= 8u64
-    requires fuel <= 8u64
-    terminates by fuel
+    requires span <= 8u64 - lo
+    terminates by span
 {
-    transition (fuel == 0u64 || lo >= hi) {
+    transition (span == 0u64) {
         true -> 8u64,
         false -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            let cur: u64 = roster.ids[mid];
-            transition (cur == target) {
-                true -> mid,
-                false -> {
-                    transition (cur < target) {
-                        true -> binary_search_machine(roster, target, mid + 1u64, hi, fuel - 1u64),
-                        false -> binary_search_machine(roster, target, lo, mid, fuel - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition (half <= span_m1 && half < 8u64 - lo) {
+                false -> 8u64,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = roster.ids[mid];
+                    transition (cur == target) {
+                        true -> mid,
+                        false -> {
+                            transition (cur < target) {
+                                true -> binary_search_machine(roster, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_machine(roster, target, lo, half)
+                            }
+                        }
                     }
                 }
             }
@@ -79,16 +83,16 @@ public machine lookup_machine_rank(
                                 true -> {
                                     transition (roster.ids[offset] == target) {
                                         true -> offset,
-                                        false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+                                        false -> binary_search_machine(roster, target, 0u64, roster.len)
                                     }
                                 },
-                                false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+                                false -> binary_search_machine(roster, target, 0u64, roster.len)
                             }
                         },
-                        false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+                        false -> binary_search_machine(roster, target, 0u64, roster.len)
                     }
                 },
-                false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+                false -> binary_search_machine(roster, target, 0u64, roster.len)
             }
         }
     }
@@ -159,22 +163,44 @@ machine invalidate_pass_step(
     }
 }
 
+machine unset_bits_8(
+    mask: u64
+) -> u64
+    ensures result <= 8u64
+{
+    let m: u64 = mask & 255u64;
+    let b0: u64 = m & 1u64;
+    let b1: u64 = (m >> 1u64) & 1u64;
+    let b2: u64 = (m >> 2u64) & 1u64;
+    let b3: u64 = (m >> 3u64) & 1u64;
+    let b4: u64 = (m >> 4u64) & 1u64;
+    let b5: u64 = (m >> 5u64) & 1u64;
+    let b6: u64 = (m >> 6u64) & 1u64;
+    let b7: u64 = (m >> 7u64) & 1u64;
+    let sum: u64 = b0 +% b1 +% b2 +% b3 +% b4 +% b5 +% b6 +% b7;
+    match sum <= 8u64 {
+        true -> 8u64 - sum,
+        false -> 0u64
+    }
+}
+
 machine propagate_loop(
     graph: SummaryGraph,
     inv_mask: u64,
-    fuel: u64
+    rem_unset: u64
 ) -> u64
     requires graph.len <= 8u64
-    requires fuel <= 8u64
-    terminates by fuel
+    requires rem_unset <= 8u64
+    terminates by rem_unset
 {
-    transition (fuel == 0u64) {
+    let next_mask: u64 = invalidate_pass_step(graph, inv_mask, 0u64);
+    transition (next_mask == inv_mask) {
         true -> inv_mask,
         false -> {
-            let next_mask: u64 = invalidate_pass_step(graph, inv_mask, 0u64);
-            transition (next_mask == inv_mask) {
-                true -> inv_mask,
-                false -> propagate_loop(graph, next_mask, fuel - 1u64)
+            let next_unset: u64 = unset_bits_8(next_mask);
+            transition (next_unset < rem_unset) {
+                true -> propagate_loop(graph, next_mask, next_unset),
+                false -> next_mask
             }
         }
     }
@@ -191,7 +217,7 @@ public machine surviving_summaries_after_mutation(
     transition (mutated_mask == 0u64) {
         true -> graph.published_mask,
         false -> {
-            let full_inv: u64 = propagate_loop(graph, mutated_mask, 8u64);
+            let full_inv: u64 = propagate_loop(graph, mutated_mask, unset_bits_8(mutated_mask));
             graph.published_mask & (255u64 ^ (full_inv & 255u64))
         }
     }
