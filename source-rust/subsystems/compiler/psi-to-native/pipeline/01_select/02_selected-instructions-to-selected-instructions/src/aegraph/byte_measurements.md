@@ -10,6 +10,10 @@ The denominator includes every pure region visited. A missing graph, an unknown 
 
 These results concern choices exposed to the graph extractor. Earlier missed facts, absent legal alternatives, physical register allocation and program correctness need separate checks. A perfect extraction score would leave all four questions open.
 
+Prior to replay, the [identity checks](byte_replay/identity.rs) inspect all alternatives, including unselected ones. They reject conflicting literals, invalid scalar shift counts, extension widths, bit fields, scales and malformed immediate operands. An offset, a constant multiplication and a left shift can describe the same expression. For alternatives with the same single input, replay compares the factor and offset modulo 2^64. For example, shifting left by 16 agrees with multiplication by 65,536 for every input. A factor of 65,537 gives a different answer at 1 even if both encodings cost seven bytes.
+
+The comparison count covers adjacent forms grouped by source within each class of a distinct trace key. It excludes operations outside that arithmetic subset and alternatives with different input identities. A single literal can still be wrong without contradicting another alternative. The trace records operation IDs and byte counts, so comparing that literal with its original definition requires an independent input record. These checks do not certify the entire graph, prices or completeness of the catalog.
+
 ## First paired run
 
 The Windows host compiled every non-negative application manifest in `samples/programs/algorithms` and `samples/programs/arithmetic` that declared both Linux architectures at base `3db0383b1367`. Of 33 manifests, 32 completed for both targets. The ordinary compiler timed out on `dutch_flag` for both. That is a missing input, so these data cannot qualify a release. The before and after binaries used the same source tree apart from the work here. The correction was tested at `b24715919f70` before the final rebase.
