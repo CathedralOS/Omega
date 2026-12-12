@@ -1,0 +1,8 @@
+use specialization_index_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_specialization_index" };
+    _ = builder.tests.group::<|test|::Stage04SpecializationIndexTests::run>();
+}
