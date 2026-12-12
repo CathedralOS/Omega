@@ -103,13 +103,13 @@ public machine test_mini_float_oracle_embeddings_and_specials()
 machine verify_chain_soundness_inner(
     a_cls: |fic|::MiniFloatClass,
     b_cls: |fic|::MiniFloatClass,
-    c_enc: u8,
-    fuel: u8
+    c_enc: u8
 ) -> bool
+    requires c_enc <= 32u8
     reaches none
-    terminates by fuel
+    terminates by 32u8 - c_enc
 {
-    match fuel == 0u8 || c_enc >= 32u8 {
+    match c_enc >= 32u8 {
         true -> true,
         _ -> {
             let c_val: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(c_enc);
@@ -126,7 +126,7 @@ machine verify_chain_soundness_inner(
             let ok3: bool = !(ch3.left_holds && ch3.right_holds) || ch3.conclusion_holds;
             match ok0 && ok1 && ok2 && ok3 {
                 false -> false,
-                _ -> verify_chain_soundness_inner(a_cls, b_cls, c_enc +% 1u8, fuel - 1u8)
+                _ -> verify_chain_soundness_inner(a_cls, b_cls, c_enc + 1u8)
             }
         }
     }
@@ -134,38 +134,38 @@ machine verify_chain_soundness_inner(
 
 machine verify_chain_soundness_mid(
     a_cls: |fic|::MiniFloatClass,
-    b_enc: u8,
-    fuel: u8
+    b_enc: u8
 ) -> bool
+    requires b_enc <= 32u8
     reaches none
-    terminates by fuel
+    terminates by 32u8 - b_enc
 {
-    match fuel == 0u8 || b_enc >= 32u8 {
+    match b_enc >= 32u8 {
         true -> true,
         _ -> {
             let b_val: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(b_enc);
-            match verify_chain_soundness_inner(a_cls, b_val.class, 0u8, 32u8) {
+            match verify_chain_soundness_inner(a_cls, b_val.class, 0u8) {
                 false -> false,
-                _ -> verify_chain_soundness_mid(a_cls, b_enc +% 1u8, fuel - 1u8)
+                _ -> verify_chain_soundness_mid(a_cls, b_enc + 1u8)
             }
         }
     }
 }
 
 machine verify_chain_soundness_outer(
-    a_enc: u8,
-    fuel: u8
+    a_enc: u8
 ) -> bool
+    requires a_enc <= 32u8
     reaches none
-    terminates by fuel
+    terminates by 32u8 - a_enc
 {
-    match fuel == 0u8 || a_enc >= 32u8 {
+    match a_enc >= 32u8 {
         true -> true,
         _ -> {
             let a_val: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(a_enc);
-            match verify_chain_soundness_mid(a_val.class, 0u8, 32u8) {
+            match verify_chain_soundness_mid(a_val.class, 0u8) {
                 false -> false,
-                _ -> verify_chain_soundness_outer(a_enc +% 1u8, fuel - 1u8)
+                _ -> verify_chain_soundness_outer(a_enc + 1u8)
             }
         }
     }
@@ -176,5 +176,5 @@ public machine test_exhaustive_mini_float_order_chains()
     crashes? Trap
 {
     // Exhaustively verifies all 32 x 32 x 32 = 32,768 triples x 4 order chain laws!
-    require_true(verify_chain_soundness_outer(0u8, 32u8));
+    require_true(verify_chain_soundness_outer(0u8));
 }

@@ -283,18 +283,18 @@ machine seen_contains_loop(
     seen: @[u32; 16],
     len: u32,
     val_id: u32,
-    idx: u32,
-    fuel: u32
+    idx: u32
 ) -> bool
+    requires idx <= 16u32
     reaches none
-    terminates by fuel
+    terminates by 16u32 - idx
 {
-    match fuel == 0u32 || idx >= len || idx >= 16u32 {
+    match idx >= len || idx >= 16u32 {
         true -> false,
         _ ->
             match seen[idx as u64] == val_id {
                 true -> true,
-                _ -> seen_contains_loop(seen, len, val_id, idx +% 1u32, fuel - 1u32)
+                _ -> seen_contains_loop(seen, len, val_id, idx + 1u32)
             }
     }
 }
@@ -333,13 +333,13 @@ machine check_cast_steps_loop(
     has_max: bool,
     cur_max: i64,
     seen: @mutable [u32; 16],
-    seen_len: u32,
-    fuel: u64
+    seen_len: u32
 ) -> CheckedCastChain
+    requires idx <= steps.length
     reaches none
-    terminates by fuel
+    terminates by steps.length - idx
 {
-    match fuel == 0u64 || idx >= steps.length {
+    match idx >= steps.length {
         true ->
             match cur_val_id == target_id {
                 false -> fail_cast_chain(ERR_TARGET_MISMATCH),
@@ -372,7 +372,7 @@ machine check_cast_steps_loop(
                                     match !st.is_exact_cast && !strict_widen(st.source_carrier, st.target_carrier) {
                                         true -> fail_cast_chain(ERR_INVALID_WIDEN_EDGE),
                                         _ ->
-                                            match st.next_val_id == root_id || seen_contains_loop(seen, seen_len, st.next_val_id, 0u32, seen_len) {
+                                            match st.next_val_id == root_id || seen_contains_loop(seen, seen_len, st.next_val_id, 0u32) {
                                                 true -> fail_cast_chain(ERR_CYCLIC_VALUE),
                                                 _ -> {
                                                     let next_seen_len: u32 = match seen_len < 16u32 {
@@ -389,7 +389,7 @@ machine check_cast_steps_loop(
                                                                 _ ->
                                                                     check_cast_steps_loop(
                                                                         steps,
-                                                                        idx +% 1u64,
+                                                                        idx + 1u64,
                                                                         st.axiom_idx,
                                                                         true,
                                                                         st.next_val_id,
@@ -402,8 +402,7 @@ machine check_cast_steps_loop(
                                                                         has_max,
                                                                         cur_max,
                                                                         seen,
-                                                                        next_seen_len,
-                                                                        fuel - 1u64
+                                                                        next_seen_len
                                                                     )
                                                             },
                                                         _ -> {
@@ -439,7 +438,7 @@ machine check_cast_steps_loop(
                                                                     };
                                                                     check_cast_steps_loop(
                                                                         steps,
-                                                                        idx +% 1u64,
+                                                                        idx + 1u64,
                                                                         st.axiom_idx,
                                                                         true,
                                                                         st.next_val_id,
@@ -452,8 +451,7 @@ machine check_cast_steps_loop(
                                                                         nh_max,
                                                                         n_max,
                                                                         seen,
-                                                                        next_seen_len,
-                                                                        fuel - 1u64
+                                                                        next_seen_len
                                                                     )
                                                                 }
                                                             }
@@ -500,8 +498,7 @@ public machine check_integer_cast_chain_witness(
                         ri.has_max,
                         ri.max_val,
                         @mutable seen,
-                        0u32,
-                        steps.length
+                        0u32
                     )
                 }
             }

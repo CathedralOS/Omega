@@ -67,19 +67,21 @@ public machine egraph_key_hash(
 machine find_root_loop(
     parents: @[u64; 64],
     cur: u64,
-    fuel: u64
+    seen_mask: u64,
+    rem_unseen: u64
 ) -> u64
-    requires cur < 64u64
+    requires cur < 64u64 && rem_unseen <= 64u64
     ensures result < 64u64
-    terminates by fuel
+    terminates by rem_unseen
 {
-    match fuel == 0u64 {
+    let bit: u64 = 1u64 << cur;
+    match rem_unseen == 0u64 || (seen_mask & bit) != 0u64 {
         true -> cur,
         false -> {
             let p: u64 = parents[cur];
             match p == cur || p >= 64u64 {
                 true -> cur,
-                false -> find_root_loop(parents, p, fuel - 1u64)
+                false -> find_root_loop(parents, p, seen_mask | bit, rem_unseen - 1u64)
             }
         }
     }
@@ -92,7 +94,7 @@ public machine egraph_root(
     requires id < 64u64
     ensures result < 64u64
 {
-    find_root_loop(@eg.parents, id, 64u64)
+    find_root_loop(@eg.parents, id, 0u64, 64u64)
 }
 
 public machine egraph_canonical_key(

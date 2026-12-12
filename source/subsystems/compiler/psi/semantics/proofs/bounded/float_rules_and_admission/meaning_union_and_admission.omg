@@ -67,17 +67,18 @@ public data JoinVerdict [copy] {
 machine find_root_walk(
     parents: @[u64],
     cur: u64,
-    fuel: u64
+    rem_nodes: u64
 ) -> u64
-    terminates by fuel
+    requires rem_nodes <= parents.length
+    terminates by rem_nodes
 {
-    match fuel == 0u64 || cur >= parents.length {
+    match rem_nodes == 0u64 || cur >= parents.length {
         true -> cur,
         false -> {
             let parent: u64 = parents[cur];
             match parent == cur {
                 true -> cur,
-                false -> find_root_walk(parents, parent, fuel - 1u64)
+                false -> find_root_walk(parents, parent, rem_nodes - 1u64)
             }
         }
     }
@@ -87,11 +88,12 @@ machine compress_path(
     parents: @mutable [u64],
     cur: u64,
     root: u64,
-    fuel: u64
+    rem_nodes: u64
 )
-    terminates by fuel
+    requires rem_nodes <= parents.length
+    terminates by rem_nodes
 {
-    match fuel == 0u64 || cur >= parents.length {
+    match rem_nodes == 0u64 || cur >= parents.length {
         true -> {
         },
         false -> {
@@ -101,7 +103,7 @@ machine compress_path(
                 },
                 false -> {
                     parents[cur] = root;
-                    compress_path(parents, parent, root, fuel - 1u64)
+                    compress_path(parents, parent, root, rem_nodes - 1u64)
                 }
             }
         }
