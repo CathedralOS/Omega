@@ -912,6 +912,21 @@ list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap
 read the current kernel modules on every run. Pass `--case kernel-typing` to run
 just the typechecker test.
 
+The [construction code generator](../../fixtures/bootstrap/compiler_cases/construction_codegen/)
+case loads the maintained `alpha_compiler.omg` and `alpha_compiler_core.omg`
+beside a driver in the same package. The driver calls `compile_unit` with
+fresh state for each small input. It checks the emitted immediate and return
+instructions for 42 and 43 and requires a typing error for a boolean returned
+as `u8`. A declaration-only Console supplies the types for the compiler's I/O
+methods. The driver operates entirely in memory. This isolates code generation
+from packet ingestion, Build selection, publication and the self-rebuild.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/construction_codegen \
+  /path/to/constructor /tmp/construction-codegen
+```
+
 Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
 
 For example, run the floating-literal controls with the native constructor
