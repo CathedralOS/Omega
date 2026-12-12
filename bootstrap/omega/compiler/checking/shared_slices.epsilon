@@ -2478,8 +2478,12 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
         }
     }
     machine guarded(descriptor: i32, cell: i32) {
-        transition (self.guard_implies(OmegaGuardGoal::PlaceOrder(cell, 0, -1, descriptor, 8, -1, 0), guard, truth) == 1) &&
-            (self.guard_implies(OmegaGuardGoal::PlaceOrder(descriptor, 8, -1, cell, 0, -1, 0), guard, truth) == 1) {
+        let le_goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(cell, 0, -1, descriptor, 8, -1, 0);
+        let ge_goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(descriptor, 8, -1, cell, 0, -1, 0);
+        transition ((self.guard_implies(le_goal, guard, truth) == 1) ||
+                    (self.statement_arm_stable_goal(state, before, le_goal) == 1)) &&
+            ((self.guard_implies(ge_goal, guard, truth) == 1) ||
+             (self.statement_arm_stable_goal(state, before, ge_goal) == 1)) {
             true -> return 1
             _ -> preserved(descriptor, cell)
         }
@@ -2508,5 +2512,12 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
             true -> return 1
             _ -> next(descriptor, cell, index + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::stable_slice_length_arg(@mutable self, source: @[u8], slice: i32) -> i32 {
+    transition self.value_kinds[slice] {
+        OmegaCheckedValueKind::ForwardedReference -> return 1
+        _ -> return self.known_slice_length(source, slice) >= 0
     }
 }

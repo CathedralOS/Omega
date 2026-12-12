@@ -859,7 +859,12 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine exact_length(index: i32, bound: OmegaEntryBound, value: i32, slice: i32) {
-        transition (slice >= 0) && (stable_only == 0) {
+        transition (slice >= 0) &&
+            ((stable_only == 0) ||
+             ((bound.offset == 0) && (self.stable_bound_argument(state_index, value) == 1) &&
+              (self.stable_slice_length_arg(source, slice) == 1)) ||
+             ((bound.offset == 8) && (self.stable_slice_length_arg(source, value) == 1) &&
+              (self.stable_slice_length_arg(source, slice) == 1))) {
             true -> exact_length_kind(index, bound, value, slice)
             _ -> unsupported()
         }
