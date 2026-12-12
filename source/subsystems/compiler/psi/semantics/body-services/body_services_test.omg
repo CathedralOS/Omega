@@ -25,6 +25,99 @@ machine require_true(
     }
 }
 
+public machine test_revisit_callers_with_one_queue_slot_per_machine()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    // Every machine in the cycle starts with a distinct service. The
+    // initial work fills the queue before the first revisit is needed.
+    let predecessors: [|bs|::PredNode; 3] = [
+        |bs|::PredNode { pred_start: 0u64, pred_len: 1u64 },
+        |bs|::PredNode { pred_start: 1u64, pred_len: 1u64 },
+        |bs|::PredNode { pred_start: 2u64, pred_len: 1u64 }
+    ];
+    let callers: [u64; 3] = [2u64, 0u64, 1u64];
+    mutable rows: [u64; 3] = [1u64, 2u64, 4u64];
+    mutable links: [u64; 3] = [8u64, 9u64, 6u64];
+    require_true(|bs|::propagate_body_service_reaches(@predecessors[..], @callers[..], @mutable rows[..], @mutable links[..]) == 0u64);
+    require_true(rows[0] == 7u64 && rows[1] == 7u64 && rows[2] == 7u64);
+}
+
+// A missing edge becomes a self-call, which cannot add any services.
+machine caller_or_self(
+    mask: u64,
+    bit: u64,
+    caller: u64,
+    callee: u64
+) -> u64 {
+    match (mask & bit) != 0u64 {
+        true -> caller,
+        false -> callee
+    }
+}
+
+machine check_service_graphs(
+    mask: u64
+) -> bool
+    requires mask <= 512u64
+    terminates by 512u64 - mask
+{
+    transition mask < 512u64 {
+        true -> {
+            let predecessors: [|bs|::PredNode; 3] = [
+                |bs|::PredNode { pred_start: 0u64, pred_len: 2u64 },
+                |bs|::PredNode { pred_start: 2u64, pred_len: 2u64 },
+                |bs|::PredNode { pred_start: 4u64, pred_len: 2u64 }
+            ];
+            let callers: [u64; 6] = [
+                caller_or_self(mask, 8u64, 1u64, 0u64),
+                caller_or_self(mask, 4u64, 2u64, 0u64),
+                caller_or_self(mask, 1u64, 0u64, 1u64),
+                caller_or_self(mask, 16u64, 2u64, 1u64),
+                caller_or_self(mask, 2u64, 1u64, 2u64),
+                caller_or_self(mask, 32u64, 0u64, 2u64)
+            ];
+            let first: u64 = (mask >> 6u64) & 1u64;
+            let second: u64 = (mask >> 6u64) & 2u64;
+            let third: u64 = (mask >> 6u64) & 4u64;
+            mutable rows: [u64; 3] = [first, second, third];
+            mutable links: [u64; 3];
+            let pending: u64 = |bs|::propagate_body_service_reaches(@predecessors[..], @callers[..], @mutable rows[..], @mutable links[..]);
+
+            // Every reachable service is either local, direct or two calls away.
+            let first_direct: u64 = first | service_if_called(mask, 1u64, second) | service_if_called(mask, 32u64, third);
+            let second_direct: u64 = second | service_if_called(mask, 2u64, third) | service_if_called(mask, 8u64, first);
+            let third_direct: u64 = third | service_if_called(mask, 4u64, first) | service_if_called(mask, 16u64, second);
+            let first_reach: u64 = first | service_if_called(mask, 1u64, second_direct) | service_if_called(mask, 32u64, third_direct);
+            let second_reach: u64 = second | service_if_called(mask, 2u64, third_direct) | service_if_called(mask, 8u64, first_direct);
+            let third_reach: u64 = third | service_if_called(mask, 4u64, first_direct) | service_if_called(mask, 16u64, second_direct);
+            transition pending == 0u64 && rows[0] == first_reach && rows[1] == second_reach && rows[2] == third_reach {
+                true -> check_service_graphs(mask + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine service_if_called(
+    mask: u64,
+    bit: u64,
+    services: u64
+) -> u64 {
+    match (mask & bit) != 0u64 {
+        true -> services,
+        false -> 0u64
+    }
+}
+
+public machine test_all_three_machine_service_graphs()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    require_true(check_service_graphs(0u64));
+}
+
 public machine test_service_dag_validation_and_reach_propagation()
     satisfies BodyServicesTests::run
     crashes? Trap
@@ -123,42 +216,8 @@ public machine test_service_dag_validation_and_reach_propagation()
     ];
     let pred_pool: [u64; 4] = [2u64, 0u64, 3u64, 1u64];
     mutable rows: [u64; 4] = [1u64, 0u64, 4u64, 0u64];
-    mutable queue: [u64; 32] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable queued: [bool; 4] = [false, false, false, false];
-    _ = |bs|::propagate_body_service_reaches(@preds[..], @pred_pool[..], @mutable rows[..], @mutable queue[..], @mutable queued[..]);
+    mutable links: [u64; 4];
+    require_true(|bs|::propagate_body_service_reaches(@preds[..], @pred_pool[..], @mutable rows[..], @mutable links[..]) == 0u64);
     require_true(rows[0u64] == 5u64 && rows[1u64] == 5u64 && rows[2u64] == 5u64 && rows[3u64] == 5u64);
 }
 

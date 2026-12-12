@@ -791,125 +791,142 @@ public machine expand_service_closure_mask(
     }
 }
 
-// Mirrors reverse-graph worklist fixed-point propagation in body_services.rs lines 282-310.
-machine seed_worklist(
-    rows: @[u64],
-    idx: u64,
-    queue: @mutable [u64],
-    q_len: u64,
-    queued: @mutable [bool]
-) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx
+// One link per machine, indexed by slot. Zero means absent. The last
+// machine has no successor, so membership also checks the tail handle.
+data CallerQueue [copy] {
+    first: u64;
+    last: u64;
+}
+
+machine enqueue_caller(
+    next: @mutable [u64],
+    queue: CallerQueue,
+    caller: u64
+) -> CallerQueue
+    requires caller < next.length
 {
-    match idx == rows.length {
-        true -> q_len,
+    let handle: u64 = caller + 1u64;
+    match queue.last == handle || next[caller] != 0u64 {
+        true -> queue,
         false ->
-            match idx < queued.length {
-                false -> q_len,
-                true ->
-                    match rows[idx] != 0u64 && q_len < queue.length {
-                        true -> {
-                            queue[q_len] = idx;
-                            queued[idx] = true;
-                            seed_worklist(rows, idx + 1u64, queue, q_len + 1u64, queued)
-                        },
-                        false -> {
-                            queued[idx] = false;
-                            seed_worklist(rows, idx + 1u64, queue, q_len, queued)
-                        }
-                    }
+            match queue.last > 0u64 && queue.last <= next.length {
+                true -> {
+                    next[queue.last - 1u64] = handle;
+                    CallerQueue { first: queue.first, last: handle }
+                },
+                false -> CallerQueue { first: handle, last: handle }
             }
+    }
+}
+
+machine seed_caller_queue(
+    predecessors: @[PredNode],
+    rows: @[u64],
+    next: @mutable [u64],
+    slot: u64,
+    queue: CallerQueue
+) -> CallerQueue
+    requires rows.length <= predecessors.length && rows.length <= next.length && slot <= rows.length
+    terminates by rows.length - slot
+{
+    transition slot < rows.length {
+        true -> {
+            next[slot] = 0u64;
+            let seeded: CallerQueue = match rows[slot] != 0u64 && predecessors[slot].pred_len != 0u64 {
+                true -> enqueue_caller(next, queue, slot),
+                false -> queue
+            };
+            seed_caller_queue(predecessors, rows, next, slot + 1u64, seeded)
+        },
+        _ -> queue
     }
 }
 
 machine relax_callers(
-    pred_pool: @[u64],
+    predecessors: @[PredNode],
+    callers: @[u64],
     start: u64,
-    len: u64,
-    offset: u64,
-    callee: u64,
-    callee_mask: u64,
+    count: u64,
+    services: u64,
     rows: @mutable [u64],
-    queue: @mutable [u64],
-    q_tail: u64,
-    queued: @mutable [bool]
-) -> u64
-    requires offset <= len
-    terminates by len - offset
+    next: @mutable [u64],
+    queue: CallerQueue
+) -> CallerQueue
+    requires rows.length <= predecessors.length && rows.length <= next.length
+    terminates by count
 {
-    match offset == len {
-        true -> q_tail,
-        false ->
-            match start <= pred_pool.length && offset < pred_pool.length - start {
-                false -> q_tail,
-                true -> {
-                    let caller: u64 = pred_pool[start + offset];
-                    match caller == callee || caller >= rows.length || caller >= queued.length {
-                        true -> relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail, queued),
-                        false -> {
-                            let old_mask: u64 = rows[caller];
-                            let new_mask: u64 = old_mask | callee_mask;
-                            match new_mask != old_mask {
-                                false -> relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail, queued),
-                                true -> {
-                                    rows[caller] = new_mask;
-                                    match !queued[caller] && q_tail < queue.length {
-                                        true -> {
-                                            queued[caller] = true;
-                                            queue[q_tail] = caller;
-                                            relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail + 1u64, queued)
-                                        },
-                                        false -> relax_callers(pred_pool, start, len, offset + 1u64, callee, callee_mask, rows, queue, q_tail, queued)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-machine propagate_loop(
-    preds: @[PredNode],
-    pred_pool: @[u64],
-    rows: @mutable [u64],
-    queue: @mutable [u64],
-    q_head: u64,
-    q_tail: u64,
-    queued: @mutable [bool]
-) -> u64
-    requires q_head <= queue.length
-    terminates by queue.length - q_head
-{
-    match q_head < q_tail && q_head < queue.length {
-        false -> 0u64,
+    transition count > 0u64 && start < callers.length {
         true -> {
-            let callee: u64 = queue[q_head];
-            match callee < preds.length && callee < rows.length && callee < queued.length {
-                false -> propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, q_tail, queued),
+            let caller: u64 = callers[start];
+            let pending: CallerQueue = match caller < rows.length && caller < next.length && caller < predecessors.length {
                 true -> {
-                    queued[callee] = false;
-                    let callee_mask: u64 = rows[callee];
-                    let pnode: PredNode = preds[callee];
-                    let next_tail: u64 = relax_callers(pred_pool, pnode.pred_start, pnode.pred_len, 0u64, callee, callee_mask, rows, queue, q_tail, queued);
-                    propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, next_tail, queued)
-                }
-            }
-        }
+                    let previous: u64 = rows[caller];
+                    let merged: u64 = previous | services;
+                    match merged != previous {
+                        true -> {
+                            rows[caller] = merged;
+                            match predecessors[caller].pred_len != 0u64 {
+                                true -> enqueue_caller(next, queue, caller),
+                                false -> queue
+                            }
+                        },
+                        false -> queue
+                    }
+                },
+                false -> queue
+            };
+            relax_callers(predecessors, callers, start + 1u64, count - 1u64, services, rows, next, pending)
+        },
+        _ -> queue
     }
 }
 
-public machine propagate_body_service_reaches(
-    preds: @[PredNode],
-    pred_pool: @[u64],
+machine propagate_pending_services(
+    predecessors: @[PredNode],
+    callers: @[u64],
     rows: @mutable [u64],
-    queue: @mutable [u64],
-    queued: @mutable [bool]
-) -> u64 {
-    let q_tail: u64 = seed_worklist(@rows[..], 0u64, queue, 0u64, queued);
-    propagate_loop(preds, pred_pool, rows, queue, 0u64, q_tail, queued)
+    next: @mutable [u64],
+    queue: CallerQueue,
+    remaining: u64
+) -> u64
+    requires rows.length <= predecessors.length && rows.length <= next.length
+    terminates by remaining
+{
+    transition queue.first > 0u64 && queue.first <= rows.length && remaining > 0u64 {
+        true -> {
+            let callee: u64 = queue.first - 1u64;
+            let successor: u64 = next[callee];
+            next[callee] = 0u64;
+            let last: u64 = match successor == 0u64 {
+                true -> 0u64,
+                false -> queue.last
+            };
+            let pending: CallerQueue = CallerQueue { first: successor, last: last };
+            let services: u64 = rows[callee];
+            let span: PredNode = predecessors[callee];
+            let updated: CallerQueue = relax_callers(predecessors, callers, span.pred_start, span.pred_len, services, rows, next, pending);
+            propagate_pending_services(predecessors, callers, rows, next, updated, remaining - 1u64)
+        },
+        _ -> queue.first
+    }
+}
+
+// Every enqueue accounts for at least one previously absent bit, including
+// the initial nonempty rows. Each machine can gain at most 64 such bits.
+// Return the first pending handle, which is zero at the fixed point.
+public machine propagate_body_service_reaches(
+    predecessors: @[PredNode],
+    callers: @[u64],
+    rows: @mutable [u64],
+    next: @mutable [u64]
+) -> u64
+    requires rows.length <= predecessors.length && rows.length <= next.length
+    requires rows.length <= 18446744073709551615u64 / 64u64
+{
+    let empty: CallerQueue = CallerQueue { first: 0u64, last: 0u64 };
+    let queue: CallerQueue = seed_caller_queue(predecessors, @rows[..], next, 0u64, empty);
+    let budget: u64 = rows.length * 64u64;
+    propagate_pending_services(predecessors, callers, rows, next, queue, budget)
 }
 
 // Mirrors domain_issuance.rs: closed_conformance_authorizes, issuer_route_authorizes, excludes_machine.

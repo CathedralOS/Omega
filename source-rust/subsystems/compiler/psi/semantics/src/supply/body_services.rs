@@ -337,20 +337,68 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             }
         }
     }
-    let mut pending = Vec::new();
-    let mut queued = Vec::with_capacity(rows.len());
-    for (position, row) in rows.iter().enumerate() {
-        let non_empty = !row.is_empty();
-        queued.push(non_empty);
-        if non_empty {
-            pending.push(position);
+    propagate_body_service_reaches(&predecessors, &mut rows);
+    Ok(BodyServiceReaches { machines, rows })
+}
+
+/// One link per machine, indexed by slot. A zero handle ends the queue.
+/// Only the tail is queued without a successor.
+struct CallerQueue {
+    next: Box<[usize]>,
+    first: usize,
+    last: usize,
+}
+
+impl CallerQueue {
+    fn new(machine_count: usize) -> Self {
+        Self {
+            next: vec![0; machine_count].into_boxed_slice(),
+            first: 0,
+            last: 0,
         }
     }
-    let mut cursor = 0;
-    while cursor < pending.len() {
-        let callee = pending[cursor];
-        cursor += 1;
-        queued[callee] = false;
+
+    fn enqueue(&mut self, slot: usize) {
+        let handle = slot + 1;
+        if self.last == handle || self.next[slot] != 0 {
+            return;
+        }
+        if self.last == 0 {
+            self.first = handle;
+        } else {
+            self.next[self.last - 1] = handle;
+        }
+        self.last = handle;
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        let slot = self.first.checked_sub(1)?;
+        self.first = std::mem::take(&mut self.next[slot]);
+        if self.first == 0 {
+            self.last = 0;
+        }
+        Some(slot)
+    }
+}
+
+fn propagate_body_service_reaches(predecessors: &[Vec<usize>], rows: &mut [Vec<ServiceId>]) {
+    // A terminal row can receive services but has no callers to notify.
+    let mut seeds =
+        rows.iter()
+            .zip(predecessors)
+            .enumerate()
+            .filter_map(|(slot, (services, callers))| {
+                (!services.is_empty() && !callers.is_empty()).then_some(slot)
+            });
+    let Some(first) = seeds.next() else {
+        return;
+    };
+    let mut pending = CallerQueue::new(rows.len());
+    pending.enqueue(first);
+    for slot in seeds {
+        pending.enqueue(slot);
+    }
+    while let Some(callee) = pending.pop() {
         for &caller in &predecessors[callee] {
             if caller == callee {
                 continue;
@@ -362,13 +410,11 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                 let (left, right) = rows.split_at_mut(caller);
                 union(&mut right[0], &left[callee])
             };
-            if changed && !queued[caller] {
-                queued[caller] = true;
-                pending.push(caller);
+            if changed && !predecessors[caller].is_empty() {
+                pending.enqueue(caller);
             }
         }
     }
-    Ok(BodyServiceReaches { machines, rows })
 }
 
 fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
@@ -421,4 +467,52 @@ fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
     merged.extend_from_slice(&source[s..]);
     *target = merged;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revisiting_callers_reaches_all_services_on_three_machine_graphs() {
+        let edges = [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)];
+        let services = [1, 2, 3].map(|id| ServiceId::new(id).unwrap());
+        for graph in 0u8..64 {
+            let mut predecessors = [Vec::new(), Vec::new(), Vec::new()];
+            for (bit, (caller, callee)) in edges.iter().copied().enumerate() {
+                if graph & (1 << bit) != 0 {
+                    predecessors[callee].push(caller);
+                }
+            }
+            for seeds in 0u8..8 {
+                let mut expected = [0u8; 3];
+                let mut rows = [Vec::new(), Vec::new(), Vec::new()];
+                for (slot, service) in services.iter().copied().enumerate() {
+                    if seeds & (1 << slot) != 0 {
+                        rows[slot].push(service);
+                        expected[slot] = 1 << slot;
+                    }
+                }
+                // Two hops suffice for every simple path on three machines.
+                for _ in 0..2 {
+                    let previous = expected;
+                    for (callee, callers) in predecessors.iter().enumerate() {
+                        for &caller in callers {
+                            expected[caller] |= previous[callee];
+                        }
+                    }
+                }
+                propagate_body_service_reaches(&predecessors, &mut rows);
+                for (slot, row) in rows.iter().enumerate() {
+                    let expected_row = services.iter().enumerate().filter_map(|(bit, service)| {
+                        (expected[slot] & (1 << bit) != 0).then_some(service)
+                    });
+                    assert!(
+                        row.iter().eq(expected_row),
+                        "graph {graph}, seeds {seeds}, slot {slot}"
+                    );
+                }
+            }
+        }
+    }
 }
