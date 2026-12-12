@@ -1,0 +1,318 @@
+// Completed build output manifest framing (`OMEGA-COMPLETED-BUILD-OUTPUTS-V1\0`)
+// and BLAKE3 content identity derivation.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/completed_outputs/completed_outputs.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+
+public const ENTRY_DIR: u8 = 0u8;
+public const ENTRY_FILE: u8 = 1u8;
+public const ENTRY_SYMLINK: u8 = 2u8;
+
+public const MANIFEST_OK: u8 = 0u8;
+public const MANIFEST_EMPTY: u8 = 1u8;
+public const MANIFEST_ERR_SYMLINK: u8 = 2u8;
+public const MANIFEST_ERR_BUFFER_TOO_SMALL: u8 = 3u8;
+public const MANIFEST_ERR_ALREADY_PUBLISHED: u8 = 4u8;
+
+public data ByteSliceRef [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public data StagedOutputRow [copy] {
+    kind: u8;
+    rel_name: ByteSliceRef;
+    content: ByteSliceRef;
+    executable: bool;
+}
+
+public data ManifestBuildResult [copy] {
+    status: u8;
+    manifest_len: u64;
+    file_count: u64;
+    identity: [u8; 32];
+}
+
+data WriteStep [copy] {
+    ok: bool;
+    next_pos: u64;
+}
+
+machine write_u8(
+    buf: @mutable [u8],
+    pos: u64,
+    val: u8
+) -> WriteStep
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    transition pos == buf.length {
+        true -> WriteStep { ok: false, next_pos: pos },
+        _ -> {
+            buf[pos] = val;
+            WriteStep { ok: true, next_pos: pos + 1u64 }
+        }
+    }
+}
+
+machine write_slice(
+    buf: @mutable [u8],
+    pos: u64,
+    src: @[u8],
+    idx: u64
+) -> WriteStep
+    requires pos <= buf.length
+    requires idx <= src.length
+    ensures result.next_pos <= buf.length
+    terminates by src.length - idx
+{
+    transition idx == src.length {
+        true -> WriteStep { ok: true, next_pos: pos },
+        _ -> {
+            let s: WriteStep = write_u8(buf, pos, src[idx]);
+            transition !s.ok {
+                true -> s,
+                _ -> write_slice(buf, s.next_pos, src, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine write_u64_le(
+    buf: @mutable [u8],
+    pos: u64,
+    val: u64
+) -> WriteStep
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    let r0: WriteStep = write_u8(buf, pos, (val & 255u64) as u8);
+    let r1: WriteStep = match r0.ok {
+        true -> write_u8(buf, r0.next_pos, ((val >> 8) & 255u64) as u8),
+        _ -> r0
+    };
+    let r2: WriteStep = match r1.ok {
+        true -> write_u8(buf, r1.next_pos, ((val >> 16) & 255u64) as u8),
+        _ -> r1
+    };
+    let r3: WriteStep = match r2.ok {
+        true -> write_u8(buf, r2.next_pos, ((val >> 24) & 255u64) as u8),
+        _ -> r2
+    };
+    let r4: WriteStep = match r3.ok {
+        true -> write_u8(buf, r3.next_pos, ((val >> 32) & 255u64) as u8),
+        _ -> r3
+    };
+    let r5: WriteStep = match r4.ok {
+        true -> write_u8(buf, r4.next_pos, ((val >> 40) & 255u64) as u8),
+        _ -> r4
+    };
+    let r6: WriteStep = match r5.ok {
+        true -> write_u8(buf, r5.next_pos, ((val >> 48) & 255u64) as u8),
+        _ -> r5
+    };
+    match r6.ok {
+        true -> write_u8(buf, r6.next_pos, ((val >> 56) & 255u64) as u8),
+        _ -> r6
+    }
+}
+
+public machine content_identity(
+    bytes: @[u8]
+) -> [u8; 32] {
+    mutable enc: |dde|::DomainDigestEncoder;
+    |dde|::dde_init(@mutable enc, "");
+    |dde|::dde_raw(@mutable enc, bytes);
+    |dde|::dde_finish(@enc)
+}
+
+data FileScanResult [copy] {
+    has_symlink: bool;
+    file_count: u64;
+}
+
+machine count_files_and_check_symlinks(
+    rows: @[StagedOutputRow],
+    row_len: u64,
+    idx: u64,
+    count: u64
+) -> FileScanResult
+    requires row_len <= rows.length
+    requires idx <= row_len
+    requires count <= idx
+    terminates by row_len - idx
+{
+    transition idx == row_len {
+        true -> FileScanResult { has_symlink: false, file_count: count },
+        _ -> {
+            let k: u8 = rows[idx].kind;
+            transition k == ENTRY_SYMLINK {
+                true -> FileScanResult { has_symlink: true, file_count: count },
+                _ -> {
+                    transition k == ENTRY_FILE {
+                        true -> count_files_and_check_symlinks(rows, row_len, idx + 1u64, count + 1u64),
+                        _ -> count_files_and_check_symlinks(rows, row_len, idx + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_pool_span(
+    buf: @mutable [u8],
+    pos: u64,
+    pool: @[u8],
+    span: ByteSliceRef
+) -> WriteStep
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+{
+    transition span.offset <= pool.length {
+        false -> WriteStep { ok: false, next_pos: pos },
+        true -> {
+            transition span.len <= pool.length - span.offset {
+                false -> WriteStep { ok: false, next_pos: pos },
+                true -> write_slice(buf, pos, @pool[span.offset..span.offset + span.len], 0u64)
+            }
+        }
+    }
+}
+
+machine hash_pool_span(
+    pool: @[u8],
+    span: ByteSliceRef
+) -> [u8; 32] {
+    transition span.offset <= pool.length {
+        false -> content_identity(""),
+        true -> {
+            transition span.len <= pool.length - span.offset {
+                false -> content_identity(""),
+                true -> content_identity(@pool[span.offset..span.offset + span.len])
+            }
+        }
+    }
+}
+
+machine write_file_entries(
+    pool: @[u8],
+    rows: @[StagedOutputRow],
+    row_len: u64,
+    idx: u64,
+    buf: @mutable [u8],
+    pos: u64
+) -> WriteStep
+    requires row_len <= rows.length
+    requires idx <= row_len
+    requires pos <= buf.length
+    ensures result.next_pos <= buf.length
+    terminates by row_len - idx
+{
+    transition idx == row_len {
+        true -> WriteStep { ok: true, next_pos: pos },
+        _ -> {
+            let row: StagedOutputRow = rows[idx];
+            transition row.kind != ENTRY_FILE {
+                true -> write_file_entries(pool, rows, row_len, idx + 1u64, buf, pos),
+                _ -> {
+                    let r1: WriteStep = write_u64_le(buf, pos, row.rel_name.len);
+                    let r2: WriteStep = match r1.ok {
+                        true -> write_pool_span(buf, r1.next_pos, pool, row.rel_name),
+                        _ -> r1
+                    };
+                    let r3: WriteStep = match r2.ok {
+                        true -> write_u64_le(buf, r2.next_pos, row.content.len),
+                        _ -> r2
+                    };
+                    let digest: [u8; 32] = hash_pool_span(pool, row.content);
+                    let r4: WriteStep = match r3.ok {
+                        true -> write_slice(buf, r3.next_pos, @digest[..], 0u64),
+                        _ -> r3
+                    };
+                    transition !r4.ok {
+                        true -> r4,
+                        _ -> write_file_entries(pool, rows, row_len, idx + 1u64, buf, r4.next_pos)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RetainedBuildOutputs::from_observation`: frames the exact
+// `OMEGA-COMPLETED-BUILD-OUTPUTS-V1\0` manifest bytes and hashes them with BLAKE3.
+public machine build_completed_outputs_manifest(
+    observation_id: @[u8; 32],
+    tree_digest: @[u8; 32],
+    pool: @[u8],
+    rows: @[StagedOutputRow],
+    row_len: u64,
+    out_manifest: @mutable [u8]
+) -> ManifestBuildResult
+    requires row_len <= rows.length
+{
+    mutable out: ManifestBuildResult;
+    let scan: FileScanResult = count_files_and_check_symlinks(rows, row_len, 0u64, 0u64);
+    transition scan.has_symlink {
+        true -> {
+            out.status = MANIFEST_ERR_SYMLINK;
+            out
+        },
+        _ -> {
+            transition scan.file_count == 0u64 {
+                true -> {
+                    out.status = MANIFEST_EMPTY;
+                    out
+                },
+                _ -> {
+                    // 32-byte ASCII magic + NUL byte = 33 bytes
+                    let r0: WriteStep = write_slice(out_manifest, 0u64, "OMEGA-COMPLETED-BUILD-OUTPUTS-V1", 0u64);
+                    let r1: WriteStep = match r0.ok {
+                        true -> write_u8(out_manifest, r0.next_pos, 0u8),
+                        _ -> r0
+                    };
+                    let r2: WriteStep = match r1.ok {
+                        true -> write_slice(out_manifest, r1.next_pos, @observation_id[..], 0u64),
+                        _ -> r1
+                    };
+                    let r3: WriteStep = match r2.ok {
+                        true -> write_slice(out_manifest, r2.next_pos, @tree_digest[..], 0u64),
+                        _ -> r2
+                    };
+                    let r4: WriteStep = match r3.ok {
+                        true -> write_u64_le(out_manifest, r3.next_pos, scan.file_count),
+                        _ -> r3
+                    };
+                    let r5: WriteStep = match r4.ok {
+                        true -> write_file_entries(pool, rows, row_len, 0u64, out_manifest, r4.next_pos),
+                        _ -> r4
+                    };
+                    transition !r5.ok {
+                        true -> {
+                            out.status = MANIFEST_ERR_BUFFER_TOO_SMALL;
+                            out
+                        },
+                        _ -> {
+                            out.status = MANIFEST_OK;
+                            out.manifest_len = r5.next_pos;
+                            out.file_count = scan.file_count;
+                            out.identity = content_identity(@out_manifest[0u64..r5.next_pos]);
+                            out
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RetainedBuildOutputs::publish` single-publication guard.
+public machine check_publish_once(
+    already_published: bool
+) -> u8 {
+    transition already_published {
+        true -> MANIFEST_ERR_ALREADY_PUBLISHED,
+        _ -> MANIFEST_OK
+    }
+}

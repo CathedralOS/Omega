@@ -1,0 +1,496 @@
+// Capability-relative verification of an existing `<build_dir>/completed/<hex>`
+// output directory: sorted `ExpectedEntryTable`, one-shot take, first-missing
+// reporting, symlink/hard-link refusal, chunked byte match, and metadata drift checks.
+//
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/completed_outputs/verification.rs`.
+
+use completed_manifest.omg as cm;
+
+public const VERIFY_OK: u8 = 0u8;
+public const VERIFY_ERR_CAPACITY: u8 = 1u8;
+public const VERIFY_ERR_UNEXPECTED_ENTRY: u8 = 2u8;
+public const VERIFY_ERR_MISSING_ENTRY: u8 = 3u8;
+public const VERIFY_ERR_SYMLINK: u8 = 4u8;
+public const VERIFY_ERR_WRONG_KIND: u8 = 5u8;
+public const VERIFY_ERR_METADATA_CHANGED: u8 = 6u8;
+public const VERIFY_ERR_MODE_OR_LENGTH: u8 = 7u8;
+public const VERIFY_ERR_HARDLINK_ALIAS: u8 = 8u8;
+public const VERIFY_ERR_BYTES_MISMATCH: u8 = 9u8;
+public const VERIFY_ERR_TRUNCATED: u8 = 10u8;
+
+public data ExpectedEntryRow [copy] {
+    key: |cm|::ByteSliceRef;
+    present: bool;
+    kind: u8;
+    content: |cm|::ByteSliceRef;
+    executable: bool;
+}
+
+public data TableBuildResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+public data EntryTakeResult [copy] {
+    found: bool;
+    kind: u8;
+    content: |cm|::ByteSliceRef;
+    executable: bool;
+}
+
+public data MissingEntryResult [copy] {
+    has_missing: bool;
+    index: u64;
+}
+
+public data CompletedMetadata [copy] {
+    is_symlink: bool;
+    is_dir: bool;
+    is_file: bool;
+    byte_length: u64;
+    permissions_mode: u32;
+    modified_secs: i64;
+    modified_nanos: u32;
+    is_unix: bool;
+    dev: u64;
+    ino: u64;
+    ctime_secs: i64;
+    ctime_nanos: i64;
+    nlink: u64;
+    has_windows_id: bool;
+    volume_serial: u32;
+    file_index: u64;
+}
+
+data SearchSlot [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine cmp_byte_refs(
+    pool: @[u8],
+    a: |cm|::ByteSliceRef,
+    b: |cm|::ByteSliceRef
+) -> i8 {
+    transition a.offset <= pool.length && b.offset <= pool.length {
+        false -> 0i8,
+        true -> {
+            let a_avail: u64 = pool.length - a.offset;
+            let b_avail: u64 = pool.length - b.offset;
+            transition a.len <= a_avail && b.len <= b_avail {
+                false -> 0i8,
+                true -> {
+                    let limit: u64 = match a.len < b.len {
+                        true -> a.len,
+                        _ -> b.len
+                    };
+                    transition limit <= pool.length - a.offset && limit <= pool.length - b.offset {
+                        true -> walk(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
+                        _ -> 0i8
+                    }
+                }
+            }
+        }
+    }
+    machine walk(
+        pool: @[u8],
+        a_off: u64,
+        b_off: u64,
+        a_len: u64,
+        b_len: u64,
+        limit: u64,
+        idx: u64
+    ) -> i8
+        requires a_off <= pool.length
+        requires b_off <= pool.length
+        requires limit <= pool.length - a_off
+        requires limit <= pool.length - b_off
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        transition idx == limit {
+            true -> {
+                transition a_len < b_len {
+                    true -> -1i8,
+                    _ -> {
+                        transition a_len > b_len {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let ca: u8 = pool[a_off + idx];
+                let cb: u8 = pool[b_off + idx];
+                transition ca < cb {
+                    true -> -1i8,
+                    _ -> {
+                        transition ca > cb {
+                            true -> 1i8,
+                            _ -> walk(pool, a_off, b_off, a_len, b_len, limit, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `verification.rs::lookup_sorted_by` with endpoint guards.
+machine search_expected_rows(
+    pool: @[u8],
+    rows: @[ExpectedEntryRow],
+    len: u64,
+    key: |cm|::ByteSliceRef
+) -> SearchSlot
+    requires len <= rows.length
+    ensures result.index <= len
+{
+    transition len == 0u64 {
+        true -> SearchSlot { found: false, index: 0u64 },
+        _ -> {
+            let c0: i8 = cmp_byte_refs(pool, rows[0u64].key, key);
+            transition c0 == 0i8 {
+                true -> SearchSlot { found: true, index: 0u64 },
+                _ -> {
+                    transition c0 > 0i8 {
+                        true -> SearchSlot { found: false, index: 0u64 },
+                        _ -> {
+                            let last_idx: u64 = len - 1u64;
+                            transition last_idx == 0u64 {
+                                true -> SearchSlot { found: false, index: 1u64 },
+                                _ -> {
+                                    let cl: i8 = cmp_byte_refs(pool, rows[last_idx].key, key);
+                                    transition cl == 0i8 {
+                                        true -> SearchSlot { found: true, index: last_idx },
+                                        _ -> {
+                                            transition cl < 0i8 {
+                                                true -> SearchSlot { found: false, index: len },
+                                                _ -> {
+                                                    transition last_idx == 1u64 {
+                                                        true -> SearchSlot { found: false, index: 1u64 },
+                                                        _ -> bsearch(pool, rows, len, key, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine bsearch(
+        pool: @[u8],
+        rows: @[ExpectedEntryRow],
+        len: u64,
+        key: |cm|::ByteSliceRef,
+        lo: u64,
+        span: u64
+    ) -> SearchSlot
+        requires len <= rows.length
+        requires lo <= len
+        requires span <= len - lo
+        ensures result.index <= len
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> SearchSlot { found: false, index: lo },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half <= len - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let c: i8 = cmp_byte_refs(pool, rows[mid].key, key);
+                        transition c == 0i8 {
+                            true -> SearchSlot { found: true, index: mid },
+                            _ -> {
+                                transition c < 0i8 {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> bsearch(pool, rows, len, key, mid + 1u64, rem - 1u64),
+                                            _ -> SearchSlot { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(pool, rows, len, key, lo, half)
+                                }
+                            }
+                        }
+                    },
+                    _ -> SearchSlot { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+machine shift_expected_right(
+    out: @mutable [ExpectedEntryRow],
+    len: u64,
+    pos: u64,
+    cur: u64,
+    val: ExpectedEntryRow
+)
+    requires len < out.length
+    requires pos <= cur
+    requires cur <= len
+    terminates by cur - pos
+{
+    transition cur == pos {
+        true -> {
+            out[pos] = val;
+        },
+        _ -> {
+            out[cur] = out[cur - 1u64];
+            shift_expected_right(out, len, pos, cur - 1u64, val)
+        }
+    }
+}
+
+// Mirrors `ExpectedEntryTable::from_entries`: builds sorted table with
+// last-wins duplicate compaction.
+public machine build_expected_entry_table(
+    pool: @[u8],
+    input: @[ExpectedEntryRow],
+    input_len: u64,
+    out: @mutable [ExpectedEntryRow]
+) -> TableBuildResult
+    requires input_len <= input.length
+{
+    walk(pool, input, input_len, out, 0u64, 0u64)
+    machine walk(
+        pool: @[u8],
+        input: @[ExpectedEntryRow],
+        input_len: u64,
+        out: @mutable [ExpectedEntryRow],
+        idx: u64,
+        len: u64
+    ) -> TableBuildResult
+        requires input_len <= input.length
+        requires idx <= input_len
+        requires len <= out.length
+        terminates by input_len - idx
+    {
+        transition idx == input_len {
+            true -> TableBuildResult { status: VERIFY_OK, len: len },
+            _ -> {
+                let row: ExpectedEntryRow = input[idx];
+                let hit: SearchSlot = search_expected_rows(pool, @out[..], len, row.key);
+                transition hit.found {
+                    true -> {
+                        transition hit.index < out.length {
+                            true -> {
+                                out[hit.index] = row;
+                                walk(pool, input, input_len, out, idx + 1u64, len)
+                            },
+                            _ -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len }
+                        }
+                    },
+                    _ -> {
+                        transition len == out.length {
+                            true -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len },
+                            _ -> {
+                                shift_expected_right(out, len, hit.index, len, row);
+                                walk(pool, input, input_len, out, idx + 1u64, len + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ExpectedEntryTable::take`: takes the entry once so a duplicate
+// filesystem entry observes `found = false`.
+public machine take_expected_entry(
+    pool: @[u8],
+    table: @mutable [ExpectedEntryRow],
+    table_len: u64,
+    key: |cm|::ByteSliceRef
+) -> EntryTakeResult
+    requires table_len <= table.length
+{
+    let hit: SearchSlot = search_expected_rows(pool, @table[..], table_len, key);
+    transition !hit.found || hit.index >= table_len {
+        true -> EntryTakeResult {
+                found: false,
+                kind: 0u8,
+                content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
+                executable: false
+            },
+        _ -> {
+            let row: ExpectedEntryRow = table[hit.index];
+            transition !row.present {
+                true -> EntryTakeResult {
+                        found: false,
+                        kind: 0u8,
+                        content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
+                        executable: false
+                    },
+                _ -> {
+                    table[hit.index].present = false;
+                    EntryTakeResult {
+                        found: true,
+                        kind: row.kind,
+                        content: row.content,
+                        executable: row.executable
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ExpectedEntryTable::first_missing`.
+public machine first_missing_entry(
+    table: @[ExpectedEntryRow],
+    table_len: u64
+) -> MissingEntryResult
+    requires table_len <= table.length
+{
+    walk(table, table_len, 0u64)
+    machine walk(
+        table: @[ExpectedEntryRow],
+        table_len: u64,
+        idx: u64
+    ) -> MissingEntryResult
+        requires table_len <= table.length
+        requires idx <= table_len
+        terminates by table_len - idx
+    {
+        transition idx == table_len {
+            true -> MissingEntryResult { has_missing: false, index: 0u64 },
+            _ -> {
+                transition table[idx].present {
+                    true -> MissingEntryResult { has_missing: true, index: idx },
+                    _ -> walk(table, table_len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `verification.rs::require_same`.
+public machine metadata_matches_completed(
+    initial: CompletedMetadata,
+    observed: CompletedMetadata
+) -> bool {
+    let basic_ok: bool = initial.is_symlink == observed.is_symlink && initial.is_dir == observed.is_dir && initial.is_file == observed.is_file
+        && initial.byte_length == observed.byte_length && initial.permissions_mode == observed.permissions_mode && initial.modified_secs == observed.modified_secs
+        && initial.modified_nanos == observed.modified_nanos && initial.is_unix == observed.is_unix;
+    transition !basic_ok {
+        true -> false,
+        _ -> {
+            transition initial.is_unix {
+                true -> {
+                    initial.dev == observed.dev && initial.ino == observed.ino && initial.ctime_secs == observed.ctime_secs && initial.ctime_nanos == observed.ctime_nanos
+                },
+                _ -> {
+                    initial.has_windows_id && observed.has_windows_id && initial.volume_serial == observed.volume_serial && initial.file_index == observed.file_index
+                }
+            }
+        }
+    }
+}
+
+machine is_executable_mode(
+    meta: CompletedMetadata
+) -> bool {
+    transition meta.is_unix {
+        true -> {
+            (meta.permissions_mode & 73u32) != 0u32
+        },
+        _ -> false
+    }
+}
+
+machine bytes_equal_slices(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx == a.length {
+        true -> true,
+        _ -> {
+            transition a[idx] != b[idx] {
+                true -> false,
+                _ -> bytes_equal_slices(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `verification.rs::verify_file`: checks concrete regular file,
+// before/after metadata stability, length + executable bit, single link
+// (`nlink == 1`), byte-for-byte content equality, truncation refusal, and
+// post-read symlink metadata stability.
+public machine verify_completed_file_entry(
+    classified: CompletedMetadata,
+    initial_open: CompletedMetadata,
+    after_read_open: CompletedMetadata,
+    final_lstat: CompletedMetadata,
+    expected_bytes: @[u8],
+    expected_executable: bool,
+    observed_bytes: @[u8]
+) -> u8 {
+    transition classified.is_symlink {
+        true -> VERIFY_ERR_SYMLINK,
+        _ -> {
+            transition !classified.is_file {
+                true -> VERIFY_ERR_WRONG_KIND,
+                _ -> {
+                    transition !metadata_matches_completed(classified, initial_open) {
+                        true -> VERIFY_ERR_METADATA_CHANGED,
+                        _ -> {
+                            let mode_len_ok: bool = initial_open.byte_length == expected_bytes.length && is_executable_mode(initial_open) == expected_executable;
+                            transition !mode_len_ok {
+                                true -> VERIFY_ERR_MODE_OR_LENGTH,
+                                _ -> {
+                                    transition initial_open.nlink != 1u64 {
+                                        true -> VERIFY_ERR_HARDLINK_ALIAS,
+                                        _ -> {
+                                            transition observed_bytes.length < expected_bytes.length {
+                                                true -> VERIFY_ERR_TRUNCATED,
+                                                _ -> {
+                                                    transition observed_bytes.length > expected_bytes.length {
+                                                        true -> VERIFY_ERR_BYTES_MISMATCH,
+                                                        _ -> {
+                                                            transition !bytes_equal_slices(expected_bytes, observed_bytes, 0u64) {
+                                                                true -> VERIFY_ERR_BYTES_MISMATCH,
+                                                                _ -> {
+                                                                    transition !metadata_matches_completed(initial_open, after_read_open) {
+                                                                        true -> VERIFY_ERR_METADATA_CHANGED,
+                                                                        _ -> {
+                                                                            transition !metadata_matches_completed(initial_open, final_lstat) {
+                                                                                true -> VERIFY_ERR_METADATA_CHANGED,
+                                                                                _ -> VERIFY_OK
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
