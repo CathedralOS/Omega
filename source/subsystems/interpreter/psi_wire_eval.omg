@@ -380,7 +380,10 @@ public machine append_checked_ir_to_psi(
             requires bslot < |pw_cod|::PSI_MAX_BLKS, off <= |psi|::MAX_INSTS
             terminates by 3 * (|psi|::MAX_INSTS - off) + 2
         {
-            transition first_i < |psi|::MAX_INSTS && off < cnt {
+            // A published process exit has no continuation. A Never expression
+            // can still have a synthetic unreachable terminator, and checked
+            // source may contain statements after an unconditional exit.
+            transition first_i < |psi|::MAX_INSTS && off < cnt && m.blk_term_tag[bslot] != |pw_cod|::P_TERM_EXIT {
                 true -> check_i(prog, ir, cs, m, bslot, first_i, cnt, off),
                 _ -> true
             }
