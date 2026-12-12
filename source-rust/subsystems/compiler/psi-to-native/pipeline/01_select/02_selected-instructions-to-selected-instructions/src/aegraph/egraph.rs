@@ -1309,9 +1309,26 @@ impl AeGraph {
     /// (children always appear before parents).
     pub(crate) fn topological_order(&self) -> Vec<EClassId> {
         let n = self.parent.len();
-        let mut state = vec![0u8; n]; // 0 = unvisited, 1 = visiting, 2 = done
+        let mut state = Vec::with_capacity(n);
+        let mut stack = Vec::with_capacity(n);
         let mut order = Vec::with_capacity(n);
-        let mut stack: Vec<(EClassId, usize)> = Vec::with_capacity(n);
+        self.topological_order_into(&mut state, &mut stack, &mut order);
+        order
+    }
+
+    /// Computes a bottom-up topological order into caller-owned scratch buffers,
+    /// avoiding repeated `Vec` allocations across saturation rounds.
+    pub(crate) fn topological_order_into(
+        &self,
+        state: &mut Vec<u8>,
+        stack: &mut Vec<(EClassId, usize)>,
+        order: &mut Vec<EClassId>,
+    ) {
+        let n = self.parent.len();
+        state.clear();
+        state.resize(n, 0u8); // 0 = unvisited, 1 = visiting, 2 = done
+        stack.clear();
+        order.clear();
 
         for c in 0..n {
             if self.parent[c] != c as u32 || state[c] != 0 {
@@ -1340,7 +1357,6 @@ impl AeGraph {
                 }
             }
         }
-        order
     }
 
     /// Sound interval transfer for newly constructed nodes.

@@ -45,18 +45,11 @@ pub(super) fn foldable_tail(
     }
     let result = producer.operands.last()?.virtual_register;
     let required = uses[result.0 as usize];
-    if required == 0
-        || consumers
-            .iter()
-            .flat_map(|instruction| instruction.vreg_uses())
-            .filter(|&input| input == result)
-            .count()
-            != required as usize
-    {
+    if required == 0 {
         return None;
     }
-    // A preceding rewrite may already have replaced this result or changed
-    // its inputs. Never resurrect an old definition.
+    // Check O(1) prefix, producer-input, and clobber guards before scanning
+    // every consumer instruction and intervening separator.
     let gap = &instructions[previous_end..start];
     if let Some(prefix) = output {
         let tail = prefix.len().checked_sub(gap.len() + 1)?;
@@ -71,6 +64,15 @@ pub(super) fn foldable_tail(
         .clobbers
         .iter()
         .any(|unit| live_after[position].contains(unit))
+    {
+        return None;
+    }
+    if consumers
+        .iter()
+        .flat_map(|instruction| instruction.vreg_uses())
+        .filter(|&input| input == result)
+        .count()
+        != required as usize
     {
         return None;
     }
