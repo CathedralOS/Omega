@@ -274,30 +274,30 @@ machine check_nominal_calls_ordered(
     }
 }
 
-machine find_machine_by_id(
+machine find_machine_by_id_bsearch(
     lo: u64,
     hi: u64,
-    budget: u64,
     machine_id: u32,
     machines: @[MachineRosterRow]
 ) -> SearchIdx
     requires lo <= hi
     requires hi <= machines.length
-    terminates by budget
+    terminates by hi - lo
 {
-    match lo >= hi || budget == 0u64 {
+    match lo >= hi {
         true -> SearchIdx { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
                 true -> {
                     let row: MachineRosterRow = machines[mid];
                     match row.machine_id == machine_id {
                         true -> SearchIdx { found: true, index: mid },
                         false ->
                             match row.machine_id < machine_id {
-                                true -> find_machine_by_id(mid + 1u64, hi, budget - 1u64, machine_id, machines),
-                                false -> find_machine_by_id(lo, mid, budget - 1u64, machine_id, machines)
+                                true -> find_machine_by_id_bsearch(mid + 1u64, hi, machine_id, machines),
+                                false -> find_machine_by_id_bsearch(lo, mid, machine_id, machines)
                             }
                     }
                 },
@@ -307,22 +307,42 @@ machine find_machine_by_id(
     }
 }
 
+machine find_machine_by_id(
+    machine_count: u64,
+    machine_id: u32,
+    machines: @[MachineRosterRow]
+) -> SearchIdx
+    requires machine_count <= machines.length
+{
+    let machine_id_u64: u64 = machine_id as u64;
+    match machine_id_u64 > 0u64 && machine_id_u64 - 1u64 < machine_count {
+        true -> {
+            let dense_slot: u64 = machine_id_u64 - 1u64;
+            match machines[dense_slot].machine_id == machine_id {
+                true -> SearchIdx { found: true, index: dense_slot },
+                false -> find_machine_by_id_bsearch(0u64, machine_count, machine_id, machines)
+            }
+        },
+        false -> find_machine_by_id_bsearch(0u64, machine_count, machine_id, machines)
+    }
+}
+
 machine contains_nominal_type(
     lo: u64,
     hi: u64,
-    budget: u64,
     target: NominalTypePair,
     types: @[NominalTypePair]
 ) -> bool
     requires lo <= hi
     requires hi <= types.length
-    terminates by budget
+    terminates by hi - lo
 {
-    match lo >= hi || budget == 0u64 {
+    match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
                 true -> {
                     let cur: NominalTypePair = types[mid];
                     let ord: i8 = cmp_nominal_pair(cur, target);
@@ -330,8 +350,111 @@ machine contains_nominal_type(
                         true -> true,
                         false ->
                             match ord < 0i8 {
-                                true -> contains_nominal_type(mid + 1u64, hi, budget - 1u64, target, types),
-                                false -> contains_nominal_type(lo, mid, budget - 1u64, target, types)
+                                true -> contains_nominal_type(mid + 1u64, hi, target, types),
+                                false -> contains_nominal_type(lo, mid, target, types)
+                            }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine callee_has_nominal_type(
+    lo: u64,
+    hi: u64,
+    owner_machine: u32,
+    types: @[NominalTypePair]
+) -> bool
+    requires lo <= hi
+    requires hi <= types.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
+                true -> {
+                    let cur_owner: u32 = types[mid].owner_machine;
+                    match cur_owner == owner_machine {
+                        true -> true,
+                        false ->
+                            match cur_owner < owner_machine {
+                                true -> callee_has_nominal_type(mid + 1u64, hi, owner_machine, types),
+                                false -> callee_has_nominal_type(lo, mid, owner_machine, types)
+                            }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine cmp_site_prefix(
+    caller_a: u32,
+    sk_a: u8,
+    sid_a: u32,
+    caller_b: u32,
+    sk_b: u8,
+    sid_b: u32
+) -> i8 {
+    match caller_a < caller_b {
+        true -> -1i8,
+        false ->
+            match caller_a > caller_b {
+                true -> 1i8,
+                false ->
+                    match sk_a < sk_b {
+                        true -> -1i8,
+                        false ->
+                            match sk_a > sk_b {
+                                true -> 1i8,
+                                false ->
+                                    match sid_a < sid_b {
+                                        true -> -1i8,
+                                        false ->
+                                            match sid_a > sid_b {
+                                                true -> 1i8,
+                                                false -> 0i8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine site_has_nominal_call(
+    lo: u64,
+    hi: u64,
+    caller: u32,
+    site_kind: u8,
+    site_id: u32,
+    rows: @[NominalCallRow]
+) -> bool
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
+                true -> {
+                    let row: NominalCallRow = rows[mid];
+                    let ord: i8 = cmp_site_prefix(row.caller, row.site_kind, row.site_id, caller, site_kind, site_id);
+                    match ord == 0i8 {
+                        true -> true,
+                        false ->
+                            match ord < 0i8 {
+                                true -> site_has_nominal_call(mid + 1u64, hi, caller, site_kind, site_id, rows),
+                                false -> site_has_nominal_call(lo, mid, caller, site_kind, site_id, rows)
                             }
                     }
                 },
@@ -344,7 +467,6 @@ machine contains_nominal_type(
 machine find_nominal_call(
     lo: u64,
     hi: u64,
-    budget: u64,
     caller: u32,
     site_kind: u8,
     site_id: u32,
@@ -354,13 +476,14 @@ machine find_nominal_call(
 ) -> SearchIdx
     requires lo <= hi
     requires hi <= rows.length
-    terminates by budget
+    terminates by hi - lo
 {
-    match lo >= hi || budget == 0u64 {
+    match lo >= hi {
         true -> SearchIdx { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
                 true -> {
                     let r: NominalCallRow = rows[mid];
                     let ord: i8 = cmp_call_key(r.caller, r.site_kind, r.site_id, r.pos_kind, r.pos_ordinal, caller, site_kind, site_id, pos_kind, pos_ordinal);
@@ -368,8 +491,8 @@ machine find_nominal_call(
                         true -> SearchIdx { found: true, index: mid },
                         false ->
                             match ord < 0i8 {
-                                true -> find_nominal_call(mid + 1u64, hi, budget - 1u64, caller, site_kind, site_id, pos_kind, pos_ordinal, rows),
-                                false -> find_nominal_call(lo, mid, budget - 1u64, caller, site_kind, site_id, pos_kind, pos_ordinal, rows)
+                                true -> find_nominal_call(mid + 1u64, hi, caller, site_kind, site_id, pos_kind, pos_ordinal, rows),
+                                false -> find_nominal_call(lo, mid, caller, site_kind, site_id, pos_kind, pos_ordinal, rows)
                             }
                     }
                 },
@@ -425,7 +548,7 @@ machine verify_nominal_types_backed(
             },
         false -> {
             let pair: NominalTypePair = types[i];
-            let found: SearchIdx = find_machine_by_id(0u64, machine_count, machine_count, pair.owner_machine, machines);
+            let found: SearchIdx = find_machine_by_id(machine_count, pair.owner_machine, machines);
             match !found.found || found.index >= machines.length {
                 true ->
                     NominalValidationResult {
@@ -510,8 +633,8 @@ machine validate_one_position(
         owner_machine: callee.machine_id,
         structural_type: formal_type
     };
-    let required: bool = contains_nominal_type(0u64, type_count, type_count, req_pair, nominal_types);
-    let found: SearchIdx = find_nominal_call(0u64, call_count, call_count, caller.machine_id, site_kind, site_id, pos_kind, pos_ordinal, nominal_calls);
+    let required: bool = contains_nominal_type(0u64, type_count, req_pair, nominal_types);
+    let found: SearchIdx = find_nominal_call(0u64, call_count, caller.machine_id, site_kind, site_id, pos_kind, pos_ordinal, nominal_calls);
     match !found.found {
         true ->
             match required {
@@ -674,7 +797,7 @@ machine validate_caller_sites(
             },
         false -> {
             let site: EmittedCallSiteRow = sites[caller.call_sites_start + s_idx];
-            let found_callee: SearchIdx = find_machine_by_id(0u64, machine_count, machine_count, site.callee_machine, machines);
+            let found_callee: SearchIdx = find_machine_by_id(machine_count, site.callee_machine, machines);
             match !found_callee.found || found_callee.index >= machines.length {
                 true ->
                     NominalValidationResult {
@@ -685,16 +808,28 @@ machine validate_caller_sites(
                     },
                 false -> {
                     let callee: MachineRosterRow = machines[found_callee.index];
-                    match callee.structural_params_start <= formals.length {
-                        false ->
-                            NominalValidationResult {
-                                status: NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS,
-                                fault_machine: caller.machine_id,
-                                fault_site_id: site.site_id,
-                                observed_count: observed
-                            },
+                    let has_callee_types: bool = callee_has_nominal_type(0u64, type_count, callee.machine_id, nominal_types);
+                    let has_site_rows: bool = site_has_nominal_call(0u64, call_count, caller.machine_id, site.site_kind, site.site_id, nominal_calls);
+                    match !has_callee_types && !has_site_rows {
                         true ->
-                            match callee.structural_params_count <= formals.length - callee.structural_params_start {
+                            validate_caller_sites(
+                                s_idx + 1u64,
+                                s_count,
+                                observed,
+                                caller,
+                                machine_count,
+                                type_count,
+                                call_count,
+                                machines,
+                                formals,
+                                sites,
+                                actual_args,
+                                nominal_types,
+                                nominal_calls,
+                                const_args
+                            ),
+                        false ->
+                            match callee.structural_params_start <= formals.length {
                                 false ->
                                     NominalValidationResult {
                                         status: NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS,
@@ -702,86 +837,104 @@ machine validate_caller_sites(
                                         fault_site_id: site.site_id,
                                         observed_count: observed
                                     },
-                                true -> {
-                                    let param_res: SiteOutcome = validate_site_params(
-                                        0u64,
-                                        callee.structural_params_count,
-                                        0u64,
-                                        caller,
-                                        site,
-                                        callee,
-                                        type_count,
-                                        call_count,
-                                        formals,
-                                        actual_args,
-                                        nominal_types,
-                                        nominal_calls,
-                                        const_args
-                                    );
-                                    match param_res.status != NOMINAL_OK {
-                                        true ->
+                                true ->
+                                    match callee.structural_params_count <= formals.length - callee.structural_params_start {
+                                        false ->
                                             NominalValidationResult {
-                                                status: param_res.status,
+                                                status: NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS,
                                                 fault_machine: caller.machine_id,
                                                 fault_site_id: site.site_id,
                                                 observed_count: observed
                                             },
-                                        false -> {
-                                            let res_outcome: SiteOutcome = match callee.has_structural_result {
-                                                false -> SiteOutcome { status: NOMINAL_OK, observed: 0u64 },
-                                                true -> {
-                                                    let pres_ok: bool = site.has_actual_result && site.actual_result_presentation_hash == callee.result_presentation_hash;
-                                                    validate_one_position(
-                                                        caller,
-                                                        site.site_kind,
-                                                        site.site_id,
-                                                        callee,
-                                                        POS_RESULT,
-                                                        0u32,
-                                                        site.has_actual_result,
-                                                        site.actual_result_type,
-                                                        callee.result_structural_type,
-                                                        pres_ok,
-                                                        type_count,
-                                                        call_count,
-                                                        nominal_types,
-                                                        nominal_calls,
-                                                        const_args
-                                                    )
-                                                }
-                                            };
-                                            match res_outcome.status != NOMINAL_OK {
+                                        true -> {
+                                            let param_res: SiteOutcome = validate_site_params(
+                                                0u64,
+                                                callee.structural_params_count,
+                                                0u64,
+                                                caller,
+                                                site,
+                                                callee,
+                                                type_count,
+                                                call_count,
+                                                formals,
+                                                actual_args,
+                                                nominal_types,
+                                                nominal_calls,
+                                                const_args
+                                            );
+                                            match param_res.status != NOMINAL_OK {
                                                 true ->
                                                     NominalValidationResult {
-                                                        status: res_outcome.status,
+                                                        status: param_res.status,
                                                         fault_machine: caller.machine_id,
                                                         fault_site_id: site.site_id,
                                                         observed_count: observed
                                                     },
                                                 false -> {
-                                                    let p_obs: u64 = param_res.observed;
-                                                    let r_obs: u64 = res_outcome.observed;
-                                                    match p_obs <= 18446744073709551615u64 - observed {
+                                                    let res_outcome: SiteOutcome = match callee.has_structural_result {
+                                                        false -> SiteOutcome { status: NOMINAL_OK, observed: 0u64 },
                                                         true -> {
-                                                            let mid_obs: u64 = observed + p_obs;
-                                                            match r_obs <= 18446744073709551615u64 - mid_obs {
-                                                                true ->
-                                                                    validate_caller_sites(
-                                                                        s_idx + 1u64,
-                                                                        s_count,
-                                                                        mid_obs + r_obs,
-                                                                        caller,
-                                                                        machine_count,
-                                                                        type_count,
-                                                                        call_count,
-                                                                        machines,
-                                                                        formals,
-                                                                        sites,
-                                                                        actual_args,
-                                                                        nominal_types,
-                                                                        nominal_calls,
-                                                                        const_args
-                                                                    ),
+                                                            let pres_ok: bool = site.has_actual_result && site.actual_result_presentation_hash == callee.result_presentation_hash;
+                                                            validate_one_position(
+                                                                caller,
+                                                                site.site_kind,
+                                                                site.site_id,
+                                                                callee,
+                                                                POS_RESULT,
+                                                                0u32,
+                                                                site.has_actual_result,
+                                                                site.actual_result_type,
+                                                                callee.result_structural_type,
+                                                                pres_ok,
+                                                                type_count,
+                                                                call_count,
+                                                                nominal_types,
+                                                                nominal_calls,
+                                                                const_args
+                                                            )
+                                                        }
+                                                    };
+                                                    match res_outcome.status != NOMINAL_OK {
+                                                        true ->
+                                                            NominalValidationResult {
+                                                                status: res_outcome.status,
+                                                                fault_machine: caller.machine_id,
+                                                                fault_site_id: site.site_id,
+                                                                observed_count: observed
+                                                            },
+                                                        false -> {
+                                                            let p_obs: u64 = param_res.observed;
+                                                            let r_obs: u64 = res_outcome.observed;
+                                                            match p_obs <= 18446744073709551615u64 - observed {
+                                                                true -> {
+                                                                    let mid_obs: u64 = observed + p_obs;
+                                                                    match r_obs <= 18446744073709551615u64 - mid_obs {
+                                                                        true ->
+                                                                            validate_caller_sites(
+                                                                                s_idx + 1u64,
+                                                                                s_count,
+                                                                                mid_obs + r_obs,
+                                                                                caller,
+                                                                                machine_count,
+                                                                                type_count,
+                                                                                call_count,
+                                                                                machines,
+                                                                                formals,
+                                                                                sites,
+                                                                                actual_args,
+                                                                                nominal_types,
+                                                                                nominal_calls,
+                                                                                const_args
+                                                                            ),
+                                                                        false ->
+                                                                            NominalValidationResult {
+                                                                                status: NOMINAL_ERR_ORPHANED_CORRESPONDENCE,
+                                                                                fault_machine: caller.machine_id,
+                                                                                fault_site_id: site.site_id,
+                                                                                observed_count: observed
+                                                                            }
+                                                                    }
+                                                                },
                                                                 false ->
                                                                     NominalValidationResult {
                                                                         status: NOMINAL_ERR_ORPHANED_CORRESPONDENCE,
@@ -790,20 +943,12 @@ machine validate_caller_sites(
                                                                         observed_count: observed
                                                                     }
                                                             }
-                                                        },
-                                                        false ->
-                                                            NominalValidationResult {
-                                                                status: NOMINAL_ERR_ORPHANED_CORRESPONDENCE,
-                                                                fault_machine: caller.machine_id,
-                                                                fault_site_id: site.site_id,
-                                                                observed_count: observed
-                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
                     }
                 }

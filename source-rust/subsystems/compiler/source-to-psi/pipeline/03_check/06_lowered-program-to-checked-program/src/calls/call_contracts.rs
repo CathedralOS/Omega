@@ -243,30 +243,75 @@ pub(crate) struct TailCall<'a> {
 /// Header matching then visits neither the whole body nor an ID-sized table.
 pub(crate) struct TailCallSites<'a> {
     caller: &'a TerminalMachine,
-    blocks: Vec<&'a terminal_psi::Block>,
+    blocks_dense: bool,
+    sorted_blocks: Option<Vec<&'a terminal_psi::Block>>,
     jumps: Vec<(semantic_vocabulary::EdgeId, &'a terminal_psi::Block)>,
 }
 
 impl<'a> TailCallSites<'a> {
     pub(crate) fn new(caller: &'a TerminalMachine) -> Self {
-        let mut blocks = Vec::with_capacity(caller.blocks.len());
         let mut jumps = Vec::new();
-        for block in &caller.blocks {
-            blocks.push(block);
+        let mut blocks_strictly_ordered = true;
+        let mut blocks_dense = true;
+        let mut previous_block_id = None;
+        for (block_index, block) in caller.blocks.iter().enumerate() {
+            if let Some(previous_id) = previous_block_id
+                && previous_id >= block.id
+            {
+                blocks_strictly_ordered = false;
+            }
+            if block.id.get() as usize != block_index + 1 {
+                blocks_dense = false;
+            }
+            previous_block_id = Some(block.id);
             if let Terminator::Jump { edge, .. } = &block.terminator {
                 jumps.push((*edge, block));
             }
         }
-        if !blocks.is_sorted_by_key(|block| block.id) {
+        let sorted_blocks = if blocks_strictly_ordered {
+            None
+        } else {
+            let mut blocks: Vec<&'a terminal_psi::Block> = caller.blocks.iter().collect();
             blocks.sort_unstable_by_key(|block| block.id);
-        }
-        if !jumps.is_sorted_by_key(|(edge, _)| *edge) {
+            Some(blocks)
+        };
+        if jumps.len() > 1 && !jumps.is_sorted_by_key(|(edge, _)| *edge) {
             jumps.sort_unstable_by_key(|(edge, _)| *edge);
         }
         Self {
             caller,
-            blocks,
+            blocks_dense: blocks_strictly_ordered && blocks_dense,
+            sorted_blocks,
             jumps,
+        }
+    }
+
+    fn unique_block(
+        &self,
+        target: semantic_vocabulary::BlockId,
+    ) -> Option<&'a terminal_psi::Block> {
+        if self.blocks_dense {
+            let slot = usize::try_from(target.get() - 1).ok()?;
+            return self.caller.blocks.get(slot);
+        }
+        if let Some(blocks) = &self.sorted_blocks {
+            let position = blocks.partition_point(|block| block.id < target);
+            let head = blocks.get(position).copied()?;
+            if head.id != target
+                || blocks
+                    .get(position + 1)
+                    .is_some_and(|next| next.id == target)
+            {
+                return None;
+            }
+            Some(head)
+        } else {
+            let position = self
+                .caller
+                .blocks
+                .binary_search_by_key(&target, |block| block.id)
+                .ok()?;
+            self.caller.blocks.get(position)
         }
     }
 }
@@ -314,18 +359,9 @@ pub(crate) fn tail_call<'a>(
     else {
         return Err(malformed("tail interface names no unique actual jump"));
     };
-    let position = sites.blocks.partition_point(|block| block.id < *target);
-    let Some(head) = sites.blocks.get(position).copied() else {
+    let Some(head) = sites.unique_block(*target) else {
         return Err(malformed("tail call names no unique loop head"));
     };
-    if head.id != *target
-        || sites
-            .blocks
-            .get(position + 1)
-            .is_some_and(|next| next.id == *target)
-    {
-        return Err(malformed("tail call names no unique loop head"));
-    }
     // A head may use different value/place IDs, while retaining the exact
     // scalar types and structural access, multiplicity and qualifications.
     if !proofs.is_empty()
