@@ -271,10 +271,102 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
 pub(crate) struct Premises {
     // Original input, literal bits, unique defining register before copies.
     pub(crate) literals: Vec<(u32, u64, usize)>,
-    pub(crate) masked: Vec<(u32, u8)>,
+    pub(crate) carriers: Vec<(u32, i128, i128)>,
     pub(crate) entries: Vec<(u32, i128, i128)>,
     pub(crate) flags: Option<&'static str>,
     pub(crate) vector_class: Option<u16>,
+}
+
+// A kept copy list is unchanged instruction for instruction. Its graph
+// can merge equal values from distinct producers. Rebuild the complete
+// leaf order and root membership from the original reads before comparing
+// their bits. Never apply this rule to a replacement instruction.
+fn verify_kept_copies(
+    original: &[Row<'_>],
+    external: &str,
+    payload: &str,
+    premises: &Premises,
+    inputs: &mut State,
+) -> Check<()> {
+    if original.len() < 2
+        || original.iter().any(|row| {
+            row.kind != "CopyI64"
+                || row.reads.len() != 1
+                || row.uses == 0
+                || !inputs.iter().any(|item| item.0 == row.reads[0])
+        })
+    {
+        return Ok(());
+    }
+    let literal = |register| {
+        premises
+            .literals
+            .iter()
+            .find_map(|&(source, bits, _)| (source == register).then_some(bits))
+            .or_else(|| {
+                premises.carriers.iter().find_map(|&(source, low, high)| {
+                    (source == register && low == high).then_some(low as u64)
+                })
+            })
+    };
+    let (_, key) = payload
+        .split_once(' ')
+        .ok_or(Invalid("missing copy graph"))?;
+    let parsed = graph(key);
+    let leaf_count = |choices: &[super::Choice]| {
+        choices
+            .iter()
+            .filter(|choice| choice.name.starts_with("input~"))
+            .count()
+    };
+    if !parsed.classes.iter().any(|choices| leaf_count(choices) > 1) {
+        return Ok(());
+    }
+    let mut groups: Vec<Vec<u32>> = Vec::new();
+    let mut roots = Vec::new();
+    for row in original {
+        let source = row.reads[0];
+        let index = groups
+            .iter()
+            .position(|members| {
+                members.contains(&source)
+                    || literal(source).is_some_and(|bits| literal(members[0]) == Some(bits))
+            })
+            .unwrap_or(groups.len());
+        if index == groups.len() {
+            groups.push(Vec::new());
+        }
+        if !groups[index].contains(&source) {
+            groups[index].push(source);
+        }
+        roots.push(index);
+    }
+    if parsed.roots != roots || parsed.classes.len() != groups.len() {
+        return Err(Invalid("copy root identities"));
+    }
+    let expected: Vec<_> = groups.iter().flatten().map(u32::to_string).collect();
+    if external
+        .split_terminator(',')
+        .ne(expected.iter().map(String::as_str))
+    {
+        return Err(Invalid("copy source order"));
+    }
+    for (members, choices) in groups.iter().zip(&parsed.classes) {
+        if choices.iter().any(|choice| {
+            !choice.children.is_empty()
+                || !(choice.name.starts_with("input~") || choice.name.starts_with("Const("))
+        }) || leaf_count(choices) != members.len()
+            || (members.len() > 1 && choices.len() != members.len() + 1)
+        {
+            return Err(Invalid("copy class membership"));
+        }
+    }
+    for (source, value) in inputs {
+        if let Some(bits) = literal(*source) {
+            *value = Value::literal(bits);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn verify(
@@ -339,8 +431,6 @@ pub(crate) fn verify(
     for &(source, _) in &inputs {
         if let Some(&(_, bits, producer)) = premises.literals.iter().find(|item| item.0 == source) {
             known.push((source, bits, Some(producer)));
-        } else if let Some(&(_, width)) = premises.masked.iter().find(|item| item.0 == source) {
-            algebra.range(source, 0, (1i128 << width) - 1);
         } else if use_parameter_ranges
             && let Some(&(_, min, max)) = premises.entries.iter().find(|item| item.0 == source)
         {
@@ -349,6 +439,9 @@ pub(crate) fn verify(
             } else {
                 algebra.range(source, min, max);
             }
+        } else if let Some(&(_, low, high)) = premises.carriers.iter().find(|item| item.0 == source)
+        {
+            algebra.range(source, low, high);
         }
     }
     for pair in constants.split_terminator(',') {
@@ -372,6 +465,9 @@ pub(crate) fn verify(
             continue;
         }
         inputs.iter_mut().find(|item| item.0 == source).unwrap().1 = Value::literal(bits);
+    }
+    if *mode == "keep" && *emitted == "=" {
+        verify_kept_copies(&original, external, payload, premises, &mut inputs)?;
     }
     let mut incoming_facts = Vec::new();
     let reference = execute(

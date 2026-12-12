@@ -12,6 +12,7 @@ struct Register {
     literal: Option<u64>,
     copy: Option<usize>,
     unsigned_width: Option<u8>,
+    producer: Option<usize>,
     entry_range: Option<(i128, i128)>,
 }
 
@@ -95,6 +96,7 @@ impl Input {
                 literal: None,
                 copy: None,
                 unsigned_width: None,
+                producer: None,
                 entry_range: fields
                     .get(6)
                     .filter(|value| !value.is_empty())
@@ -136,6 +138,7 @@ impl Input {
             for &destination in &writes {
                 registers[destination].definitions += 1;
                 if writes.len() == 1 {
+                    registers[destination].producer = Some(rows.len());
                     registers[destination].literal = bits(kind);
                     if reads.len() == 1 {
                         registers[destination].unsigned_width = unsigned_width(kind);
@@ -175,6 +178,76 @@ impl Input {
             registers,
             rows,
             fresh: Vec::new(),
+        }
+    }
+
+    // A chain of explicit extensions can narrow an earlier bound, but
+    // cannot raise it. Arithmetic shifts of a sign-extended word have a
+    // smaller signed range. Stop at joins, missing definitions and cycles.
+    fn carrier_bounds(
+        &self,
+        source: usize,
+        depth: usize,
+        parameters: bool,
+    ) -> Option<(i128, i128)> {
+        let register = self.registers.get(source)?;
+        if depth == 0 || register.definitions != 1 {
+            return None;
+        }
+        if let Some(bits) = register.literal {
+            return Some((i128::from(bits), i128::from(bits)));
+        }
+        if parameters && let Some(bounds) = register.entry_range {
+            return Some(bounds);
+        }
+        let producer = register.producer?;
+        let site = self.rows.get(producer)?;
+        let &[parent] = site.reads.as_slice() else {
+            return None;
+        };
+        // Only propagate across a strictly earlier instruction. In
+        // particular a cycle of logical shifts cannot prove its own zero.
+        if self.registers[parent].class != register.class
+            || self.registers[parent]
+                .producer
+                .is_some_and(|index| index >= producer)
+        {
+            return None;
+        }
+        let prior = || self.carrier_bounds(parent, depth - 1, parameters);
+        if let Some(width) = register.unsigned_width {
+            let maximum = (1i128 << width) - 1;
+            return Some(match prior() {
+                Some((low, high)) if low >= 0 && high <= maximum => (low, high),
+                _ => (0, maximum),
+            });
+        }
+        let count = |prefix: &str| {
+            site.kind
+                .strip_prefix(prefix)?
+                .strip_suffix('}')?
+                .parse::<u8>()
+                .ok()
+                .filter(|amount| (1..64).contains(amount))
+        };
+        if let Some(amount) = count("ShiftRightU64Immediate{shift:") {
+            let (low, high) = prior()
+                .filter(|&(low, high)| low >= 0 && high <= i128::from(u64::MAX))
+                .unwrap_or((0, i128::from(u64::MAX)));
+            return Some((low >> amount, high >> amount));
+        }
+        if let Some(amount) = count("ShiftRightI64Immediate{shift:") {
+            let (low, high) = prior()
+                .filter(|&(low, high)| low >= i128::from(i64::MIN) && high <= i128::from(i64::MAX))
+                .unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
+            return Some((low >> amount, high >> amount));
+        }
+        match site.kind.as_str() {
+            "CopyI64" => prior(),
+            "SignExtendI8" => Some((i128::from(i8::MIN), i128::from(i8::MAX))),
+            "SignExtendI16" => Some((i128::from(i16::MIN), i128::from(i16::MAX))),
+            "SignExtendI32" => Some((i128::from(i32::MIN), i128::from(i32::MAX))),
+            _ => None,
         }
     }
 
@@ -228,15 +301,16 @@ impl Input {
                         premises.literals.push((source as u32, bits, producer));
                         break;
                     }
-                    if let Some(width) = upstream.unsigned_width {
-                        premises.masked.push((source as u32, width));
-                        break;
-                    }
-                    if let Some((min, max)) = upstream.entry_range {
-                        premises.entries.push((source as u32, min, max));
-                        break;
-                    }
                     let Some(parent) = upstream.copy else {
+                        let bounds = self.carrier_bounds(producer, 64, false);
+                        if let Some((low, high)) = bounds {
+                            premises.carriers.push((source as u32, low, high));
+                        }
+                        if let Some((low, high)) = self.carrier_bounds(producer, 64, true)
+                            && Some((low, high)) != bounds
+                        {
+                            premises.entries.push((source as u32, low, high));
+                        }
                         break;
                     };
                     if self.registers[parent].class != register.class {

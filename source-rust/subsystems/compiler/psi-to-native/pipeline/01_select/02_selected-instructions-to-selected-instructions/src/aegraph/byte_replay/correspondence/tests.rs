@@ -158,6 +158,44 @@ fn logical_shift_clears_high_bits_but_preserves_the_low_sign_bit() {
 }
 
 #[test]
+fn kept_zero_union_requires_original_identity_order_and_cutoffs() {
+    let literal = "MaterializeI64{value:Unsigned(0)}";
+    let observation = "DAGBYTES4 X86_64 1 0 2 2 0![]!0=0,1=0,!2~CopyI64~0.0.Use,2.0.Def,~1~3~[]~[]~[]~;3~CopyI64~1.0.Use,3.0.Def,~1~3~[]~[]~[]~;!0,1,!= keep 6 6 1/,0,1 0,0 Const(0)~1@5;input~0@0;input~0@0";
+    let run = |second: &str, edges: &str, observed: &str| {
+        let mut coverage = Coverage::default();
+        let registers = (0..4)
+            .map(|id| format!("{id}~0~u64~Scratch~None~None~;"))
+            .collect::<String>();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,b1,p2,p3,t4, {registers}!{literal}~~0,~;{second}~1,~;CopyI64~0,~2,~;CopyI64~1,~3,~;~~~;!u2,u3,{edges}"
+        ));
+        coverage.read(observed);
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    let direct = format!("{literal}~");
+    run(&direct, "", observation);
+    let shifted = observation.replace("0=0,1=0,", "0=0,");
+    run("ShiftRightU64Immediate{shift:1}~0,", "", &shifted);
+    for changed in [
+        observation.replace("!0,1,!", "!1,0,!").replace("/,0,1", "/,1,0"),
+        observation.replace("!0,1,!", "!0,0,!"),
+        observation.replace("/,0,1", "/,1,0"),
+        observation.replace("Const(0)", "Const(1)"),
+        observation.replace("3~CopyI64~1.", "3~CopyI64~0."),
+        observation.replace("!= keep", "!2~CopyI64~0.0.Use,2.0.Def,~0~3~[]~[]~[]~;3~CopyI64~0.0.Use,3.0.Def,~0~3~[]~[]~[]~; rewrite"),
+    ] {
+        assert!(std::panic::catch_unwind(|| run(&direct, "", &changed)).is_err());
+    }
+    for (operation, edges) in [
+        ("ShiftRightU64Immediate{shift:1}~0,", "d1,"),
+        ("ShiftRightU64Immediate{shift:64}~0,", ""),
+        ("ShiftRightU64Immediate{shift:1}~1,", ""),
+    ] {
+        assert!(std::panic::catch_unwind(|| run(operation, edges, &shifted)).is_err());
+    }
+}
+
+#[test]
 fn known_equal_external_literals_do_not_authorize_substitution() {
     let premises = super::Premises {
         literals: vec![(1, 7, 1), (2, 7, 2)],
@@ -493,4 +531,74 @@ fn packed_copies_and_zero_require_the_observed_result() {
     );
     assert!(verify(zero, "keep 4 4 0/ 0 VecZero~1@4").is_ok());
     assert!(verify(zero, "keep 4 4 0/ 0 Const(0)~1@4").is_err());
+}
+
+#[test]
+fn only_disjoint_fields_can_share_a_mask_proof() {
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(0);
+    let byte = algebra.apply("Zext(_,8)", &[input]).unwrap();
+    let high = algebra
+        .apply("ShlImm(_,16)", std::slice::from_ref(&byte))
+        .unwrap();
+    let fields = algebra.apply("Add(_,_)", &[byte.clone(), high]).unwrap();
+    for (mask, expected_zero) in [(0xff00ff00, true), (0xff01ff00, false), (0xff00ff01, false)] {
+        let selected = algebra
+            .apply("And(_,_)", &[fields.clone(), super::Value::literal(mask)])
+            .unwrap();
+        assert_eq!(selected == super::Value::literal(0), expected_zero);
+    }
+    let carried = algebra.apply("Add(_,_)", &[fields, byte]).unwrap();
+    let selected = algebra
+        .apply("And(_,_)", &[carried, super::Value::literal(256)])
+        .unwrap();
+    assert_ne!(selected, super::Value::literal(0));
+}
+
+#[test]
+fn factored_products_respect_the_first_underflow_and_overflow() {
+    let mut algebra = super::Algebra::default();
+    let first = algebra.input(0);
+    let second = algebra.input(1);
+    let byte = algebra.apply("Zext(_,8)", &[first]).unwrap();
+    let other = algebra.apply("Zext(_,8)", &[second]).unwrap();
+    for (limit, fits) in [(254, false), (255, true), (257, true), (258, false)] {
+        let complement = algebra
+            .apply("Sub(_,_)", &[super::Value::literal(limit), other.clone()])
+            .unwrap();
+        let product = algebra
+            .apply("Mul(_,_)", &[byte.clone(), complement])
+            .unwrap();
+        let narrow = algebra
+            .apply("Zext(_,16)", std::slice::from_ref(&product))
+            .unwrap();
+        assert_eq!(narrow == product, fits);
+    }
+}
+
+#[test]
+fn replay_tracks_unique_extension_and_shift_producers() {
+    let read = |producer: &str, shift: &str, edges: &str| {
+        let mut coverage = Coverage::default();
+        let registers = (0..4)
+            .map(|index| format!("{index}~0~i64~Scratch~None~None~;"))
+            .collect::<String>();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,b1,p2,t3, {registers}!{producer}~0,~1,~;{shift}~1,~2,~;SignExtendI32~2,~3,~;~~~;!u3,{edges}"
+        ));
+        coverage.read("DAGBYTES4 X86_64 1 0 2 1 0![]!!2~SignExtendI32~2.0.Use,3.0.Def,~1~3~[]~[]~[]~;!2,!2~CopyI64~2.0.Use,3.0.Def,~0~3~[]~[]~[]~; rewrite 3 3 0/,0 0 input~0@0");
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    read("SignExtendI32", "CopyI64", "");
+    read("SignExtendI32", "ShiftRightI64Immediate{shift:16}", "");
+    read("CopyI64", "ShiftRightU64Immediate{shift:33}", "");
+    for (producer, shift, edges) in [
+        ("ZeroExtendU32", "CopyI64", ""),
+        ("", "CopyI64", ""),
+        ("SignExtendI32", "CopyI64", "d1,"),
+        ("CopyI64", "ShiftRightU64Immediate{shift:32}", ""),
+        ("CopyI64", "ShiftRightI64Immediate{shift:31}", ""),
+    ] {
+        assert!(std::panic::catch_unwind(|| read(producer, shift, edges)).is_err());
+    }
 }
