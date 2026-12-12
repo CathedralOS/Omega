@@ -207,7 +207,27 @@ pub(crate) fn lower_state_body(
     declaration: &State,
     statements: HandleSpan<StatementHandle>,
 ) -> Result<HandleSpan<Statement>, Diagnostic> {
+    if statements.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     with_state_scope(lowerer, declaration, |lowerer| {
+        lower_state_statements(lowerer, syntax, statements)
+    })
+}
+
+pub(crate) fn lower_state_body_by_handle(
+    lowerer: &mut Lowerer,
+    syntax: &SyntaxTrees,
+    state_handle: Handle<State>,
+    statements: HandleSpan<StatementHandle>,
+) -> Result<HandleSpan<Statement>, Diagnostic> {
+    if statements.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let state = lowerer.symbol_resolved_trees.machine_state(state_handle);
+    let name = state.name.as_str().to_owned();
+    let parameters = state.parameters;
+    with_state_scope_parts(lowerer, name, parameters, |lowerer| {
         lower_state_statements(lowerer, syntax, statements)
     })
 }
@@ -222,15 +242,27 @@ fn with_state_scope<T>(
     state: &State,
     operation: impl FnOnce(&mut Lowerer) -> Result<T, Diagnostic>,
 ) -> Result<T, Diagnostic> {
-    let previous_name = lowerer
-        .current_state_name
-        .replace(state.name.as_str().to_owned());
+    with_state_scope_parts(
+        lowerer,
+        state.name.as_str().to_owned(),
+        state.parameters,
+        operation,
+    )
+}
+
+fn with_state_scope_parts<T>(
+    lowerer: &mut Lowerer,
+    state_name: String,
+    parameters: HandleSpan<StateParameter>,
+    operation: impl FnOnce(&mut Lowerer) -> Result<T, Diagnostic>,
+) -> Result<T, Diagnostic> {
+    let previous_name = lowerer.current_state_name.replace(state_name);
     let reference_parameters = if lowerer
         .machine_body
         .as_ref()
         .is_some_and(|scope| scope.is_boundary)
     {
-        reference_struct_parameter_names(lowerer, &state.parameters)
+        reference_struct_parameter_names(lowerer, &parameters)
     } else {
         Vec::new()
     };

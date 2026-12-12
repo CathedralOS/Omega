@@ -262,3 +262,78 @@ public machine fold_state_asm_target_requirements(
 ) -> u8 {
     fold_asm_targets_loop(state_targets, 0u64, ASM_TARGET_ANY)
 }
+
+public const NO_EXTERNAL_BINDING_ID: u32 = 4294967295u32;
+
+public data ExternalViaSummary [copy] {
+    has_binding: bool;
+    first_binding_id: u32;
+    has_via_expression: bool;
+}
+
+machine collect_first_external_via_step(
+    clause_binding_ids: @[u32],
+    clause_has_via_expr: @[bool],
+    idx: u64,
+    accum: ExternalViaSummary
+) -> ExternalViaSummary
+    requires clause_binding_ids.length == clause_has_via_expr.length
+    requires idx <= clause_binding_ids.length
+    terminates by clause_binding_ids.length - idx
+{
+    match idx >= clause_binding_ids.length {
+        true -> accum,
+        false -> {
+            let binding_id: u32 = clause_binding_ids[idx];
+            let has_expr: bool = clause_has_via_expr[idx];
+            let next_has_binding: bool = accum.has_binding || binding_id != NO_EXTERNAL_BINDING_ID;
+            let next_first_id: u32 = match accum.has_binding {
+                true -> accum.first_binding_id,
+                false -> binding_id
+            };
+            let next_has_expr: bool = accum.has_via_expression || has_expr;
+            let next: ExternalViaSummary = ExternalViaSummary {
+                has_binding: next_has_binding,
+                first_binding_id: next_first_id,
+                has_via_expression: next_has_expr
+            };
+            match next.has_binding && next.has_via_expression {
+                true -> next,
+                false -> collect_first_external_via_step(clause_binding_ids, clause_has_via_expr, idx + 1u64, next)
+            }
+        }
+    }
+}
+
+/*
+    Single-pass capture of the first interned `via` binding and whether any
+    satisfies clause carries a `via` expression, avoiding a second walk and
+    re-interning pass during machine supply-mode classification.
+*/
+public machine collect_first_external_via(
+    clause_binding_ids: @[u32],
+    clause_has_via_expr: @[bool]
+) -> ExternalViaSummary
+    requires clause_binding_ids.length == clause_has_via_expr.length
+{
+    collect_first_external_via_step(
+        clause_binding_ids,
+        clause_has_via_expr,
+        0u64,
+        ExternalViaSummary {
+            has_binding: false,
+            first_binding_id: NO_EXTERNAL_BINDING_ID,
+            has_via_expression: false
+        }
+    )
+}
+
+/*
+    Skips allocating per-state scope strings and boundary reference-parameter
+    lists when a state carries no statements to lower.
+*/
+public machine should_enter_state_scope_for_body(
+    statement_count: u64
+) -> bool {
+    statement_count > 0u64
+}
