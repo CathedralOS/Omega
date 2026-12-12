@@ -1,6 +1,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
@@ -98,7 +99,9 @@ machine checked_validation_branch(
     cs: @mutable |cst|::CheckState,
     m: @mutable |pw_cod|::PsiModule,
     capture: @mutable |source_custody|::SourceFile
-) {
+)
+    crashes? Trap
+{
     |parity|::reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
     build_source_rows(prog, capture);
     let gate: u64 = |parity|::add_c(ir, |psi|::TY_BOOL, 1);
@@ -115,6 +118,7 @@ machine checked_validation_branch(
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 3, inst_count: 2, term_inst: 4 }, 0);
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 1, term_inst: 5 }, 0);
+    |parity|::require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
 }
 
 // A checked boundary in an untaken block can never produce a host event. This
@@ -163,6 +167,7 @@ machine checked_build_request_dispatch(
         && pending.oidx == call.oidx && st.steps == steps_before_call);
     |pw_cod|::reset_psi_module(m);
     ir.insts[1].imm = 0;
+    |parity|::require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m));
     m.entry_machine_id = 1;
     |parity|::require_true(|psi_wire|::psi_exec_init_host(m, 30, false, 0, 0, 0, st));
@@ -232,6 +237,7 @@ machine checked_path_request_publication(
     ir.inst_contract[1] = 5;
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    |parity|::require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     // The host's source ID and byte offsets are independent of the checked index.
     let retained: @[u8] = "host:<build-prelude>BuildRequestOperations validate_dependency DependencyRegistration register_path_dependency";
     let changed: @[u8] = "host:<build-prelude>BuildRequestOperations\tvalidate_dependency DependencyRegistration register_path_dependency";
@@ -253,5 +259,6 @@ machine checked_path_request_publication(
     |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && m.ok && m.op_count == count);
     |pw_cod|::reset_psi_module(m);
     ir.insts[1].type_id = |psi|::TY_DATA_BASE + 6;
+    |parity|::require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && m.op_build_request[1] == 0);
 }

@@ -7,7 +7,6 @@ use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
-use psi_wire_progress.omg as progress;
 
 public machine r_scalar_type(
     buf: @mutable |pw_cod|::PsiBuffer
@@ -3415,96 +3414,6 @@ public machine exec_build_host_call(
     {
         host.opt_mask = host.opt_mask | pm;
         ok_ret(st, f, dst, host.opt_mask as u64)
-    }
-}
-
-// Initialize `PsiExecState` for host-bridged execution, optionally seeding entry param 1
-// with `entry_ram_slot` and writing `(ram_pos, ram_val & 0xFF)` into `st.mem` when `has_ram`.
-public machine psi_exec_init_host(
-    m: @|pw_cod|::PsiModule,
-    budget: u64,
-    has_ram: bool,
-    ram_slot: u64,
-    ram_pos: u64,
-    ram_val: u64,
-    st: @mutable |pw_cod|::PsiExecState
-) -> bool {
-    st.frame_depth = 0;
-    |pw_cod|::reset_shapes(st, 0);
-    |pw_cod|::reset_act_pool(@mutable st.act_pool);
-    st.work_budget = budget;
-    st.steps = 0;
-    st.pending_native_provider_step = 0;
-    st.retained_provider_home_count = 0;
-    // Entry RAM cannot supply the checked structural receiver of a Build.
-    transition m.ok && m.entry_machine_id > 0 && !(m.build_invocation && has_ram) && |progress|::observations_bounded(m) {
-        true -> start_entry(m, has_ram, ram_slot, ram_pos, ram_val, st),
-        _ -> false
-    }
-    machine start_entry(
-        m: @|pw_cod|::PsiModule,
-        has_ram: bool,
-        ram_slot: u64,
-        ram_pos: u64,
-        ram_val: u64,
-        st: @mutable |pw_cod|::PsiExecState
-    ) -> bool {
-        let eslot: u64 = |pw_cod|::find_machine_slot(m, m.entry_machine_id);
-        transition eslot > 0 && eslot < |pw_cod|::PSI_MAX_MACHINES {
-            true -> init_frame(m, eslot, has_ram, ram_slot, ram_pos, ram_val, st),
-            _ -> false
-        }
-    }
-    machine init_frame(
-        m: @|pw_cod|::PsiModule,
-        eslot: u64,
-        has_ram: bool,
-        ram_slot: u64,
-        ram_pos: u64,
-        ram_val: u64,
-        st: @mutable |pw_cod|::PsiExecState
-    ) -> bool
-        requires eslot < |pw_cod|::PSI_MAX_MACHINES
-    {
-        let fblk: u64 = m.machine_first_blk[eslot];
-        transition m.machine_blk_count[eslot] > 0 && fblk < |pw_cod|::PSI_MAX_BLKS && reserve_frame(m, st, eslot, 0) {
-            true -> boot(m, eslot, fblk, has_ram, ram_slot, ram_pos, ram_val, st),
-            _ -> false
-        }
-    }
-    machine boot(
-        m: @|pw_cod|::PsiModule,
-        eslot: u64,
-        fblk: u64,
-        has_ram: bool,
-        ram_slot: u64,
-        ram_pos: u64,
-        ram_val: u64,
-        st: @mutable |pw_cod|::PsiExecState
-    ) -> bool
-        requires eslot < |pw_cod|::PSI_MAX_MACHINES
-    {
-        st.frame_depth = 1;
-        st.frame_mid[0] = eslot;
-        st.frame_blk[0] = fblk;
-        st.frame_pc[0] = 0;
-        st.frame_ret_dst[0] = 0;
-        match has_ram && ram_pos < |pw_cod|::PSI_MAX_MEM {
-            true -> {
-                st.mem[ram_pos] = (ram_val & 255) as u8;
-            },
-            _ -> {
-            }
-        };
-        match has_ram && ram_slot > 0 && m.machine_param_count[eslot] > 0 {
-            true -> {
-                set_place(st, 0, 1, ram_slot);
-                |pw_cod|::set_val(st, 0, 1, ram_slot);
-            },
-            _ -> {
-            }
-        };
-        true
     }
 }
 
