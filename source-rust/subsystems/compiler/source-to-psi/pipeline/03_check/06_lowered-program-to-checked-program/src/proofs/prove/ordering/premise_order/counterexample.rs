@@ -380,6 +380,7 @@ impl Graph {
     fn solve(&self) -> Option<Vec<BigInt>> {
         let count = self.subjects.len() + 1;
         let mut dist = vec![BigInt::zero(); count];
+        let mut converged = false;
         for _ in 1..count {
             let mut changed = false;
             for edge in &self.edges {
@@ -390,17 +391,22 @@ impl Graph {
                 }
             }
             if !changed {
+                converged = true;
                 break;
             }
         }
-        for edge in &self.edges {
-            if dist[edge.from].add(&edge.weight) < dist[edge.to] {
-                return None;
+        if !converged {
+            for edge in &self.edges {
+                if dist[edge.from].add(&edge.weight) < dist[edge.to] {
+                    return None;
+                }
             }
         }
-        let origin = dist[0].clone();
-        for value in &mut dist {
-            *value = value.sub(&origin);
+        if !dist[0].is_zero() {
+            let origin = dist[0].clone();
+            for value in &mut dist {
+                *value = value.sub(&origin);
+            }
         }
         Some(dist)
     }
@@ -591,10 +597,10 @@ fn eval_proposition(
     }
 }
 
-fn proposition_mentions_any_value(proposition: &Proposition, targets: &[ValueId]) -> bool {
+fn proposition_mentions_any_value(proposition: &Proposition, targets: &ValueRows<bool>) -> bool {
     let mut mentioned = false;
     let _ = proposition.visit_value_ids(|id| {
-        if targets.binary_search(&id).is_ok() {
+        if !mentioned && targets.get(id).copied().unwrap_or(false) {
             mentioned = true;
         }
     });
@@ -736,102 +742,105 @@ impl Prover<'_> {
         // Build concrete scalar and BigInt assignments, then evaluate derived
         // definitions (such as `2 * i` or Boolean guard results) in definition
         // order so non-order premises can be checked faithfully.
-        let mut scalar_values = self.definitions.like(None::<(ScalarType, IntegerValue)>);
-        let mut big_values = self.definitions.like(None::<BigInt>);
-        let mut read_values: Vec<(ScalarTerm, BigInt)> = Vec::new();
-        for (index, (subject, ty)) in subjects.iter().enumerate() {
-            let value = &dist[index + 1];
-            match subject {
-                CounterexampleSubject::Value(id) => {
-                    if let Some(slot) = big_values.get_mut(*id) {
-                        *slot = Some(value.clone());
+        {
+            let mut scalar_values = self.definitions.like(None::<(ScalarType, IntegerValue)>);
+            let mut big_values = self.definitions.like(None::<BigInt>);
+            let mut read_values: Vec<(&ScalarTerm, &BigInt)> = Vec::new();
+            for (index, (subject, ty)) in subjects.iter().enumerate() {
+                let value = &dist[index + 1];
+                match subject {
+                    CounterexampleSubject::Value(id) => {
+                        if let Some(slot) = big_values.get_mut(*id) {
+                            *slot = Some(value.clone());
+                        }
+                        if let Some(integer) = ty.compact_literal(value)
+                            && let Some(slot) = scalar_values.get_mut(*id)
+                        {
+                            *slot = Some((ScalarType::Integer(*ty), integer));
+                        }
                     }
-                    if let Some(integer) = ty.compact_literal(value)
-                        && let Some(slot) = scalar_values.get_mut(*id)
-                    {
-                        *slot = Some((ScalarType::Integer(*ty), integer));
-                    }
-                }
-                CounterexampleSubject::Read(term) => {
-                    read_values.push((term.clone(), value.clone()));
-                }
-            }
-        }
-        // Populate any literal Boolean equalities already in scope (for taken guards
-        // and selected disjunction arms).
-        for fact in &self.facts {
-            populate_boolean_literal(fact.proposition(), &mut scalar_values);
-        }
-        for prop in &flattened_extra {
-            populate_boolean_literal(prop, &mut scalar_values);
-        }
-        for &index in &self.equations {
-            let Some((ScalarTerm::Value { id, scalar_type }, term)) =
-                self.facts[index].proposition().as_equal()
-            else {
-                continue;
-            };
-            if big_values.get(*id).is_none_or(Option::is_none) {
-                let evaluated = eval_scalar_as_math(
-                    term,
-                    &|v| big_values.get(v).and_then(|slot| slot.as_ref().cloned()),
-                    &|read| {
-                        read_values
-                            .iter()
-                            .find(|(candidate, _)| candidate == read)
-                            .map(|(_, val)| val.clone())
-                    },
-                );
-                if let Some(val) = evaluated {
-                    if let Some(slot) = big_values.get_mut(*id) {
-                        *slot = Some(val.clone());
-                    }
-                    if let Some(integer) = scalar_type
-                        .as_integer()
-                        .and_then(fixed_non_address)
-                        .and_then(|ty| ty.compact_literal(&val))
-                        && let Some(slot) = scalar_values.get_mut(*id)
-                        && slot.is_none()
-                    {
-                        *slot = Some((*scalar_type, integer));
+                    CounterexampleSubject::Read(term) => {
+                        read_values.push((term, value));
                     }
                 }
             }
-            if scalar_values.get(*id).is_none_or(Option::is_none)
-                && let Some(calculated) =
-                    known_scalar_value_with(term, |v| scalar_values.get(v).copied().flatten())
-                && let Some(slot) = scalar_values.get_mut(*id)
-            {
-                *slot = Some(calculated);
-                if let ScalarType::Integer(_) = calculated.0
-                    && let Some(big_slot) = big_values.get_mut(*id)
-                    && big_slot.is_none()
+            // Populate any literal Boolean equalities already in scope (for taken guards
+            // and selected disjunction arms).
+            for fact in &self.facts {
+                populate_boolean_literal(fact.proposition(), &mut scalar_values);
+            }
+            for prop in &flattened_extra {
+                populate_boolean_literal(prop, &mut scalar_values);
+            }
+            for &index in &self.equations {
+                let Some((ScalarTerm::Value { id, scalar_type }, term)) =
+                    self.facts[index].proposition().as_equal()
+                else {
+                    continue;
+                };
+                if big_values.get(*id).is_none_or(Option::is_none) {
+                    let evaluated = eval_scalar_as_math(
+                        term,
+                        &|v| big_values.get(v).and_then(|slot| slot.as_ref().cloned()),
+                        &|read| {
+                            read_values
+                                .iter()
+                                .find(|&&(candidate, _)| candidate == read)
+                                .map(|&(_, val)| val.clone())
+                        },
+                    );
+                    if let Some(val) = evaluated {
+                        if let Some(slot) = big_values.get_mut(*id) {
+                            *slot = Some(val.clone());
+                        }
+                        if let Some(integer) = scalar_type
+                            .as_integer()
+                            .and_then(fixed_non_address)
+                            .and_then(|ty| ty.compact_literal(&val))
+                            && let Some(slot) = scalar_values.get_mut(*id)
+                            && slot.is_none()
+                        {
+                            *slot = Some((*scalar_type, integer));
+                        }
+                    }
+                }
+                if scalar_values.get(*id).is_none_or(Option::is_none)
+                    && let Some(calculated) =
+                        known_scalar_value_with(term, |v| scalar_values.get(v).copied().flatten())
+                    && let Some(slot) = scalar_values.get_mut(*id)
                 {
-                    *big_slot = Some(big_int_from_integer_value(calculated.1));
+                    *slot = Some(calculated);
+                    if let ScalarType::Integer(_) = calculated.0
+                        && let Some(big_slot) = big_values.get_mut(*id)
+                        && big_slot.is_none()
+                    {
+                        *big_slot = Some(big_int_from_integer_value(calculated.1));
+                    }
                 }
             }
-        }
-        let lookup_scalar = |v: ValueId| scalar_values.get(v).copied().flatten();
-        let lookup_value = |v: ValueId| big_values.get(v).and_then(|slot| slot.as_ref().cloned());
-        let lookup_read = |read: &ScalarTerm| {
-            read_values
-                .iter()
-                .find(|(candidate, _)| candidate == read)
-                .map(|(_, val)| val.clone())
-        };
-        // Confirm that the goal itself is violated by this assignment.
-        if eval_proposition(goal, &lookup_scalar, &lookup_value, &lookup_read) != Some(false) {
-            return None;
-        }
-        // Even an unrelated premise can make the path impossible. Only report
-        // a witness after the same assignment satisfies every assumption and axiom.
-        if !self.assumptions.iter().chain(self.axioms).all(|premise| {
-            eval_proposition(premise, &lookup_scalar, &lookup_value, &lookup_read) == Some(true)
-        }) {
-            return None;
+            let lookup_scalar = |v: ValueId| scalar_values.get(v).copied().flatten();
+            let lookup_value =
+                |v: ValueId| big_values.get(v).and_then(|slot| slot.as_ref().cloned());
+            let lookup_read = |read: &ScalarTerm| {
+                read_values
+                    .iter()
+                    .find(|&&(candidate, _)| candidate == read)
+                    .map(|&(_, val)| val.clone())
+            };
+            // Confirm that the goal itself is violated by this assignment.
+            if eval_proposition(goal, &lookup_scalar, &lookup_value, &lookup_read) != Some(false) {
+                return None;
+            }
+            // Even an unrelated premise can make the path impossible. Only report
+            // a witness after the same assignment satisfies every assumption and axiom.
+            if !self.assumptions.iter().chain(self.axioms).all(|premise| {
+                eval_proposition(premise, &lookup_scalar, &lookup_value, &lookup_read) == Some(true)
+            }) {
+                return None;
+            }
         }
         // Show the checked values connected to the goal.
-        let mut connected_values = Vec::new();
+        let mut connected_values = self.definitions.like(false);
         let mut connected_reads = Vec::new();
         for (subject, _) in goal_atom
             .left
@@ -841,23 +850,40 @@ impl Prover<'_> {
             .chain(weighted.as_ref().map(|term| &term.subject))
         {
             match subject {
-                CounterexampleSubject::Value(id) => connected_values.push(*id),
-                CounterexampleSubject::Read(term) => connected_reads.push(term.clone()),
+                CounterexampleSubject::Value(id) => {
+                    if let Some(slot) = connected_values.get_mut(*id) {
+                        *slot = true;
+                    }
+                }
+                CounterexampleSubject::Read(term) => {
+                    if !connected_reads.contains(term) {
+                        connected_reads.push(term.clone());
+                    }
+                }
             }
         }
-        connected_values.sort_unstable();
-        connected_values.dedup();
+        let premise_count = self.assumptions.len() + self.axioms.len();
+        let mut merged_premises = vec![false; premise_count];
         loop {
-            let before = connected_values.len() + connected_reads.len();
-            for proposition in self.assumptions.iter().chain(self.axioms) {
+            let mut grew = false;
+            for (premise_index, proposition) in
+                self.assumptions.iter().chain(self.axioms).enumerate()
+            {
+                if merged_premises[premise_index] {
+                    continue;
+                }
                 if !proposition_mentions_any_value(proposition, &connected_values)
                     && !proposition_mentions_any_read(proposition, &connected_reads)
                 {
                     continue;
                 }
+                merged_premises[premise_index] = true;
                 let _ = proposition.visit_value_ids(|id| {
-                    if let Err(pos) = connected_values.binary_search(&id) {
-                        connected_values.insert(pos, id);
+                    if let Some(slot) = connected_values.get_mut(id)
+                        && !*slot
+                    {
+                        *slot = true;
+                        grew = true;
                     }
                 });
                 proposition.visit_scalar_terms(|term| {
@@ -865,40 +891,44 @@ impl Prover<'_> {
                         && !connected_reads.contains(term)
                     {
                         connected_reads.push(term.clone());
+                        grew = true;
                     }
                 });
             }
-            if connected_values.len() + connected_reads.len() == before {
+            if !grew {
                 break;
             }
         }
         // Keep only subjects connected to the goal, excluding internal values
         // defined as plain literals or exact copies of an already-reported read.
-        let mut literal_values = Vec::new();
-        let mut read_aliases = Vec::new();
+        let mut literal_values = self.definitions.like(false);
+        let mut read_aliases: Vec<(ValueId, &ScalarTerm)> = Vec::new();
         for &index in &order_fact_positions {
+            if self.facts[index].axiom.is_none() {
+                continue;
+            }
             if let Some((ScalarTerm::Value { id, .. }, rhs)) =
                 self.facts[index].proposition().as_equal()
             {
-                if rhs.integer_value().is_some() && self.facts[index].axiom.is_some() {
-                    literal_values.push(*id);
-                } else if matches!(rhs, ScalarTerm::StructuralRead { .. })
-                    && self.facts[index].axiom.is_some()
-                {
-                    read_aliases.push((*id, rhs.clone()));
+                if rhs.integer_value().is_some() {
+                    if let Some(slot) = literal_values.get_mut(*id) {
+                        *slot = true;
+                    }
+                } else if matches!(rhs, ScalarTerm::StructuralRead { .. }) {
+                    read_aliases.push((*id, rhs));
                 }
             }
         }
         let mut assignments = Vec::new();
-        for (index, (subject, _)) in subjects.into_iter().enumerate() {
-            let value = dist[index + 1].clone();
+        for ((subject, _), value) in subjects.into_iter().zip(dist.into_iter().skip(1)) {
             let relevant = match &subject {
                 CounterexampleSubject::Value(id) => {
-                    connected_values.binary_search(id).is_ok()
-                        && !literal_values.contains(id)
-                        && !read_aliases
-                            .iter()
-                            .any(|(alias, read)| alias == id && connected_reads.contains(read))
+                    connected_values.get(*id).copied().unwrap_or(false)
+                        && !literal_values.get(*id).copied().unwrap_or(false)
+                        && (connected_reads.is_empty()
+                            || !read_aliases.iter().any(|&(alias, read)| {
+                                alias == *id && connected_reads.contains(read)
+                            }))
                 }
                 CounterexampleSubject::Read(term) => connected_reads.contains(term),
             };

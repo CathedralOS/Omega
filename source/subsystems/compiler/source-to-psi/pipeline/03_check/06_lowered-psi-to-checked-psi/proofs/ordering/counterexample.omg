@@ -262,26 +262,31 @@ machine bellman_ford_pass(
     }
 }
 
+data BellmanFordResult [copy] {
+    ok: bool;
+    converged: bool;
+}
+
 machine bellman_ford_rounds(
     edges: @[DiffEdge],
     edge_count: u64,
     node_count: u64,
     dist: @mutable [i64],
     rounds_left: u64
-) -> bool
+) -> BellmanFordResult
     requires edge_count <= edges.length
     requires node_count <= dist.length
     terminates by rounds_left
 {
     match rounds_left == 0u64 {
-        true -> true,
+        true -> BellmanFordResult { ok: true, converged: false },
         false -> {
             let p: RelaxPassResult = bellman_ford_pass(edges, edge_count, 0u64, node_count, dist, false);
             match p.ok {
-                false -> false,
+                false -> BellmanFordResult { ok: false, converged: false },
                 true ->
                     match p.changed {
-                        false -> true,
+                        false -> BellmanFordResult { ok: true, converged: true },
                         true -> bellman_ford_rounds(edges, edge_count, node_count, dist, rounds_left - 1u64)
                     }
             }
@@ -364,17 +369,25 @@ public machine solve_bellman_ford(
     requires node_count >= 1u64
 {
     zero_i64_slice(dist, 0u64, node_count);
-    let ok: bool = bellman_ford_rounds(edges, edge_count, node_count, dist, node_count - 1u64);
-    match ok {
+    let result: BellmanFordResult = bellman_ford_rounds(edges, edge_count, node_count, dist, node_count - 1u64);
+    match result.ok {
         false -> false,
-        true ->
-            match check_no_negative_cycle(edges, edge_count, 0u64, node_count, dist) {
+        true -> {
+            let no_neg_cycle: bool = match result.converged {
+                true -> true,
+                false -> check_no_negative_cycle(edges, edge_count, 0u64, node_count, dist)
+            };
+            match no_neg_cycle {
                 false -> false,
                 true -> {
                     let origin: i64 = dist[|po|::SUBJECT_ZERO];
-                    normalize_origin(dist, 0u64, node_count, origin)
+                    match origin == 0i64 {
+                        true -> true,
+                        false -> normalize_origin(dist, 0u64, node_count, origin)
+                    }
                 }
             }
+        }
     }
 }
 

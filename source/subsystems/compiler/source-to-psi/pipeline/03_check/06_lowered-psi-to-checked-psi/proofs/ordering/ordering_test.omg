@@ -535,4 +535,10 @@ public machine test_counterexample_and_weighted_projection()
     assert_true(dist[1u64] != 50i64);
     assert_true(dist[1u64] >= 0i64);
     assert_true(dist[1u64] <= 50i64);
+
+    // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must still
+    // run negative-cycle detection even though `node_count - 1 == 0` rounds ran.
+    let self_loop: [|ce|::DiffEdge; 1] = [|ce|::DiffEdge { from: |po|::SUBJECT_ZERO, to: |po|::SUBJECT_ZERO, weight: -1i64 }];
+    mutable single_dist: [i64; 1];
+    assert_true(!|ce|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_dist[..]));
 }

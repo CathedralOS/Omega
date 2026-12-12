@@ -749,15 +749,16 @@ fn forward_search(
             parent: None,
         },
     )];
+    let mut next: Vec<(Subject, Label)> = Vec::new();
     let mut reached = 1usize;
     let mut steps = Vec::new();
     let mut depth = 0usize;
     let mut zero_best: Option<(Weight, usize)> = None;
 
     while !frontier.is_empty() {
-        let mut next: Vec<(Subject, Label)> = Vec::new();
+        next.clear();
         depth += 1;
-        for (at, label) in frontier {
+        for (at, label) in frontier.drain(..) {
             if at == Subject::Zero {
                 continue;
             }
@@ -788,7 +789,7 @@ fn forward_search(
                     return ForwardOutcome::Hit(path(&steps, index));
                 }
                 if edge.neighbor == Subject::Zero {
-                    zero_best = Some((distance.clone(), index));
+                    zero_best = Some((distance, index));
                     continue;
                 }
                 if !ordinary_only && depth >= reached {
@@ -817,7 +818,7 @@ fn forward_search(
                 }
             }
         }
-        frontier = next;
+        std::mem::swap(&mut frontier, &mut next);
     }
 
     ForwardOutcome::Done {
@@ -840,15 +841,16 @@ fn backward_search(graph: &OrderGraph, target: Subject, with_carriers: bool) -> 
             parent: None,
         },
     )];
+    let mut next: Vec<(Subject, Label)> = Vec::new();
     let mut reached = 1usize;
     let mut steps = Vec::new();
     let mut depth = 0usize;
     let mut zero_best: Option<(Weight, usize)> = None;
 
     while !frontier.is_empty() {
-        let mut next: Vec<(Subject, Label)> = Vec::new();
+        next.clear();
         depth += 1;
-        for (at, label) in frontier {
+        for (at, label) in frontier.drain(..) {
             if at == Subject::Zero {
                 continue;
             }
@@ -891,7 +893,7 @@ fn backward_search(graph: &OrderGraph, target: Subject, with_carriers: bool) -> 
                 }
             }
         }
-        frontier = next;
+        std::mem::swap(&mut frontier, &mut next);
     }
 
     BackwardOutcome::Done {
