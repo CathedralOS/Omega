@@ -82,14 +82,23 @@ pub(super) fn record_plan(
         align,
     } = plan;
     let entry_count = cells.len();
-    let mut by_field = vec![Vec::new(); schema.len()];
+    let mut schema_by_key: Vec<(u64, usize)> = schema
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (row.key, index))
+        .collect();
+    if !schema_by_key.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        schema_by_key.sort_unstable_by_key(|&(key, _)| key);
+    }
+    let mut field_entries: Vec<(usize, layout_plans::LayoutPlacementReport)> =
+        Vec::with_capacity(entry_count);
     let mut groups = vec![None; schema.len()];
     for cell in cells {
         let key = count(field(cell, "key")?, "field key")?;
-        let index = schema
-            .iter()
-            .position(|row| row.key == key)
-            .ok_or_else(|| format!("layout refers to unknown field key {key}"))?;
+        let index = schema_by_key
+            .binary_search_by_key(&key, |&(candidate, _)| candidate)
+            .map(|slot| schema_by_key[slot].1)
+            .map_err(|_| format!("layout refers to unknown field key {key}"))?;
         let representation = field(cell, "representation")?;
         if let Value::Case { variant, payload } = representation
             && variant.rsplit("::").next() == Some("Overlay")
@@ -103,35 +112,56 @@ pub(super) fn record_plan(
                 ));
             }
         } else {
-            by_field[index].push(super::placements::field_plan(representation)?);
+            field_entries.push((index, super::placements::field_plan(representation)?));
         }
     }
+    field_entries.sort_unstable_by_key(|(field_index, placement)| {
+        (
+            *field_index,
+            layout_plans::layout_placement_sort_key(placement),
+        )
+    });
+    let mut declared_by_symbol: Vec<_> = typed
+        .data_members(data)
+        .iter()
+        .filter_map(|member| member.as_field())
+        .map(|field| {
+            (
+                (field.symbol.arena_index(), field.symbol.generation()),
+                field,
+            )
+        })
+        .collect();
+    declared_by_symbol.sort_unstable_by_key(|&(key, _)| key);
     let mut report = LayoutPlanReport {
         schema_report_fingerprint:
             crate::source_state::identity::normalized_schema_report_fingerprint(typed, data),
-        entries: Vec::with_capacity(entry_count),
+        entries: Vec::with_capacity(field_entries.len()),
         offsets: None,
         size: Some(size),
         align,
     };
     let mut offsets = Vec::with_capacity(schema.len());
     let mut spans = Vec::with_capacity(entry_count);
-    for ((source, mut entries), group) in schema.iter().zip(by_field).zip(&groups) {
-        let declared = typed
-            .data_members(data)
-            .iter()
-            .filter_map(|member| member.as_field())
-            .find(|field| field.symbol == source.schema_field)
-            .ok_or("layout field no longer belongs to its semantic schema")?;
+    let mut fe_cursor = 0usize;
+    for (field_index, (source, group)) in schema.iter().zip(&groups).enumerate() {
+        let sym_key = (
+            source.schema_field.arena_index(),
+            source.schema_field.generation(),
+        );
+        let declared = declared_by_symbol
+            .binary_search_by_key(&sym_key, |&(candidate, _)| candidate)
+            .map(|slot| declared_by_symbol[slot].1)
+            .map_err(|_| "layout field no longer belongs to its semantic schema")?;
         let name = declared.name.as_str();
-        entries.sort_unstable_by_key(layout_plans::layout_placement_sort_key);
-        report
-            .entries
-            .extend(entries.into_iter().map(|placement| LayoutFieldEntryReport {
+        while fe_cursor < field_entries.len() && field_entries[fe_cursor].0 == field_index {
+            report.entries.push(LayoutFieldEntryReport {
                 field: name.to_owned(),
                 member_identity: source.identity,
-                placement,
-            }));
+                placement: field_entries[fe_cursor].1,
+            });
+            fe_cursor += 1;
+        }
         let storage = source.record_storage(&report, name)?;
         let key = source.key;
         match &storage {

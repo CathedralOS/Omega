@@ -101,8 +101,11 @@ pub(crate) fn from_supplied_roots(
             continue;
         }
         if let Some(provider) = program.conformance_by_symbol(supply.provider) {
-            if !headers.contains(&provider.symbol) {
-                headers.push(provider.symbol);
+            let sym_key = (provider.symbol.arena_index(), provider.symbol.generation());
+            if let Err(slot) = headers.binary_search_by_key(&sym_key, |sym: &SymbolHandle| {
+                (sym.arena_index(), sym.generation())
+            }) {
+                headers.insert(slot, provider.symbol);
                 roots.extend(conformance_header_dependencies(program, provider));
             }
         } else {
