@@ -802,3 +802,117 @@ machine test_admission_rejections_and_budget()
     );
     assert_true(r_dom.status == |adm|::ERR_UNSUPPORTED_USE);
 }
+
+// 5. Incoming stack-argument load rematerialization across live flags (#13578).
+machine test_incoming_frame_load_rematerialization_admission()
+    satisfies Stage03RuntimeRematerializationTests::run
+    crashes? Trap
+{
+    let incoming_vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+        id: 0u64,
+        origin_kind: |adm|::ORIGIN_INST_RESULT,
+        def_inst: 0u64,
+        def_operand: 0u64,
+        source_value: 42u64,
+        place: 0u64,
+        byte_offset: 0u64,
+        reg_class: 1u64,
+        scalar_kind: |adm|::SCALAR_INT_64,
+        has_def_site: false,
+        def_site_valid_for_value: true,
+        has_entry_fixed_view: false
+    };
+    let insts: [|adm|::SelectedInstInfo; 2] = [
+        mk_plain_inst(0u64, 0u64, |adm|::CLASS_INCOMING_FRAME_LOAD, false, 0u64, 20u64, 0u64, 1u64),
+        mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 1u64)
+    ];
+    let operands: [|adm|::SelectedOperandInfo; 2] = [
+        mk_op(0u64, 0u64, |adm|::ACCESS_DEF, false, 0u64, false, 0u64),
+        mk_op(0u64, 0u64, |adm|::ACCESS_USE, false, 0u64, false, 0u64)
+    ];
+    let term_starts: [u64; 1] = [0u64];
+    let term_lens: [u64; 1] = [0u64];
+    let empty_acc: [|adm|::MemoryAccessInfo; 1] = [|adm|::MemoryAccessInfo { inst_id: 0u64, role: 0u64, origin_kind: 0u64, origin_id: 0u64, place: 0u64, slot_id: 0u64, byte_offset: 0u64, byte_count: 0u64 }];
+    let empty_succs: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 0u64, kind: 0u64, argument_vreg: 0u64, parameter_vreg: 0u64, semantic_value: 0u64, scalar_kind: 0u64 }];
+    let empty_offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    let nonempty_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let empty_u64: [u64; 1] = [0u64];
+    let meta: |adm|::BatchAdmitMeta = |adm|::BatchAdmitMeta {
+        base_scan: 2u64,
+        budget_limit: 50u64,
+        first_instruction: 10u64,
+        first_register: 10u64,
+        max_inst: 2u64,
+        op_write_count: 0u64
+    };
+    let dom: [bool; 1] = [true];
+    mutable use_blocks: [u64; 1] = [0u64];
+
+    // Admitted cleanly on x86-64 with clobbers_live_units == false (flags preserved).
+    let r_ok: |adm|::AdmissionResult = |adm|::admit_candidate(
+        incoming_vreg,
+        @insts[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_succs[0u64..0u64],
+        @empty_acc[0u64..0u64],
+        @empty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_ok.status == |adm|::REMAT_OK && r_ok.remat_class == |adm|::CLASS_INCOMING_FRAME_LOAD && !r_ok.clobbers_live_units && r_ok.use_count == 1u64);
+
+    // Rejected when local_batch == true or when a CSR memory access is attached to def_inst.
+    let r_local_batch: |adm|::AdmissionResult = |adm|::admit_candidate(
+        incoming_vreg,
+        @insts[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_succs[0u64..0u64],
+        @empty_acc[0u64..0u64],
+        @empty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        true,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_local_batch.status == |adm|::ERR_UNSUPPORTED_VALUE);
+
+    let r_mem_access: |adm|::AdmissionResult = |adm|::admit_candidate(
+        incoming_vreg,
+        @insts[..],
+        @operands[..],
+        @term_starts[..],
+        @term_lens[..],
+        @operands[0u64..0u64],
+        @empty_succs[0u64..0u64],
+        @empty_acc[..],
+        @nonempty_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_mem_access.status == |adm|::ERR_UNSUPPORTED_VALUE);
+}

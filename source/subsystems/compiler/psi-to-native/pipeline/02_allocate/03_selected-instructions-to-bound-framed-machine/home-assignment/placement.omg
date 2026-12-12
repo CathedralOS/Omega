@@ -12,6 +12,26 @@ public const VIEW_NONE: u16 = 65535u16;
 public const ASSIGN_OK: u32 = 0u32;
 public const ASSIGN_NO_COMPATIBLE_HOME: u32 = 1u32;
 
+// Two-address coalescing instruction kinds (`two_address.rs`).
+public const TWO_ADDR_KIND_OTHER: u8 = 0u8;
+public const TWO_ADDR_KIND_SELECT_I64: u8 = 1u8;
+public const TWO_ADDR_KIND_COMMUTATIVE_INT: u8 = 2u8;
+public const TWO_ADDR_KIND_NON_COMMUTATIVE_INT: u8 = 3u8;
+public const TWO_ADDR_KIND_SCALAR_FLOAT_BINARY: u8 = 4u8;
+
+public data TwoAddressInst [copy] {
+    kind: u8;
+    first_source_domain: u32;
+    second_source_domain: u32;
+    destination_domain: u32;
+}
+
+public data TwoAddressPreferenceEdge [copy] {
+    source_domain: u32;
+    destination_domain: u32;
+    weight: u32;
+}
+
 public machine pack_selection_key(
     viable: u8,
     degree: u16,
@@ -685,4 +705,202 @@ public machine assign_homes_packed(
         homes_out,
         specs.length
     )
+}
+
+// =========================================================================
+// x86-64 two-address coalescing preferences (`two_address.rs`, including
+// `SelectI64` weight +2 edges for both `when_false` and `when_true` from #13578).
+// =========================================================================
+
+machine domains_conflict(
+    conflict_masks: @[u64],
+    first_domain: u32,
+    second_domain: u32
+) -> bool {
+    let a: u64 = first_domain as u64;
+    let b: u64 = second_domain as u64;
+    transition a < conflict_masks.length {
+        false -> false,
+        true -> {
+            transition b < 64u64 {
+                true -> ((conflict_masks[a] >> b) & 1u64) != 0u64,
+                false -> false
+            }
+        }
+    }
+}
+
+machine append_two_address_edge(
+    conflict_masks: @[u64],
+    src_domain: u32,
+    dst_domain: u32,
+    weight: u32,
+    edges_out: @mutable [TwoAddressPreferenceEdge],
+    written: u64
+) -> u64
+    requires written <= edges_out.length
+    ensures result <= edges_out.length
+{
+    match src_domain == dst_domain || domains_conflict(conflict_masks, src_domain, dst_domain) || written >= edges_out.length {
+        true -> written,
+        false -> {
+            edges_out[written] = TwoAddressPreferenceEdge {
+                source_domain: src_domain,
+                destination_domain: dst_domain,
+                weight: weight
+            };
+            written + 1u64
+        }
+    }
+}
+
+machine collect_two_address_loop(
+    insts: @[TwoAddressInst],
+    conflict_masks: @[u64],
+    inst_index: u64,
+    edges_out: @mutable [TwoAddressPreferenceEdge],
+    written: u64
+) -> u64
+    requires inst_index <= insts.length
+    requires written <= edges_out.length
+    ensures result <= edges_out.length
+    terminates by insts.length - inst_index
+{
+    transition inst_index < insts.length {
+        false -> written,
+        true -> {
+            let inst: TwoAddressInst = insts[inst_index];
+            let next_written: u64 = match inst.kind {
+                1u8 -> {
+                    // SelectI64(when_true, when_false, dst): emit weight +2 for when_false and when_true.
+                    let after_false: u64 = append_two_address_edge(conflict_masks, inst.second_source_domain, inst.destination_domain, 2u32, edges_out, written);
+                    match inst.first_source_domain != inst.second_source_domain {
+                        true -> append_two_address_edge(conflict_masks, inst.first_source_domain, inst.destination_domain, 2u32, edges_out, after_false),
+                        false -> after_false
+                    }
+                },
+                2u8 -> {
+                    let after_lhs: u64 = append_two_address_edge(conflict_masks, inst.first_source_domain, inst.destination_domain, 1u32, edges_out, written);
+                    match inst.second_source_domain != inst.first_source_domain {
+                        true -> append_two_address_edge(conflict_masks, inst.second_source_domain, inst.destination_domain, 1u32, edges_out, after_lhs),
+                        false -> after_lhs
+                    }
+                },
+                3u8 -> append_two_address_edge(conflict_masks, inst.first_source_domain, inst.destination_domain, 1u32, edges_out, written),
+                4u8 -> append_two_address_edge(conflict_masks, inst.first_source_domain, inst.destination_domain, 1u32, edges_out, written),
+                _ -> written
+            };
+            collect_two_address_loop(insts, conflict_masks, inst_index + 1u64, edges_out, next_written)
+        }
+    }
+}
+
+public machine collect_x86_64_two_address_preferences(
+    insts: @[TwoAddressInst],
+    conflict_masks: @[u64],
+    edges_out: @mutable [TwoAddressPreferenceEdge]
+) -> u64
+    ensures result <= edges_out.length
+{
+    collect_two_address_loop(insts, conflict_masks, 0u64, edges_out, 0u64)
+}
+
+machine two_address_view_bonus_loop(
+    domain_index: u32,
+    candidate_view: u16,
+    homes: @[u16],
+    edges: @[TwoAddressPreferenceEdge],
+    edge_count: u64,
+    edge_index: u64,
+    bonus: u64
+) -> u64
+    requires edge_count <= edges.length
+    requires edge_index <= edge_count
+    requires bonus <= edge_index * 2u64
+    requires edge_count <= 1024u64
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        false -> bonus,
+        true -> {
+            let edge: TwoAddressPreferenceEdge = edges[edge_index];
+            let partner_opt: u32 = match edge.destination_domain == domain_index {
+                true -> edge.source_domain,
+                false ->
+                    match edge.source_domain == domain_index {
+                        true -> edge.destination_domain,
+                        false -> NO_PARTNER
+                    }
+            };
+            let partner_matches: bool = partner_opt != NO_PARTNER && (partner_opt as u64) < homes.length && homes[partner_opt as u64] == candidate_view;
+            let add: u64 = match partner_matches {
+                true ->
+                    match edge.weight >= 2u32 {
+                        true -> 2u64,
+                        false -> 1u64
+                    },
+                false -> 0u64
+            };
+            two_address_view_bonus_loop(domain_index, candidate_view, homes, edges, edge_count, edge_index + 1u64, bonus + add)
+        }
+    }
+}
+
+machine pick_preferred_view_with_two_address_loop(
+    domain_index: u32,
+    candidate_mask: u64,
+    homes: @[u16],
+    edges: @[TwoAddressPreferenceEdge],
+    edge_count: u64,
+    view: u64,
+    best_view: u16,
+    best_bonus: u64
+) -> u16
+    requires edge_count <= edges.length
+    requires edge_count <= 1024u64
+    requires view <= 64u64
+    terminates by 64u64 - view
+{
+    transition view < 64u64 {
+        false -> best_view,
+        true -> {
+            let bit: u64 = 1u64 << view;
+            match (candidate_mask & bit) != 0u64 {
+                false -> pick_preferred_view_with_two_address_loop(domain_index, candidate_mask, homes, edges, edge_count, view + 1u64, best_view, best_bonus),
+                true -> {
+                    let bonus: u64 = two_address_view_bonus_loop(domain_index, view as u16, homes, edges, edge_count, 0u64, 0u64);
+                    match bonus > best_bonus {
+                        true ->
+                            pick_preferred_view_with_two_address_loop(domain_index, candidate_mask, homes, edges, edge_count, view + 1u64, view as u16, bonus),
+                        false ->
+                            pick_preferred_view_with_two_address_loop(
+                                domain_index,
+                                candidate_mask,
+                                homes,
+                                edges,
+                                edge_count,
+                                view + 1u64,
+                                best_view,
+                                best_bonus
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `preferred_view_mask` selection using `PreparedTwoAddressPreferences`:
+// returns the highest-weight non-conflicting partner view (or `VIEW_NONE` if none).
+public machine preferred_view_for_two_address_domain(
+    domain_index: u32,
+    candidate_mask: u64,
+    homes: @[u16],
+    edges: @[TwoAddressPreferenceEdge],
+    edge_count: u64
+) -> u16
+    requires edge_count <= edges.length
+    requires edge_count <= 1024u64
+{
+    pick_preferred_view_with_two_address_loop(domain_index, candidate_mask, homes, edges, edge_count, 0u64, VIEW_NONE, 0u64)
 }

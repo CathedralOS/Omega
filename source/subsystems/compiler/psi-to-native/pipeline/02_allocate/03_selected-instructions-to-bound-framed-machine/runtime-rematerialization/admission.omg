@@ -16,6 +16,7 @@ public const CLASS_MATERIALIZE_I64: u64 = 1u64;
 public const CLASS_MATERIALIZE_FLOAT_IMM: u64 = 2u64;
 public const CLASS_PACKED_ZERO: u64 = 3u64;
 public const CLASS_LOCAL_FRAME_ADDRESS: u64 = 4u64;
+public const CLASS_INCOMING_FRAME_LOAD: u64 = 5u64;
 
 public const ORIGIN_OTHER: u64 = 0u64;
 public const ORIGIN_INST_RESULT: u64 = 1u64;
@@ -1202,7 +1203,7 @@ public machine admit_candidate(
             let def_inst: SelectedInstInfo = insts[def_idx];
             let remat_class: u64 = def_inst.remat_class;
             let is_pure_const: bool = is_pure_constant_class(remat_class);
-            let frame_align_one: bool = remat_class == CLASS_LOCAL_FRAME_ADDRESS && def_inst.frame_slot_alignment <= 16u64;
+            let frame_align_one: bool = (remat_class == CLASS_LOCAL_FRAME_ADDRESS && def_inst.frame_slot_alignment <= 16u64) || remat_class == CLASS_INCOMING_FRAME_LOAD;
             let class_state: AccessCheckState = match remat_class {
                 1u64 -> {
                     let ok: bool = valid_pure_lineage(vreg) && vreg.scalar_kind != SCALAR_UNSUPPORTED && !has_csr_access(
@@ -1250,6 +1251,10 @@ public machine admit_candidate(
                                 false -> AccessCheckState { ok: true, has_initializer: false, initializer_inst: 0u64 }
                             }
                     },
+                5u64 -> {
+                    let ok: bool = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
+                    AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
+                },
                 _ -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
             };
             match !class_state.ok || (local_batch && !class_state.has_initializer) {
