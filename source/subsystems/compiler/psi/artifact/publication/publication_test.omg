@@ -388,3 +388,46 @@ public machine test_rust_named_machine_declaration(
     require_true(|rr|::rr_init(@mutable bufs.reader, 20, limits).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read(@mutable bufs.reader, @bytes[0..20], @mutable bufs.pub_b).code != |rlim|::REC_OK);
 }
+
+public machine test_machine_provenance_dense_and_tail_append_fast_paths(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
+    |mp|::prov_init(@mutable bufs.prov_a);
+    let n1: [u8; 2] = "m1";
+    let n2: [u8; 3] = "m22";
+    let n3: [u8; 4] = "m333";
+    let n_dup: [u8; 5] = "other";
+
+    // Ascending tail-append fast path creates dense 1-based machines [1, 2, 3].
+    require_true(|mp|::prov_name(@mutable bufs.prov_a, 1u64, @n1[..], false, zero_span));
+    require_true(|mp|::prov_name(@mutable bufs.prov_a, 2u64, @n2[..], false, zero_span));
+    require_true(|mp|::prov_name(@mutable bufs.prov_a, 3u64, @n3[..], false, zero_span));
+    // Duplicate machine 2 keeps original entry.
+    require_true(|mp|::prov_name(@mutable bufs.prov_a, 2u64, @n_dup[..], false, zero_span));
+    require_true(bufs.prov_a.machine_count == 3u64);
+
+    let e1: |mp|::ExactNameLookup = |mp|::prov_exact_name(@bufs.prov_a, 1u64);
+    let e2: |mp|::ExactNameLookup = |mp|::prov_exact_name(@bufs.prov_a, 2u64);
+    let e3: |mp|::ExactNameLookup = |mp|::prov_exact_name(@bufs.prov_a, 3u64);
+    let e0: |mp|::ExactNameLookup = |mp|::prov_exact_name(@bufs.prov_a, 0u64);
+    require_true(e1.found && e1.name.len == 2u32);
+    require_true(e2.found && e2.name.len == 3u32);
+    require_true(e3.found && e3.name.len == 4u32);
+    require_true(!e0.found);
+
+    // Ascending + out-of-order caller insertion with duplicate preservation.
+    require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 10u64, 2u64));
+    require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 20u64, 10u64));
+    require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 15u64, 3u64));
+    require_true(|mp|::prov_record_caller(@mutable bufs.prov_a, 10u64, 1u64));
+    require_true(bufs.prov_a.caller_count == 3u64);
+
+    let a20: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_a, 20u64);
+    let a15: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_a, 15u64);
+    require_true(a20.found && a20.machine == 2u64 && a20.name.len == 3u32);
+    require_true(a15.found && a15.machine == 3u64 && a15.name.len == 4u32);
+}

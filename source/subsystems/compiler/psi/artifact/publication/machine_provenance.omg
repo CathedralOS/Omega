@@ -239,7 +239,52 @@ machine shift_callers_right(
     }
 }
 
-// Insert a machine name if absent (matches Rust `TerminalMachineProvenance::name`).
+// O(1) dense 1-based probe with binary-search fallback for machine table lookup.
+machine find_machine_slot(
+    p: @TerminalMachineProvenance,
+    machine: u64,
+    machine_count: u64
+) -> u64
+    requires machine_count <= PROV_MAX_MACHINES
+    ensures result <= PROV_MAX_MACHINES
+{
+    match machine > 0u64 && machine -1u64 < machine_count {
+        true -> {
+            let slot: u64 =
+            machine -1u64;
+            match p.machines[slot].machine == machine {
+                true -> slot,
+                _ -> find_machine_lb(p, machine, 0u64, machine_count)
+            }
+        },
+        _ -> find_machine_lb(p, machine, 0u64, machine_count)
+    }
+}
+
+// O(1) dense 1-based probe with binary-search fallback for caller table lookup.
+machine find_caller_slot(
+    p: @TerminalMachineProvenance,
+    machine: u64,
+    caller_count: u64
+) -> u64
+    requires caller_count <= PROV_MAX_CALLERS
+    ensures result <= PROV_MAX_CALLERS
+{
+    match machine > 0u64 && machine -1u64 < caller_count {
+        true -> {
+            let slot: u64 =
+            machine -1u64;
+            match p.callers[slot].machine == machine {
+                true -> slot,
+                _ -> find_caller_lb(p, machine, 0u64, caller_count)
+            }
+        },
+        _ -> find_caller_lb(p, machine, 0u64, caller_count)
+    }
+}
+
+// Insert a machine name if absent (matches Rust `TerminalMachineProvenance::name`
+// with O(1) ascending tail-append fast path).
 public machine prov_name(
     p: @mutable TerminalMachineProvenance,
     machine: u64,
@@ -250,17 +295,18 @@ public machine prov_name(
     let machine_count: u64 = p.machine_count;
     match machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
         true -> {
-            let slot_index: u64 = find_machine_lb(p, machine, 0u64, machine_count);
-            match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && p.machines[slot_index].machine == machine {
+            let tail_append: bool = match machine_count == 0u64 {
                 true -> true,
-                _ ->
-                    match machine_count < PROV_MAX_MACHINES && slot_index <= machine_count {
+                _ -> p.machines[machine_count - 1u64].machine < machine
+            };
+            match tail_append {
+                true ->
+                    match machine_count < PROV_MAX_MACHINES {
                         true -> {
                             let name_span: TextSpan = prov_push_str(p, name);
                             match name_span.len as u64 == name.length {
                                 true -> {
-                                    shift_machines_right(p, slot_index, machine_count);
-                                    p.machines[slot_index] = MachineNameEntry {
+                                    p.machines[machine_count] = MachineNameEntry {
                                         machine: machine,
                                         name: name_span,
                                         has_span: has_span,
@@ -273,7 +319,34 @@ public machine prov_name(
                             }
                         },
                         _ -> false
+                    },
+                _ -> {
+                    let slot_index: u64 = find_machine_lb(p, machine, 0u64, machine_count);
+                    match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && p.machines[slot_index].machine == machine {
+                        true -> true,
+                        _ ->
+                            match machine_count < PROV_MAX_MACHINES && slot_index <= machine_count {
+                                true -> {
+                                    let name_span: TextSpan = prov_push_str(p, name);
+                                    match name_span.len as u64 == name.length {
+                                        true -> {
+                                            shift_machines_right(p, slot_index, machine_count);
+                                            p.machines[slot_index] = MachineNameEntry {
+                                                machine: machine,
+                                                name: name_span,
+                                                has_span: has_span,
+                                                span: span
+                                            };
+                                            p.machine_count = machine_count + 1u64;
+                                            true
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                _ -> false
+                            }
                     }
+                }
             }
         },
         _ -> false
@@ -291,7 +364,7 @@ machine prov_set_name(
     let machine_count: u64 = p.machine_count;
     match machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
         true -> {
-            let slot_index: u64 = find_machine_lb(p, machine, 0u64, machine_count);
+            let slot_index: u64 = find_machine_slot(p, machine, machine_count);
             match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && p.machines[slot_index].machine == machine {
                 true -> {
                     let name_span: TextSpan = prov_push_str(p, name);
@@ -312,7 +385,7 @@ machine prov_set_name(
     }
 }
 
-// Record the first caller of `machine` if absent.
+// Record the first caller of `machine` if absent (with O(1) ascending tail-append fast path).
 public machine prov_record_caller(
     p: @mutable TerminalMachineProvenance,
     machine: u64,
@@ -321,19 +394,36 @@ public machine prov_record_caller(
     let caller_count: u64 = p.caller_count;
     match machine != 0u64 && caller != 0u64 && caller_count <= PROV_MAX_CALLERS {
         true -> {
-            let slot_index: u64 = find_caller_lb(p, machine, 0u64, caller_count);
-            match slot_index < caller_count && slot_index < PROV_MAX_CALLERS && p.callers[slot_index].machine == machine {
+            let tail_append: bool = match caller_count == 0u64 {
                 true -> true,
-                _ ->
-                    match caller_count < PROV_MAX_CALLERS && slot_index <= caller_count {
+                _ -> p.callers[caller_count - 1u64].machine < machine
+            };
+            match tail_append {
+                true ->
+                    match caller_count < PROV_MAX_CALLERS {
                         true -> {
-                            shift_callers_right(p, slot_index, caller_count);
-                            p.callers[slot_index] = CallerEdge { machine: machine, caller: caller };
+                            p.callers[caller_count] = CallerEdge { machine: machine, caller: caller };
                             p.caller_count = caller_count + 1u64;
                             true
                         },
                         _ -> false
+                    },
+                _ -> {
+                    let slot_index: u64 = find_caller_lb(p, machine, 0u64, caller_count);
+                    match slot_index < caller_count && slot_index < PROV_MAX_CALLERS && p.callers[slot_index].machine == machine {
+                        true -> true,
+                        _ ->
+                            match caller_count < PROV_MAX_CALLERS && slot_index <= caller_count {
+                                true -> {
+                                    shift_callers_right(p, slot_index, caller_count);
+                                    p.callers[slot_index] = CallerEdge { machine: machine, caller: caller };
+                                    p.caller_count = caller_count + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
                     }
+                }
             }
         },
         _ -> false
@@ -347,7 +437,7 @@ public machine prov_exact_name(
     let machine_count: u64 = p.machine_count;
     match machine_count <= PROV_MAX_MACHINES {
         true -> {
-            let slot_index: u64 = find_machine_lb(p, machine, 0u64, machine_count);
+            let slot_index: u64 = find_machine_slot(p, machine, machine_count);
             match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && p.machines[slot_index].machine == machine {
                 true -> ExactNameLookup { found: true, name: p.machines[slot_index].name },
                 _ -> ExactNameLookup { found: false, name: text_span_empty() }
@@ -364,7 +454,7 @@ machine prov_caller_entry(
     let caller_count: u64 = p.caller_count;
     match caller_count <= PROV_MAX_CALLERS {
         true -> {
-            let slot_index: u64 = find_caller_lb(p, machine, 0u64, caller_count);
+            let slot_index: u64 = find_caller_slot(p, machine, caller_count);
             match slot_index < caller_count && slot_index < PROV_MAX_CALLERS && p.callers[slot_index].machine == machine {
                 true -> p.callers[slot_index].caller,
                 _ -> 0u64
@@ -409,7 +499,7 @@ public machine prov_named_ancestor(
                 let machine_count: u64 = p.machine_count;
                 match machine_count <= PROV_MAX_MACHINES {
                     true -> {
-                        let slot_index: u64 = find_machine_lb(p, current, 0u64, machine_count);
+                        let slot_index: u64 = find_machine_slot(p, current, machine_count);
                         match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && p.machines[slot_index].machine == current {
                             true -> {
                                 let entry: MachineNameEntry = p.machines[slot_index];
