@@ -1,0 +1,608 @@
+// Build declarations, canonical project/member/entry-file validation, and
+// stage root selection.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/build/inputs/declarations/build_declaration.rs`
+// - `source-rust/subsystems/compiler/build/inputs/declarations/build_request.rs`
+// - `source-rust/subsystems/compiler/build/inputs/declarations/dependencies.rs`
+// - `source-rust/subsystems/package-manager/source-acquisition/selection.rs`
+//   (`scan_canonical_path`, `source_snapshot_path_is_canonical`)
+// - `source-rust/subsystems/compiler/build/inputs/source/entry.rs`
+//   (`same_file_spelling`, `StageRoots` selection rules)
+
+public const BUILD_DECL_PACKAGE: u8 = 0u8;
+public const BUILD_DECL_APPLICATION: u8 = 1u8;
+public const BUILD_DECL_WORKSPACE: u8 = 2u8;
+public const BUILD_DECL_SHARED_LIBRARY: u8 = 3u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT: u64 = 16777216u64;
+
+public const STAGE_STATUS_OK: u8 = 0u8;
+public const STAGE_STATUS_ERR_SUCCESSOR_NOT_DIRECT_FILE: u8 = 1u8;
+public const STAGE_STATUS_ERR_MULTIPLE_BUILD_MACHINES: u8 = 2u8;
+public const STAGE_STATUS_ERR_SUCCESSOR_NO_BUILD_MACHINE: u8 = 3u8;
+
+public const STAGE_ROOT_KIND_SELECTED: u8 = 0u8;
+public const STAGE_ROOT_KIND_DIR_BUILD_OMG: u8 = 1u8;
+public const STAGE_ROOT_KIND_DIR_MAIN_OMG: u8 = 2u8;
+
+public const PRODUCT_ROOT_NONE: u8 = 0u8;
+public const PRODUCT_ROOT_SAME_AS_ENTRY: u8 = 1u8;
+public const PRODUCT_ROOT_SIBLING_MAIN_OMG: u8 = 2u8;
+public const PRODUCT_ROOT_PACKAGE_ROOT_MAIN_OMG: u8 = 3u8;
+
+public data StageSelectionInput [copy] {
+    is_successor: bool;
+    root_is_dir: bool;
+    dir_has_build_omg: bool;
+    same_canonical_spelling: bool;
+    selected_is_regular_file: bool;
+    free_build_machine_count: u64;
+    has_free_main_machine: bool;
+    candidate_main_differs_from_entry: bool;
+    candidate_main_is_file: bool;
+}
+
+public data StageSelectionOutcome [copy] {
+    status: u8;
+    resolved_entry_kind: u8;
+    has_build_root: bool;
+    product_root_kind: u8;
+}
+
+machine is_ascii_lowercase(
+    b: u8
+) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+machine is_ascii_uppercase(
+    b: u8
+) -> bool {
+    b >= 65u8 && b <= 90u8
+}
+
+machine is_ascii_alphabetic(
+    b: u8
+) -> bool {
+    is_ascii_lowercase(b) || is_ascii_uppercase(b)
+}
+
+machine is_ascii_digit(
+    b: u8
+) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+machine is_ascii_control(
+    b: u8
+) -> bool {
+    b <= 31u8 || b == 127u8
+}
+
+machine is_portable_member_byte(
+    b: u8
+) -> bool {
+    is_ascii_alphabetic(b) || is_ascii_digit(b) || b == 46u8 || b == 45u8 || b == 95u8
+}
+
+public machine build_declaration_canonical_tag(
+    kind: u8
+) -> u8 {
+    match kind {
+        0u8 -> BUILD_DECL_PACKAGE,
+        1u8 -> BUILD_DECL_APPLICATION,
+        2u8 -> BUILD_DECL_WORKSPACE,
+        _ -> BUILD_DECL_SHARED_LIBRARY
+    }
+}
+
+public machine dependency_purpose_canonical_tag(
+    purpose: u8
+) -> u8 {
+    match purpose {
+        0u8 -> PURPOSE_PRODUCT,
+        _ -> PURPOSE_BUILD
+    }
+}
+
+public machine dependency_purpose_is_product(
+    purpose: u8
+) -> bool {
+    purpose == PURPOSE_PRODUCT
+}
+
+// Mirrors `build_declaration.rs::is_snake_case` (`ProjectName::is_valid`).
+public machine project_name_is_valid(
+    bytes: @[u8]
+) -> bool {
+    transition bytes.length == 0u64 {
+        true -> false,
+        _ -> {
+            let first: u8 = bytes[0u64];
+            let last: u8 = bytes[bytes.length - 1u64];
+            transition !is_ascii_lowercase(first) || last == 95u8 {
+                true -> false,
+                _ -> scan(bytes, 0u64, false)
+            }
+        }
+    }
+    machine scan(
+        bytes: @[u8],
+        idx: u64,
+        prev_sep: bool
+    ) -> bool
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx == bytes.length {
+            true -> true,
+            _ -> {
+                let b: u8 = bytes[idx];
+                transition b == 95u8 {
+                    true -> {
+                        transition prev_sep {
+                            true -> false,
+                            _ -> scan(bytes, idx + 1u64, true)
+                        }
+                    },
+                    _ -> {
+                        transition !is_ascii_lowercase(b) && !is_ascii_digit(b) {
+                            true -> false,
+                            _ -> scan(bytes, idx + 1u64, false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine segment_is_dot_or_dotdot(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end
+    requires end <= bytes.length
+{
+    transition start < end {
+        true -> {
+            let s1: u64 = start + 1u64;
+            transition s1 == end {
+                true -> {
+                    bytes[start] == 46u8
+                },
+                _ -> {
+                    let s2: u64 = s1 + 1u64;
+                    transition s2 == end {
+                        true -> {
+                            bytes[start] == 46u8 && bytes[s1] == 46u8
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors `build_declaration.rs::WorkspaceMemberPath::is_valid`.
+public machine workspace_member_is_valid(
+    bytes: @[u8]
+) -> bool {
+    transition bytes.length == 0u64 {
+        true -> false,
+        _ -> {
+            let first: u8 = bytes[0u64];
+            let last: u8 = bytes[bytes.length - 1u64];
+            transition first == 47u8 || last == 47u8 {
+                true -> false,
+                _ -> scan(bytes, 0u64, 0u64)
+            }
+        }
+    }
+    machine scan(
+        bytes: @[u8],
+        idx: u64,
+        seg_start: u64
+    ) -> bool
+        requires seg_start <= idx
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx == bytes.length {
+            true -> {
+                let seg_len: u64 = idx - seg_start;
+                transition seg_len == 0u64 {
+                    true -> false,
+                    _ -> {
+                        !segment_is_dot_or_dotdot(bytes, seg_start, idx)
+                    }
+                }
+            },
+            _ -> {
+                let b: u8 = bytes[idx];
+                transition b == 92u8 || is_ascii_control(b) {
+                    true -> false,
+                    _ -> {
+                        transition b == 47u8 {
+                            true -> {
+                                let seg_len: u64 = idx - seg_start;
+                                transition seg_len == 0u64 || segment_is_dot_or_dotdot(bytes, seg_start, idx) {
+                                    true -> false,
+                                    _ -> scan(bytes, idx + 1u64, idx + 1u64)
+                                }
+                            },
+                            _ -> {
+                                transition !is_portable_member_byte(b) {
+                                    true -> false,
+                                    _ -> scan(bytes, idx + 1u64, seg_start)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_utf8_cont(
+    b: u8
+) -> bool {
+    b >= 128u8 && b <= 191u8
+}
+
+// Strict RFC 3629 UTF-8 validation matching `std::str::from_utf8`.
+public machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool {
+    walk(bytes, 0u64)
+    machine walk(
+        bytes: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx == bytes.length {
+            true -> true,
+            _ -> {
+                let b0: u8 = bytes[idx];
+                let i1: u64 = idx + 1u64;
+                transition b0 < 128u8 {
+                    true -> walk(bytes, i1),
+                    _ -> {
+                        transition i1 < bytes.length {
+                            true -> {
+                                let b1: u8 = bytes[i1];
+                                let i2: u64 = i1 + 1u64;
+                                transition b0 >= 194u8 && b0 <= 223u8 {
+                                    true -> {
+                                        transition is_utf8_cont(b1) {
+                                            true -> walk(bytes, i2),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> {
+                                        transition i2 < bytes.length {
+                                            true -> {
+                                                let b2: u8 = bytes[i2];
+                                                let i3: u64 = i2 + 1u64;
+                                                transition b0 >= 224u8 && b0 <= 239u8 {
+                                                    true -> {
+                                                        let ok_b1: bool = match b0 == 224u8 {
+                                                            true -> b1 >= 160u8 && b1 <= 191u8,
+                                                            _ ->
+                                                                match b0 == 237u8 {
+                                                                    true -> b1 >= 128u8 && b1 <= 159u8,
+                                                                    _ -> is_utf8_cont(b1)
+                                                                }
+                                                        };
+                                                        transition ok_b1 && is_utf8_cont(b2) {
+                                                            true -> walk(bytes, i3),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        transition b0 >= 240u8 && b0 <= 244u8 && i3 < bytes.length {
+                                                            true -> {
+                                                                let b3: u8 = bytes[i3];
+                                                                let ok_b1: bool = match b0 == 240u8 {
+                                                                    true -> b1 >= 144u8 && b1 <= 191u8,
+                                                                    _ ->
+                                                                        match b0 == 244u8 {
+                                                                            true -> b1 >= 128u8 && b1 <= 143u8,
+                                                                            _ -> is_utf8_cont(b1)
+                                                                        }
+                                                                };
+                                                                transition ok_b1 && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                                    true -> walk(bytes, i3 + 1u64),
+                                                                    _ -> false
+                                                                }
+                                                            },
+                                                            _ -> false
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine segment_has_drive_prefix(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end
+    requires end <= bytes.length
+{
+    transition start < end {
+        true -> {
+            let s1: u64 = start + 1u64;
+            transition s1 < end {
+                true -> {
+                    is_ascii_alphabetic(bytes[start]) && bytes[s1] == 58u8
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine canonical_segment_is_valid(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    reject_drive_prefix: bool
+) -> bool
+    requires start <= end
+    requires end <= bytes.length
+{
+    let len: u64 = end - start;
+    transition len == 0u64 {
+        true -> false,
+        _ -> {
+            transition segment_is_dot_or_dotdot(bytes, start, end) {
+                true -> false,
+                _ -> {
+                    transition reject_drive_prefix && segment_has_drive_prefix(bytes, start, end) {
+                        true -> false,
+                        _ -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selection.rs::scan_canonical_path`.
+public machine scan_canonical_relative(
+    relative: @[u8],
+    allow_empty: bool,
+    reject_drive_prefix: bool
+) -> bool {
+    transition relative.length > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT {
+        true -> false,
+        _ -> {
+            transition relative.length == 0u64 {
+                true -> allow_empty,
+                _ -> {
+                    transition relative[0u64] == 47u8 {
+                        true -> false,
+                        _ -> scan(relative, 0u64, 0u64, reject_drive_prefix)
+                    }
+                }
+            }
+        }
+    }
+    machine scan(
+        relative: @[u8],
+        idx: u64,
+        seg_start: u64,
+        reject_drive_prefix: bool
+    ) -> bool
+        requires seg_start <= idx
+        requires idx <= relative.length
+        terminates by relative.length - idx
+    {
+        transition idx == relative.length {
+            true -> canonical_segment_is_valid(relative, seg_start, idx, reject_drive_prefix),
+            _ -> {
+                let b: u8 = relative[idx];
+                transition b == 0u8 || b == 92u8 {
+                    true -> false,
+                    _ -> {
+                        transition b == 47u8 {
+                            true -> {
+                                transition canonical_segment_is_valid(relative, seg_start, idx, reject_drive_prefix) {
+                                    true -> scan(relative, idx + 1u64, idx + 1u64, reject_drive_prefix),
+                                    _ -> false
+                                }
+                            },
+                            _ -> scan(relative, idx + 1u64, seg_start, reject_drive_prefix)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selection.rs::source_snapshot_path_is_canonical`.
+public machine source_snapshot_relative_is_canonical(
+    relative: @[u8],
+    allow_root: bool
+) -> bool {
+    scan_canonical_relative(relative, allow_root, true) && is_valid_utf8(relative)
+}
+
+machine find_last_slash_plus_one(
+    bytes: @[u8],
+    idx: u64,
+    last_after: u64
+) -> u64
+    requires idx <= bytes.length
+    requires last_after <= idx
+    ensures result <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition idx == bytes.length {
+        true -> last_after,
+        _ -> {
+            let next_after: u64 = match bytes[idx] == 47u8 {
+                true -> idx + 1u64,
+                _ -> last_after
+            };
+            find_last_slash_plus_one(bytes, idx + 1u64, next_after)
+        }
+    }
+}
+
+// Mirrors `build_request.rs::BuildEntryPath::validate`.
+public machine build_entry_is_valid(
+    relative: @[u8]
+) -> bool {
+    transition !source_snapshot_relative_is_canonical(relative, false) {
+        true -> false,
+        _ -> {
+            let name_start: u64 = find_last_slash_plus_one(relative, 0u64, 0u64);
+            let name_len: u64 = relative.length - name_start;
+            // Must have non-empty stem before `.omg` (4 bytes), so name_len >= 5.
+            transition name_len < 5u64 {
+                true -> false,
+                _ -> {
+                    let end: u64 = relative.length;
+                    let s0: u8 = relative[end - 4u64];
+                    let s1: u8 = relative[end - 3u64];
+                    let s2: u8 = relative[end - 2u64];
+                    let s3: u8 = relative[end - 1u64];
+                    s0 == 46u8 && s1 == 111u8 && s2 == 109u8 && s3 == 103u8
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `entry.rs::same_file_spelling` with parameterized host separator byte.
+public machine same_file_spelling(
+    left: @[u8],
+    right: @[u8],
+    main_separator: u8
+) -> bool {
+    transition left.length != right.length {
+        true -> false,
+        _ -> walk(left, right, main_separator, 0u64)
+    }
+    machine walk(
+        left: @[u8],
+        right: @[u8],
+        main_separator: u8,
+        idx: u64
+    ) -> bool
+        requires idx <= left.length
+        requires left.length == right.length
+        terminates by left.length - idx
+    {
+        transition idx == left.length {
+            true -> true,
+            _ -> {
+                let lb: u8 = match left[idx] == main_separator {
+                    true -> 47u8,
+                    _ -> left[idx]
+                };
+                let rb: u8 = match right[idx] == main_separator {
+                    true -> 47u8,
+                    _ -> right[idx]
+                };
+                transition lb != rb {
+                    true -> false,
+                    _ -> walk(left, right, main_separator, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the pure decision logic of `entry.rs::StageRoots::prepare`.
+public machine select_stage_roots(
+    input: StageSelectionInput
+) -> StageSelectionOutcome {
+    let resolved_entry_kind: u8 = match !input.is_successor && input.root_is_dir {
+        true ->
+            match input.dir_has_build_omg {
+                true -> STAGE_ROOT_KIND_DIR_BUILD_OMG,
+                _ -> STAGE_ROOT_KIND_DIR_MAIN_OMG
+            },
+        _ -> STAGE_ROOT_KIND_SELECTED
+    };
+    transition input.is_successor && (!input.same_canonical_spelling || !input.selected_is_regular_file) {
+        true ->
+            StageSelectionOutcome {
+                status: STAGE_STATUS_ERR_SUCCESSOR_NOT_DIRECT_FILE,
+                resolved_entry_kind: resolved_entry_kind,
+                has_build_root: false,
+                product_root_kind: PRODUCT_ROOT_NONE
+            },
+        _ -> {
+            transition input.free_build_machine_count > 1u64 {
+                true ->
+                    StageSelectionOutcome {
+                        status: STAGE_STATUS_ERR_MULTIPLE_BUILD_MACHINES,
+                        resolved_entry_kind: resolved_entry_kind,
+                        has_build_root: false,
+                        product_root_kind: PRODUCT_ROOT_NONE
+                    },
+                _ -> {
+                    let has_build: bool = input.free_build_machine_count == 1u64;
+                    transition input.is_successor && !has_build {
+                        true ->
+                            StageSelectionOutcome {
+                                status: STAGE_STATUS_ERR_SUCCESSOR_NO_BUILD_MACHINE,
+                                resolved_entry_kind: resolved_entry_kind,
+                                has_build_root: false,
+                                product_root_kind: PRODUCT_ROOT_NONE
+                            },
+                        _ -> {
+                            let product_kind: u8 = match !has_build || input.has_free_main_machine {
+                                true -> PRODUCT_ROOT_SAME_AS_ENTRY,
+                                _ ->
+                                    match input.candidate_main_differs_from_entry && input.candidate_main_is_file {
+                                        true ->
+                                            match input.is_successor {
+                                                true -> PRODUCT_ROOT_PACKAGE_ROOT_MAIN_OMG,
+                                                _ -> PRODUCT_ROOT_SIBLING_MAIN_OMG
+                                            },
+                                        _ -> PRODUCT_ROOT_NONE
+                                    }
+                            };
+                            StageSelectionOutcome {
+                                status: STAGE_STATUS_OK,
+                                resolved_entry_kind: resolved_entry_kind,
+                                has_build_root: has_build,
+                                product_root_kind: product_kind
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
