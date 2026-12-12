@@ -425,7 +425,8 @@ machine is_zero32(
 }
 
 // Build `ProductSchemaCustody` by matching module calling-policy and entry requests
-// against Product declarations in `packet`.
+// against Product declarations in `packet`, merging duplicate requests by schema name
+// and maintaining `out.rows[0..out.count]` sorted by `identity` for binary-search lookup.
 public machine product_schema_custody_build(
     artifact: |auth|::TerminalArtifactIdentity,
     m: @SelectionModuleView,
@@ -437,10 +438,75 @@ public machine product_schema_custody_build(
     let request_count: u64 = m.schema_req_count;
     let declaration_count: u64 = packet.decl_count;
     match request_count <= 32u64 && declaration_count <= SQ_MAX_DECLS {
-        true -> build_rows(m, packet, request_count, declaration_count, 0u64, out),
+        true -> {
+            mutable row_texts: [TextSpan; 32];
+            build_rows(m, packet, request_count, declaration_count, 0u64, @mutable row_texts, out);
+        },
         _ -> {
         }
     };
+
+    machine find_existing_name(
+        m: @SelectionModuleView,
+        row_texts: @[TextSpan; 32],
+        row_count: u64,
+        req_text: TextSpan,
+        row_index: u64
+    ) -> u64
+        requires row_index <= row_count && row_count <= 32u64
+        ensures result <= 32u64
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            true ->
+                match pool_eq(@m.pool, row_texts[row_index], @m.pool, req_text) {
+                    true -> row_index,
+                    _ -> find_existing_name(m, row_texts, row_count, req_text, row_index + 1u64)
+                },
+            _ -> 32u64
+        }
+    }
+
+    machine find_identity_insert_pos(
+        out: @ProductSchemaCustody,
+        row_count: u64,
+        identity: u32,
+        row_index: u64
+    ) -> u64
+        requires row_index <= row_count && row_count <= 32u64
+        ensures result <= row_count
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            true ->
+                match out.rows[row_index].identity < identity {
+                    true -> find_identity_insert_pos(out, row_count, identity, row_index + 1u64),
+                    _ -> row_index
+                },
+            _ -> row_count
+        }
+    }
+
+    machine shift_rows_right(
+        row_texts: @mutable [TextSpan; 32],
+        out: @mutable ProductSchemaCustody,
+        insert_at: u64,
+        cursor: u64
+    )
+        requires insert_at <= cursor && cursor < 32u64
+        terminates by cursor - insert_at
+    {
+        transition cursor > insert_at {
+            true -> {
+                let prev: u64 = cursor - 1u64;
+                out.rows[cursor] = out.rows[prev];
+                row_texts[cursor] = row_texts[prev];
+                shift_rows_right(row_texts, out, insert_at, prev)
+            },
+            _ -> {
+            }
+        }
+    }
 
     machine build_rows(
         m: @SelectionModuleView,
@@ -448,6 +514,7 @@ public machine product_schema_custody_build(
         request_count: u64,
         declaration_count: u64,
         request_index: u64,
+        row_texts: @mutable [TextSpan; 32],
         out: @mutable ProductSchemaCustody
     )
         requires request_index <= request_count && request_count <= 32u64 && declaration_count <= SQ_MAX_DECLS
@@ -456,18 +523,42 @@ public machine product_schema_custody_build(
         transition request_index < request_count {
             true -> {
                 let req: SchemaRequestInfo = m.schema_reqs[request_index];
-                mutable row: SchemaDeclarationRow = SchemaDeclarationRow {
-                    identity: req.identity_index,
-                    calling_policy: req.is_calling_policy,
-                    entry: req.is_entry,
-                    has_owner: false,
-                    owner: |ds|::custody_kind(|ds|::CUSTODY_MISSING),
-                    conflicting: false
+                let current_count: u64 = out.count;
+                match current_count <= 32u64 {
+                    true -> {
+                        let existing_idx: u64 = find_existing_name(m, row_texts, current_count, req.identity_text, 0u64);
+                        match existing_idx < current_count {
+                            true -> {
+                                out.rows[existing_idx].calling_policy = out.rows[existing_idx].calling_policy || req.is_calling_policy;
+                                out.rows[existing_idx].entry = out.rows[existing_idx].entry || req.is_entry;
+                            },
+                            _ ->
+                                match current_count < 32u64 {
+                                    true -> {
+                                        mutable row: SchemaDeclarationRow = SchemaDeclarationRow {
+                                            identity: req.identity_index,
+                                            calling_policy: req.is_calling_policy,
+                                            entry: req.is_entry,
+                                            has_owner: false,
+                                            owner: |ds|::custody_kind(|ds|::CUSTODY_MISSING),
+                                            conflicting: false
+                                        };
+                                        match_decls(m, packet, req.identity_text, declaration_count, 0u64, @mutable row);
+                                        let insert_at: u64 = find_identity_insert_pos(out, current_count, row.identity, 0u64);
+                                        shift_rows_right(row_texts, out, insert_at, current_count);
+                                        out.rows[insert_at] = row;
+                                        row_texts[insert_at] = req.identity_text;
+                                        out.count = current_count + 1u64;
+                                    },
+                                    _ -> {
+                                    }
+                                }
+                        };
+                    },
+                    _ -> {
+                    }
                 };
-                match_decls(m, packet, req.identity_text, declaration_count, 0u64, @mutable row);
-                out.rows[request_index] = row;
-                out.count = request_index + 1u64;
-                build_rows(m, packet, request_count, declaration_count, request_index + 1u64, out)
+                build_rows(m, packet, request_count, declaration_count, request_index + 1u64, row_texts, out)
             },
             _ -> {
             }
@@ -530,7 +621,7 @@ public machine product_schema_custody_lookup(
         _ -> {
             let row_count: u64 = cust.count;
             match row_count <= 32u64 {
-                true -> scan(cust, row_count, schema_identity, want_entry, 0u64),
+                true -> bsearch(cust, row_count, schema_identity, want_entry, 0u64, row_count),
                 _ -> SchemaCustodyResult {
                         status: SQ_ERR_CUSTODY_REFUSED,
                         custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
@@ -539,46 +630,83 @@ public machine product_schema_custody_lookup(
         }
     }
 
-    machine scan(
+    machine bsearch(
         cust: @ProductSchemaCustody,
         row_count: u64,
         schema_identity: u32,
         want_entry: bool,
-        row_index: u64
+        lo: u64,
+        span: u64
     ) -> SchemaCustodyResult
-        requires row_index <= row_count && row_count <= 32u64
-        terminates by row_count - row_index
+        requires row_count <= 32u64
+        requires lo <= row_count
+        requires span <= row_count - lo
+        terminates by span
     {
-        transition row_index < row_count {
-            true -> {
-                let row: SchemaDeclarationRow = cust.rows[row_index];
-                let ok_kind: bool = match want_entry {
-                    true -> row.entry,
-                    _ -> row.calling_policy
-                };
-                match row.identity == schema_identity && ok_kind {
-                    true ->
-                        match row.conflicting {
-                            true -> SchemaCustodyResult {
-                                    status: SQ_ERR_CONFLICTING_CUSTODY,
-                                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
-                                },
-                            _ ->
-                                match row.has_owner {
-                                    true -> SchemaCustodyResult { status: SQ_OK, custody: row.owner },
-                                    _ -> SchemaCustodyResult {
-                                            status: SQ_ERR_CUSTODY_REFUSED,
-                                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
-                                        }
-                                }
-                        },
-                    _ -> scan(cust, row_count, schema_identity, want_entry, row_index + 1u64)
-                }
-            },
-            _ -> SchemaCustodyResult {
+        transition span == 0u64 {
+            true -> SchemaCustodyResult {
                     status: SQ_ERR_CUSTODY_REFUSED,
                     custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                },
+            _ -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half < row_count - lo {
+                    false -> SchemaCustodyResult {
+                            status: SQ_ERR_CUSTODY_REFUSED,
+                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                        },
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let row: SchemaDeclarationRow = cust.rows[mid];
+                        match row.identity == schema_identity {
+                            true -> {
+                                let ok_kind: bool = match want_entry {
+                                    true -> row.entry,
+                                    _ -> row.calling_policy
+                                };
+                                match ok_kind {
+                                    false -> SchemaCustodyResult {
+                                            status: SQ_ERR_CUSTODY_REFUSED,
+                                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                        },
+                                    true ->
+                                        match row.conflicting {
+                                            true ->
+                                                SchemaCustodyResult {
+                                                    status: SQ_ERR_CONFLICTING_CUSTODY,
+                                                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                                },
+                                            _ ->
+                                                match row.has_owner {
+                                                    true -> SchemaCustodyResult { status: SQ_OK, custody: row.owner },
+                                                    _ ->
+                                                        SchemaCustodyResult {
+                                                            status: SQ_ERR_CUSTODY_REFUSED,
+                                                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                                        }
+                                                }
+                                        }
+                                }
+                            },
+                            false ->
+                                match row.identity < schema_identity {
+                                    true -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        let rem_plus_one: u64 = span - half;
+                                        transition rem_plus_one >= 1u64 && next_lo <= row_count && rem_plus_one - 1u64 <= row_count - next_lo {
+                                            true -> bsearch(cust, row_count, schema_identity, want_entry, next_lo, rem_plus_one - 1u64),
+                                            false -> SchemaCustodyResult {
+                                                    status: SQ_ERR_CUSTODY_REFUSED,
+                                                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                                }
+                                        }
+                                    },
+                                    false -> bsearch(cust, row_count, schema_identity, want_entry, lo, half)
+                                }
+                        }
+                    }
                 }
+            }
         }
     }
 }
