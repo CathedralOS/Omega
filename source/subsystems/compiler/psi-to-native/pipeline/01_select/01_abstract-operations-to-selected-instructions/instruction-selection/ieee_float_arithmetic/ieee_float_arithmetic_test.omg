@@ -184,3 +184,48 @@ public machine test_interval_pressure_packer_float64_propagation_and_shadow_evic
     require_true(n4 == 3u64);
     require_true(live[0u64].value_id == 1u32 && live[1u64].value_id == 3u32 && live[2u64].value_id == 4u32);
 }
+
+public machine test_barrier_and_float64_zero_round_fast_exits()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    // Barrier-free CFG skips fixpoint sweep completely (0 rounds) and leaves all entries clean.
+    let blocks: [|ifa|::CfgBlockSuccessors; 3] = [
+        |ifa|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 1u64 },
+        |ifa|::CfgBlockSuccessors { succ_start: 1u64, succ_count: 1u64 },
+        |ifa|::CfgBlockSuccessors { succ_start: 2u64, succ_count: 0u64 }
+    ];
+    let succ_pool: [u64; 2] = [1u64, 2u64];
+    let no_barriers: [bool; 3] = [false, false, false];
+    mutable after_barrier: [bool; 3] = [true, true, true];
+    let barrier_rounds: u64 = |ifa|::propagate_barrier_to_block_entries(@blocks[..], @succ_pool[..], @no_barriers[..], @mutable after_barrier[..]);
+    require_true(barrier_rounds == 0u64);
+    require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64]);
+
+    // When no supported candidate has an FP use, backward propagation exits in 0 rounds.
+    mutable unseeded: [|ifa|::Float64CandidateRow; 2] = [
+        |ifa|::Float64CandidateRow {
+            value_id: 10u32,
+            origin_kind: |ifa|::ORIGIN_ENTRY_PARAM,
+            block_index: 0u32,
+            def_index: 0u32,
+            last_use_index: 0u32,
+            used_in_other_block: false,
+            has_fp_use: false,
+            unsupported: false
+        },
+        |ifa|::Float64CandidateRow {
+            value_id: 11u32,
+            origin_kind: |ifa|::ORIGIN_BLOCK_PARAM,
+            block_index: 1u32,
+            def_index: 0u32,
+            last_use_index: 0u32,
+            used_in_other_block: false,
+            has_fp_use: true,
+            unsupported: true
+        }
+    ];
+    let edges: [|ifa|::Float64BindingEdge; 1] = [|ifa|::Float64BindingEdge { arg_slot: 0u32, param_slot: 1u32 }];
+    let prop_rounds: u64 = |ifa|::propagate_float64_fp_uses(@edges[..], @mutable unseeded[..]);
+    require_true(prop_rounds == 0u64 && !unseeded[0u64].has_fp_use);
+}
