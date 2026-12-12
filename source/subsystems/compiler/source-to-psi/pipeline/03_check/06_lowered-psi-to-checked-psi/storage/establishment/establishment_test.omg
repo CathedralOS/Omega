@@ -6,8 +6,7 @@ use entry_cells.omg as ec;
 
 public trait StorageEstablishmentTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_subject_remap_recast_and_projected_domain_matching()
     satisfies StorageEstablishmentTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|est|::remap_subject_root(42u64, 42u64) == |est|::SELF_PLACE_ID);
     assert_true(|est|::remap_subject_root(42u64, 7u64) == |est|::NO_ID);
@@ -62,7 +60,6 @@ public machine test_subject_remap_recast_and_projected_domain_matching()
 public machine test_zero_case_and_zero_scalar_establishment_rules()
     satisfies StorageEstablishmentTests::run
     crashes? Trap
-    terminates?
 {
     let valid_nodes: [|est|::ZeroPathNode; 3] = [
         |est|::ZeroPathNode {
@@ -98,7 +95,6 @@ public machine test_zero_case_and_zero_scalar_establishment_rules()
 public machine test_owed_are_minted_completeness_duplicate_and_missing_detection()
     satisfies StorageEstablishmentTests::run
     crashes? Trap
-    terminates?
 {
     let ops: [|est|::OperationOwedRow; 2] = [
         |est|::OperationOwedRow { operation_id: 10u64, owed_clause_count: 2u64 },
@@ -133,7 +129,6 @@ public machine test_owed_are_minted_completeness_duplicate_and_missing_detection
 public machine test_entry_cell_frozen_crossings_and_unwritten_observation_dominance()
     satisfies StorageEstablishmentTests::run
     crashes? Trap
-    terminates?
 {
     // Mutable input with SharedRef crossing at step 0 followed by RuntimeExtent at step 1 -> frozen!
     let steps_frozen: [|ec|::ProjectionStepInfo; 2] = [

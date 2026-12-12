@@ -126,7 +126,7 @@ machine path_matches_declared_step(
     requires decl_offset <= declared_pool.length
     requires len <= declared_pool.length - decl_offset
     requires idx <= len
-    terminates?
+    terminates by len - idx
 {
     match idx < len {
         false -> true,
@@ -144,9 +144,7 @@ public machine matches_projected_qualification(
     step_count: u64,
     declared_pool: @[PathStep],
     qual: ProjectedQualification
-) -> bool
-    terminates?
-{
+) -> bool {
     match qual.path_len == step_count && step_count <= steps.length && qual.path_offset <= declared_pool.length && step_count <= declared_pool.length - qual.path_offset {
         false -> false,
         true -> path_matches_declared_step(steps, declared_pool, qual.path_offset, step_count, 0u64)
@@ -160,7 +158,7 @@ machine zero_case_prefix_step(
 ) -> bool
     requires count <= nodes.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> true,
@@ -185,9 +183,7 @@ public machine zero_case_resolved(
     leaf_is_sum: bool,
     leaf_has_zero_case: bool,
     leaf_zero_case_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match prefix_count <= prefix_nodes.length && leaf_is_sum && leaf_has_zero_case {
         false -> NO_ID,
         true ->
@@ -205,7 +201,7 @@ machine zero_scalar_prefix_step(
 ) -> bool
     requires count <= nodes.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> true,
@@ -236,9 +232,7 @@ public machine zero_scalar_allowed(
     prefix_nodes: @[ZeroPathNode],
     prefix_count: u64,
     leaf_shape: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match prefix_count <= prefix_nodes.length && leaf_shape == SHAPE_SCALAR {
         false -> false,
         true -> zero_scalar_prefix_step(prefix_nodes, prefix_count, 0u64)
@@ -259,17 +253,18 @@ machine lower_bound_data_domain(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 false -> lo,
                 true ->
                     match rows[mid].operation_id < op_id {
-                        true -> lower_bound_data_domain(rows, min_bound, mid + 1u64, hi, max_bound, op_id),
+                        true -> lower_bound_data_domain(rows, min_bound, next_lo, hi, max_bound, op_id),
                         false -> lower_bound_data_domain(rows, min_bound, lo, mid, max_bound, op_id)
                     }
             }
@@ -291,17 +286,18 @@ machine upper_bound_data_domain(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let next_lo: u64 = mid + 1u64;
+            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 false -> lo,
                 true ->
                     match rows[mid].operation_id <= op_id {
-                        true -> upper_bound_data_domain(rows, min_bound, mid + 1u64, hi, max_bound, op_id),
+                        true -> upper_bound_data_domain(rows, min_bound, next_lo, hi, max_bound, op_id),
                         false -> upper_bound_data_domain(rows, min_bound, lo, mid, max_bound, op_id)
                     }
             }
@@ -316,7 +312,7 @@ machine clear_bool_slice_step(
 ) -> u64
     requires count <= buf.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> count,
@@ -337,7 +333,7 @@ machine mark_clauses_step(
     requires end <= rows.length
     requires pos <= end
     requires owed_count <= named.length
-    terminates?
+    terminates by end - pos
 {
     match pos < end {
         false -> MINTED_OK,
@@ -365,7 +361,7 @@ machine all_clauses_named_step(
 ) -> bool
     requires owed_count <= named.length
     requires idx <= owed_count
-    terminates?
+    terminates by owed_count - idx
 {
     match idx < owed_count {
         false -> true,
@@ -384,7 +380,7 @@ machine check_owed_minted_step(
     idx: u64
 ) -> MintedCheckResult
     requires idx <= ops.length
-    terminates?
+    terminates by ops.length - idx
 {
     match idx < ops.length {
         false -> MintedCheckResult { status: MINTED_OK, failing_operation_id: 0u64 },
@@ -439,8 +435,6 @@ public machine verify_owed_are_minted(
     ops: @[OperationOwedRow],
     data_domain_sorted: @[DataDomainRow],
     named_scratch: @mutable [bool]
-) -> MintedCheckResult
-    terminates?
-{
+) -> MintedCheckResult {
     check_owed_minted_step(ops, data_domain_sorted, named_scratch, 0u64)
 }

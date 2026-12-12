@@ -97,7 +97,7 @@ machine paths_overlap_step(
     requires rlen <= segments.length - rstart
     requires offset <= llen
     requires offset <= rlen
-    terminates?
+    terminates by llen - offset
 {
     match offset < llen && offset < rlen {
         false -> true,
@@ -118,9 +118,7 @@ public machine backings_overlap(
     left: BackingPlace,
     right: BackingPlace,
     segments: @[PathSeg]
-) -> bool
-    terminates?
-{
+) -> bool {
     match left.root == right.root {
         false -> false,
         true ->
@@ -149,7 +147,7 @@ machine definitely_contains_step(
     requires istart <= segments.length
     requires olen <= segments.length - istart
     requires offset <= olen
-    terminates?
+    terminates by olen - offset
 {
     match offset < olen {
         false -> true,
@@ -168,9 +166,7 @@ public machine backing_definitely_contains(
     outer: BackingPlace,
     inner: BackingPlace,
     segments: @[PathSeg]
-) -> bool
-    terminates?
-{
+) -> bool {
     match outer.root == inner.root && outer.path_len <= inner.path_len {
         false -> false,
         true ->
@@ -191,9 +187,7 @@ public machine cleanup_write_ends(
     watched: BackingPlace,
     written: BackingPlace,
     segments: @[PathSeg]
-) -> bool
-    terminates?
-{
+) -> bool {
     match asked == ASKED_CONTENTS {
         true -> true,
         false ->
@@ -219,7 +213,7 @@ machine cleanup_untouched_step(
 ) -> bool
     requires write_count <= writes.length
     requires idx <= write_count
-    terminates?
+    terminates by write_count - idx
 {
     match idx < write_count {
         false -> true,
@@ -243,7 +237,6 @@ public machine cleanup_untouched(
     segments: @[PathSeg]
 ) -> bool
     requires write_count <= writes.length
-    terminates?
 {
     cleanup_untouched_step(writes, write_count, 0u64, watched, edge, ordinal, segments)
 }
@@ -260,7 +253,7 @@ machine cleanup_at_point_step(
 ) -> u64
     requires write_count <= writes.length
     requires idx <= write_count
-    terminates?
+    terminates by write_count - idx
 {
     match idx < write_count {
         false ->
@@ -314,7 +307,6 @@ public machine cleanup_at_point(
     segments: @[PathSeg]
 ) -> u64
     requires write_count <= writes.length
-    terminates?
 {
     let is_cleanup_point: bool = point.kind == POINT_BEFORE_CLEANUP || point.kind == POINT_AFTER_CLEANUP || point.kind == POINT_EDGE;
     match is_cleanup_point && point.block_id == block_id {
@@ -337,7 +329,7 @@ machine edge_targets_block_idx(
     requires edge_count <= edges.length
     requires idx <= edge_count
     ensures result <= edge_count
-    terminates?
+    terminates by edge_count - idx
 {
     match idx < edge_count {
         false -> edge_count,
@@ -358,7 +350,7 @@ machine zero_bool_slice(
 ) -> u64
     requires count <= buf.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         true -> {
@@ -380,7 +372,7 @@ machine mark_matching_target_edges(
     requires edge_count <= edges.length
     requires edge_count <= restored.length
     requires idx <= edge_count
-    terminates?
+    terminates by edge_count - idx
 {
     match idx < edge_count {
         false -> idx,
@@ -409,7 +401,7 @@ machine all_target_edges_restored(
     requires edge_count <= edges.length
     requires edge_count <= restored.length
     requires idx <= edge_count
-    terminates?
+    terminates by edge_count - idx
 {
     match idx < edge_count {
         false -> saw_any,
@@ -444,7 +436,7 @@ machine cleanup_arrival_step(
     requires idx <= write_count
     requires edge_count <= edges.length
     requires edge_count <= restored.length
-    terminates?
+    terminates by write_count - idx
 {
     match idx < write_count {
         false ->
@@ -518,7 +510,6 @@ public machine cleanup_arrival(
     requires write_count <= writes.length
     requires edge_count <= edges.length
     requires edge_count <= restored_scratch.length
-    terminates?
 {
     match write_count == 0u64 {
         true -> REACHED_NONE,

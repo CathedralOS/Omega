@@ -5,8 +5,7 @@ use contents.omg as ct;
 
 public trait Stage06StorageStructureTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_root_type_and_segment_shape_resolution()
     satisfies Stage06StorageStructureTests::run
     crashes? Trap
-    terminates?
 {
     // Types:
     // 1 = Record { field 1 -> Structural(2), field 2 -> Scalar(10) }
@@ -186,7 +184,6 @@ public machine test_root_type_and_segment_shape_resolution()
 public machine test_backing_pointer_prefixes_and_invalid_segments()
     satisfies Stage06StorageStructureTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|sh|::StructuralTypeDecl; 2] = [
         |sh|::StructuralTypeDecl {
@@ -273,7 +270,6 @@ public machine test_backing_pointer_prefixes_and_invalid_segments()
 public machine test_call_content_boundary_authentication()
     satisfies Stage06StorageStructureTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|sh|::StructuralTypeDecl; 2] = [
         |sh|::StructuralTypeDecl {
@@ -405,7 +401,6 @@ public machine test_call_content_boundary_authentication()
 public machine test_entry_content_and_case_snapshot_authentication()
     satisfies Stage06StorageStructureTests::run
     crashes? Trap
-    terminates?
 {
     let segs_ok: [|sh|::PathSegment; 1] = [|sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 }];
     let segs_dyn: [|sh|::PathSegment; 1] = [|sh|::PathSegment { kind: |sh|::SEG_RUNTIME_INDEX, primary: 0u64, secondary: 0u64 }];

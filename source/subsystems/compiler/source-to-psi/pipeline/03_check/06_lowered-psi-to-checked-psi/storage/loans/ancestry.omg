@@ -64,7 +64,7 @@ machine zero_u64_slice(
 ) -> u64
     requires count <= buf.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         true -> {
@@ -83,7 +83,7 @@ machine fill_obligation_index_step(
 ) -> u64
     requires formed_count <= formed.length
     requires idx <= formed_count
-    terminates?
+    terminates by formed_count - idx
 {
     match idx < formed_count {
         true -> {
@@ -108,7 +108,6 @@ public machine build_obligation_index(
     by_obligation: @mutable [u64]
 ) -> u64
     requires formed_count <= formed.length
-    terminates?
 {
     let cap: u64 = by_obligation.length;
     let _z: u64 = zero_u64_slice(by_obligation, cap, 0u64, |conf|::ABSENT_U64);
@@ -160,7 +159,7 @@ machine check_selected_parents_step(
     requires start <= selected_parents.length
     requires count <= selected_parents.length - start
     requires offset <= count
-    terminates?
+    terminates by count - offset
 {
     match offset < count {
         false -> ANC_OK_TRUE,
@@ -190,7 +189,6 @@ public machine check_selected_parents_access(
 ) -> u64
     requires formed_count <= formed.length
     requires child_idx < formed_count
-    terminates?
 {
     let child: FormedLoanNode = formed[child_idx];
     match child.selected_start <= selected_parents.length {
@@ -247,7 +245,7 @@ machine ancestry_dfs_step(
     requires formed_count <= formed.length
     requires formed_count <= visited.length
     requires depth <= stack.length
-    terminates?
+    terminates by steps_left
 {
     match depth == 0u64 {
         true -> ANC_OK_FALSE,
@@ -458,7 +456,6 @@ public machine check_loan_ancestry(
     requires child_idx < formed_count
     requires target_idx < formed_count
     requires stack.length >= 1u64
-    terminates?
 {
     let _z: u64 = zero_u64_slice(visited, formed_count, 0u64, STATE_UNVISITED);
     let target: FormedLoanNode = formed[target_idx];
@@ -494,7 +491,7 @@ machine check_release_children_step(
     requires formed_count <= visited.length
     requires released_idx < formed_count
     requires stack.length >= 1u64
-    terminates?
+    terminates by holding_count - idx
 {
     match idx < holding_count {
         false -> |conf|::CONFLICT_NONE,
@@ -542,7 +539,6 @@ public machine check_release_before_children(
     requires formed_count <= visited.length
     requires released_idx < formed_count
     requires stack.length >= 1u64
-    terminates?
 {
     check_release_children_step(released_idx, holding_loans, holding_count, 0u64, formed, formed_count, selected_parents, by_obligation, visited, stack)
 }
