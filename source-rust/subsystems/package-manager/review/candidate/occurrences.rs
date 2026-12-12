@@ -370,19 +370,10 @@ impl<'pass> PackageReviewRound<'pass> {
             .compilation_inputs_reusing(&mut self.source_bindings.root_bindings[position])
             .and_then(|inputs| inputs.with_compilation_purpose(purpose))
             .map_err(refused)?;
-        let semantic_bindings = if self.semantic_bindings_by_consumer.is_empty() {
-            Vec::new()
-        } else {
-            self.semantic_bindings_by_consumer
-                .binary_search_by(|((candidate, candidate_purpose), _)| {
-                    candidate
-                        .cmp(key)
-                        .then_with(|| candidate_purpose.cmp(&purpose))
-                })
-                .ok()
-                .map(|index| self.semantic_bindings_by_consumer[index].1.clone())
-                .unwrap_or_default()
-        };
+        let semantic_bindings =
+            lookup_consumer_semantic_bindings(self.semantic_bindings_by_consumer, key, purpose)
+                .cloned()
+                .unwrap_or_default();
         let inputs = inputs
             .with_accepted_semantic_bindings(semantic_bindings)
             .map_err(refused)?;
@@ -399,10 +390,10 @@ impl<'pass> PackageReviewRound<'pass> {
                 let dependency_identity = dependency.identity();
                 let mut resolved_package_position: Option<Option<usize>> = None;
                 for dependency_purpose in DependencyPurpose::ALL {
-                    if required_instances
-                        .binary_search(&(dependency_identity, dependency_purpose))
-                        .is_err()
-                    {
+                    if !contains_required_instance(
+                        &required_instances,
+                        (dependency_identity, dependency_purpose),
+                    ) {
                         continue;
                     }
                     let package_position = *resolved_package_position
@@ -670,4 +661,65 @@ impl<'pass> PackageReviewRound<'pass> {
             accounting: self.accounting,
         }
     }
+}
+
+fn lookup_consumer_semantic_bindings<'a>(
+    groups: &'a [(
+        (PackageKey, DependencyPurpose),
+        Vec<AcceptedSemanticBinding>,
+    )],
+    key: &PackageKey,
+    purpose: DependencyPurpose,
+) -> Option<&'a Vec<AcceptedSemanticBinding>> {
+    let ((first_key, first_purpose), first_bindings) = groups.first()?;
+    match first_key.cmp(key).then_with(|| first_purpose.cmp(&purpose)) {
+        std::cmp::Ordering::Equal => return Some(first_bindings),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = groups.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let ((last_key, last_purpose), last_bindings) = &groups[last_index];
+    match last_key.cmp(key).then_with(|| last_purpose.cmp(&purpose)) {
+        std::cmp::Ordering::Equal => return Some(last_bindings),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    groups[1..last_index]
+        .binary_search_by(|((candidate, candidate_purpose), _)| {
+            candidate
+                .cmp(key)
+                .then_with(|| candidate_purpose.cmp(&purpose))
+        })
+        .ok()
+        .map(|offset| &groups[offset + 1].1)
+}
+
+fn contains_required_instance<T: Ord>(instances: &[T], target: T) -> bool {
+    let Some(first) = instances.first() else {
+        return false;
+    };
+    match first.cmp(&target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = instances.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match instances[last_index].cmp(&target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    instances[1..last_index].binary_search(&target).is_ok()
 }

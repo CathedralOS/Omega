@@ -115,6 +115,32 @@ data BfsQueue [copy] {
     len: u64;
 }
 
+machine first_requester_edge(
+    edges: @[DependencyEdge],
+    requester: u32
+) -> u64
+    reaches none
+{
+    match edges.length == 0u64 {
+        true -> 0u64,
+        false ->
+            match edges[0u64].requester_idx >= requester {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = edges.length - 1u64;
+                    match edges[last_index].requester_idx < requester {
+                        true -> edges.length,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> edge_partition_point(edges, 1u64, last_index - 1u64, requester)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine expand_requester_edges(
     edges: @[DependencyEdge],
     ei: u64,
@@ -179,7 +205,7 @@ machine bfs_walk(
         false -> PATH_OK,
         true -> {
             let req: u32 = queue.items[pos];
-            let first: u64 = edge_partition_point(edges, 0u64, edges.length, req);
+            let first: u64 = first_requester_edge(edges, req);
             transition first <= edges.length {
                 false -> PATH_ERR_ALLOCATION_FAILED,
                 true -> {

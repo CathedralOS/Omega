@@ -182,9 +182,8 @@ pub(crate) fn resolve_package_policy_decisions(
     let mut sorted = Vec::new();
     crate::reserve!(sorted, decisions.len(), Error);
     for decision in decisions {
-        let index = subjects
-            .binary_search_by_key(&decision.subject, |(subject, _)| *subject)
-            .map_err(|_| Error::UnknownSubject(decision.subject))?;
+        let index = lookup_subject_index(&subjects, decision.subject)
+            .ok_or(Error::UnknownSubject(decision.subject))?;
         if !subjects[index].1 {
             return Err(Error::NonBlockingChange(decision.subject));
         }
@@ -216,4 +215,29 @@ pub(crate) fn resolve_package_policy_decisions(
         comparison: changes.fingerprint(),
         decisions: sorted,
     })
+}
+
+fn lookup_subject_index<S: Ord + Copy>(subjects: &[(S, bool)], target: S) -> Option<usize> {
+    let (first, _) = subjects.first()?;
+    match first.cmp(&target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = subjects.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match subjects[last_index].0.cmp(&target) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    subjects[1..last_index]
+        .binary_search_by_key(&target, |(subject, _)| *subject)
+        .ok()
+        .map(|offset| offset + 1)
 }
