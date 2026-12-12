@@ -1,0 +1,8 @@
+use undeclared_type_names_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_undeclared_type_names" };
+    _ = builder.tests.group::<|test|::Stage03UndeclaredTypeNamesTests::run>();
+}

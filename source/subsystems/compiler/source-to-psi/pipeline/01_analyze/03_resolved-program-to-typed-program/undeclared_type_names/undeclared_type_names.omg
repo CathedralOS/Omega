@@ -1,0 +1,175 @@
+// Stage 03 undeclared type name traversal, enclosing-declaration resolution,
+// and plain path validation mirroring `src/types/undeclared_type_names.rs`.
+
+public const TYPE_REF_NAMED: u8 = 0u8;
+public const TYPE_REF_GENERIC: u8 = 1u8;
+public const TYPE_REF_REFERENCE: u8 = 2u8;
+public const TYPE_REF_FIXED_ARRAY: u8 = 3u8;
+public const TYPE_REF_SLICE: u8 = 4u8;
+public const TYPE_REF_CONSTRAINED: u8 = 5u8;
+public const TYPE_REF_OTHER: u8 = 6u8;
+
+public const SYMBOL_KIND_OTHER: u8 = 0u8;
+public const SYMBOL_KIND_STATE: u8 = 1u8;
+public const SYMBOL_KIND_MACHINE: u8 = 2u8;
+public const SYMBOL_KIND_DATA: u8 = 3u8;
+
+const BYTE_COLON: u8 = 58u8;
+const BYTE_UNDERSCORE: u8 = 95u8;
+const BYTE_ZERO: u8 = 48u8;
+const BYTE_NINE: u8 = 57u8;
+const BYTE_UPPER_A: u8 = 65u8;
+const BYTE_UPPER_Z: u8 = 90u8;
+const BYTE_LOWER_A: u8 = 97u8;
+const BYTE_LOWER_Z: u8 = 122u8;
+
+public data TypeRefNode [copy] {
+    kind: u8;
+    symbol_valid: bool;
+    name_id: u64;
+    child_index: u64;
+}
+
+public data UnresolvedTypeResult [copy] {
+    found: bool;
+    name_id: u64;
+}
+
+public data SymbolParentRow [copy] {
+    kind: u8;
+    has_parent: bool;
+    parent_index: u64;
+}
+
+public data EnclosingDeclarationResult [copy] {
+    found: bool;
+    declaration_index: u64;
+}
+
+machine is_ascii_ident_byte(
+    byte_value: u8
+) -> bool {
+    byte_value == BYTE_UNDERSCORE || (byte_value >= BYTE_ZERO && byte_value <= BYTE_NINE) || (byte_value >= BYTE_UPPER_A && byte_value <= BYTE_UPPER_Z)
+        || (byte_value >= BYTE_LOWER_A && byte_value <= BYTE_LOWER_Z)
+}
+
+machine scan_plain_path_loop(
+    spelled: @[u8],
+    byte_index: u64,
+    segment_length: u64
+) -> bool
+    requires byte_index <= spelled.length
+    terminates by spelled.length - byte_index
+{
+    transition byte_index < spelled.length {
+        false -> (segment_length > 0u64),
+        true -> {
+            let current_byte: u8 = spelled[byte_index];
+            match {
+                is_ascii_ident_byte(current_byte) -> scan_plain_path_loop(spelled, byte_index + 1u64, segment_length +| 1u64),
+                current_byte == BYTE_COLON && segment_length > 0u64 && byte_index + 1u64 < spelled.length -> {
+                    match spelled[byte_index + 1u64] == BYTE_COLON {
+                        false -> false,
+                        true -> scan_plain_path_loop(spelled, byte_index + 2u64, 0u64)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors `is_plain_type_path`: non-empty `::`-separated identifier segments.
+public machine is_plain_type_path(
+    spelled: @[u8]
+) -> bool {
+    match spelled.length == 0u64 {
+        true -> false,
+        false -> scan_plain_path_loop(spelled, 0u64, 0u64)
+    }
+}
+
+machine unwrap_type_ref_loop(
+    nodes: @[TypeRefNode],
+    node_index: u64,
+    remaining_steps: u64
+) -> UnresolvedTypeResult
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 {
+        false -> UnresolvedTypeResult { found: false, name_id: 0u64 },
+        true ->
+            match node_index < nodes.length {
+                false -> UnresolvedTypeResult { found: false, name_id: 0u64 },
+                true -> {
+                    let node: TypeRefNode = nodes[node_index];
+                    match {
+                        node.kind == TYPE_REF_NAMED || node.kind == TYPE_REF_GENERIC ->
+                            match node.symbol_valid {
+                                true -> UnresolvedTypeResult { found: false, name_id: 0u64 },
+                                false -> UnresolvedTypeResult { found: true, name_id: node.name_id }
+                            },
+                        node.kind == TYPE_REF_REFERENCE || node.kind == TYPE_REF_FIXED_ARRAY || node.kind == TYPE_REF_SLICE || node.kind == TYPE_REF_CONSTRAINED ->
+                            unwrap_type_ref_loop(nodes, node.child_index, remaining_steps - 1u64),
+                        _ -> UnresolvedTypeResult { found: false, name_id: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `unresolved_name`: iteratively unwraps references, arrays, slices, and
+// constraints without entering generic arguments.
+public machine find_unresolved_type_name(
+    nodes: @[TypeRefNode],
+    root_index: u64
+) -> UnresolvedTypeResult {
+    unwrap_type_ref_loop(nodes, root_index, nodes.length)
+}
+
+machine walk_enclosing_declaration_loop(
+    symbols: @[SymbolParentRow],
+    symbol_index: u64,
+    remaining_steps: u64
+) -> EnclosingDeclarationResult
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 {
+        false -> EnclosingDeclarationResult { found: false, declaration_index: 0u64 },
+        true ->
+            match symbol_index < symbols.length {
+                false -> EnclosingDeclarationResult { found: false, declaration_index: 0u64 },
+                true -> {
+                    let row: SymbolParentRow = symbols[symbol_index];
+                    match {
+                        row.kind == SYMBOL_KIND_STATE || row.kind == SYMBOL_KIND_MACHINE || row.kind == SYMBOL_KIND_DATA ->
+                            EnclosingDeclarationResult { found: true, declaration_index: symbol_index },
+                        row.has_parent -> walk_enclosing_declaration_loop(symbols, row.parent_index, remaining_steps - 1u64),
+                        _ -> EnclosingDeclarationResult { found: false, declaration_index: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `declaration_of`: walks parent links to the nearest State, Machine, or Data.
+public machine find_enclosing_declaration(
+    symbols: @[SymbolParentRow],
+    start_symbol_index: u64
+) -> EnclosingDeclarationResult {
+    walk_enclosing_declaration_loop(symbols, start_symbol_index, symbols.length)
+}
+
+// Mirrors `names_nothing`: checks non-empty source span before path scanning and lookup.
+public machine should_record_undeclared_type_refusal(
+    span_start: u64,
+    span_end: u64,
+    spelled: @[u8],
+    lookup_not_found: bool
+) -> bool {
+    match {
+        span_start == span_end -> false,
+        !is_plain_type_path(spelled) -> false,
+        _ -> lookup_not_found
+    }
+}
