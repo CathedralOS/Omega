@@ -1,0 +1,8 @@
+use id_table_and_imports_exports_test.omg as wasm_tables_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_wasm_id_table_and_imports_exports" };
+    _ = builder.tests.group::<|wasm_tables_tests|::BackendWasmIdTableAndImportsExportsTests::run>();
+}
