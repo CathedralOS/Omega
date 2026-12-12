@@ -1,6 +1,7 @@
 //! Compose service reach from checked calls and exact static substitutions.
 //! An open callback contributes a projection, never an empty service row.
 
+use crate::body_services::union_sorted_services;
 use semantic_vocabulary::{CrashCause, InvocationSite, MachineId, ServiceId, Termination};
 use std::fmt;
 use terminal_psi::static_reach::{
@@ -161,20 +162,18 @@ fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
     items.dedup();
 }
 
-fn union<T: Ord + Clone>(target: &mut Vec<T>, source: &[T]) {
-    if source.is_empty() {
+// The accumulated row is canonical. Incoming contract rows may still
+// contain duplicates or arrive out of order.
+fn union_services(target: &mut Vec<ServiceId>, source: &[ServiceId]) {
+    if source.len() <= 4 && source.iter().all(|id| target.binary_search(id).is_ok()) {
         return;
     }
-    if target.is_empty() {
+    if source.windows(2).all(|pair| pair[0] < pair[1]) {
+        union_sorted_services(target, source);
+    } else {
         target.extend_from_slice(source);
         sort_dedup_if_needed(target);
-        return;
     }
-    if source.len() <= 4 && source.iter().all(|item| target.binary_search(item).is_ok()) {
-        return;
-    }
-    target.extend_from_slice(source);
-    sort_dedup_if_needed(target);
 }
 
 fn join(target: &mut StaticReachTerm, source: &StaticReachTerm) {
@@ -307,7 +306,7 @@ pub fn fixed_specialization_reach(
         let contract = module
             .invocation_machine_contract(call.inputs.callee, call.inputs.required_contract)
             .ok_or("fixed reach call has no exact public contract")?;
-        union(&mut fixed, &contract.published_service_ceiling);
+        union_services(&mut fixed, &contract.published_service_ceiling);
     }
     Ok(fixed)
 }
@@ -328,7 +327,7 @@ fn direct_service_reach(
         let boundary = module
             .boundary_machine(invocation.boundary)
             .ok_or("static reach call has no exact boundary contract")?;
-        union(&mut direct, &boundary.published_service_ceiling);
+        union_services(&mut direct, &boundary.published_service_ceiling);
     }
     for invocation in machine.callable_invocations() {
         let contract = module
@@ -336,7 +335,7 @@ fn direct_service_reach(
             .callables
             .contract(invocation.inputs.contract)
             .ok_or("static reach call has no exact runtime callable contract")?;
-        union(&mut direct, &contract.envelope.service_reach);
+        union_services(&mut direct, &contract.envelope.service_reach);
     }
     let mut reach = Vec::new();
     let mut pending = Vec::new();
@@ -357,7 +356,7 @@ fn direct_service_reach(
                 reach.insert(insert_at, service);
                 pending.extend_from_slice(&module.interfaces.services[index].parents);
             }
-            union(&mut direct, &reach);
+            union_services(&mut direct, &reach);
         }
     }
     Ok(direct)
@@ -1059,6 +1058,23 @@ mod tests {
         TerminalAccessor, TerminalAccessorKind, TerminalIdentityIndex, TerminalMachine,
         TerminalMachineResult,
     };
+
+    #[test]
+    fn service_union_grows_only_for_missing_ids() {
+        let [a, b, c, d, e, f] = [1, 2, 5, 9, 12, 15].map(|id| ServiceId::new(id).unwrap());
+        let mut services = Vec::with_capacity(5);
+        services.extend_from_slice(&[b, c, d]);
+        let capacity = services.capacity();
+        union_services(&mut services, &[a, c, e]);
+        assert_eq!(services, [a, b, c, d, e]);
+        assert_eq!(services.capacity(), capacity);
+        union_services(&mut services, &[a, b, c, d, e]);
+        assert_eq!(services, [a, b, c, d, e]);
+        assert_eq!(services.capacity(), capacity);
+
+        union_services(&mut services, &[f, a, f]);
+        assert_eq!(services, [a, b, c, d, e, f]);
+    }
 
     fn boundary_call_module(register_accessor_plan: bool) -> (TerminalModule, TerminalMachine) {
         let machine_id = MachineId::new(1).unwrap();
