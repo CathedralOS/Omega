@@ -21,6 +21,7 @@ use terminal_psi::{
 mod callback;
 
 mod code_layout;
+mod difference;
 mod layout_replay;
 mod scalar;
 

@@ -1,4 +1,4 @@
-//! Independent oracle for a no-argument function returning one u64 literal.
+//! Check one returned u64 literal and, with the source fixture, an exact difference.
 //! Look up each stage by its own identities and compare to the Psi definition.
 //! Neither the selector nor the encoder supplies the expected value or bytes.
 //!
@@ -292,7 +292,11 @@ impl Literal {
     }
 }
 
-fn check_all_targets(artifact: &CanonicalTerminalArtifact, literal: &Literal) {
+fn check_all_targets(
+    artifact: &CanonicalTerminalArtifact,
+    literal: &Literal,
+    difference: Option<&super::difference::Difference>,
+) {
     use TargetProfile::*;
     for profile in [
         LinuxX64,
@@ -303,28 +307,37 @@ fn check_all_targets(artifact: &CanonicalTerminalArtifact, literal: &Literal) {
         WindowsArm64,
     ] {
         let (_, _, _, admitted) = admit_fixture(artifact, false, profile);
-        // The source fixture stages its bundled functions too. Its x86-64
-        // preservation check takes 12,815 validation steps and iterations.
+        // The checked source fixture stages its bundled functions too.
         let validation_limit = if artifact.publication_metadata().is_some() {
             50000
         } else {
             10000
         };
+        let accepted = std::cell::Cell::new(None);
         let (body, _) = emit_body_with_target(
             admitted,
             profile,
             true,
             &optimization_core::PostTerminalOptimizationSelections::default(),
             validation_limit,
-            |_| {},
+            |target| {
+                accepted.set(difference.map(|operation| operation.fact(target)));
+            },
             |physical| {
                 let program = &physical.stage.program().frame.instructions;
                 assert_eq!(program.psi, artifact.manifest().semantic());
                 assert_eq!(program.machine.target, profile.native_target());
                 literal.inspect(program);
+                if let Some(operation) = difference {
+                    operation.inspect(profile, program, accepted.get().unwrap());
+                }
             },
         );
         let object = body.projection.object();
+        if let Some(operation) = difference {
+            let function = object.function_on_machine(operation.machine).unwrap();
+            operation.check_bytes(profile, function.bytes(object));
+        }
         let function = object.function_on_machine(literal.machine).unwrap();
         let bytes = function.bytes(object);
         let expected = literal.bytes(profile.native_target().architecture);
@@ -349,7 +362,7 @@ fn check_all_targets(artifact: &CanonicalTerminalArtifact, literal: &Literal) {
 fn scalar_return_preserves_the_materialized_value_and_abi_register() {
     let artifact = constant_artifact(false);
     let literal = Literal::from_psi(&artifact.semantic_module().machines[0]);
-    check_all_targets(&artifact, &literal);
+    check_all_targets(&artifact, &literal, None);
 
     if let Some(path) = std::env::var_os("OMEGA_CHECKED_SCALAR_PSI") {
         checked_scalar_return(path);
@@ -375,5 +388,10 @@ fn checked_scalar_return(path: std::ffi::OsString) {
     };
     let literal = Literal::from_psi(lookup(callee));
     assert_eq!(literal.bits, 0xabcd);
-    check_all_targets(&artifact, &literal);
+    let operation = lookup(entry).blocks[0].operations.last().unwrap();
+    let OperationKind::Call { callee, .. } = operation.kind else {
+        panic!("expected direct subtraction call")
+    };
+    let difference = super::difference::Difference::from_psi(&artifact, lookup(callee));
+    check_all_targets(&artifact, &literal, Some(&difference));
 }
