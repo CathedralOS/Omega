@@ -958,38 +958,208 @@ fn alloc_value_id(next_value_id: &mut u64) -> ValueId {
     id
 }
 
-struct DomBitset {
-    words_per_row: usize,
-    bits: Vec<u64>,
+struct DominatorTree {
+    tin: Vec<u32>,
+    tout: Vec<u32>,
 }
 
-impl DomBitset {
-    fn new(block_count: usize) -> Self {
-        let words_per_row = block_count.div_ceil(64);
-        Self {
-            words_per_row,
-            bits: vec![0u64; block_count * words_per_row],
+impl DominatorTree {
+    fn compute(
+        block_count: usize,
+        entry_index: usize,
+        rpo: &[usize],
+        in_offsets: &[usize],
+        in_edges: &[(usize, usize)],
+    ) -> Self {
+        if block_count == 0 || rpo.is_empty() {
+            return Self {
+                tin: vec![0; block_count],
+                tout: vec![0; block_count],
+            };
         }
-    }
+        if block_count == 1 {
+            return Self {
+                tin: vec![1],
+                tout: vec![2],
+            };
+        }
 
-    #[inline]
-    fn row(&self, block: usize) -> &[u64] {
-        let start = block * self.words_per_row;
-        &self.bits[start..start + self.words_per_row]
-    }
+        let mut rpo_index = vec![usize::MAX; block_count];
+        for (order_pos, &block_index) in rpo.iter().enumerate() {
+            rpo_index[block_index] = order_pos;
+        }
 
-    #[inline]
-    fn row_mut(&mut self, block: usize) -> &mut [u64] {
-        let start = block * self.words_per_row;
-        &mut self.bits[start..start + self.words_per_row]
+        let mut idom = vec![usize::MAX; block_count];
+        idom[entry_index] = entry_index;
+        let intersect = |mut left: usize, mut right: usize, idom: &[usize]| -> usize {
+            while left != right {
+                while rpo_index[left] > rpo_index[right] {
+                    left = idom[left];
+                }
+                while rpo_index[right] > rpo_index[left] {
+                    right = idom[right];
+                }
+            }
+            left
+        };
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &block_index in rpo.iter().skip(1) {
+                let mut new_idom = usize::MAX;
+                for &(pred_index, _) in
+                    &in_edges[in_offsets[block_index]..in_offsets[block_index + 1]]
+                {
+                    if idom[pred_index] != usize::MAX {
+                        new_idom = if new_idom == usize::MAX {
+                            pred_index
+                        } else {
+                            intersect(pred_index, new_idom, &idom)
+                        };
+                    }
+                }
+                if new_idom != usize::MAX && idom[block_index] != new_idom {
+                    idom[block_index] = new_idom;
+                    changed = true;
+                }
+            }
+        }
+
+        let mut child_counts = vec![0usize; block_count];
+        let mut total_children = 0usize;
+        for (block_index, &parent_index) in idom.iter().enumerate() {
+            if block_index != entry_index && parent_index != usize::MAX {
+                child_counts[parent_index] += 1;
+                total_children += 1;
+            }
+        }
+        let mut child_offsets = Vec::with_capacity(block_count + 1);
+        let mut child_cursors = Vec::with_capacity(block_count);
+        let mut running = 0usize;
+        child_offsets.push(0);
+        for &count in &child_counts {
+            child_cursors.push(running);
+            running += count;
+            child_offsets.push(running);
+        }
+        let mut child_targets = vec![0usize; total_children];
+        for (block_index, &parent_index) in idom.iter().enumerate() {
+            if block_index != entry_index && parent_index != usize::MAX {
+                let slot = child_cursors[parent_index];
+                child_targets[slot] = block_index;
+                child_cursors[parent_index] = slot + 1;
+            }
+        }
+
+        let mut tin = vec![0u32; block_count];
+        let mut tout = vec![0u32; block_count];
+        let mut timer = 1u32;
+        let mut tour_stack: Vec<(usize, usize)> = Vec::with_capacity(rpo.len());
+        tin[entry_index] = timer;
+        timer += 1;
+        tour_stack.push((entry_index, child_offsets[entry_index]));
+        while let Some((node, child_cursor)) = tour_stack.pop() {
+            let child_end = child_offsets[node + 1];
+            if child_cursor < child_end {
+                tour_stack.push((node, child_cursor + 1));
+                let child = child_targets[child_cursor];
+                tin[child] = timer;
+                timer += 1;
+                tour_stack.push((child, child_offsets[child]));
+            } else {
+                tout[node] = timer;
+                timer += 1;
+            }
+        }
+
+        Self { tin, tout }
     }
 
     #[inline]
     fn dominates(&self, dominator: usize, block: usize) -> bool {
-        let word = dominator / 64;
-        let bit = 1u64 << (dominator % 64);
-        (self.bits[block * self.words_per_row + word] & bit) != 0
+        let dom_in = self.tin[dominator];
+        let block_in = self.tin[block];
+        dom_in != 0
+            && block_in != 0
+            && dom_in <= block_in
+            && self.tout[block] <= self.tout[dominator]
     }
+}
+
+fn compute_in_call_cycle_scc(
+    block_count: usize,
+    succ_offsets: &[usize],
+    succ_edges: &[(usize, usize)],
+    has_call: &[bool],
+) -> Vec<bool> {
+    let mut in_call_cycle = vec![false; block_count];
+    let mut disc = vec![0u32; block_count];
+    let mut low = vec![0u32; block_count];
+    let mut on_stack = vec![false; block_count];
+    let mut next_disc = 1u32;
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
+    let mut tarjan_stack: Vec<usize> = Vec::new();
+    let mut scc_members: Vec<usize> = Vec::new();
+
+    for start_node in 0..block_count {
+        if disc[start_node] != 0 {
+            continue;
+        }
+        disc[start_node] = next_disc;
+        low[start_node] = next_disc;
+        next_disc += 1;
+        tarjan_stack.push(start_node);
+        on_stack[start_node] = true;
+        dfs_stack.push((start_node, succ_offsets[start_node]));
+
+        while let Some((node_ref, edge_cursor)) = dfs_stack.last_mut() {
+            let node = *node_ref;
+            if *edge_cursor < succ_offsets[node + 1] {
+                let target = succ_edges[*edge_cursor].1;
+                *edge_cursor += 1;
+                if disc[target] == 0 {
+                    disc[target] = next_disc;
+                    low[target] = next_disc;
+                    next_disc += 1;
+                    tarjan_stack.push(target);
+                    on_stack[target] = true;
+                    dfs_stack.push((target, succ_offsets[target]));
+                } else if on_stack[target] {
+                    low[node] = low[node].min(disc[target]);
+                }
+            } else {
+                dfs_stack.pop();
+                if let Some(&(parent, _)) = dfs_stack.last() {
+                    low[parent] = low[parent].min(low[node]);
+                }
+                if low[node] == disc[node] {
+                    scc_members.clear();
+                    let mut scc_has_call = false;
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        scc_has_call |= has_call[member];
+                        scc_members.push(member);
+                        if member == node {
+                            break;
+                        }
+                    }
+                    if scc_has_call {
+                        let has_cycle = scc_members.len() > 1
+                            || succ_edges[succ_offsets[node]..succ_offsets[node + 1]]
+                                .iter()
+                                .any(|&(_, target)| target == node);
+                        if has_cycle {
+                            for &member in &scc_members {
+                                in_call_cycle[member] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    in_call_cycle
 }
 
 struct CfgInfo {
@@ -999,7 +1169,7 @@ struct CfgInfo {
     in_edges: Vec<(usize, usize)>,
     rpo: Vec<usize>,
     reachable: Vec<bool>,
-    dom: DomBitset,
+    dom: DominatorTree,
     in_call_cycle: Vec<bool>,
 }
 
@@ -1108,60 +1278,8 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
     postorder.reverse();
     let rpo = postorder;
 
-    // Exact dominator bitsets over reachable nodes (flat 64-bit word rows).
-    let mut dom = DomBitset::new(n);
-    if n == 1 {
-        dom.row_mut(entry_idx)[0] = 1u64;
-    } else if n > 1 {
-        let words = dom.words_per_row;
-        let mut reachable_bits = vec![0u64; words];
-        for (b, &is_reach) in reachable.iter().enumerate() {
-            if is_reach {
-                reachable_bits[b / 64] |= 1u64 << (b % 64);
-            }
-        }
-        for (b, &is_reach) in reachable.iter().enumerate() {
-            if is_reach {
-                let row = dom.row_mut(b);
-                if b == entry_idx {
-                    row[b / 64] = 1u64 << (b % 64);
-                } else {
-                    row.copy_from_slice(&reachable_bits);
-                }
-            }
-        }
-        let mut new_dom = vec![0u64; words];
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &b in &rpo {
-                if b == entry_idx {
-                    continue;
-                }
-                new_dom.fill(u64::MAX);
-                let mut any_pred = false;
-                for &(p, _) in &in_edges[in_offsets[b]..in_offsets[b + 1]] {
-                    if !reachable[p] {
-                        continue;
-                    }
-                    any_pred = true;
-                    let pred_row = dom.row(p);
-                    for (dst, &src) in new_dom.iter_mut().zip(pred_row.iter()) {
-                        *dst &= src;
-                    }
-                }
-                if !any_pred {
-                    new_dom.fill(0);
-                }
-                new_dom[b / 64] |= 1u64 << (b % 64);
-                let cur_row = dom.row_mut(b);
-                if new_dom.as_slice() != cur_row {
-                    cur_row.copy_from_slice(&new_dom);
-                    changed = true;
-                }
-            }
-        }
-    }
+    // O(B)-space immediate dominators + Euler tour for O(1) `dominates` queries.
+    let dom = DominatorTree::compute(n, entry_idx, &rpo, &in_offsets, &in_edges);
 
     let mut has_call = vec![false; n];
     let mut any_call = false;
@@ -1180,61 +1298,11 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
             any_call = true;
         }
     }
-    let mut in_call_cycle = vec![false; n];
-    if any_call {
-        let mut fwd = vec![false; n];
-        let mut bwd = vec![false; n];
-        let mut dfs_stack: Vec<usize> = Vec::new();
-        for (c, &block_has_call) in has_call.iter().enumerate() {
-            // If `c` is already marked in a call cycle, its entire SCC was
-            // already marked by an earlier call block in the same SCC.
-            if !block_has_call || in_call_cycle[c] {
-                continue;
-            }
-            fwd.fill(false);
-            dfs_stack.clear();
-            dfs_stack.extend(
-                succ_edges[succ_offsets[c]..succ_offsets[c + 1]]
-                    .iter()
-                    .map(|&(_, s)| s),
-            );
-            while let Some(u) = dfs_stack.pop() {
-                if !fwd[u] {
-                    fwd[u] = true;
-                    for &(_, s) in &succ_edges[succ_offsets[u]..succ_offsets[u + 1]] {
-                        if !fwd[s] {
-                            dfs_stack.push(s);
-                        }
-                    }
-                }
-            }
-            if !fwd[c] {
-                continue;
-            }
-            bwd.fill(false);
-            dfs_stack.clear();
-            dfs_stack.extend(
-                in_edges[in_offsets[c]..in_offsets[c + 1]]
-                    .iter()
-                    .map(|&(p, _)| p),
-            );
-            while let Some(u) = dfs_stack.pop() {
-                if !bwd[u] {
-                    bwd[u] = true;
-                    for &(p, _) in &in_edges[in_offsets[u]..in_offsets[u + 1]] {
-                        if !bwd[p] {
-                            dfs_stack.push(p);
-                        }
-                    }
-                }
-            }
-            for i in 0..n {
-                if fwd[i] && bwd[i] {
-                    in_call_cycle[i] = true;
-                }
-            }
-        }
-    }
+    let in_call_cycle = if any_call {
+        compute_in_call_cycle_scc(n, &succ_offsets, &succ_edges, &has_call)
+    } else {
+        vec![false; n]
+    };
 
     CfgInfo {
         succ_offsets,
@@ -3662,3 +3730,64 @@ use slot_analysis::{SlotAnalysis, analyze_non_escaping_slots, collect_multi_def_
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cfg_analysis_tests {
+    use super::{DominatorTree, compute_in_call_cycle_scc};
+
+    #[test]
+    fn tarjan_scc_call_cycle_and_euler_dominator_tree_handle_loops_self_loops_and_unreachable() {
+        // 0 -> 1, 0 -> 2
+        // 1 -> 3 (call in acyclic diamond: NOT in call cycle)
+        // 2 -> 3
+        // 3 -> 4
+        // 4 -> 5, 5 -> 4 (2-block call cycle where 5 has call)
+        // 6 -> 6 (unreachable self-loop call block: IN call cycle)
+        // 7 (unreachable isolated call block: NOT in call cycle)
+        let n = 8;
+        let edges_by_node: [&[usize]; 8] = [&[1, 2], &[3], &[3], &[4], &[5], &[4], &[6], &[]];
+        let mut succ_offsets = Vec::with_capacity(n + 1);
+        let mut succ_edges = Vec::new();
+        let mut in_counts = vec![0usize; n];
+        for succs in edges_by_node {
+            succ_offsets.push(succ_edges.len());
+            for (ord, &target) in succs.iter().enumerate() {
+                succ_edges.push((ord, target));
+                in_counts[target] += 1;
+            }
+        }
+        succ_offsets.push(succ_edges.len());
+
+        let mut in_offsets = vec![0usize; n + 1];
+        for i in 0..n {
+            in_offsets[i + 1] = in_offsets[i] + in_counts[i];
+        }
+        let mut in_edges = vec![(0usize, 0usize); succ_edges.len()];
+        let mut cursors = in_offsets[..n].to_vec();
+        for u in 0..n {
+            for &(ord, v) in &succ_edges[succ_offsets[u]..succ_offsets[u + 1]] {
+                in_edges[cursors[v]] = (u, ord);
+                cursors[v] += 1;
+            }
+        }
+
+        let has_call = [false, true, false, false, false, true, true, true];
+        let in_call_cycle = compute_in_call_cycle_scc(n, &succ_offsets, &succ_edges, &has_call);
+        assert_eq!(
+            in_call_cycle,
+            vec![false, false, false, false, true, true, true, false]
+        );
+
+        let rpo = vec![0, 1, 2, 3, 4, 5];
+        let dom = DominatorTree::compute(n, 0, &rpo, &in_offsets, &in_edges);
+        assert!(dom.dominates(0, 3));
+        assert!(dom.dominates(0, 5));
+        assert!(dom.dominates(3, 5));
+        assert!(dom.dominates(4, 5));
+        assert!(!dom.dominates(1, 3));
+        assert!(!dom.dominates(2, 3));
+        assert!(!dom.dominates(5, 4));
+        assert!(!dom.dominates(0, 6));
+        assert!(!dom.dominates(6, 6));
+    }
+}

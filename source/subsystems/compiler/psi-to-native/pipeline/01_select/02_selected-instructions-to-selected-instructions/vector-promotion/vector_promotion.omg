@@ -146,8 +146,7 @@ public machine compute_dominators(
                 };
                 init_dom(num_blocks, entry_idx, reachable_mask, dom_out, b + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -223,12 +222,10 @@ public machine compute_dominators(
                 let changed: bool = sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, 0u64, false);
                 match changed {
                     true -> fixpoint(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, iter + 1u64),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -348,8 +345,7 @@ public machine compute_chunk_liveness(
                 live_in_out[block_index] = 0u64;
                 init_live(num_blocks, live_in_out, block_index + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -434,14 +430,12 @@ public machine compute_chunk_liveness(
         terminates by remaining_rounds
     {
         transition remaining_rounds == 0u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let changed: bool = sweep_reverse(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, num_blocks, false);
                 match changed {
                     true -> run_fixpoint(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, remaining_rounds - 1u64),
-                    false -> {
-                    }
+                    false -> {}
                 }
             }
         }
@@ -489,4 +483,376 @@ public machine can_skip_vec_edge_resolution(
     total_promoted_vec_param_count: u64
 ) -> bool {
     total_promoted_vec_param_count == 0u64
+}
+
+data PopSccResult [copy] {
+    tarjan_depth: u64;
+    scc_mask: u64;
+    scc_size: u64;
+}
+
+data TarjanDfsResult [copy] {
+    next_disc: u64;
+    in_call_cycle_mask: u64;
+}
+
+/// 1:1 port of `compute_in_call_cycle_scc` in `vector_promotion::analyze_cfg`:
+/// single-pass iterative Tarjan SCC over up to 64 blocks returning the exact
+/// bitmask of blocks lying on a directed cycle passing through a call block.
+public machine compute_in_call_cycle_scc(
+    num_blocks: u64,
+    succ_masks: @[u64],
+    has_call_mask: u64
+) -> u64
+    requires num_blocks <= succ_masks.length && num_blocks <= 64u64
+{
+    match num_blocks == 0u64 || has_call_mask == 0u64 {
+        true -> 0u64,
+        false -> {
+            mutable disc: [u64; 64];
+            mutable low: [u64; 64];
+            mutable on_stack: [bool; 64];
+            mutable dfs_node: [u64; 64];
+            mutable dfs_next_target: [u64; 64];
+            mutable tarjan_stack: [u64; 64];
+            init_state(@mutable disc, @mutable low, @mutable on_stack, 0u64);
+            outer_loop(
+                num_blocks,
+                succ_masks,
+                has_call_mask,
+                @mutable disc,
+                @mutable low,
+                @mutable on_stack,
+                @mutable dfs_node,
+                @mutable dfs_next_target,
+                @mutable tarjan_stack,
+                0u64,
+                1u64,
+                0u64
+            )
+        }
+    }
+
+    machine init_state(
+        disc: @mutable [u64; 64],
+        low: @mutable [u64; 64],
+        on_stack: @mutable [bool; 64],
+        block_index: u64
+    )
+        requires block_index <= 64u64
+        terminates by 64u64 - block_index
+    {
+        transition block_index < 64u64 {
+            false -> {},
+            true -> {
+                disc[block_index] = 0u64;
+                low[block_index] = 0u64;
+                on_stack[block_index] = false;
+                init_state(disc, low, on_stack, block_index + 1u64)
+            }
+        }
+    }
+
+    machine find_next_successor(
+        adj_mask: u64,
+        num_blocks: u64,
+        candidate_index: u64
+    ) -> u64
+        requires num_blocks <= 64u64 && candidate_index <= num_blocks
+        ensures result <= num_blocks
+        terminates by num_blocks - candidate_index
+    {
+        transition candidate_index < num_blocks {
+            false -> num_blocks,
+            true ->
+                match (adj_mask & bit_u64(candidate_index)) != 0u64 {
+                    true -> candidate_index,
+                    false -> find_next_successor(adj_mask, num_blocks, candidate_index + 1u64)
+                }
+        }
+    }
+
+    machine pop_scc_members(
+        root_node: u64,
+        tarjan_stack: @[u64; 64],
+        on_stack: @mutable [bool; 64],
+        tarjan_depth: u64,
+        scc_mask: u64,
+        scc_size: u64
+    ) -> PopSccResult
+        requires tarjan_depth <= 64u64 && scc_size <= 64u64
+        ensures result.tarjan_depth <= tarjan_depth
+        terminates by tarjan_depth
+    {
+        transition tarjan_depth == 0u64 {
+            true -> PopSccResult { tarjan_depth: 0u64, scc_mask: scc_mask, scc_size: scc_size },
+            false -> {
+                let top_index: u64 = tarjan_depth - 1u64;
+                let member: u64 = tarjan_stack[top_index];
+                let next_mask: u64 = match member < 64u64 {
+                    true -> {
+                        on_stack[member] = false;
+                        scc_mask | bit_u64(member)
+                    },
+                    false -> scc_mask
+                };
+                let next_size: u64 = match scc_size < 64u64 {
+                    true -> scc_size + 1u64,
+                    false -> scc_size
+                };
+                match member == root_node {
+                    true -> PopSccResult {
+                            tarjan_depth: top_index,
+                            scc_mask: next_mask,
+                            scc_size: next_size
+                        },
+                    false -> pop_scc_members(root_node, tarjan_stack, on_stack, top_index, next_mask, next_size)
+                }
+            }
+        }
+    }
+
+    machine run_tarjan_dfs(
+        num_blocks: u64,
+        succ_masks: @[u64],
+        has_call_mask: u64,
+        disc: @mutable [u64; 64],
+        low: @mutable [u64; 64],
+        on_stack: @mutable [bool; 64],
+        dfs_node: @mutable [u64; 64],
+        dfs_next_target: @mutable [u64; 64],
+        tarjan_stack: @mutable [u64; 64],
+        dfs_depth: u64,
+        tarjan_depth: u64,
+        next_disc: u64,
+        in_call_cycle_mask: u64,
+        budget: u64
+    ) -> TarjanDfsResult
+        requires num_blocks <= succ_masks.length && num_blocks <= 64u64
+        requires dfs_depth <= 64u64 && tarjan_depth <= 64u64 && next_disc <= 128u64 && budget <= 5000u64
+        ensures result.next_disc <= 128u64
+        terminates by budget
+    {
+        transition dfs_depth == 0u64 || budget == 0u64 {
+            true -> TarjanDfsResult { next_disc: next_disc, in_call_cycle_mask: in_call_cycle_mask },
+            false -> {
+                let top_index: u64 = dfs_depth - 1u64;
+                let node: u64 = dfs_node[top_index];
+                let cursor: u64 = dfs_next_target[top_index];
+                match node < num_blocks && cursor <= num_blocks {
+                    false ->
+                        run_tarjan_dfs(
+                            num_blocks,
+                            succ_masks,
+                            has_call_mask,
+                            disc,
+                            low,
+                            on_stack,
+                            dfs_node,
+                            dfs_next_target,
+                            tarjan_stack,
+                            top_index,
+                            tarjan_depth,
+                            next_disc,
+                            in_call_cycle_mask,
+                            budget - 1u64
+                        ),
+                    true -> {
+                        let target: u64 = find_next_successor(succ_masks[node], num_blocks, cursor);
+                        match target < num_blocks {
+                            true -> {
+                                dfs_next_target[top_index] = target + 1u64;
+                                match disc[target] == 0u64 && dfs_depth < 64u64 && tarjan_depth < 64u64 && next_disc < 128u64 {
+                                    true -> {
+                                        disc[target] = next_disc;
+                                        low[target] = next_disc;
+                                        tarjan_stack[tarjan_depth] = target;
+                                        on_stack[target] = true;
+                                        dfs_node[dfs_depth] = target;
+                                        dfs_next_target[dfs_depth] = 0u64;
+                                        run_tarjan_dfs(
+                                            num_blocks,
+                                            succ_masks,
+                                            has_call_mask,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            dfs_node,
+                                            dfs_next_target,
+                                            tarjan_stack,
+                                            dfs_depth + 1u64,
+                                            tarjan_depth + 1u64,
+                                            next_disc + 1u64,
+                                            in_call_cycle_mask,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false -> {
+                                        match on_stack[target] && disc[target] < low[node] {
+                                            true -> {
+                                                low[node] = disc[target];
+                                            },
+                                            false -> {}
+                                        };
+                                        run_tarjan_dfs(
+                                            num_blocks,
+                                            succ_masks,
+                                            has_call_mask,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            dfs_node,
+                                            dfs_next_target,
+                                            tarjan_stack,
+                                            dfs_depth,
+                                            tarjan_depth,
+                                            next_disc,
+                                            in_call_cycle_mask,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            false -> {
+                                match top_index > 0u64 {
+                                    true -> {
+                                        let parent: u64 = dfs_node[top_index - 1u64];
+                                        match parent < num_blocks && low[node] < low[parent] {
+                                            true -> {
+                                                low[parent] = low[node];
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                match low[node] == disc[node] {
+                                    true -> {
+                                        let popped: PopSccResult = pop_scc_members(node, tarjan_stack, on_stack, tarjan_depth, 0u64, 0u64);
+                                        let scc_has_call: bool = (popped.scc_mask & has_call_mask) != 0u64;
+                                        let has_self_loop: bool = (succ_masks[node] & bit_u64(node)) != 0u64;
+                                        let next_cycle_mask: u64 = match scc_has_call && (popped.scc_size > 1u64 || has_self_loop) {
+                                            true -> in_call_cycle_mask | popped.scc_mask,
+                                            false -> in_call_cycle_mask
+                                        };
+                                        run_tarjan_dfs(
+                                            num_blocks,
+                                            succ_masks,
+                                            has_call_mask,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            dfs_node,
+                                            dfs_next_target,
+                                            tarjan_stack,
+                                            top_index,
+                                            popped.tarjan_depth,
+                                            next_disc,
+                                            next_cycle_mask,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false ->
+                                        run_tarjan_dfs(
+                                            num_blocks,
+                                            succ_masks,
+                                            has_call_mask,
+                                            disc,
+                                            low,
+                                            on_stack,
+                                            dfs_node,
+                                            dfs_next_target,
+                                            tarjan_stack,
+                                            top_index,
+                                            tarjan_depth,
+                                            next_disc,
+                                            in_call_cycle_mask,
+                                            budget - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine outer_loop(
+        num_blocks: u64,
+        succ_masks: @[u64],
+        has_call_mask: u64,
+        disc: @mutable [u64; 64],
+        low: @mutable [u64; 64],
+        on_stack: @mutable [bool; 64],
+        dfs_node: @mutable [u64; 64],
+        dfs_next_target: @mutable [u64; 64],
+        tarjan_stack: @mutable [u64; 64],
+        start_node: u64,
+        next_disc: u64,
+        in_call_cycle_mask: u64
+    ) -> u64
+        requires num_blocks <= succ_masks.length && num_blocks <= 64u64 && start_node <= num_blocks && next_disc <= 128u64
+        terminates by num_blocks - start_node
+    {
+        transition start_node < num_blocks {
+            false -> in_call_cycle_mask,
+            true ->
+                match disc[start_node] == 0u64 && next_disc < 128u64 {
+                    false ->
+                        outer_loop(
+                            num_blocks,
+                            succ_masks,
+                            has_call_mask,
+                            disc,
+                            low,
+                            on_stack,
+                            dfs_node,
+                            dfs_next_target,
+                            tarjan_stack,
+                            start_node + 1u64,
+                            next_disc,
+                            in_call_cycle_mask
+                        ),
+                    true -> {
+                        disc[start_node] = next_disc;
+                        low[start_node] = next_disc;
+                        tarjan_stack[0u64] = start_node;
+                        on_stack[start_node] = true;
+                        dfs_node[0u64] = start_node;
+                        dfs_next_target[0u64] = 0u64;
+                        let step: TarjanDfsResult = run_tarjan_dfs(
+                            num_blocks,
+                            succ_masks,
+                            has_call_mask,
+                            disc,
+                            low,
+                            on_stack,
+                            dfs_node,
+                            dfs_next_target,
+                            tarjan_stack,
+                            1u64,
+                            1u64,
+                            next_disc + 1u64,
+                            in_call_cycle_mask,
+                            4300u64
+                        );
+                        outer_loop(
+                            num_blocks,
+                            succ_masks,
+                            has_call_mask,
+                            disc,
+                            low,
+                            on_stack,
+                            dfs_node,
+                            dfs_next_target,
+                            tarjan_stack,
+                            start_node + 1u64,
+                            step.next_disc,
+                            step.in_call_cycle_mask
+                        )
+                    }
+                }
+        }
+    }
 }
