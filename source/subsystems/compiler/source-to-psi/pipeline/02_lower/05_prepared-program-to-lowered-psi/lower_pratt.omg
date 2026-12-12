@@ -6733,8 +6733,9 @@ public machine lower_pratt_expr(
                 |lcor|::ExprResult { val_id: st.val_id, type_id: st.type_id, next_tok: st.tok },
             depth == 0 && st.mode == 2 && st.val_id > 0 && expected_ty != |psi|::TY_NONE && |psi|::strip_domains(prog, st.type_id) == |psi|::strip_domains(prog, expected_ty) ->
                 fail_dom_mm(ir, start_pos),
-            depth > 8 || st.mode > 2 || (st.mode != 0 && st.val_id == 0) || steps >= 4096 -> |lcor|::err_expr_d(ir, 174, start_pos),
-            _ -> {
+            depth > 8 || st.mode > 2 || (st.mode == 2 && depth == 0) || (st.mode != 0 && st.val_id == 0) -> |lcor|::err_expr_d(ir, 174, start_pos),
+            steps < 4096 -> {
+                let next_step: u64 = steps + 1;
                 let expected: u16 = match depth > 0 && depth <= 8 {
                     true -> |pm|::operand_type(@stack.matches[depth - 1]),
                     _ -> expected_ty
@@ -6743,7 +6744,7 @@ public machine lower_pratt_expr(
                     st.mode == 2 && depth > 0 && depth <= 8 -> {
                         let index: u64 = depth - 1;
                         let resumed: |lcor|::PrattState = |pm|::resume(src, prog, ts, st, base, @mutable stack.matches[index], ir);
-                        transition |pm|::joined(@stack.matches[index]) {
+                        match |pm|::joined(@stack.matches[index]) {
                             true -> {
                                 stack.depth = index;
                                 after_match(src, prog, ts, resumed, base, ir)
@@ -6760,8 +6761,9 @@ public machine lower_pratt_expr(
                     depth <= 8 -> step(src, prog, mono, prov, ts, st, expected, base, @mutable stack.operators[depth], ir),
                     _ -> |lcor|::PrattState { mode: 3, .. }
                 };
-                walk(src, prog, mono, prov, ts, next, expected_ty, start_pos, base, steps + 1, stack, ir)
-            }
+                walk(src, prog, mono, prov, ts, next, expected_ty, start_pos, base, next_step, stack, ir)
+            },
+            _ -> |lcor|::err_expr_d(ir, 174, start_pos)
         }
     }
 
