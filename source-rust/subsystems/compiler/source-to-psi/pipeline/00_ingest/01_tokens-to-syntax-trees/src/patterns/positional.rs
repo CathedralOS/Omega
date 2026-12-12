@@ -152,7 +152,7 @@ fn component<'tokens, 'source>(
     if input.at_contextual("_") {
         return Ok((MatchFieldAction::Waive, input.take_contextual("_")?));
     }
-    if input.at_contextual("true") || input.at_contextual("false") {
+    if !input.at_identifier() || input.at_contextual("true") || input.at_contextual("false") {
         return Err(refused());
     }
     let (binding, rest) = input.take_identifier().map_err(|_: ParseError| refused())?;

@@ -1,0 +1,240 @@
+// Stage 01 dispatch row routing, positional-arm lookahead, and flat binding subject tracking.
+// Mirrors `01_tokens-to-syntax-trees/src/patterns/{positional,rows}.rs`.
+
+public const TOK_OTHER: u8 = 0u8;
+public const TOK_TRIVIA: u8 = 1u8;
+public const TOK_LPAREN: u8 = 2u8;
+public const TOK_RPAREN: u8 = 3u8;
+public const TOK_LBRACKET: u8 = 4u8;
+public const TOK_RBRACKET: u8 = 5u8;
+public const TOK_LBRACE: u8 = 6u8;
+public const TOK_RBRACE: u8 = 7u8;
+public const TOK_COMMA: u8 = 8u8;
+public const TOK_DOT_DOT: u8 = 9u8;
+public const TOK_ARROW: u8 = 10u8;
+public const TOK_IF: u8 = 11u8;
+
+public const ROW_PATH_DECOMPOSITION: u8 = 1u8;
+public const ROW_PATH_TUPLE_PATTERN: u8 = 2u8;
+public const ROW_PATH_SUBJECTLESS_SINGLE: u8 = 3u8;
+public const ROW_PATH_SUBJECTLESS_TUPLE: u8 = 4u8;
+public const ROW_PATH_SINGLE_VALUE: u8 = 5u8;
+public const ROW_PATH_MULTI_VALUE: u8 = 6u8;
+
+public data BindingSubjectEntry [copy] {
+    name_hash: u64;
+    subject_index: u64;
+}
+
+public data RecordSubjectResult [copy] {
+    is_duplicate: bool;
+    existing_subject: u64;
+    entry_count: u64;
+}
+
+machine find_next_semantic_token_loop(
+    tokens: @[u8],
+    token_index: u64
+) -> u64
+    requires token_index <= tokens.length
+    ensures result <= tokens.length
+    terminates by (tokens.length - token_index)
+{
+    transition token_index < tokens.length {
+        false -> tokens.length,
+        true ->
+            match tokens[token_index] == TOK_TRIVIA {
+                true -> find_next_semantic_token_loop(tokens, token_index + 1u64),
+                false -> token_index
+            }
+    }
+}
+
+machine is_positional_arm_follower(
+    token: u8
+) -> bool {
+    token == TOK_ARROW || token == TOK_COMMA || token == TOK_RPAREN || token == TOK_IF
+}
+
+machine scan_positional_arm_loop(
+    tokens: @[u8],
+    token_index: u64,
+    depth: u64,
+    separated: bool,
+    rest_markers: u64,
+    semantic_count: u64
+) -> bool
+    requires token_index <= tokens.length, depth <= token_index, rest_markers <= token_index, semantic_count <= token_index
+    terminates by (tokens.length - token_index)
+{
+    transition token_index < tokens.length {
+        false -> {
+            let empty_group: bool = semantic_count == 1u64;
+            let only_rest: bool = semantic_count == 2u64 && rest_markers == 1u64;
+            separated || empty_group || only_rest
+        },
+        true -> {
+            let token: u8 = tokens[token_index];
+            match token == TOK_TRIVIA {
+                true -> scan_positional_arm_loop(tokens, token_index + 1u64, depth, separated, rest_markers, semantic_count),
+                false ->
+                    match {
+                        token == TOK_LPAREN || token == TOK_LBRACKET || token == TOK_LBRACE ->
+                            scan_positional_arm_loop(tokens, token_index + 1u64, depth + 1u64, separated, rest_markers, semantic_count + 1u64),
+                        token == TOK_RPAREN || token == TOK_RBRACKET || token == TOK_RBRACE -> {
+                            let next_depth: u64 = match depth > 0u64 {
+                                true -> depth - 1u64,
+                                false -> 0u64
+                            };
+                            match next_depth == 0u64 {
+                                true -> {
+                                    let empty_group: bool = semantic_count == 1u64;
+                                    let only_rest: bool = semantic_count == 2u64 && rest_markers == 1u64;
+                                    match separated || empty_group || only_rest {
+                                        false -> false,
+                                        true -> {
+                                            let next_semantic: u64 = find_next_semantic_token_loop(tokens, token_index + 1u64);
+                                            match next_semantic < tokens.length {
+                                                false -> true,
+                                                true -> is_positional_arm_follower(tokens[next_semantic])
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> scan_positional_arm_loop(tokens, token_index + 1u64, next_depth, separated, rest_markers, semantic_count + 1u64)
+                            }
+                        },
+                        token == TOK_COMMA && depth == 1u64 ->
+                            scan_positional_arm_loop(tokens, token_index + 1u64, depth, true, rest_markers, semantic_count + 1u64),
+                        token == TOK_DOT_DOT && depth == 1u64 ->
+                            scan_positional_arm_loop(tokens, token_index + 1u64, depth, separated, rest_markers + 1u64, semantic_count + 1u64),
+                        _ -> scan_positional_arm_loop(tokens, token_index + 1u64, depth, separated, rest_markers, semantic_count + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `positional::starts_positional_arm`: distinguishes `(a, b)`, `(..)` and `()`
+// from parenthesized expressions like `(value)` or `(low..high)`.
+public machine starts_positional_arm(
+    tokens: @[u8],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    let first_semantic: u64 = find_next_semantic_token_loop(tokens, start_index);
+    match first_semantic < tokens.length {
+        false -> false,
+        true ->
+            match tokens[first_semantic] == TOK_LPAREN {
+                false -> false,
+                true -> scan_positional_arm_loop(@tokens[first_semantic..tokens.length], 0u64, 0u64, false, 0u64, 0u64)
+            }
+    }
+}
+
+// Mirrors `parse_dispatch_row` fast-path routing without heap `Vec` allocation for single/subjectless arms.
+public machine classify_dispatch_row_path(
+    subject_count: u64,
+    starts_with_lparen: bool,
+    leading_paren_has_comma: bool,
+    is_decomposition: bool
+) -> u8 {
+    match {
+        subject_count == 1u64 && is_decomposition -> ROW_PATH_DECOMPOSITION,
+        subject_count >= 2u64 && starts_with_lparen -> ROW_PATH_TUPLE_PATTERN,
+        subject_count == 0u64 && !leading_paren_has_comma -> ROW_PATH_SUBJECTLESS_SINGLE,
+        subject_count == 0u64 -> ROW_PATH_SUBJECTLESS_TUPLE,
+        subject_count == 1u64 && !starts_with_lparen -> ROW_PATH_SINGLE_VALUE,
+        _ -> ROW_PATH_MULTI_VALUE
+    }
+}
+
+// Mirrors `Decomposition::into_parts`: skip duplicate scan when there is at most one binding and no proof selectors.
+public machine needs_arm_duplicate_check(
+    binding_count: u64,
+    proof_selector_count: u64
+) -> bool {
+    binding_count > 1u64 || (binding_count > 0u64 && proof_selector_count > 0u64)
+}
+
+machine fnv1a_bytes_loop(
+    bytes: @[u8],
+    byte_index: u64,
+    hash_state: u64
+) -> u64
+    requires byte_index <= bytes.length
+    terminates by (bytes.length - byte_index)
+{
+    transition byte_index < bytes.length {
+        false -> (hash_state ^ (hash_state >>% 32u64)),
+        true -> {
+            let mixed: u64 = (hash_state ^ (bytes[byte_index] as u64)) *% 1099511628211u64;
+            fnv1a_bytes_loop(bytes, byte_index + 1u64, mixed)
+        }
+    }
+}
+
+// Mirrors `FlatBindingSubjectSet::hash_name` FNV-1a 64-bit hash.
+public machine hash_binding_name(
+    bytes: @[u8]
+) -> u64 {
+    fnv1a_bytes_loop(bytes, 0u64, 14695981039346656037u64)
+}
+
+machine find_subject_entry_loop(
+    entries: @[BindingSubjectEntry],
+    entry_count: u64,
+    scan_index: u64,
+    name_hash: u64
+) -> u64
+    requires scan_index <= entry_count, entry_count <= entries.length
+    ensures result <= entry_count
+    terminates by (entry_count - scan_index)
+{
+    transition scan_index < entry_count {
+        false -> entry_count,
+        true ->
+            match entries[scan_index].name_hash == name_hash {
+                true -> scan_index,
+                false -> find_subject_entry_loop(entries, entry_count, scan_index + 1u64, name_hash)
+            }
+    }
+}
+
+// Mirrors `FlatBindingSubjectSet::record` for cross-subject tuple binding collision detection.
+public machine record_binding_subject(
+    entries: @mutable [BindingSubjectEntry],
+    entry_count: u64,
+    name_hash: u64,
+    subject_index: u64
+) -> RecordSubjectResult
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    let found_index: u64 = find_subject_entry_loop(entries, entry_count, 0u64, name_hash);
+    match found_index < entry_count {
+        true -> RecordSubjectResult {
+                is_duplicate: true,
+                existing_subject: entries[found_index].subject_index,
+                entry_count: entry_count
+            },
+        false ->
+            match entry_count < entries.length {
+                false -> RecordSubjectResult {
+                        is_duplicate: false,
+                        existing_subject: subject_index,
+                        entry_count: entry_count
+                    },
+                true -> {
+                    entries[entry_count] = BindingSubjectEntry { name_hash: name_hash, subject_index: subject_index };
+                    RecordSubjectResult {
+                        is_duplicate: false,
+                        existing_subject: subject_index,
+                        entry_count: entry_count + 1u64
+                    }
+                }
+            }
+    }
+}

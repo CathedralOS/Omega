@@ -1,0 +1,112 @@
+use pattern_rows.omg as pr;
+
+public data Trap {}
+
+public trait Stage01PatternRowsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_starts_positional_arm_disambiguation()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    // `(a, b) ->` -> positional arm
+    let pair_arm: [u8; 6] = [
+        |pr|::TOK_LPAREN,
+        |pr|::TOK_OTHER,
+        |pr|::TOK_COMMA,
+        |pr|::TOK_OTHER,
+        |pr|::TOK_RPAREN,
+        |pr|::TOK_ARROW
+    ];
+    assert_true(|pr|::starts_positional_arm(@pair_arm[..], 0u64));
+
+    // `(..)` at end of arm -> positional arm
+    let rest_only: [u8; 3] = [|pr|::TOK_LPAREN, |pr|::TOK_DOT_DOT, |pr|::TOK_RPAREN];
+    assert_true(|pr|::starts_positional_arm(@rest_only[..], 0u64));
+
+    // `() if` -> empty positional arm followed by guard
+    let empty_with_guard: [u8; 3] = [|pr|::TOK_LPAREN, |pr|::TOK_RPAREN, |pr|::TOK_IF];
+    assert_true(|pr|::starts_positional_arm(@empty_with_guard[..], 0u64));
+
+    // `(value) ->` -> parenthesized expression, NOT positional arm
+    let grouped_value: [u8; 4] = [
+        |pr|::TOK_LPAREN,
+        |pr|::TOK_OTHER,
+        |pr|::TOK_RPAREN,
+        |pr|::TOK_ARROW
+    ];
+    assert_true(!|pr|::starts_positional_arm(@grouped_value[..], 0u64));
+
+    // `(low..high) ->` -> parenthesized range, NOT positional arm
+    let grouped_range: [u8; 6] = [
+        |pr|::TOK_LPAREN,
+        |pr|::TOK_OTHER,
+        |pr|::TOK_DOT_DOT,
+        |pr|::TOK_OTHER,
+        |pr|::TOK_RPAREN,
+        |pr|::TOK_ARROW
+    ];
+    assert_true(!|pr|::starts_positional_arm(@grouped_range[..], 0u64));
+
+    // `(a, b) + c` -> followed by non-arm token, NOT positional arm
+    let followed_by_other: [u8; 6] = [
+        |pr|::TOK_LPAREN,
+        |pr|::TOK_OTHER,
+        |pr|::TOK_COMMA,
+        |pr|::TOK_OTHER,
+        |pr|::TOK_RPAREN,
+        |pr|::TOK_OTHER
+    ];
+    assert_true(!|pr|::starts_positional_arm(@followed_by_other[..], 0u64));
+}
+
+public machine test_dispatch_row_routing_and_binding_subject_collisions()
+    satisfies Stage01PatternRowsTests::run
+    crashes? Trap
+{
+    assert_true(|pr|::classify_dispatch_row_path(0u64, false, false, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, true, false, false) == |pr|::ROW_PATH_SUBJECTLESS_SINGLE);
+    assert_true(|pr|::classify_dispatch_row_path(0u64, true, true, false) == |pr|::ROW_PATH_SUBJECTLESS_TUPLE);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, false, false, true) == |pr|::ROW_PATH_DECOMPOSITION);
+    assert_true(|pr|::classify_dispatch_row_path(1u64, false, false, false) == |pr|::ROW_PATH_SINGLE_VALUE);
+    assert_true(|pr|::classify_dispatch_row_path(2u64, true, true, false) == |pr|::ROW_PATH_TUPLE_PATTERN);
+
+    assert_true(!|pr|::needs_arm_duplicate_check(0u64, 0u64));
+    assert_true(!|pr|::needs_arm_duplicate_check(1u64, 0u64));
+    assert_true(|pr|::needs_arm_duplicate_check(1u64, 1u64));
+    assert_true(|pr|::needs_arm_duplicate_check(2u64, 0u64));
+
+    let name_x: [u8; 1] = [120u8];
+    let name_y: [u8; 1] = [121u8];
+    let hash_x: u64 = |pr|::hash_binding_name(@name_x[..]);
+    let hash_y: u64 = |pr|::hash_binding_name(@name_y[..]);
+    assert_true(hash_x != hash_y);
+
+    let empty_entry: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry { name_hash: 0u64, subject_index: 0u64 };
+    mutable entries: [|pr|::BindingSubjectEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+
+    let after_x: |pr|::RecordSubjectResult = |pr|::record_binding_subject(@mutable entries[..], 0u64, hash_x, 0u64);
+    assert_true(!after_x.is_duplicate && after_x.entry_count == 1u64);
+
+    let after_y: |pr|::RecordSubjectResult = |pr|::record_binding_subject(@mutable entries[..], after_x.entry_count, hash_y, 1u64);
+    assert_true(!after_y.is_duplicate && after_y.entry_count == 2u64);
+
+    let dup_x: |pr|::RecordSubjectResult = |pr|::record_binding_subject(@mutable entries[..], after_y.entry_count, hash_x, 1u64);
+    assert_true(dup_x.is_duplicate && dup_x.existing_subject == 0u64 && dup_x.entry_count == 2u64);
+}
