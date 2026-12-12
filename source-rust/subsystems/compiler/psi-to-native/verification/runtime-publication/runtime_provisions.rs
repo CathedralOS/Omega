@@ -145,6 +145,7 @@ pub struct TerminalRuntimeHostProvisions<A> {
     installation: Option<psi_provider_selections::AdmittedProviderSelections>,
     host: Vec<TerminalRuntimeHostProvision>,
     host_requirements: Vec<RuntimeHostRequirement<A>>,
+    requirements_sorted_by_boundary: bool,
     borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts,
 }
 
@@ -160,6 +161,45 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
         let module = input.module();
         let boundaries = input.boundary_machines();
         let identities = &module.identities;
+        let boundary_index: Option<Vec<(BoundaryMachineId, usize)>> =
+            (host.len() > 1 && boundaries.len() > 8).then(|| {
+                let mut rows: Vec<_> = boundaries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, boundary)| (boundary.id, index))
+                    .collect();
+                if !rows.is_sorted_by_key(|row| row.0) {
+                    rows.sort_unstable_by_key(|row| row.0);
+                }
+                rows
+            });
+        let native_row_index: Option<Vec<(BoundaryMachineId, usize)>> =
+            (host.len() > 1 && native.bindings.rows.len() > 8).then(|| {
+                let mut rows: Vec<_> = native
+                    .bindings
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| (row.boundary, index))
+                    .collect();
+                if !rows.is_sorted_by_key(|row| row.0) {
+                    rows.sort_unstable_by_key(|row| row.0);
+                }
+                rows
+            });
+        let native_calling_index: Option<Vec<(&semantic_vocabulary::CallingAbiIdentity, usize)>> =
+            (host.len() > 1 && native.calling.len() > 8).then(|| {
+                let mut rows: Vec<_> = native
+                    .calling
+                    .iter()
+                    .enumerate()
+                    .map(|(index, application)| (&application.abi, index))
+                    .collect();
+                if !rows.is_sorted_by_key(|row| row.0) {
+                    rows.sort_unstable_by_key(|row| row.0);
+                }
+                rows
+            });
         let mut host_requirements = Vec::new();
         let mut cached_profile: Option<target::TargetProfile> = None;
         for provision in &mut host {
@@ -168,15 +208,31 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
             else {
                 continue;
             };
-            let mut matching = boundaries
-                .iter()
-                .filter(|boundary| boundary.id == provision.boundary);
-            let boundary = matching
-                .next()
-                .ok_or("runtime host provision lost its exact boundary declaration")?;
-            if matching.next().is_some() {
-                return Err("runtime host provision repeats its boundary declaration".into());
-            }
+            let boundary = if let Some(indexed) = &boundary_index {
+                let pos = indexed.partition_point(|row| row.0 < provision.boundary);
+                let Some(&(_, idx)) = indexed.get(pos).filter(|row| row.0 == provision.boundary)
+                else {
+                    return Err("runtime host provision lost its exact boundary declaration".into());
+                };
+                if indexed
+                    .get(pos + 1)
+                    .is_some_and(|next| next.0 == provision.boundary)
+                {
+                    return Err("runtime host provision repeats its boundary declaration".into());
+                }
+                &boundaries[idx]
+            } else {
+                let mut matching = boundaries
+                    .iter()
+                    .filter(|boundary| boundary.id == provision.boundary);
+                let boundary = matching
+                    .next()
+                    .ok_or("runtime host provision lost its exact boundary declaration")?;
+                if matching.next().is_some() {
+                    return Err("runtime host provision repeats its boundary declaration".into());
+                }
+                boundary
+            };
             if let target_vocabulary::NormalizedForeignCallMechanism::CompilerImport {
                 import,
                 requirement_identity,
@@ -212,15 +268,31 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                 continue;
             }
             let abi = module.calling_abi_identity(provision.boundary)?;
-            let mut native_rows = native
-                .bindings
-                .rows
-                .iter()
-                .filter(|row| row.boundary == boundary.id);
-            let native_row = native_rows.next();
-            if native_rows.next().is_some() {
-                return Err("runtime host provision has competing native bindings".into());
-            }
+            let native_row = if let Some(indexed) = &native_row_index {
+                let pos = indexed.partition_point(|row| row.0 < boundary.id);
+                if let Some(&(_, idx)) = indexed.get(pos).filter(|row| row.0 == boundary.id) {
+                    if indexed
+                        .get(pos + 1)
+                        .is_some_and(|next| next.0 == boundary.id)
+                    {
+                        return Err("runtime host provision has competing native bindings".into());
+                    }
+                    Some(&native.bindings.rows[idx])
+                } else {
+                    None
+                }
+            } else {
+                let mut native_rows = native
+                    .bindings
+                    .rows
+                    .iter()
+                    .filter(|row| row.boundary == boundary.id);
+                let native_row = native_rows.next();
+                if native_rows.next().is_some() {
+                    return Err("runtime host provision has competing native bindings".into());
+                }
+                native_row
+            };
             let calling_application = if let Some(row) = native_row {
                 let profile = match cached_profile {
                     Some(profile) => profile,
@@ -235,14 +307,29 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                         parsed
                     }
                 };
-                let mut applications = native
-                    .calling
-                    .iter()
-                    .filter(|application| application.abi == abi);
-                let application = applications
-                    .next()
-                    .filter(|_| applications.next().is_none())
-                    .ok_or("runtime native binding lost its unique calling application")?;
+                let application = if let Some(indexed) = &native_calling_index {
+                    let pos = indexed.partition_point(|row| row.0 < &abi);
+                    let Some(&(_, idx)) = indexed.get(pos).filter(|row| row.0 == &abi) else {
+                        return Err(
+                            "runtime native binding lost its unique calling application".into()
+                        );
+                    };
+                    if indexed.get(pos + 1).is_some_and(|next| next.0 == &abi) {
+                        return Err(
+                            "runtime native binding lost its unique calling application".into()
+                        );
+                    }
+                    &native.calling[idx]
+                } else {
+                    let mut applications = native
+                        .calling
+                        .iter()
+                        .filter(|application| application.abi == abi);
+                    applications
+                        .next()
+                        .filter(|_| applications.next().is_none())
+                        .ok_or("runtime native binding lost its unique calling application")?
+                };
                 let execution = native_binding_admission::validate_native_binding_execution(
                     row,
                     native.bindings,
@@ -329,17 +416,61 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                 native_adapter,
             });
         }
+        let requirements_sorted_by_boundary = host_requirements
+            .windows(2)
+            .all(|pair| pair[0].boundary <= pair[1].boundary);
         Ok(Self {
             selection_identities: selected.identities().clone(),
             installation: installation.cloned(),
             host,
             host_requirements,
+            requirements_sorted_by_boundary,
             borrowed_storage_layouts: input.borrowed_storage().clone(),
         })
     }
 }
 
 impl<A> TerminalRuntimeHostProvisions<A> {
+    fn first_requirement(&self, boundary: BoundaryMachineId) -> Option<&RuntimeHostRequirement<A>> {
+        if self.requirements_sorted_by_boundary {
+            let pos = self
+                .host_requirements
+                .partition_point(|row| row.boundary < boundary);
+            self.host_requirements
+                .get(pos)
+                .filter(|row| row.boundary == boundary)
+        } else {
+            self.host_requirements
+                .iter()
+                .find(|row| row.boundary == boundary)
+        }
+    }
+
+    fn unique_requirement(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Option<&RuntimeHostRequirement<A>> {
+        if self.requirements_sorted_by_boundary {
+            let pos = self
+                .host_requirements
+                .partition_point(|row| row.boundary < boundary);
+            let row = self
+                .host_requirements
+                .get(pos)
+                .filter(|row| row.boundary == boundary)?;
+            self.host_requirements
+                .get(pos + 1)
+                .is_none_or(|next| next.boundary != boundary)
+                .then_some(row)
+        } else {
+            let mut matching = self
+                .host_requirements
+                .iter()
+                .filter(|row| row.boundary == boundary);
+            matching.next().filter(|_| matching.next().is_none())
+        }
+    }
+
     /// Maps adapters in place while keeping per-boundary errors attached so an
     /// unused unsupported adapter does not fail the whole program.
     pub fn map_adapters<B>(
@@ -365,6 +496,7 @@ impl<A> TerminalRuntimeHostProvisions<A> {
                         .map(|adapter| adapter.and_then(&mut transform)),
                 })
                 .collect(),
+            requirements_sorted_by_boundary: self.requirements_sorted_by_boundary,
             borrowed_storage_layouts: self.borrowed_storage_layouts,
         }
     }
@@ -375,11 +507,7 @@ impl<A> TerminalRuntimeHostProvisions<A> {
         binding: &target_vocabulary::NormalizedForeignCallBinding,
         identities: &terminal_psi::TerminalIdentityTable,
     ) -> bool {
-        let mut matching = self
-            .host_requirements
-            .iter()
-            .filter(|row| row.boundary == declaration.id);
-        matching.next().is_some_and(|row| {
+        self.unique_requirement(declaration.id).is_some_and(|row| {
             identities.text(declaration.identity) == Some(row.boundary_identity.as_str())
                 && declaration
                     .declaration
@@ -392,16 +520,14 @@ impl<A> TerminalRuntimeHostProvisions<A> {
                     .map(|declaration| declaration.source.contract)
                     == Some(row.source_contract)
                 && &row.binding == binding
-        }) && matching.next().is_none()
+        })
     }
 
     pub fn host_calling_application(
         &self,
         boundary: BoundaryMachineId,
     ) -> Option<&calling_conventions::BoundaryCallingApplication> {
-        self.host_requirements
-            .iter()
-            .find(|row| row.boundary == boundary)?
+        self.first_requirement(boundary)?
             .calling_application
             .as_ref()
     }
@@ -443,9 +569,7 @@ impl<T> TerminalRuntimeHostProvisions<Arc<T>> {
         &self,
         boundary: BoundaryMachineId,
     ) -> Option<Result<&T, &str>> {
-        self.host_requirements
-            .iter()
-            .find(|row| row.boundary == boundary)?
+        self.first_requirement(boundary)?
             .native_adapter
             .as_ref()
             .map(|adapter| adapter.as_ref().map(Arc::as_ref).map_err(String::as_str))
