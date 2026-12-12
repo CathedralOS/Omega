@@ -405,3 +405,57 @@ public machine classify_inferred_result_kind(
         _ -> INFER_NONE
     }
 }
+
+public const CALL_STMT_DISPATCH_CODE_LAYOUT: u32 = 0u32;
+public const CALL_STMT_DISPATCH_RUNTIME_VALUE: u32 = 1u32;
+public const CALL_STMT_DISPATCH_DIRECT: u32 = 2u32;
+
+public const PROPOSITION_SYMBOL_KIND_PROPOSITION: u32 = 0u32;
+public const PROPOSITION_SYMBOL_KIND_PARAMETER: u32 = 1u32;
+public const PROPOSITION_SYMBOL_KIND_OTHER: u32 = 2u32;
+
+public const PROPOSITION_TARGET_TABLE_DECLARATIONS: u32 = 0u32;
+public const PROPOSITION_TARGET_TABLE_TYPE_PARAMETERS: u32 = 1u32;
+public const PROPOSITION_TARGET_TABLE_NONE: u32 = 2u32;
+
+// Mirrors Stage 03 `statement.rs` + `calls.rs` call statement routing:
+// check `receiver_is_empty && is_code_layout_builtin` before probing `callee_is_value`,
+// and route runtime value calls once without re-probing `callee_is_value`.
+public machine classify_call_statement_dispatch(
+    receiver_is_empty: bool,
+    is_code_layout_builtin: bool,
+    callee_is_runtime_value: bool
+) -> u32 {
+    match callee_is_runtime_value {
+        true -> CALL_STMT_DISPATCH_RUNTIME_VALUE,
+        false ->
+            match receiver_is_empty && is_code_layout_builtin {
+                true -> CALL_STMT_DISPATCH_CODE_LAYOUT,
+                false -> CALL_STMT_DISPATCH_DIRECT
+            }
+    }
+}
+
+// Mirrors Stage 03 `statement.rs::lower_local` empty pattern-field fast path.
+public machine should_allocate_local_pattern_fields(
+    has_placed_record_pattern: bool,
+    written_field_count: u64
+) -> bool {
+    has_placed_record_pattern || written_field_count > 0u64
+}
+
+// Mirrors Stage 03 `proposition.rs::lower_proposition_application` SymbolKind dispatch.
+public machine classify_proposition_target_table(
+    symbol_is_valid: bool,
+    symbol_kind: u32
+) -> u32 {
+    match symbol_is_valid {
+        false -> PROPOSITION_TARGET_TABLE_NONE,
+        true ->
+            match symbol_kind {
+                0u32 -> PROPOSITION_TARGET_TABLE_DECLARATIONS,
+                1u32 -> PROPOSITION_TARGET_TABLE_TYPE_PARAMETERS,
+                _ -> PROPOSITION_TARGET_TABLE_NONE
+            }
+    }
+}

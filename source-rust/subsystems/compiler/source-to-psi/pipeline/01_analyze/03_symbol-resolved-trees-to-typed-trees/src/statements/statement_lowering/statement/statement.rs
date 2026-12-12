@@ -25,35 +25,30 @@ impl LocalTypes {
         };
         // Prepare only this body's binders. A slot exists before its
         // initializer runs, but has no type available until publication.
-        let mut rows = program
-            .state_parameters(state)
-            .iter()
-            .filter_map(|parameter| {
-                parameter
-                    .symbol
-                    .is_valid()
-                    .then_some((parameter.symbol, None))
-            })
-            .collect::<Vec<_>>();
-        rows.extend(
-            statements
-                .iter()
-                .filter_map(binding)
-                .filter(|(symbol, _)| symbol.is_valid()),
-        );
+        let parameters = program.state_parameters(state);
+        let mut rows = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            if parameter.symbol.is_valid() {
+                rows.push((parameter.symbol, None));
+            }
+        }
         let bodies = crate::tables::resolved_statements(source);
         let declarations = &source.tables.declarations;
         for statement in statements {
-            if let StatementNode::Assembly(handle) = statement {
+            if let Some((symbol, value)) = binding(statement) {
+                if symbol.is_valid() {
+                    rows.push((symbol, value));
+                }
+            } else if let StatementNode::Assembly(handle) = statement {
                 let graph = declarations.assembly_graphs.get(*handle);
                 for block in declarations.assembly_blocks.span_or_empty(graph.blocks) {
-                    rows.extend(
-                        bodies
-                            .statements(block.statement_nodes)
-                            .iter()
-                            .filter_map(binding)
-                            .filter(|(symbol, _)| symbol.is_valid()),
-                    );
+                    for instruction in bodies.statements(block.statement_nodes) {
+                        if let Some((symbol, value)) = binding(instruction)
+                            && symbol.is_valid()
+                        {
+                            rows.push((symbol, value));
+                        }
+                    }
                 }
             }
         }
@@ -79,7 +74,7 @@ impl LocalTypes {
             owner: state.symbol,
             rows,
         };
-        for parameter in program.state_parameters(state) {
+        for parameter in parameters {
             types.insert(parameter.symbol, parameter.type_reference)?;
         }
         Ok(types)
@@ -209,11 +204,12 @@ use self::transitions::lower_transition_statement;
 use crate::expressions::result_types::ExpressionTypes;
 pub(crate) mod assembly;
 
-pub(crate) fn lower_statement(
+pub(crate) fn lower_statement_into(
     lowerer: &mut Lowerer,
     statement: &resolved::statement::StatementNode,
     closes_run: bool,
-) -> Result<Vec<typed::statement::StatementNode>, Diagnostic> {
+    out: &mut Vec<typed::statement::StatementNode>,
+) -> Result<(), Diagnostic> {
     if let resolved::statement::StatementNode::LocalData(local) = statement
         && let Some(operation) = crate::expressions::atomic_calls::update_initializer(
             lowerer.source_trees,
@@ -227,16 +223,19 @@ pub(crate) fn lower_statement(
         let assignment = operation.assignment(lowerer, &binding, local.initial_value)?;
         let binding = typed::statement::StatementNode::LocalData(binding);
         lowerer.local_types.record(&binding)?;
-        return Ok(vec![binding, assignment]);
+        out.push(binding);
+        out.push(assignment);
+        return Ok(());
     }
     if let resolved::statement::StatementNode::Assembly(handle) = statement {
-        assembly::lower(lowerer, *handle)
+        assembly::lower_into(lowerer, *handle, out)
     } else {
         let pending = lowerer.pending_blocks.len();
         let statement = lower_statement_node(lowerer, statement, closes_run)?;
         lowerer.local_types.record(&statement)?;
         complete_blocks(lowerer, pending)?;
-        Ok(vec![statement])
+        out.push(statement);
+        Ok(())
     }
 }
 
@@ -253,7 +252,7 @@ fn complete_blocks(lowerer: &mut Lowerer, first: usize) -> Result<(), Diagnostic
         let mut lowered = Vec::with_capacity(statements.len());
         let completed = (|| {
             for statement in statements {
-                lowered.extend(lower_statement(lowerer, statement, true)?);
+                lower_statement_into(lowerer, statement, true, &mut lowered)?;
             }
             Ok::<_, Diagnostic>(())
         })();
@@ -362,7 +361,9 @@ fn lower_local(
     let pattern_subject = placed
         .as_ref()
         .map_or_else(symbols::SymbolHandle::invalid, |placed| placed.record);
-    let roster = {
+    let pattern_fields = if placed.is_none() && written.is_empty() {
+        arena::HandleSpan::empty()
+    } else {
         use resolved::expression::MatchFieldAction as Authored;
         use typed::expression::{MatchFieldAction, TableMatchField};
         let action = |action: &Authored| match action {
@@ -371,7 +372,7 @@ fn lower_local(
             }
             Authored::Waive | Authored::Equal(_) => MatchFieldAction::Waive,
         };
-        match placed {
+        let roster = match placed {
             Some(placed) => placed
                 .fields
                 .iter()
@@ -391,10 +392,9 @@ fn lower_local(
                     action: action(&field.action),
                 })
                 .collect::<Vec<_>>(),
-        }
+        };
+        crate::tables::expression_table_mut(&mut lowerer.typed_trees).insert_match_fields(roster)
     };
-    let pattern_fields =
-        crate::tables::expression_table_mut(&mut lowerer.typed_trees).insert_match_fields(roster);
     let initial_value = match observed_result_slot {
         Some(value) => value,
         None => {
@@ -473,16 +473,17 @@ fn lower_statement_node(
             }),
         ),
         resolved::statement::StatementNode::Call(call)
-            if !crate::expressions::runtime_callables::callee_is_value(
-                Some(lowerer.source_trees),
-                &lowerer.source_trees.tables.bodies.expressions,
-                call.callee,
-            ) && lowerer
-                .source_trees
-                .symbols
-                .builtin_function_for_symbol(call.target_symbol)
-                == Some(symbols::BuiltinFunction::CodeLayout)
-                && call.receiver.is_empty() =>
+            if call.receiver.is_empty()
+                && lowerer
+                    .source_trees
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)
+                    == Some(symbols::BuiltinFunction::CodeLayout)
+                && !crate::expressions::runtime_callables::callee_is_value(
+                    Some(lowerer.source_trees),
+                    &lowerer.source_trees.tables.bodies.expressions,
+                    call.callee,
+                ) =>
         {
             let mut request = crate::expressions::expression::native_code_layout::lower_request(
                 Some(lowerer.source_trees),
