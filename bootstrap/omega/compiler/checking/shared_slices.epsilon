@@ -609,6 +609,45 @@ machine OmegaScalarCompiler::parameter_order(
             OmegaEntryBoundKind::StrictOrder -> identity(index, need, row, 1, 0)
             OmegaEntryBoundKind::InclusiveOrder -> identity(index, need, row, 0, 0)
             OmegaEntryBoundKind::EqualOrder -> identity(index, need, row, 0, 1)
+            OmegaEntryBoundKind::Equation{term} -> eq_successor(index, need, row, term)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_successor(index: i32, need: i32, row: OmegaEntryBound, term: i32) {
+        transition (need == 0) && (left_offset == 0) && (row.root == left) {
+            true -> eq_successor_term(index, need, self.equation_terms[term])
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_successor_term(index: i32, need: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{a, b} -> eq_successor_pair(index, need, self.equation_terms[a], self.equation_terms[b], 1)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_successor_pair(index: i32, need: i32, first: OmegaEquationTerm, second: OmegaEquationTerm, retry: i32) {
+        transition first {
+            OmegaEquationTerm::Parameter{base} -> eq_successor_const(index, need, base, second, first, retry)
+            _ -> eq_successor_retry(index, need, second, first, retry)
+        }
+    }
+    machine eq_successor_const(index: i32, need: i32, base: i32, second: OmegaEquationTerm, first: OmegaEquationTerm, retry: i32) {
+        transition second {
+            OmegaEquationTerm::Constant{step} -> eq_successor_check(index, need, base, step)
+            _ -> eq_successor_retry(index, need, second, first, retry)
+        }
+    }
+    machine eq_successor_retry(index: i32, need: i32, a: OmegaEquationTerm, b: OmegaEquationTerm, retry: i32) {
+        transition retry {
+            1 -> eq_successor_pair(index, need, a, b, 0)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_successor_check(index: i32, need: i32, base: i32, step: i32) {
+        transition ((step == 0) || (step == 1)) && (base != left) &&
+            (self.preserve_entry_place(state_index, before, base, 0) == 1) &&
+            (self.entry_order_path(state_index, base, 0, right, offset, -1, step) == 1) {
+            true -> return 1
             _ -> bound(index + 1, need)
         }
     }
@@ -1108,6 +1147,12 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValueOrder(state_index, a, b, need_strict)) == 1) ||
             (self.sum_implies_scalar_order(state_index, before, left, right, strict, guard, truth) == 1) ||
             (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1) ||
+            (((a != left) || (b != right)) &&
+                (self.derived_scalar_order(source, state_index, before, a, b, guard, truth, need_strict) == 1)) ||
+            ((need_strict == 1) && (lcell >= 0) && (rcell >= 0) &&
+                (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(lcell, loff, rcell, roff), guard, truth) == 1)) ||
+                 (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(lcell, loff, rcell, roff)) == 1)) &&
+                (self.derived_scalar_order(source, state_index, before, a, b, guard, truth, 0) == 1)) ||
             ((rcell >= 0) && (self.slice_term_proves_order(source, state_index, before, rcell, roff, left, need_strict) == 1));
     }
 }

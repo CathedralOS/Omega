@@ -50,8 +50,9 @@ machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u
     }
     machine parameter(result: i32, value: i32) {
         let slot: i32 = self.unsigned_formal(source, state, 0, result, 1);
-        transition (slot >= 0) && (self.parameter_types[slot] == 32) && (self.bound_total < 16384) {
-            true -> retain(slot, self.capture_equation_term(source, state, value, 32, 0))
+        transition (slot >= 0) && ((self.parameter_types[slot] == 32) || (self.parameter_types[slot] == 64)) &&
+            (self.bound_total < 16384) {
+            true -> retain(slot, self.capture_equation_term(source, state, value, self.parameter_types[slot], 0))
             _ -> unsupported()
         }
     }
@@ -295,7 +296,8 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
     }
     machine parameter(head: OmegaEquationHead, slot: i32) {
         transition bindings {
-            OmegaEquationBindings::Current -> return (self.immutable_integer_cell(state, slot, 32) == 1) && (self.equation_is_cell(head, slot) == 1)
+            OmegaEquationBindings::Current -> return ((self.immutable_integer_cell(state, slot, 32) == 1) ||
+                (self.immutable_integer_cell(state, slot, 64) == 1)) && (self.equation_is_cell(head, slot) == 1)
             OmegaEquationBindings::Call{first, count, target} -> argument(head, self.equation_argument(slot, first, count, target))
         }
     }
