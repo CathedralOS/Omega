@@ -98,18 +98,29 @@ pub(super) fn collect_from(
             "interrupt callee lacks physical CPU origins",
         ))?;
         let protocols = &source.protocol;
-        let frame = protocols
-            .functions
-            .iter()
-            .find(|frame| frame.machine == machine)
+        let machine_slot = usize::try_from(machine.get().saturating_sub(1)).ok();
+        let frame = machine_slot
+            .and_then(|slot| protocols.functions.get(slot))
+            .filter(|frame| frame.machine == machine)
+            .or_else(|| {
+                protocols
+                    .functions
+                    .iter()
+                    .find(|frame| frame.machine == machine)
+            })
             .ok_or(Error::Mismatch(
                 "entry callee lacks its actual frame protocol",
             ))?;
-        let frame_layout = source
-            .frame
-            .functions
-            .iter()
-            .find(|frame| frame.machine == machine)
+        let frame_layout = machine_slot
+            .and_then(|slot| source.frame.functions.get(slot))
+            .filter(|frame| frame.machine == machine)
+            .or_else(|| {
+                source
+                    .frame
+                    .functions
+                    .iter()
+                    .find(|frame| frame.machine == machine)
+            })
             .ok_or(Error::Mismatch(
                 "entry callee lacks its actual frame layout",
             ))?;
@@ -142,6 +153,7 @@ pub(super) fn collect_from(
                 "masked interrupt handler can enable nested interrupts",
             ));
         }
+        let mut encoded_cursor = encoded_rows.machine_start(machine);
         for row in function.blocks.iter().flat_map(|block| &block.instructions) {
             if let Some(fixup) = row.internal_machine_fixup() {
                 if !matches!((body.target.architecture, fixup.kind),
@@ -166,7 +178,8 @@ pub(super) fn collect_from(
                 footprint.effects(model, effects)?;
                 continue;
             }
-            let encoded = encoded_row(&encoded_rows, machine, row.instruction)
+            let encoded = encoded_rows
+                .get_with_cursor(&mut encoded_cursor, machine, row.instruction)
                 .and_then(PlacedInstructionEffects::footprint)
                 .ok_or(Error::Mismatch(
                     "interrupt instruction lacks retained encoded effects",
@@ -382,22 +395,68 @@ enum EncodedRowsIndex<'a> {
 }
 
 impl<'a> EncodedRowsIndex<'a> {
+    fn machine_start(&self, machine: MachineId) -> usize {
+        match self {
+            Self::Direct(rows) => rows.partition_point(|row| row.machine < machine),
+            Self::Sorted(rows) => rows.partition_point(|row| row.machine < machine),
+        }
+    }
+
+    fn row_at(&self, index: usize) -> Option<&'a PlacedInstructionEffects> {
+        match self {
+            Self::Direct(rows) => rows.get(index),
+            Self::Sorted(rows) => rows.get(index).copied(),
+        }
+    }
+
+    fn find_position(
+        &self,
+        machine: MachineId,
+        instruction: SelectedInstructionId,
+    ) -> Option<usize> {
+        let key = (machine, instruction);
+        match self {
+            Self::Direct(rows) => rows
+                .binary_search_by_key(&key, |row| (row.machine, row.instruction))
+                .ok(),
+            Self::Sorted(rows) => rows
+                .binary_search_by_key(&key, |row| (row.machine, row.instruction))
+                .ok(),
+        }
+    }
+
+    fn get_with_cursor(
+        &self,
+        cursor: &mut usize,
+        machine: MachineId,
+        instruction: SelectedInstructionId,
+    ) -> Option<&'a PlacedInstructionEffects> {
+        if let Some(row) = self.row_at(*cursor) {
+            if row.machine == machine && row.instruction == instruction {
+                *cursor += 1;
+                return Some(row);
+            }
+            if let Some(next) = self.row_at(*cursor + 1)
+                && next.machine == machine
+                && next.instruction == instruction
+            {
+                *cursor += 2;
+                return Some(next);
+            }
+        }
+        let position = self.find_position(machine, instruction)?;
+        *cursor = position + 1;
+        self.row_at(position)
+    }
+
+    #[cfg(test)]
     fn get(
         &self,
         machine: MachineId,
         instruction: SelectedInstructionId,
     ) -> Option<&'a PlacedInstructionEffects> {
-        let key = (machine, instruction);
-        match self {
-            Self::Direct(rows) => rows
-                .binary_search_by_key(&key, |row| (row.machine, row.instruction))
-                .ok()
-                .map(|position| &rows[position]),
-            Self::Sorted(rows) => rows
-                .binary_search_by_key(&key, |row| (row.machine, row.instruction))
-                .ok()
-                .map(|position| rows[position]),
-        }
+        let position = self.find_position(machine, instruction)?;
+        self.row_at(position)
     }
 }
 
@@ -442,6 +501,7 @@ fn index_encoded_rows<'a>(
     Ok(EncodedRowsIndex::Sorted(indexed))
 }
 
+#[cfg(test)]
 fn encoded_row<'a>(
     rows: &EncodedRowsIndex<'a>,
     machine: MachineId,

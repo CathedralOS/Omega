@@ -122,30 +122,39 @@ machine bs_row_key(
     rows: @[RowKey],
     target: RowKey,
     lo: u64,
-    hi: u64,
-    steps: u64
+    span: u64
 ) -> RowLookupResult
-    requires lo <= hi && hi <= rows.length
-    terminates by steps
+    requires lo <= rows.length && span <= rows.length - lo
+    terminates by span
 {
-    match steps == 0u64 {
-        true -> RowLookupResult { found: false, index: 0u64 },
-        false ->
-            match lo >= hi {
-                true -> RowLookupResult { found: false, index: 0u64 },
-                false -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
+    let half: u64 = span >> 1u64;
+    match half < span && half < rows.length - lo {
+        false -> RowLookupResult { found: false, index: 0u64 },
+        true -> {
+            let mid: u64 = lo + half;
+            let rem: u64 = span - half;
+            match mid < rows.length && rem >= 1u64 {
+                false -> RowLookupResult { found: false, index: 0u64 },
+                true -> {
                     let row: RowKey = rows[mid];
                     match key_equal(row, target) {
                         true -> RowLookupResult { found: true, index: mid },
-                        false ->
-                            match key_less(row, target) {
-                                true -> bs_row_key(rows, target, mid + 1u64, hi, steps - 1u64),
-                                false -> bs_row_key(rows, target, lo, mid, steps - 1u64)
+                        false -> {
+                            let right_lo: u64 = mid + 1u64;
+                            let right_span: u64 = rem - 1u64;
+                            match right_lo <= rows.length && right_span <= rows.length - right_lo {
+                                false -> RowLookupResult { found: false, index: 0u64 },
+                                true ->
+                                    match key_less(row, target) {
+                                        true -> bs_row_key(rows, target, right_lo, right_span),
+                                        false -> bs_row_key(rows, target, lo, half)
+                                    }
                             }
+                        }
                     }
                 }
             }
+        }
     }
 }
 
@@ -153,7 +162,7 @@ public machine lookup_encoded_row(
     rows: @[RowKey],
     target: RowKey
 ) -> RowLookupResult {
-    bs_row_key(rows, target, 0u64, rows.length, rows.length)
+    bs_row_key(rows, target, 0u64, rows.length)
 }
 
 public machine is_valid_internal_call_transport(
