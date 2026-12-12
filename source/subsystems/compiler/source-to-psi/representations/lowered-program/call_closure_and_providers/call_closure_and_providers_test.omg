@@ -4,8 +4,7 @@ use call_closure_and_providers.omg as ccp;
 
 public trait CallClosureAndProvidersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_call_closure_traversal_and_fail_closed()
     satisfies CallClosureAndProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let clean: |ccp|::ModuleReachFlags = |ccp|::ModuleReachFlags {
         has_callbacks: false,
@@ -85,7 +83,6 @@ machine test_call_closure_traversal_and_fail_closed()
 machine test_service_names_provider_masking_and_binder_renaming()
     satisfies CallClosureAndProvidersTests::run
     crashes? Trap
-    terminates?
 {
     // Unique non-zero name vs duplicate name vs empty (0) name.
     let names: [u32; 4] = [10u32, 20u32, 10u32, 0u32];

@@ -97,22 +97,37 @@ public machine crash_summary_init(
 machine crash_summary_lower_bound(
     tbl: @CrashSummaryTable,
     lo: u64,
-    hi: u64,
+    span: u64,
     machine_id: u64
 ) -> u64
-    requires lo <= hi && hi <= CRASH_SUMMARY_MAX_MACHINES
+    requires lo <= CRASH_SUMMARY_MAX_MACHINES
+    requires span <= CRASH_SUMMARY_MAX_MACHINES - lo
     ensures result <= CRASH_SUMMARY_MAX_MACHINES
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition tbl.rows[mid].machine_id < machine_id {
-                true -> crash_summary_lower_bound(tbl, mid + 1u64, hi, machine_id),
-                _ -> crash_summary_lower_bound(tbl, lo, mid, machine_id)
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < CRASH_SUMMARY_MAX_MACHINES - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition tbl.rows[mid].machine_id < machine_id {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= CRASH_SUMMARY_MAX_MACHINES && rem <= CRASH_SUMMARY_MAX_MACHINES - next_lo {
+                                true -> crash_summary_lower_bound(tbl, next_lo, rem, machine_id),
+                                false -> lo
+                            }
+                        },
+                        _ -> crash_summary_lower_bound(tbl, lo, half, machine_id)
+                    }
+                }
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -122,7 +137,7 @@ machine crash_summary_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < CRASH_SUMMARY_MAX_MACHINES
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -140,9 +155,7 @@ public machine crash_summary_upsert(
     tbl: @mutable CrashSummaryTable,
     machine_id: u64,
     route_mask: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let len: u64 = tbl.len;
     transition len <= CRASH_SUMMARY_MAX_MACHINES {
         false -> false,
@@ -215,9 +228,7 @@ public machine crash_summary_routes(
     tbl: @CrashSummaryTable,
     machine_id: u64,
     published_mask: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let len: u64 = match tbl.len <= CRASH_SUMMARY_MAX_MACHINES {
         true -> tbl.len,
         _ -> CRASH_SUMMARY_MAX_MACHINES

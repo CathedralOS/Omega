@@ -105,9 +105,7 @@ machine mp_slice_eq_u64(
     len: u64,
     other: @[u64; 32],
     other_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition len == other_len && start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start && other_len <= MP_MAX_SCRATCH {
         true -> cmp(buf, start, len, other, 0u64),
         _ -> false
@@ -120,8 +118,8 @@ machine mp_slice_eq_u64(
         other: @[u64; 32],
         i: u64
     ) -> bool
-        requires start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start && len <= MP_MAX_SCRATCH
-        terminates?
+        requires i <= len && start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start && len <= MP_MAX_SCRATCH
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -140,9 +138,7 @@ machine mp_intern_u64_span(
     buf_len: @mutable u64,
     items: @[u64; 32],
     item_len: u64
-) -> PropSpan
-    terminates?
-{
+) -> PropSpan {
     transition item_len == 0u64 || item_len > MP_MAX_SCRATCH {
         true -> prop_span_empty(),
         _ -> {
@@ -162,10 +158,10 @@ machine mp_intern_u64_span(
         item_len: u64,
         start: u64
     ) -> PropSpan
-        requires cur_len <= MP_MAX_INPUTS && item_len <= MP_MAX_SCRATCH
-        terminates?
+        requires start <= cur_len && cur_len <= MP_MAX_INPUTS && item_len <= MP_MAX_SCRATCH
+        terminates by cur_len - start
     {
-        transition start <= cur_len && item_len <= cur_len - start {
+        transition start < cur_len && item_len <= cur_len - start {
             true -> {
                 transition mp_slice_eq_u64(buf, start, item_len, items, item_len) {
                     true -> PropSpan { start: start, len: item_len },
@@ -192,8 +188,8 @@ machine mp_intern_u64_span(
         item_len: u64,
         i: u64
     )
-        requires cur_len <= MP_MAX_INPUTS && item_len <= MP_MAX_INPUTS - cur_len && item_len <= MP_MAX_SCRATCH
-        terminates?
+        requires i <= item_len && cur_len <= MP_MAX_INPUTS && item_len <= MP_MAX_INPUTS - cur_len && item_len <= MP_MAX_SCRATCH
+        terminates by item_len - i
     {
         transition i < item_len {
             true -> {
@@ -210,9 +206,7 @@ machine mp_insert_sorted_unique(
     scratch: @mutable [u64; 32],
     len: @mutable u64,
     val: u64
-)
-    terminates?
-{
+) {
     let cur: u64 = match $len <= MP_MAX_SCRATCH {
         true -> $len,
         _ -> MP_MAX_SCRATCH
@@ -238,9 +232,9 @@ machine mp_insert_sorted_unique(
         val: u64,
         i: u64
     ) -> u64
-        requires cur <= MP_MAX_SCRATCH
+        requires i <= cur && cur <= MP_MAX_SCRATCH
         ensures result <= cur
-        terminates?
+        terminates by cur - i
     {
         transition i < cur {
             true -> {
@@ -258,8 +252,8 @@ machine mp_insert_sorted_unique(
         pos: u64,
         j: u64
     )
-        requires j < MP_MAX_SCRATCH
-        terminates?
+        requires pos <= j && j < MP_MAX_SCRATCH
+        terminates by j - pos
     {
         transition j > pos {
             true -> {
@@ -275,9 +269,7 @@ machine mp_insert_sorted_unique(
 public machine mp_find_node(
     mp: @MachinePropositions,
     node: PropNode
-) -> u64
-    terminates?
-{
+) -> u64 {
     let limit: u64 = match mp.node_len <= MP_MAX_NODES {
         true -> mp.node_len,
         _ -> MP_MAX_NODES
@@ -290,8 +282,8 @@ public machine mp_find_node(
         i: u64,
         limit: u64
     ) -> u64
-        requires limit <= MP_MAX_NODES
-        terminates?
+        requires i <= limit && limit <= MP_MAX_NODES
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -309,9 +301,7 @@ machine mp_intern_node_with_inputs(
     mp: @mutable MachinePropositions,
     node: PropNode,
     inputs: PropInputs
-) -> u64
-    terminates?
-{
+) -> u64 {
     let existing: u64 = mp_find_node(mp, node);
     match existing != MP_INVALID_FACT {
         true -> existing,
@@ -331,35 +321,27 @@ machine mp_intern_node_with_inputs(
 
 public machine mp_intern_truth(
     mp: @mutable MachinePropositions
-) -> u64
-    terminates?
-{
+) -> u64 {
     mp_intern_node_with_inputs(mp, PropNode { kind: NODE_TRUTH, a: 0u64, b: 0u64 }, PropInputs { span: prop_span_empty(), complete: true })
 }
 
 public machine mp_intern_falsehood(
     mp: @mutable MachinePropositions
-) -> u64
-    terminates?
-{
+) -> u64 {
     mp_intern_node_with_inputs(mp, PropNode { kind: NODE_FALSEHOOD, a: 0u64, b: 0u64 }, PropInputs { span: prop_span_empty(), complete: true })
 }
 
 public machine mp_intern_atom(
     mp: @mutable MachinePropositions,
     prop_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     mp_intern_node_with_inputs(mp, PropNode { kind: NODE_ATOM, a: prop_id, b: 0u64 }, PropInputs { span: prop_span_empty(), complete: false })
 }
 
 public machine mp_intern_decl_identity(
     mp: @mutable MachinePropositions,
     decl_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     mp_intern_node_with_inputs(mp, PropNode { kind: NODE_DECLARATION_IDENTITY, a: decl_id, b: 0u64 }, PropInputs { span: prop_span_empty(), complete: false })
 }
 
@@ -368,9 +350,7 @@ public machine mp_intern_binary_values(
     kind: u8,
     left_val: u64,
     right_val: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let node: PropNode = PropNode { kind: kind, a: left_val, b: right_val };
     let existing: u64 = mp_find_node(mp, node);
     match existing != MP_INVALID_FACT {
@@ -398,9 +378,7 @@ machine mp_combine_child_inputs(
     mp: @mutable MachinePropositions,
     parts: @[u64; 32],
     part_len: u64
-) -> PropInputs
-    terminates?
-{
+) -> PropInputs {
     let limit: u64 = match part_len <= MP_MAX_SCRATCH {
         true -> part_len,
         _ -> MP_MAX_SCRATCH
@@ -451,8 +429,8 @@ machine mp_combine_child_inputs(
         i: u64,
         acc: InspectSummary
     ) -> InspectSummary
-        requires limit <= MP_MAX_SCRATCH && node_limit <= MP_MAX_NODES
-        terminates?
+        requires i <= limit && limit <= MP_MAX_SCRATCH && node_limit <= MP_MAX_NODES
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -509,8 +487,8 @@ machine mp_combine_child_inputs(
         slen: @mutable u64,
         i: u64
     )
-        requires limit <= MP_MAX_SCRATCH && node_limit <= MP_MAX_NODES
-        terminates?
+        requires i <= limit && limit <= MP_MAX_SCRATCH && node_limit <= MP_MAX_NODES
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -542,8 +520,8 @@ machine mp_combine_child_inputs(
         slen: @mutable u64,
         k: u64
     )
-        requires start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start
-        terminates?
+        requires k <= len && start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start
+        terminates by len - k
     {
         transition k < len {
             true -> {
@@ -561,9 +539,7 @@ public machine mp_intern_conjunction(
     mp: @mutable MachinePropositions,
     parts: @[u64; 32],
     part_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let mspan: PropSpan = mp_intern_u64_span(@mutable mp.members, @mutable mp.member_len, parts, part_len);
     let node: PropNode = PropNode { kind: NODE_CONJUNCTION, a: mspan.start, b: mspan.len };
     let existing: u64 = mp_find_node(mp, node);
@@ -580,9 +556,7 @@ public machine mp_intern_implication(
     mp: @mutable MachinePropositions,
     premise: u64,
     conclusion: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let node: PropNode = PropNode { kind: NODE_IMPLICATION, a: premise, b: conclusion };
     let existing: u64 = mp_find_node(mp, node);
     match existing != MP_INVALID_FACT {
@@ -643,9 +617,7 @@ public machine mp_conjuncts(
     root: u64,
     out: @mutable [u64; 32],
     out_len: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let limit: u64 = match mp.node_len <= MP_MAX_NODES {
         true -> mp.node_len,
         _ -> MP_MAX_NODES
@@ -671,7 +643,7 @@ public machine mp_conjuncts(
                     mutable stack: [u64; 32];
                     mutable sp: u64 = 0u64;
                     push_members_rev(mp, root_node.a, root_node.b, @mutable stack, @mutable sp);
-                    walk(mp, limit, @mutable stack, @mutable sp, out, out_len);
+                    walk(mp, limit, @mutable stack, @mutable sp, out, out_len, 1024u64);
                     true
                 }
             }
@@ -684,9 +656,7 @@ public machine mp_conjuncts(
         len: u64,
         stack: @mutable [u64; 32],
         sp: @mutable u64
-    )
-        terminates?
-    {
+    ) {
         transition start <= MP_MAX_MEMBERS && len <= MP_MAX_MEMBERS - start {
             true -> push_step(mp, start, len, stack, sp),
             _ -> {
@@ -701,7 +671,7 @@ public machine mp_conjuncts(
             sp: @mutable u64
         )
             requires start <= MP_MAX_MEMBERS && k <= MP_MAX_MEMBERS - start
-            terminates?
+            terminates by k
         {
             transition k > 0u64 && $sp < MP_MAX_SCRATCH {
                 true -> {
@@ -723,12 +693,13 @@ public machine mp_conjuncts(
         stack: @mutable [u64; 32],
         sp: @mutable u64,
         out: @mutable [u64; 32],
-        out_len: @mutable u64
+        out_len: @mutable u64,
+        fuel: u64
     )
         requires limit <= MP_MAX_NODES
-        terminates?
+        terminates by fuel
     {
-        transition $sp > 0u64 && $sp <= MP_MAX_SCRATCH {
+        transition fuel > 0u64 && $sp > 0u64 && $sp <= MP_MAX_SCRATCH {
             true -> {
                 let next_sp: u64 = $sp - 1u64;
                 $sp = next_sp;
@@ -754,7 +725,7 @@ public machine mp_conjuncts(
                     _ -> {
                     }
                 };
-                walk(mp, limit, stack, sp, out, out_len)
+                walk(mp, limit, stack, sp, out, out_len, fuel - 1u64)
             },
             _ -> {
             }

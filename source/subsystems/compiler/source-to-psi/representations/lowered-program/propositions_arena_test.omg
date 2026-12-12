@@ -16,15 +16,13 @@ public trait PropositionsArenaTests {
     machine run(
         bufs: @mutable PropositionsArenaTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PropositionsArenaTestFn = machine(bufs: @mutable PropositionsArenaTestBufs) crashes? Trap terminates?;
+public data PropositionsArenaTestFn = machine(bufs: @mutable PropositionsArenaTestBufs) crashes? Trap;
 
 public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PropositionsArenaTestBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ public machine test_rows_collisions_body_phase_sharing_and_columns(
 )
     satisfies PropositionsArenaTests::run
     crashes? Trap
-    terminates?
 {
     |pa|::pa_rows_reset(@mutable bufs.rows);
 
@@ -97,7 +94,6 @@ public machine test_slices_interning_and_iterative_postorder(
 )
     satisfies PropositionsArenaTests::run
     crashes? Trap
-    terminates?
 {
     |pa|::pa_slices_reset(@mutable bufs.slices);
 

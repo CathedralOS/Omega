@@ -158,7 +158,7 @@ machine obligation_count_conserved_loop(
 ) -> u64
     requires i <= lim && lim <= OBL_MAX_ROWS && acc <= i
     ensures result <= lim
-    terminates?
+    terminates by lim - i
 {
     match i < lim {
         true -> {
@@ -175,9 +175,7 @@ machine obligation_count_conserved_loop(
 
 public machine obligation_table_count_conserved(
     tbl: @ObligationTable
-) -> u64
-    terminates?
-{
+) -> u64 {
     let limit: u64 = match tbl.len <= OBL_MAX_ROWS {
         true -> tbl.len,
         false -> OBL_MAX_ROWS
@@ -193,7 +191,7 @@ machine obligation_count_preceding_loop(
 ) -> u64
     requires i <= lim && lim <= OBL_MAX_ROWS && acc <= i
     ensures result <= lim
-    terminates?
+    terminates by lim - i
 {
     match i < lim {
         true -> {
@@ -210,9 +208,7 @@ machine obligation_count_preceding_loop(
 
 public machine obligation_table_count_preceding(
     tbl: @ObligationTable
-) -> u64
-    terminates?
-{
+) -> u64 {
     let limit: u64 = match tbl.len <= OBL_MAX_ROWS {
         true -> tbl.len,
         false -> OBL_MAX_ROWS

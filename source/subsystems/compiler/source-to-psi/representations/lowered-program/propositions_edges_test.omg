@@ -14,15 +14,13 @@ public trait PropositionsEdgesTests {
     machine run(
         bufs: @mutable PropEdgeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PropEdgeTestFn = machine(bufs: @mutable PropEdgeTestBufs) crashes? Trap terminates?;
+public data PropEdgeTestFn = machine(bufs: @mutable PropEdgeTestBufs) crashes? Trap;
 
 public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PropEdgeTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_propositions_interning_inputs_and_conjuncts(
 )
     satisfies PropositionsEdgesTests::run
     crashes? Trap
-    terminates?
 {
     |pr|::mp_init(@mutable bufs.mp);
     let truth_id: u64 = |pr|::mp_intern_truth(@mutable bufs.mp);
@@ -125,7 +122,6 @@ public machine test_edge_dispositions_and_invocation_rows(
 )
     satisfies PropositionsEdgesTests::run
     crashes? Trap
-    terminates?
 {
     |ed|::edge_row_init(@mutable bufs.normal_edge, 1u64, |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 });
     require_true(|ed|::edge_push_disposition(@mutable bufs.normal_edge, 10u64, |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: 3u64 }));
