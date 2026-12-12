@@ -39,13 +39,16 @@ impl Application {
         plans: &[PackagePolicyProviderPlan],
     ) -> Result<PackagePolicyBoundaryApplicationRealization, Vec<Diagnostic>> {
         let begin = plans.partition_point(|plan| plan.plan_name < self.plan_name);
-        let end = plans.partition_point(|plan| plan.plan_name <= self.plan_name);
-        let mut matching = plans[begin..end].iter().enumerate().filter(|(_, plan)| {
-            plan.realizing_package.is_none()
-                && plan.provider_type_declaration == self.provider_type_declaration
-                && plan.schema_declaration == self.coordinate.identity
-                && plan.target == self.target.target_name()
-        });
+        let mut matching = plans[begin..]
+            .iter()
+            .take_while(|plan| plan.plan_name == self.plan_name)
+            .enumerate()
+            .filter(|(_, plan)| {
+                plan.realizing_package.is_none()
+                    && plan.provider_type_declaration == self.provider_type_declaration
+                    && plan.schema_declaration == self.coordinate.identity
+                    && plan.target == self.target.target_name()
+            });
         let (Some((offset, _)), None) = (matching.next(), matching.next()) else {
             return Err(unavailable("one exact numeric application target plan"));
         };
@@ -108,6 +111,7 @@ pub(in crate::planning::package_review) fn prepare(
     };
     let typed = input.typed();
     let mut declarations = Vec::with_capacity(numeric.len());
+    let mut matched_demanded = 0usize;
     for boundary in numeric {
         let original = *accepted
             .closure()
@@ -204,6 +208,7 @@ pub(in crate::planning::package_review) fn prepare(
             .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
         let result = input
             .type_identity_for_private_contract(requirement.symbol, requirement.return_type)?;
+        matched_demanded += 1;
         declarations.push(NumericDeclaration {
             boundary: boundary.id,
             dependency,
@@ -225,12 +230,7 @@ pub(in crate::planning::package_review) fn prepare(
             }),
         });
     }
-    if declarations
-        .iter()
-        .filter(|row| row.method.is_some())
-        .count()
-        != demanded.len()
-    {
+    if matched_demanded != demanded.len() {
         return Err(unavailable("one exact numeric target realization"));
     }
     Ok(PreparedNumeric {
