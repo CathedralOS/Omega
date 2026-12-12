@@ -852,15 +852,24 @@ machine parse_build_call_with_scan(
                 token.len,
                 "export"
             ));
-            let is_syscall_tag: bool = depth == 0 && k >= 2 && ts.tokens[k - 1].kind == |lex|::TOK_COLON2
-                && |sa_cor|::span_eq(src, ts.tokens[k - 2].start, ts.tokens[k - 2].len, "ForeignBinding")
-                && |sa_cor|::span_eq(src, token.start, token.len, "Syscall");
+            let is_syscall_tag: bool = depth == 0 && k >= 2 && ts.tokens[k - 1].kind == |lex|::TOK_COLON2 && |sa_cor|::span_eq(
+                src,
+                ts.tokens[k - 2].start,
+                ts.tokens[k - 2].len,
+                "ForeignBinding"
+            ) && |sa_cor|::span_eq(src, token.start, token.len, "Syscall");
             let next_syscall: bool = seen_syscall || is_syscall_tag;
-            let is_write_syscall: bool = seen_syscall && depth == 1 && token.kind == |lex|::TOK_IDENT
-                && |sa_cor|::span_eq(src, token.start, token.len, "number") && ts.tokens[k + 1].kind == |lex|::TOK_COLON
-                && value.kind == |lex|::TOK_INT
-                && ((tgt == |sa_cor|::TGT_LINUX_X86_64 && |sa_cor|::span_eq(src, value.start, value.len, "1"))
-                    || (tgt == |sa_cor|::TGT_LINUX_ARM64 && |sa_cor|::span_eq(src, value.start, value.len, "64")));
+            let is_write_syscall: bool = seen_syscall && depth == 1 && token.kind == |lex|::TOK_IDENT && |sa_cor|::span_eq(
+                src,
+                token.start,
+                token.len,
+                "number"
+            ) && ts.tokens[k + 1].kind == |lex|::TOK_COLON && value.kind == |lex|::TOK_INT && ((tgt == |sa_cor|::TGT_LINUX_X86_64 && |sa_cor|::span_eq(
+                src,
+                value.start,
+                value.len,
+                "1"
+            )) || (tgt == |sa_cor|::TGT_LINUX_ARM64 && |sa_cor|::span_eq(src, value.start, value.len, "64")));
             let symbol: u8 = match {
                 is_symbol -> classify_nat_sym(src, value.start, value.len),
                 is_write_syscall -> |sa_cor|::NAT_SYM_WRITE,

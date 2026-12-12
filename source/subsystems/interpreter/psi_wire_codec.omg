@@ -417,6 +417,14 @@ public data FrameWindow [copy] {
 }
 public const PSI_MAX_RETAINED_PROVIDER_HOMES: u64 = 32;
 
+// Keep the slot and target in guest coordinates. Only the live adapter
+// translates a proven target to an address in the backing arena.
+public data ProviderLinks [copy] {
+    count: u8;
+    slots: [u64; 4];
+    targets: [u64; 4];
+}
+
 public data RetainedProviderHome [copy] {
     provider_instance: u64;
     occurrence: u64;
@@ -425,9 +433,7 @@ public data RetainedProviderHome [copy] {
     guest_address: u64;
     byte_count: u64;
     owner_frame: u64;
-    patched_borrow_count: u8;
-    patched_borrow_addresses: [u64; 4];
-    patched_borrow_targets: [u64; 4];
+    links: ProviderLinks;
 }
 
 public data PsiExecState {

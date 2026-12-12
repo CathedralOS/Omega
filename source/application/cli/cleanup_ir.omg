@@ -861,13 +861,16 @@ machine selected_elf_locator(
                     let version_offset: u64 = specification.imp_ver_off[import_index] as u64;
                     let version_end: u64 = version_offset + (specification.imp_ver_len[import_index] as u64);
                     let pool_end: u64 = specification.pool_len as u64;
-                    transition pool_end <= 2048 && object_offset <= object_end && object_end <= pool_end && symbol_offset <= symbol_end && symbol_end <= pool_end
-                            && version_offset <= version_end && version_end <= pool_end {
+                    transition pool_end <= |elf64|::ELF_POOL_CAP {
                         true ->
-                            |pw_cod|::native_provider_locator(
-                                @specification.pool[object_offset..object_end],
-                                @specification.pool[symbol_offset..symbol_end],
-                                @specification.pool[version_offset..version_end]
+                            locator_from_pool(
+                                @specification.pool[..pool_end],
+                                object_offset,
+                                object_end,
+                                symbol_offset,
+                                symbol_end,
+                                version_offset,
+                                version_end
                             ),
                         _ -> absent
                     }
@@ -875,6 +878,23 @@ machine selected_elf_locator(
                 _ -> absent
             }
         },
+        _ -> absent
+    }
+}
+
+machine locator_from_pool(
+    pool: @[u8],
+    object_start: u64,
+    object_end: u64,
+    symbol_start: u64,
+    symbol_end: u64,
+    version_start: u64,
+    version_end: u64
+) -> |pw_cod|::NativeProviderLocator {
+    mutable absent: |pw_cod|::NativeProviderLocator;
+    transition object_start <= object_end && object_end <= pool.length && symbol_start <= symbol_end && symbol_end <= pool.length && version_start <= version_end
+            && version_end <= pool.length {
+        true -> |pw_cod|::native_provider_locator(@pool[object_start..object_end], @pool[symbol_start..symbol_end], @pool[version_start..version_end]),
         _ -> absent
     }
 }

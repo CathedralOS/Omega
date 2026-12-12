@@ -24,6 +24,62 @@ public trait PsiParityTests {
         crashes? Trap;
 }
 
+machine native_provider_nested_geometry(
+    program: @mutable |pops|::ProgramArena,
+    terminal: @mutable |psi|::TerminalMachine,
+    check_state: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(program, terminal, check_state, module, 1, |psi|::TY_UNIT);
+    program.types[32].kind = |arena|::TYK_ARRAY;
+    program.types[32].elem_ty = |psi|::TY_U64;
+    program.types[32].array_len = 0;
+    program.types[32].byte_size = 0;
+    program.types[32].align = 8;
+    program.types[33].kind = |arena|::TYK_ARRAY;
+    program.types[33].elem_ty = 32;
+    program.types[33].array_len = 512;
+    program.types[33].byte_size = 0;
+    program.types[33].align = 8;
+    program.types[34].kind = |arena|::TYK_RECORD;
+    program.types[34].decl_id = 1;
+    program.decls[1].kind = |arena|::DECL_DATA;
+    program.decls[1].first_member = 1;
+    program.decls[1].member_count = 3;
+    program.decls[1].byte_size = 16;
+    program.decls[1].align = 8;
+    program.members[1].kind = |arena|::MEMBER_FIELD;
+    program.members[1].type_id = |psi|::TY_U64;
+    program.members[1].byte_offset = 0;
+    program.members[2].kind = |arena|::MEMBER_FIELD;
+    program.members[2].type_id = 33;
+    program.members[2].byte_offset = 8;
+    program.members[3].kind = |arena|::MEMBER_FIELD;
+    program.members[3].type_id = |psi|::TY_U64;
+    program.members[3].byte_offset = 8;
+    let packet: |provider_abi|::NativeValueAbi = |provider_abi|::checked_native_value_abi(program, 34);
+    require_true(packet.kind == |provider_abi|::ABI_INTEGER_RECORD && packet.byte_count == 16);
+    program.types[32].array_len = 3;
+    require_true(|provider_abi|::checked_native_value_abi(program, 34).kind == |provider_abi|::ABI_UNSUPPORTED);
+
+    program.types[32].byte_size = 24;
+    program.types[33].kind = |arena|::TYK_BORROW;
+    program.types[33].elem_ty = 32;
+    program.types[35].kind = |arena|::TYK_BORROW;
+    program.types[35].elem_ty = 34;
+    program.decls[1].member_count = 2;
+    let borrowed: |provider_abi|::NativeValueAbi = |provider_abi|::checked_parameter_abi(program, 35);
+    require_true(borrowed.kind == |provider_abi|::ABI_BORROW && borrowed.embedded_borrow_count == 1 && borrowed.embedded_borrow_offsets[0] == 8
+        && borrowed.embedded_borrow_sizes[0] == 24 && borrowed.embedded_borrow_aligns[0] == 8);
+    require_true(|provider_abi|::checked_native_value_abi(program, 34).kind == |provider_abi|::ABI_UNSUPPORTED);
+    program.types[32].array_len = 4;
+    require_true(|provider_abi|::checked_parameter_abi(program, 35).kind == |provider_abi|::ABI_UNSUPPORTED);
+}
+
 public data PsiParityTestFn = machine(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,

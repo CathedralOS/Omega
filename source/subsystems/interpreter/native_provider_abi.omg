@@ -172,8 +172,7 @@ machine aggregate_geometry(
     alignment: u64
 ) -> NativeValueAbi {
     transition {
-        byte_count == 0 && (alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8) ->
-            plain_value(ABI_ZERO_SIZED, 0, alignment),
+        byte_count == 0 && (alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8) -> plain_value(ABI_ZERO_SIZED, 0, alignment),
         byte_count > 0 && byte_count <= MAX_TRANSPORT_BYTES && (alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8) ->
             plain_value(ABI_INTEGER_RECORD, byte_count, alignment),
         _ -> unsupported_value()
@@ -212,7 +211,16 @@ machine validate_types(
                             pending_offsets[slot] = base_offset;
                             pending_allow_borrow[slot] = 0;
                             transition {
-                                _ -> validate_types(checked_program, out_shape, pending_types, pending_offsets, pending_allow_borrow, pending_count, remaining_steps - 1)
+                                _ ->
+                                    validate_types(
+                                        checked_program,
+                                        out_shape,
+                                        pending_types,
+                                        pending_offsets,
+                                        pending_allow_borrow,
+                                        pending_count,
+                                        remaining_steps - 1
+                                    )
                             }
                         },
                         entry.kind == |tables|::TYK_ARRAY && shape.kind == ABI_INTEGER_RECORD && valid_array(checked_program, entry) -> {
@@ -220,32 +228,34 @@ machine validate_types(
                             pending_offsets[slot] = base_offset;
                             pending_allow_borrow[slot] = 0;
                             transition {
-                                _ -> validate_types(checked_program, out_shape, pending_types, pending_offsets, pending_allow_borrow, pending_count, remaining_steps - 1)
+                                _ ->
+                                    validate_types(
+                                        checked_program,
+                                        out_shape,
+                                        pending_types,
+                                        pending_offsets,
+                                        pending_allow_borrow,
+                                        pending_count,
+                                        remaining_steps - 1
+                                    )
                             }
                         },
                         entry.kind == |tables|::TYK_RECORD && entry.decl_id > 0 && entry.decl_id < |arena|::MAX_DECLS -> {
                             let declaration: |tables|::Decl = checked_program.decls[entry.decl_id];
                             let member_count: u64 = declaration.member_count;
                             transition {
-                                declaration.kind == |tables|::DECL_DATA && (declaration.flags & |tables|::FLAG_IS_SUM) == 0 && member_count == 0
-                                        && shape.kind == ABI_ZERO_SIZED && declaration.align == 1 && declaration.byte_size == 0 ->
+                                declaration.kind == |tables|::DECL_DATA && (declaration.flags & |tables|::FLAG_IS_SUM) == 0 && member_count == 0 && shape.kind == ABI_ZERO_SIZED && declaration.align == 1 && declaration.byte_size == 0 ->
                                     validate_types(checked_program, out_shape, pending_types, pending_offsets, pending_allow_borrow, slot, remaining_steps - 1),
-                                declaration.kind == |tables|::DECL_DATA && (declaration.flags & |tables|::FLAG_IS_SUM) == 0 && member_count > 0
-                                        && member_count <= 128 && slot < 128 && member_count <= 128 - slot && declaration.first_member < |arena|::MAX_MEMBERS
-                                        && member_count <= |arena|::MAX_MEMBERS - declaration.first_member && validate_record_fields(
+                                declaration.kind == |tables|::DECL_DATA && (declaration.flags & |tables|::FLAG_IS_SUM) == 0 && member_count > 0 && member_count <= 128 && slot < 128 && member_count <= 128 - slot && declaration.first_member < |arena|::MAX_MEMBERS && member_count <= |arena|::MAX_MEMBERS - declaration.first_member && validate_record_fields(checked_program, declaration, base_offset, allow_borrow, out_shape, pending_types, pending_offsets, pending_allow_borrow, slot, 0, 0, 1) ->
+                                    validate_types(
                                         checked_program,
-                                        declaration,
-                                        base_offset,
-                                        allow_borrow,
                                         out_shape,
                                         pending_types,
                                         pending_offsets,
                                         pending_allow_borrow,
-                                        slot,
-                                        0,
-                                        0,
-                                        1
-                                    ) -> validate_types(checked_program, out_shape, pending_types, pending_offsets, pending_allow_borrow, slot + member_count, remaining_steps - 1),
+                                        slot + member_count,
+                                        remaining_steps - 1
+                                    ),
                                 _ -> false
                             }
                         },
@@ -302,20 +312,17 @@ machine validate_record_fields(
             let field_base: u16 = representation_type(checked_program, field.type_id);
             let field_type_index: u64 = field_base as u64;
             let field_offset: u64 = field.byte_offset;
-            let is_embedded_borrow: bool = allow_borrow != 0 && field_type_index > 0 && field_type_index < |arena|::MAX_TYPES
-                && checked_program.types[field_type_index].kind == |tables|::TYK_BORROW;
+            let is_embedded_borrow: bool = allow_borrow != 0 && field_type_index > 0 && field_type_index < |arena|::MAX_TYPES && checked_program.types[field_type_index].kind == |tables|::TYK_BORROW;
             transition is_embedded_borrow {
                 true -> {
                     let referent: u16 = representation_type(checked_program, checked_program.types[field_type_index].elem_ty);
                     let referent_shape: NativeValueAbi = value_geometry(checked_program, referent);
                     let aligned_end: u64 = |arena|::align_up(field_end, 8);
                     let borrow_index: u64 = out_shape.embedded_borrow_count as u64;
-                    transition field.kind == |tables|::MEMBER_FIELD
-                            && (referent_shape.kind == ABI_INTEGER_RECORD || referent_shape.kind == ABI_SIGNED || referent_shape.kind == ABI_UNSIGNED)
-                            && referent_shape.byte_count > 0 && referent_shape.byte_count <= MAX_TRANSPORT_BYTES
-                            && referent_shape.alignment > 0 && referent_shape.alignment <= 8
-                            && field_offset == aligned_end && field_offset <= MAX_TRANSPORT_BYTES && 8 <= MAX_TRANSPORT_BYTES - field_offset
-                            && base_offset <= MAX_TRANSPORT_BYTES && field_offset <= MAX_TRANSPORT_BYTES - base_offset
+                    transition field.kind == |tables|::MEMBER_FIELD && (referent_shape.kind == ABI_INTEGER_RECORD || referent_shape.kind == ABI_SIGNED
+                            || referent_shape.kind == ABI_UNSIGNED) && referent_shape.byte_count > 0 && referent_shape.byte_count <= MAX_TRANSPORT_BYTES
+                            && referent_shape.alignment > 0 && referent_shape.alignment <= 8 && field_offset == aligned_end && field_offset <= MAX_TRANSPORT_BYTES
+                            && 8 <= MAX_TRANSPORT_BYTES - field_offset && base_offset <= MAX_TRANSPORT_BYTES && field_offset <= MAX_TRANSPORT_BYTES - base_offset
                             && borrow_index < MAX_EMBEDDED_BORROWS {
                         true -> {
                             out_shape.embedded_borrow_offsets[borrow_index] = (base_offset + field_offset) as u16;
@@ -326,20 +333,21 @@ machine validate_record_fields(
                             pending_offsets[pending_start + field_index] = 0;
                             pending_allow_borrow[pending_start + field_index] = 0;
                             transition {
-                                _ -> validate_record_fields(
-                                    checked_program,
-                                    declaration,
-                                    base_offset,
-                                    allow_borrow,
-                                    out_shape,
-                                    pending_types,
-                                    pending_offsets,
-                                    pending_allow_borrow,
-                                    pending_start,
-                                    field_index + 1,
-                                    field_offset + 8,
-                                    8
-                                )
+                                _ ->
+                                    validate_record_fields(
+                                        checked_program,
+                                        declaration,
+                                        base_offset,
+                                        allow_borrow,
+                                        out_shape,
+                                        pending_types,
+                                        pending_offsets,
+                                        pending_allow_borrow,
+                                        pending_start,
+                                        field_index + 1,
+                                        field_offset + 8,
+                                        8
+                                    )
                             }
                         },
                         _ -> false
@@ -349,12 +357,10 @@ machine validate_record_fields(
                     let shape: NativeValueAbi = value_geometry(checked_program, field_base);
                     let field_size: u64 = shape.byte_count;
                     let aligned_end: u64 = |arena|::align_up(field_end, shape.alignment);
-                    transition field.kind == |tables|::MEMBER_FIELD && shape.kind != ABI_UNSUPPORTED
-                            && (field_size > 0 || shape.kind == ABI_ZERO_SIZED || shape.kind == ABI_UNIT)
-                            && shape.alignment > 0 && shape.alignment <= 8
-                            && field_offset == aligned_end && field_offset <= MAX_TRANSPORT_BYTES && field_size <= MAX_TRANSPORT_BYTES
-                            && field_size <= MAX_TRANSPORT_BYTES - field_offset
-                            && base_offset <= MAX_TRANSPORT_BYTES && field_offset <= MAX_TRANSPORT_BYTES - base_offset {
+                    transition field.kind == |tables|::MEMBER_FIELD && shape.kind != ABI_UNSUPPORTED && (field_size > 0 || shape.kind == ABI_ZERO_SIZED
+                            || shape.kind == ABI_UNIT) && shape.alignment > 0 && shape.alignment <= 8 && field_offset == aligned_end && field_offset <= MAX_TRANSPORT_BYTES
+                            && field_size <= MAX_TRANSPORT_BYTES && field_size <= MAX_TRANSPORT_BYTES - field_offset && base_offset <= MAX_TRANSPORT_BYTES
+                            && field_offset <= MAX_TRANSPORT_BYTES - base_offset {
                         true -> {
                             let next_end: u64 = field_offset + field_size;
                             pending_types[pending_start + field_index] = field_base;
@@ -365,20 +371,21 @@ machine validate_record_fields(
                                 _ -> shape.alignment
                             };
                             transition {
-                                _ -> validate_record_fields(
-                                    checked_program,
-                                    declaration,
-                                    base_offset,
-                                    allow_borrow,
-                                    out_shape,
-                                    pending_types,
-                                    pending_offsets,
-                                    pending_allow_borrow,
-                                    pending_start,
-                                    field_index + 1,
-                                    next_end,
-                                    next_alignment
-                                )
+                                _ ->
+                                    validate_record_fields(
+                                        checked_program,
+                                        declaration,
+                                        base_offset,
+                                        allow_borrow,
+                                        out_shape,
+                                        pending_types,
+                                        pending_offsets,
+                                        pending_allow_borrow,
+                                        pending_start,
+                                        field_index + 1,
+                                        next_end,
+                                        next_alignment
+                                    )
                             }
                         },
                         _ -> false
