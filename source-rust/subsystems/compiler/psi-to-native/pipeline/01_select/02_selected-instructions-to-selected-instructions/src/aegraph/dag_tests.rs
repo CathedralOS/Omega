@@ -6,6 +6,72 @@ use register_environment::baseline_target_register_environment;
 use target::NativeTarget;
 
 #[test]
+fn consumers_read_the_live_copy_after_its_input_can_be_overwritten() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let register_class = environment
+            .constraint(keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let copy = |source, destination| {
+            rows.build_copy(
+                VirtualRegisterId(source),
+                VirtualRegisterId(destination),
+                SelectedInstructionId(destination - 2),
+                SelectedInstructionProvenance::default(),
+            )
+        };
+        let region = [
+            copy(0, 2),
+            copy(2, 3),
+            rows.build_instruction(
+                ENode::Add(EClassId(3), EClassId(1)),
+                VirtualRegisterId(4),
+                SelectedInstructionId(2),
+                SelectedInstructionProvenance::default(),
+                |child| Some(VirtualRegisterId(child.0)),
+            )
+            .unwrap(),
+        ];
+        let (output, _) = optimize_pure_region(
+            &region,
+            None,
+            5,
+            &[1, 1, 1, 2, 1],
+            &[None; 5],
+            &[None; 5],
+            &[false; 5],
+            &rows,
+            &TargetCostModel::for_architecture(target.architecture),
+            register_class,
+            &mut 3,
+            &mut 5,
+            &mut Vec::new(),
+            &mut RegionScratch::new(5),
+            #[cfg(feature = "dag-profile")]
+            None,
+            #[cfg(feature = "dag-bytes")]
+            None,
+        )
+        .unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0].kind, SelectedInstructionKind::CopyI64);
+        assert_eq!(output[0].operands[0].virtual_register, VirtualRegisterId(0));
+        assert_eq!(output[0].operands[1].virtual_register, VirtualRegisterId(3));
+        let mut inputs = output[1].operands[..2]
+            .iter()
+            .map(|operand| operand.virtual_register.0)
+            .collect::<Vec<_>>();
+        inputs.sort_unstable();
+        assert_eq!(inputs, [1, 3]);
+        assert_eq!(output[1].operands[2].virtual_register, VirtualRegisterId(4));
+    }
+}
+
+#[test]
 fn overlapping_inputs_can_use_a_proved_literal_or_keep_the_preservation_move() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
         let environment = baseline_target_register_environment(target).unwrap();

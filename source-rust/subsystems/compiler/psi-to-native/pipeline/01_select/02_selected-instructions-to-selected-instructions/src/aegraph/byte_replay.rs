@@ -46,6 +46,39 @@ fn graph(key: &str) -> Graph {
     Graph { roots, classes }
 }
 
+#[test]
+fn lexer_placements_need_live_copies_and_one_unavoidable_save() {
+    use super::byte_placement::{placement_floor, witness};
+    for (key, cutoffs, minimum, saves) in [
+        ("0,1 input~0@0|Add(_,_)~1@4,0,2|input~0@0", ",0,1", 7, 0),
+        (
+            "0,1,2,1,3,4 input~0@0|input~0@0|input~0@0|Sub(_,_)~1@6,2,1|input~0@0",
+            ",0,1,2,1",
+            24,
+            1,
+        ),
+        (
+            "0,1,2,2,3 input~0@0|input~0@0|Or(_,_)~1@6,0,4|Const(2)~1@5|ShlImm(_,8)~1@7,1",
+            ",0,1",
+            27,
+            0,
+        ),
+    ] {
+        let mut region = graph(key);
+        charge_outputs(&mut region, 3, "x86_64");
+        let answer = solve(&region, 100).unwrap();
+        let premium = placement_floor(&region, cutoffs, 3).unwrap();
+        assert_eq!(premium, saves as u64 * 3);
+        assert_eq!(verify(&region, &answer.plan).unwrap() + premium, minimum);
+        let (saved, order) = witness(&region, &answer, cutoffs, saves).unwrap();
+        assert_eq!(saved.len(), saves);
+        assert!(!order.is_empty());
+        if saves > 0 {
+            assert_eq!(witness(&region, &answer, cutoffs, saves - 1), None);
+        }
+    }
+}
+
 fn latency(graph: &Graph, choices: &[Option<usize>]) -> u64 {
     graph
         .classes
@@ -175,10 +208,13 @@ fn compare_retained(
             let placement = match (certified_minimum, actual, &best) {
                 (Ok(limit), Ok(bytes), Ok(answer))
                     if bytes > limit
-                        && answer.bytes == limit
+                        && answer.bytes <= limit
+                        && copy != 0
+                        && (limit - answer.bytes).is_multiple_of(u64::from(copy))
                         && visit.before.map(u64::from) != Some(limit) =>
                 {
-                    super::byte_placement::witness(graph, answer, &visit.cutoffs)
+                    let saves = (limit - answer.bytes) / u64::from(copy);
+                    super::byte_placement::witness(graph, answer, &visit.cutoffs, saves as usize)
                 }
                 _ => None,
             };
