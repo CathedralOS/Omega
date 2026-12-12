@@ -113,6 +113,14 @@ machine test_activation_claims_external_loans_and_ordering_events()
     assert_true(live[0u64].bound == 24u64 && live[1u64].bound == 40u64);
     assert_true(live[0u64].committed == 16u64 && live[1u64].committed == 24u64);
 
+    // Direct ledger_find_claim checks: newest, first, below-first, and above-last misses.
+    let f_first: |lc|::ClaimLookupResult = |lc|::ledger_find_claim(@live[..], spl.new_len, spl.id_a);
+    assert_true(f_first.found && f_first.index == 0u64);
+    let f_newest: |lc|::ClaimLookupResult = |lc|::ledger_find_claim(@live[..], spl.new_len, spl.id_b);
+    assert_true(f_newest.found && f_newest.index == 1u64);
+    assert_true(!|lc|::ledger_find_claim(@live[..], spl.new_len, 1u64).found);
+    assert_true(!|lc|::ledger_find_claim(@live[..], spl.new_len, 99u64).found);
+
     // Releasing lower before upper fails LIFO.
     assert_true(|lc|::ledger_release(@live[..], spl.new_len, spl.next_id, spl.id_a).status == |lc|::LC_ERR_NOT_NEWEST);
 

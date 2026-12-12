@@ -1134,10 +1134,7 @@ pub(crate) fn transfer_claims(
     for entry_claim in callee_content_entry_claims {
         // Its structural transfer already selected the active case. An attached
         // projection cannot bring an inactive ordinary claim back to life.
-        if callee_entry_claims
-            .binary_search_by_key(&entry_claim.claim, |entry| entry.claim)
-            .is_ok()
-        {
+        if contains_sorted_entry_claim(callee_entry_claims, entry_claim.claim) {
             continue;
         }
         callee_claims.or_insert(
@@ -1150,6 +1147,36 @@ pub(crate) fn transfer_claims(
         );
     }
     Ok((remaining, callee_claims))
+}
+
+fn contains_sorted_entry_claim(entries: &[EntryClaim], claim: ClaimId) -> bool {
+    let Some(first) = entries.first() else {
+        return false;
+    };
+    if claim < first.claim {
+        return false;
+    }
+    if claim == first.claim {
+        return true;
+    }
+    let Some(last) = entries.last() else {
+        return false;
+    };
+    if claim > last.claim {
+        return false;
+    }
+    if claim == last.claim {
+        return true;
+    }
+    if let Ok(offset) = usize::try_from(claim.get() - first.claim.get())
+        && let Some(candidate) = entries.get(offset)
+        && candidate.claim == claim
+    {
+        return true;
+    }
+    entries
+        .binary_search_by_key(&claim, |entry| entry.claim)
+        .is_ok()
 }
 
 pub(crate) fn rebind_structural_result_claims<'a>(

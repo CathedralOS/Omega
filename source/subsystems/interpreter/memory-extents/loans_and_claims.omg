@@ -171,6 +171,21 @@ machine claim_bsearch_loop(
     }
 }
 
+machine probe_claim_at(
+    live: @[ActivationClaim],
+    live_len: u64,
+    probe_index: u64,
+    id: u64
+) -> ClaimLookupResult
+    requires live_len <= live.length
+    requires probe_index < live_len
+{
+    match live[probe_index].id == id {
+        true -> ClaimLookupResult { found: true, index: probe_index },
+        false -> claim_bsearch_loop(live, live_len, 0u64, live_len, id)
+    }
+}
+
 public machine ledger_find_claim(
     live: @[ActivationClaim],
     live_len: u64,
@@ -178,7 +193,37 @@ public machine ledger_find_claim(
 ) -> ClaimLookupResult
     requires live_len <= live.length
 {
-    claim_bsearch_loop(live, live_len, 0u64, live_len, id)
+    match live_len == 0u64 {
+        true -> ClaimLookupResult { found: false, index: 0u64 },
+        false -> {
+            let last_idx: u64 = live_len - 1u64;
+            let last_id: u64 = live[last_idx].id;
+            match id > last_id {
+                true -> ClaimLookupResult { found: false, index: live_len },
+                false ->
+                    match id == last_id {
+                        true -> ClaimLookupResult { found: true, index: last_idx },
+                        false -> {
+                            let first_id: u64 = live[0u64].id;
+                            match id < first_id {
+                                true -> ClaimLookupResult { found: false, index: 0u64 },
+                                false ->
+                                    match id == first_id {
+                                        true -> ClaimLookupResult { found: true, index: 0u64 },
+                                        false -> {
+                                            let offset: u64 = id - first_id;
+                                            match offset < live_len {
+                                                true -> probe_claim_at(live, live_len, offset, id),
+                                                false -> claim_bsearch_loop(live, live_len, 0u64, live_len, id)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 // Mirrors `ActivationClaimLedger::establish`.

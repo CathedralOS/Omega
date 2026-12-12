@@ -212,9 +212,9 @@ machine copy_slot_left(
     [e0, e1, e2, e3, e4, e5, e6, entries[7u64]]
 }
 
-// Mirrors `remove_affine_root`: uses O(log N) place-scoped lower bound;
-// because empty path sorts first for a given place, only the first entry for
-// `place` can be the root entry.
+// Mirrors `remove_affine_root`: uses O(1) range/first guards and O(log N)
+// place-scoped lower bound; because empty path sorts first for a given place,
+// only the first entry for `place` can be the root entry.
 public machine remove_affine_root(
     table: FrontierTable,
     place: u64
@@ -223,18 +223,28 @@ public machine remove_affine_root(
     transition (cnt == 0u64 || cnt > MAX_FRONTIER) {
         true -> RemoveRootResult { removed: false, table: table },
         false -> {
-            let pos: u64 = lower_bound_place_loop(table.entries, 0u64, cnt, place);
-            transition (pos >= cnt) {
+            let first_place: u64 = table.entries[0u64].place;
+            let last_place: u64 = table.entries[cnt - 1u64].place;
+            transition (place < first_place || place > last_place) {
                 true -> RemoveRootResult { removed: false, table: table },
                 false -> {
-                    let e: FrontierEntry = table.entries[pos];
-                    transition (e.place != place || e.path.len != 0u64) {
+                    let pos: u64 = match place == first_place {
+                        true -> 0u64,
+                        false -> lower_bound_place_loop(table.entries, 0u64, cnt, place)
+                    };
+                    transition (pos >= cnt) {
                         true -> RemoveRootResult { removed: false, table: table },
                         false -> {
-                            let shifted: [FrontierEntry; 8] = shift_left_loop(table.entries, cnt, pos);
-                            RemoveRootResult {
-                                removed: true,
-                                table: FrontierTable { count: cnt - 1u64, entries: shifted }
+                            let e: FrontierEntry = table.entries[pos];
+                            transition (e.place != place || e.path.len != 0u64) {
+                                true -> RemoveRootResult { removed: false, table: table },
+                                false -> {
+                                    let shifted: [FrontierEntry; 8] = shift_left_loop(table.entries, cnt, pos);
+                                    RemoveRootResult {
+                                        removed: true,
+                                        table: FrontierTable { count: cnt - 1u64, entries: shifted }
+                                    }
+                                }
                             }
                         }
                     }

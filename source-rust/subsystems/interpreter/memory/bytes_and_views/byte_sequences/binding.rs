@@ -12,6 +12,66 @@ use terminal_psi::{
     live_field_by_identity,
 };
 use terminal_semantics::{borrowed_storage_parameter, borrowed_storage_reference_ceiling};
+fn lookup_structural_domain(
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    identity: semantic_vocabulary::StructuralDomainId,
+) -> Option<&terminal_psi::StructuralDomainDeclaration> {
+    let first = domains.first()?;
+    if identity < first.id {
+        return None;
+    }
+    if identity == first.id {
+        return Some(first);
+    }
+    let last = domains.last()?;
+    if identity > last.id {
+        return None;
+    }
+    if identity == last.id {
+        return Some(last);
+    }
+    if let Ok(dense_index) = usize::try_from(identity.get() - 1)
+        && let Some(candidate) = domains.get(dense_index)
+        && candidate.id == identity
+    {
+        return Some(candidate);
+    }
+    domains
+        .binary_search_by_key(&identity, |domain| domain.id)
+        .ok()
+        .map(|position| &domains[position])
+}
+
+fn contains_sorted_domain(
+    qualifications: &[semantic_vocabulary::StructuralDomainId],
+    identity: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    let Some(&first) = qualifications.first() else {
+        return false;
+    };
+    if identity < first {
+        return false;
+    }
+    if identity == first {
+        return true;
+    }
+    let Some(&last) = qualifications.last() else {
+        return false;
+    };
+    if identity > last {
+        return false;
+    }
+    if identity == last {
+        return true;
+    }
+    if let Ok(offset) = usize::try_from(identity.get() - first.get())
+        && qualifications.get(offset) == Some(&identity)
+    {
+        return true;
+    }
+    qualifications.binary_search(&identity).is_ok()
+}
+
 #[derive(Clone)]
 pub(crate) enum ByteSequenceBinding {
     Immutable(ByteSequenceView),
@@ -470,12 +530,9 @@ impl TerminalExecution<'_> {
         let domains = &self.program.catalogs.types.structural_domains;
         let mut captured = None;
         for identity in qualifications {
-            let position = domains
-                .binary_search_by_key(identity, |domain| domain.id)
-                .map_err(|_| {
-                    malformed().in_argument_preparation("byte descriptor names an unknown domain")
-                })?;
-            let domain = &domains[position];
+            let domain = lookup_structural_domain(domains, *identity).ok_or_else(|| {
+                malformed().in_argument_preparation("byte descriptor names an unknown domain")
+            })?;
             if domain.carrier != value.structural_type {
                 return Err(malformed()
                     .in_argument_preparation("byte descriptor domain has another carrier"));
@@ -495,7 +552,7 @@ impl TerminalExecution<'_> {
                 ) {
                     return Ok(false);
                 }
-            } else if value.qualifications.binary_search(identity).is_err() {
+            } else if !contains_sorted_domain(&value.qualifications, *identity) {
                 return Ok(false);
             }
         }
