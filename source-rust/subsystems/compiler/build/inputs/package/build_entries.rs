@@ -3,8 +3,6 @@ use build_consent::source_acquisition::capture::CapturedSourceTree;
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use source_admission::{RetainedDeclaration, SourceOrigin};
 use source_text::Span;
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,7 +50,7 @@ impl PackageBuildEntries {
         tree: &CapturedSourceTree,
         declarations: impl IntoIterator<Item = &'a RetainedDeclaration>,
     ) -> Result<Self, String> {
-        let mut files_by_name: BTreeMap<String, ([u8; 32], Span)> = BTreeMap::new();
+        let mut files: Vec<(String, ([u8; 32], Span))> = Vec::new();
         for declaration in declarations {
             let source = declaration.source();
             if source.origin == SourceOrigin::Toolchain
@@ -74,22 +72,17 @@ impl PackageBuildEntries {
                 crate::digest_encoder::content_identity(source.source.as_bytes()),
                 declaration.span(),
             );
-            match files_by_name.entry(file) {
-                Entry::Occupied(existing) => {
-                    if *existing.get() != entry {
-                        return Err(
-                            "Build stages disagree on the selected declaration's source".into()
-                        );
-                    }
-                }
-                Entry::Vacant(slot) => {
-                    slot.insert(entry);
-                }
+            files.push((file, entry));
+        }
+        files.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        for adjacent_pair in files.windows(2) {
+            if adjacent_pair[0].0 == adjacent_pair[1].0 && adjacent_pair[0].1 != adjacent_pair[1].1
+            {
+                return Err("Build stages disagree on the selected declaration's source".into());
             }
         }
-        let entries = Self {
-            files: files_by_name.into_iter().collect(),
-        };
+        files.dedup_by(|right, left| right.0 == left.0);
+        let entries = Self { files };
         entries.require_capture(tree)?;
         Ok(entries)
     }

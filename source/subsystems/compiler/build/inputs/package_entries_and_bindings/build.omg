@@ -1,0 +1,8 @@
+use package_entries_and_bindings_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_package_entries_and_bindings" };
+    _ = builder.tests.group::<|package_entries_and_bindings_test|::BuildPackageEntriesAndBindingsTests::run>();
+}

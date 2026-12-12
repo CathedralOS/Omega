@@ -1,0 +1,294 @@
+/*
+    Package source binding reuse checks, metadata fallback selection, and
+    independent component supplier normalization and record decoding.
+
+    Mirrors `source-rust/subsystems/compiler/build/inputs/package/bindings.rs`
+    over flat zero-allocation structures with structural totality proofs.
+*/
+
+public const BINDING_OK: u8 = 0u8;
+public const BINDING_ERR_REQUIRES_CAPTURED_PACKAGE: u8 = 1u8;
+public const BINDING_ERR_CAPTURE_MISMATCH: u8 = 2u8;
+public const BINDING_ERR_DUPLICATE_SUPPLIER: u8 = 3u8;
+public const BINDING_ERR_CAPACITY_EXCEEDED: u8 = 4u8;
+
+public const METADATA_SOURCE_NONE: u8 = 0u8;
+public const METADATA_SOURCE_CANONICAL_FILESYSTEM: u8 = 1u8;
+public const METADATA_SOURCE_CAPTURED_BUILD_SOURCE: u8 = 2u8;
+
+public data PackageSourceBindingRow [copy] {
+    package_identity_hash: u64;
+    canonical_name_hash: u64;
+    has_resolution: bool;
+    resolution_hash: u64;
+    source_root_hash: u64;
+    has_local_lineage: bool;
+    local_lineage_hash: u64;
+    has_preparing_source: bool;
+    preparing_source_hash: u64;
+    build_entries_hash: u64;
+    has_captured_source: bool;
+    captured_source_hash: u64;
+    has_canonical_source_metadata: bool;
+    has_captured_build_source: bool;
+}
+
+public data SupplierListOutcome [copy] {
+    status: u8;
+    supplier_count: u64;
+}
+
+// Mirrors `PackageSourceBinding::can_reuse_for`.
+public machine can_reuse_package_source_binding(
+    existing: PackageSourceBindingRow,
+    requested: PackageSourceBindingRow,
+    requested_build_entries_hash: u64,
+    has_selected_captured_source: bool,
+    selected_captured_source_hash: u64
+) -> bool {
+    let resolution_matches: bool = existing.has_resolution == requested.has_resolution && (!existing.has_resolution || existing.resolution_hash == requested.resolution_hash);
+    let lineage_matches: bool = existing.has_local_lineage == requested.has_local_lineage && (!existing.has_local_lineage || existing.local_lineage_hash == requested.local_lineage_hash);
+    let preparing_matches: bool = existing.has_preparing_source == requested.has_preparing_source && (!existing.has_preparing_source || existing.preparing_source_hash == requested.preparing_source_hash);
+    let captured_matches: bool = existing.has_captured_source == has_selected_captured_source && (!existing.has_captured_source || existing.captured_source_hash == selected_captured_source_hash);
+    existing.package_identity_hash == requested.package_identity_hash && existing.canonical_name_hash == requested.canonical_name_hash && resolution_matches
+        && existing.source_root_hash == requested.source_root_hash && lineage_matches && preparing_matches && existing.build_entries_hash == requested_build_entries_hash
+        && captured_matches
+}
+
+// Mirrors `PackageSourceBinding::with_build_entries`.
+public machine validate_bind_build_entries(
+    binding: PackageSourceBindingRow,
+    capture_verification_ok: bool
+) -> u8 {
+    match !binding.has_captured_source {
+        true -> BINDING_ERR_REQUIRES_CAPTURED_PACKAGE,
+        false ->
+            match capture_verification_ok {
+                true -> BINDING_OK,
+                false -> BINDING_ERR_CAPTURE_MISMATCH
+            }
+    }
+}
+
+// Mirrors `PackageSourceBinding::canonical_source_metadata`.
+public machine resolve_canonical_source_metadata_source(
+    binding: PackageSourceBindingRow
+) -> u8 {
+    match binding.has_canonical_source_metadata {
+        true -> METADATA_SOURCE_CANONICAL_FILESYSTEM,
+        false ->
+            match binding.has_captured_build_source {
+                true -> METADATA_SOURCE_CAPTURED_BUILD_SOURCE,
+                false -> METADATA_SOURCE_NONE
+            }
+    }
+}
+
+// Mirrors `IndependentComponentDescription::new` supplier sorting and deduplication.
+public machine normalize_independent_suppliers(
+    suppliers: @mutable [u64],
+    supplier_count: u64
+) -> u64 {
+    let bounded_count: u64 = match supplier_count <= suppliers.length {
+        true -> supplier_count,
+        false -> suppliers.length
+    };
+    match bounded_count > 1u64 {
+        true -> {
+            sort_suppliers(suppliers, bounded_count, 1u64);
+        },
+        false -> {
+        }
+    };
+    transition bounded_count <= 1u64 {
+        true -> bounded_count,
+        false -> compact_suppliers(suppliers, bounded_count, 1u64, 1u64)
+    }
+
+    machine shift_supplier_down(
+        buffer: @mutable [u64],
+        insert_slot: u64,
+        candidate: u64
+    )
+        terminates by insert_slot
+    {
+        transition insert_slot == 0u64 || insert_slot >= buffer.length {
+            true -> {
+                match insert_slot < buffer.length {
+                    true -> {
+                        buffer[insert_slot] = candidate;
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+                let previous_slot: u64 = insert_slot - 1u64;
+                let previous_value: u64 = buffer[previous_slot];
+                transition previous_value > candidate {
+                    true -> {
+                        buffer[insert_slot] = previous_value;
+                        shift_supplier_down(buffer, previous_slot, candidate)
+                    },
+                    false -> {
+                        buffer[insert_slot] = candidate;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_suppliers(
+        buffer: @mutable [u64],
+        limit: u64,
+        sort_index: u64
+    )
+        requires sort_index <= buffer.length
+        terminates by buffer.length - sort_index
+    {
+        transition sort_index >= limit || sort_index >= buffer.length {
+            true -> {
+            },
+            false -> {
+                let candidate: u64 = buffer[sort_index];
+                shift_supplier_down(buffer, sort_index, candidate);
+                sort_suppliers(buffer, limit, sort_index + 1u64)
+            }
+        }
+    }
+
+    machine compact_suppliers(
+        buffer: @mutable [u64],
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires read_index <= buffer.length
+        terminates by buffer.length - read_index
+    {
+        transition read_index >= limit || read_index >= buffer.length || write_index == 0u64 || write_index >= buffer.length {
+            true -> write_index,
+            false -> {
+                let prior_slot: u64 = write_index - 1u64;
+                let current_supplier: u64 = buffer[read_index];
+                transition current_supplier == buffer[prior_slot] {
+                    true -> compact_suppliers(buffer, limit, read_index + 1u64, write_index),
+                    false -> {
+                        buffer[write_index] = current_supplier;
+                        compact_suppliers(buffer, limit, read_index + 1u64, write_index +% 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `IndependentComponentDescription::read`: fast-path sorted append with
+// binary-search insertion and duplicate set entry refusal.
+public machine read_sorted_unique_suppliers(
+    incoming_suppliers: @[u64],
+    sorted_out: @mutable [u64]
+) -> SupplierListOutcome {
+    insert_supplier_loop(incoming_suppliers, sorted_out, 0u64, 0u64)
+
+    machine find_supplier_slot(
+        buffer: @[u64],
+        target: u64,
+        low: u64,
+        high: u64,
+        remaining_steps: u64
+    ) -> u64
+        terminates by remaining_steps
+    {
+        transition low >= high || remaining_steps == 0u64 {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= buffer.length {
+                    true -> low,
+                    false -> {
+                        transition buffer[midpoint] < target {
+                            true -> find_supplier_slot(buffer, target, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            false -> find_supplier_slot(buffer, target, low, midpoint, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_suppliers_right(
+        buffer: @mutable [u64],
+        stop_slot: u64,
+        write_slot: u64
+    )
+        terminates by write_slot
+    {
+        transition write_slot <= stop_slot || write_slot == 0u64 || write_slot >= buffer.length {
+            true -> {
+            },
+            false -> {
+                let source_slot: u64 = write_slot - 1u64;
+                buffer[write_slot] = buffer[source_slot];
+                shift_suppliers_right(buffer, stop_slot, source_slot)
+            }
+        }
+    }
+
+    machine insert_supplier_loop(
+        incoming: @[u64],
+        output: @mutable [u64],
+        incoming_index: u64,
+        written_count: u64
+    ) -> SupplierListOutcome
+        requires incoming_index <= incoming.length
+        terminates by incoming.length - incoming_index
+    {
+        transition incoming_index >= incoming.length {
+            true -> SupplierListOutcome { status: BINDING_OK, supplier_count: written_count },
+            false -> {
+                transition written_count >= output.length {
+                    true -> SupplierListOutcome {
+                            status: BINDING_ERR_CAPACITY_EXCEEDED,
+                            supplier_count: written_count
+                        },
+                    false -> {
+                        let supplier: u64 = incoming[incoming_index];
+                        let can_fast_append: bool = match written_count == 0u64 {
+                            true -> true,
+                            false -> output[written_count - 1u64] < supplier
+                        };
+                        transition can_fast_append {
+                            true -> {
+                                output[written_count] = supplier;
+                                insert_supplier_loop(incoming, output, incoming_index + 1u64, written_count +% 1u64)
+                            },
+                            false -> {
+                                let raw_insert_slot: u64 = find_supplier_slot(output, supplier, 0u64, written_count, written_count);
+                                let insert_slot: u64 = match raw_insert_slot <= written_count {
+                                    true -> raw_insert_slot,
+                                    false -> written_count
+                                };
+                                let is_duplicate: bool = match insert_slot < written_count {
+                                    true -> output[insert_slot] == supplier,
+                                    false -> false
+                                };
+                                transition is_duplicate {
+                                    true -> SupplierListOutcome {
+                                            status: BINDING_ERR_DUPLICATE_SUPPLIER,
+                                            supplier_count: written_count
+                                        },
+                                    false -> {
+                                        shift_suppliers_right(output, insert_slot, written_count);
+                                        output[insert_slot] = supplier;
+                                        insert_supplier_loop(incoming, output, incoming_index + 1u64, written_count +% 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

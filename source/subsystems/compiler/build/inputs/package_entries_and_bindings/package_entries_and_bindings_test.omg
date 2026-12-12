@@ -1,0 +1,260 @@
+use package_build_entries.omg as entries;
+use package_bindings.omg as bindings;
+
+public trait BuildPackageEntriesAndBindingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_build_entries_from_selected_dedup_conflict_and_contains()
+    satisfies BuildPackageEntriesAndBindingsTests::run
+    crashes? Trap
+{
+    // Name pool: "z.omg" [0..5], "a.omg" [5..10]
+    let name_bytes: [u8; 10] = "z.omga.omg";
+    let path_a: [u8; 5] = "a.omg";
+    let path_z: [u8; 5] = "z.omg";
+    let path_missing: [u8; 5] = "m.omg";
+
+    let captured_files: [|entries|::CapturedBuildFileRow; 2] = [
+        |entries|::CapturedBuildFileRow {
+            name_start: 0u32,
+            name_length: 5u32,
+            is_canonical_path: true,
+            content_digest_low: 111u64,
+            content_digest_high: 222u64,
+            span_text_is_build: true
+        },
+        |entries|::CapturedBuildFileRow {
+            name_start: 5u32,
+            name_length: 5u32,
+            is_canonical_path: true,
+            content_digest_low: 333u64,
+            content_digest_high: 444u64,
+            span_text_is_build: true
+        }
+    ];
+
+    // Includes default toolchain build (skipped) and duplicate identical "z.omg" (deduped).
+    let declarations: [|entries|::SelectedBuildDeclarationRow; 4] = [
+        |entries|::SelectedBuildDeclarationRow {
+            is_default_toolchain_build: true,
+            is_machine_kind: false,
+            is_user_origin: false,
+            is_build_scope: false,
+            matches_package_root: false,
+            name_start: 0u32,
+            name_length: 5u32,
+            content_digest_low: 0u64,
+            content_digest_high: 0u64,
+            span_start: 0u32,
+            span_end: 5u32
+        },
+        |entries|::SelectedBuildDeclarationRow {
+            is_default_toolchain_build: false,
+            is_machine_kind: true,
+            is_user_origin: true,
+            is_build_scope: true,
+            matches_package_root: true,
+            name_start: 0u32,
+            name_length: 5u32,
+            content_digest_low: 111u64,
+            content_digest_high: 222u64,
+            span_start: 8u32,
+            span_end: 13u32
+        },
+        |entries|::SelectedBuildDeclarationRow {
+            is_default_toolchain_build: false,
+            is_machine_kind: true,
+            is_user_origin: true,
+            is_build_scope: true,
+            matches_package_root: true,
+            name_start: 5u32,
+            name_length: 5u32,
+            content_digest_low: 333u64,
+            content_digest_high: 444u64,
+            span_start: 8u32,
+            span_end: 13u32
+        },
+        |entries|::SelectedBuildDeclarationRow {
+            is_default_toolchain_build: false,
+            is_machine_kind: true,
+            is_user_origin: true,
+            is_build_scope: true,
+            matches_package_root: true,
+            name_start: 0u32,
+            name_length: 5u32,
+            content_digest_low: 111u64,
+            content_digest_high: 222u64,
+            span_start: 8u32,
+            span_end: 13u32
+        }
+    ];
+    mutable sorted_out: [|entries|::PackageBuildEntryRow; 4];
+    let result: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+        @name_bytes[..],
+        @declarations[..],
+        @captured_files[..],
+        @mutable sorted_out[..]
+    );
+    assert_true(result.status == |entries|::BUILD_ENTRIES_OK);
+    assert_true(result.entry_count == 2u64);
+    // Sorted order must place "a.omg" (start 5) before "z.omg" (start 0).
+    assert_true(sorted_out[0u64].name_start == 5u32);
+    assert_true(sorted_out[1u64].name_start == 0u32);
+    assert_true(|entries|::package_build_entries_contains(@name_bytes[..], @sorted_out[..], result.entry_count, @path_a[..]));
+    assert_true(|entries|::package_build_entries_contains(@name_bytes[..], @sorted_out[..], result.entry_count, @path_z[..]));
+    assert_true(!|entries|::package_build_entries_contains(@name_bytes[..], @sorted_out[..], result.entry_count, @path_missing[..]));
+
+    // Competing span for the same filename must be refused.
+    mutable conflicting: [|entries|::SelectedBuildDeclarationRow; 2];
+    conflicting[0u64] = declarations[1u64];
+    conflicting[1u64] = declarations[1u64];
+    conflicting[1u64].span_start = 10u32;
+    let conflict_result: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+        @name_bytes[..],
+        @conflicting[..],
+        @captured_files[..],
+        @mutable sorted_out[..]
+    );
+    assert_true(conflict_result.status == |entries|::BUILD_ENTRIES_ERR_COMPETING_SOURCE);
+
+    // Non-Build scope declaration must be refused as outside acquisition.
+    mutable outside: [|entries|::SelectedBuildDeclarationRow; 1];
+    outside[0u64] = declarations[1u64];
+    outside[0u64].is_build_scope = false;
+    let outside_result: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+        @name_bytes[..],
+        @outside[..],
+        @captured_files[..],
+        @mutable sorted_out[..]
+    );
+    assert_true(outside_result.status == |entries|::BUILD_ENTRIES_ERR_OUTSIDE_ACQUISITION);
+}
+
+public machine test_build_entries_capture_mismatch_and_record_decode()
+    satisfies BuildPackageEntriesAndBindingsTests::run
+    crashes? Trap
+{
+    let name_bytes: [u8; 10] = "z.omga.omg";
+    let bad_captured_files: [|entries|::CapturedBuildFileRow; 1] = [|entries|::CapturedBuildFileRow { name_start: 5u32, name_length: 5u32, is_canonical_path: true, content_digest_low: 333u64, content_digest_high: 444u64, span_text_is_build: false }];
+    let one_entry: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: 5u32, name_length: 5u32, content_digest_low: 333u64, content_digest_high: 444u64, span_start: 0u32, span_end: 5u32 }];
+    assert_true(|entries|::verify_build_entries_capture(@name_bytes[..], @one_entry[..], 1u64, @bad_captured_files[..]) == |entries|::BUILD_ENTRIES_ERR_CAPTURE_MISMATCH);
+
+    // Out-of-order unique decode sorts entries; duplicate key refuses.
+    let unsorted_incoming: [|entries|::PackageBuildEntryRow; 2] = [
+        |entries|::PackageBuildEntryRow {
+            name_start: 0u32,
+            name_length: 5u32,
+            content_digest_low: 1u64,
+            content_digest_high: 2u64,
+            span_start: 0u32,
+            span_end: 5u32
+        },
+        |entries|::PackageBuildEntryRow {
+            name_start: 5u32,
+            name_length: 5u32,
+            content_digest_low: 3u64,
+            content_digest_high: 4u64,
+            span_start: 0u32,
+            span_end: 5u32
+        }
+    ];
+    mutable decoded_out: [|entries|::PackageBuildEntryRow; 4];
+    let decoded_ok: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(
+        @name_bytes[..],
+        @unsorted_incoming[..],
+        @mutable decoded_out[..]
+    );
+    assert_true(decoded_ok.status == |entries|::BUILD_ENTRIES_OK);
+    assert_true(decoded_ok.entry_count == 2u64);
+    assert_true(decoded_out[0u64].name_start == 5u32);
+    assert_true(decoded_out[1u64].name_start == 0u32);
+
+    let duplicate_incoming: [|entries|::PackageBuildEntryRow; 2] = [unsorted_incoming[0u64], unsorted_incoming[0u64]];
+    let decoded_dup: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(
+        @name_bytes[..],
+        @duplicate_incoming[..],
+        @mutable decoded_out[..]
+    );
+    assert_true(decoded_dup.status == |entries|::BUILD_ENTRIES_ERR_DUPLICATE_KEY);
+}
+
+public machine test_package_source_binding_reuse_and_metadata_fallback()
+    satisfies BuildPackageEntriesAndBindingsTests::run
+    crashes? Trap
+{
+    let base: |bindings|::PackageSourceBindingRow = |bindings|::PackageSourceBindingRow {
+        package_identity_hash: 1001u64,
+        canonical_name_hash: 2002u64,
+        has_resolution: true,
+        resolution_hash: 3003u64,
+        source_root_hash: 4004u64,
+        has_local_lineage: false,
+        local_lineage_hash: 0u64,
+        has_preparing_source: true,
+        preparing_source_hash: 5005u64,
+        build_entries_hash: 6006u64,
+        has_captured_source: true,
+        captured_source_hash: 7007u64,
+        has_canonical_source_metadata: false,
+        has_captured_build_source: true
+    };
+    assert_true(|bindings|::can_reuse_package_source_binding(base, base, 6006u64, true, 7007u64));
+    assert_true(!|bindings|::can_reuse_package_source_binding(base, base, 6007u64, true, 7007u64));
+    assert_true(!|bindings|::can_reuse_package_source_binding(base, base, 6006u64, false, 0u64));
+
+    mutable changed_preparing: |bindings|::PackageSourceBindingRow = base;
+    changed_preparing.preparing_source_hash = 5009u64;
+    assert_true(!|bindings|::can_reuse_package_source_binding(base, changed_preparing, 6006u64, true, 7007u64));
+
+    // Binding build entries requires captured source and passing capture check.
+    assert_true(|bindings|::validate_bind_build_entries(base, true) == |bindings|::BINDING_OK);
+    assert_true(|bindings|::validate_bind_build_entries(base, false) == |bindings|::BINDING_ERR_CAPTURE_MISMATCH);
+    mutable uncaptured: |bindings|::PackageSourceBindingRow = base;
+    uncaptured.has_captured_source = false;
+    assert_true(|bindings|::validate_bind_build_entries(uncaptured, true) == |bindings|::BINDING_ERR_REQUIRES_CAPTURED_PACKAGE);
+
+    // Metadata source prefers canonical filesystem metadata, then captured build source.
+    assert_true(|bindings|::resolve_canonical_source_metadata_source(base) == |bindings|::METADATA_SOURCE_CAPTURED_BUILD_SOURCE);
+    mutable with_canonical: |bindings|::PackageSourceBindingRow = base;
+    with_canonical.has_canonical_source_metadata = true;
+    assert_true(|bindings|::resolve_canonical_source_metadata_source(with_canonical) == |bindings|::METADATA_SOURCE_CANONICAL_FILESYSTEM);
+}
+
+public machine test_independent_component_suppliers_normalize_and_decode()
+    satisfies BuildPackageEntriesAndBindingsTests::run
+    crashes? Trap
+{
+    mutable suppliers: [u64; 5] = [40u64, 10u64, 25u64, 10u64, 40u64];
+    let unique_count: u64 = |bindings|::normalize_independent_suppliers(@mutable suppliers[..], 5u64);
+    assert_true(unique_count == 3u64);
+    assert_true(suppliers[0u64] == 10u64);
+    assert_true(suppliers[1u64] == 25u64);
+    assert_true(suppliers[2u64] == 40u64);
+
+    let incoming_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
+    mutable decoded: [u64; 4];
+    let decode_ok: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unsorted[..], @mutable decoded[..]);
+    assert_true(decode_ok.status == |bindings|::BINDING_OK);
+    assert_true(decode_ok.supplier_count == 3u64);
+    assert_true(decoded[0u64] == 10u64 && decoded[1u64] == 20u64 && decoded[2u64] == 30u64);
+
+    let incoming_duplicate: [u64; 3] = [10u64, 30u64, 10u64];
+    let decode_dup: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_duplicate[..], @mutable decoded[..]);
+    assert_true(decode_dup.status == |bindings|::BINDING_ERR_DUPLICATE_SUPPLIER);
+}
