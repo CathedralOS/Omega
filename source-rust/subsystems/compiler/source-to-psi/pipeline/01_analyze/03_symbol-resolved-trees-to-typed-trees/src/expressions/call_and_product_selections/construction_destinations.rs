@@ -355,35 +355,46 @@ fn prepare_inner(
             pending_destinations.extend(call.arguments);
             continue;
         }
-        let binders = if let Some(contract) = call.runtime_contract {
+        let binder_count = if let Some(contract) = call.runtime_contract {
             program
                 .state_signature_type_parameters(
                     &program.runtime_callable_contracts.get(contract).signature,
                 )
-                .to_vec()
+                .len()
         } else {
-            program.declaration_type_parameters(call.target).to_vec()
+            program.declaration_type_parameters(call.target).len()
         };
-        if binders.len() != call.static_arguments.len() {
+        if binder_count != call.static_arguments.len() {
             continue;
         }
-        let mut substitutions = Vec::with_capacity(binders.len());
-        for (binder, argument) in binders.iter().zip(&call.static_arguments) {
-            let actual = program
-                .static_operand_type_reference(argument)
-                .map_err(|reason| {
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
-                })?;
-            land_const_binder_argument(
-                program,
-                call.target,
-                binder,
-                actual,
-                &substitutions,
-                &mut destinations,
-            )?;
-            substitutions.push((binder.symbol, actual));
+        let mut substitutions = Vec::with_capacity(binder_count);
+        if !call.static_arguments.is_empty() {
+            let binders = if let Some(contract) = call.runtime_contract {
+                program
+                    .state_signature_type_parameters(
+                        &program.runtime_callable_contracts.get(contract).signature,
+                    )
+                    .to_vec()
+            } else {
+                program.declaration_type_parameters(call.target).to_vec()
+            };
+            for (binder, argument) in binders.iter().zip(&call.static_arguments) {
+                let actual = program
+                    .static_operand_type_reference(argument)
+                    .map_err(|reason| {
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                    })?;
+                land_const_binder_argument(
+                    program,
+                    call.target,
+                    binder,
+                    actual,
+                    &substitutions,
+                    &mut destinations,
+                )?;
+                substitutions.push((binder.symbol, actual));
+            }
         }
         if !call
             .arguments
@@ -482,10 +493,13 @@ fn prepare_inner(
                     continue;
                 }
                 let ExpressionNode::StructLiteral(literal) =
-                    program.expression_table.expression(value).clone()
+                    program.expression_table.expression(value)
                 else {
                     continue;
                 };
+                let type_symbol = literal.type_symbol;
+                let application_type = literal.application_type;
+                let fields_span = literal.fields;
                 let known_application = [
                     program
                         .expression_table
@@ -493,12 +507,12 @@ fn prepare_inner(
                     program
                         .expression_table
                         .constructed_value_type_reference(value),
-                    literal.application_type,
+                    application_type,
                 ]
                 .into_iter()
                 .any(|reference| reference.is_valid());
                 let monomorphic = program
-                    .unique_data_definition_by_symbol(literal.type_symbol)
+                    .unique_data_definition_by_symbol(type_symbol)
                     .is_some_and(|data| {
                         data.type_parameters.is_empty() && data.generic_instance.is_none()
                     });
@@ -506,18 +520,23 @@ fn prepare_inner(
                     // Leave unresolved generic constructors intact; Stage 05 refuses if demanded.
                     continue;
                 }
-                let fields = program
-                    .expression_table
-                    .struct_fields(literal.fields)
-                    .to_vec();
-                for field in fields {
-                    let Some(field_type) =
-                        selected_field_type(program, value, &literal, field.field_symbol)
-                    else {
+                let field_count = fields_span.count() as usize;
+                for index in 0..field_count {
+                    let (field_symbol, field_value) = {
+                        let field = &program.expression_table.struct_fields(fields_span)[index];
+                        (field.field_symbol, field.value)
+                    };
+                    let field_type = match program.expression_table.expression(value) {
+                        ExpressionNode::StructLiteral(literal) => {
+                            selected_field_type(program, value, literal, field_symbol)
+                        }
+                        _ => None,
+                    };
+                    let Some(field_type) = field_type else {
                         receiving.unselected.push(value);
                         break;
                     };
-                    receiving.land_one(program, field.value, field_type, literal.type_symbol)?;
+                    receiving.land_one(program, field_value, field_type, type_symbol)?;
                 }
             }
             inner_domain_casts.sort_unstable_by_key(|h| h.arena_index());
@@ -845,6 +864,11 @@ fn collect_cohort_const_destinations(
         const_applications.push((owner, arguments));
     }
     for (owner, arguments) in const_applications {
+        if arguments.is_empty()
+            || program.declaration_type_parameters(owner).len() != arguments.len()
+        {
+            continue;
+        }
         let binders = program.declaration_type_parameters(owner).to_vec();
         collect_const_argument_destinations(program, owner, &binders, &arguments, destinations)?;
     }
@@ -968,6 +992,9 @@ fn binder_destination(
         .filter(|(_, actual)| program.contains_type_reference(actual.type_reference))
         .map(|(binder, actual)| (binder.symbol, actual.type_reference))
         .collect::<Vec<_>>();
+    if substitutions.is_empty() {
+        return None;
+    }
     if !program.type_reference_mentions_any(
         *ty,
         &substitutions
@@ -1390,10 +1417,12 @@ impl<'a> DestinationPreparation<'a> {
             return Ok(true);
         }
         if let Some(dispatch) = program.expression_table.match_node(value) {
-            let arms = program.expression_table.match_arms(dispatch.arms).to_vec();
+            let arms_span = dispatch.arms;
+            let arm_count = arms_span.count() as usize;
             let mut landed = true;
-            for arm in arms {
-                landed &= self.land_one(program, arm.value, destination, lifetime_owner)?;
+            for index in 0..arm_count {
+                let arm_value = program.expression_table.match_arms(arms_span)[index].value;
+                landed &= self.land_one(program, arm_value, destination, lifetime_owner)?;
             }
             return Ok(landed);
         }
@@ -1423,23 +1452,26 @@ impl<'a> DestinationPreparation<'a> {
                 _ => break,
             }
         }
-        if let ExpressionNode::StructLiteral(literal) =
-            program.expression_table.expression(value).clone()
-        {
+        if let ExpressionNode::StructLiteral(literal) = program.expression_table.expression(value) {
+            let type_symbol = literal.type_symbol;
+            let application_type = literal.application_type;
+            let fields_span = literal.fields;
             // Value indices land like `const` arguments; construction still checks `requires`.
             let layout = program.layout_storage_arguments(carrier);
             let semantic = layout.map_or(carrier, |storage| storage.semantic_type);
-            let exact_template = matches!(program.type_reference_table.type_reference(semantic),
-                TypeReferenceNode::Generic { base_symbol, .. } if *base_symbol == literal.type_symbol);
+            let exact_template = matches!(
+                program.type_reference_table.type_reference(semantic),
+                TypeReferenceNode::Generic { base_symbol, .. } if *base_symbol == type_symbol
+            );
             if !exact_template
                 && program
-                    .closed_data_constructor_definition(destination, literal.type_symbol)
+                    .closed_data_constructor_definition(destination, type_symbol)
                     .is_none()
             {
                 return Ok(false);
             }
             let prior = expression_table(program).construction_required_type_reference(value);
-            let carrier = if (!prior.is_valid() || !literal.application_type.is_valid())
+            let carrier = if (!prior.is_valid() || !application_type.is_valid())
                 && lifetime_owner.is_valid()
                 && !program
                     .type_reference_table
@@ -1485,12 +1517,11 @@ impl<'a> DestinationPreparation<'a> {
                     crate::source_state::SourceTypeScope::default()
                         .type_identity_in_region_scope(program, reference, owner)
                 };
-                !literal.application_type.is_valid()
-                    || identity(semantic).is_some_and(|expected| {
-                        identity(literal.application_type) == Some(expected)
-                    })
+                !application_type.is_valid()
+                    || identity(semantic)
+                        .is_some_and(|expected| identity(application_type) == Some(expected))
             };
-            if (!literal.application_type.is_valid() || forms_layout)
+            if (!application_type.is_valid() || forms_layout)
                 && let ExpressionNode::StructLiteral(retained) =
                     expression_table_mut(program).expression_mut(value)
             {
@@ -1504,31 +1535,37 @@ impl<'a> DestinationPreparation<'a> {
             if mutated {
                 self.mutated_expressions.push(value);
             }
-            let fields = expression_table(program)
-                .struct_fields(literal.fields)
-                .to_vec();
+            let field_count = fields_span.count() as usize;
             let mut landed = true;
-            for field in fields {
-                let Some(field_type) =
-                    selected_field_type(program, value, &literal, field.field_symbol)
-                else {
+            for index in 0..field_count {
+                let (field_symbol, field_value) = {
+                    let field = &expression_table(program).struct_fields(fields_span)[index];
+                    (field.field_symbol, field.value)
+                };
+                let field_type = match program.expression_table.expression(value) {
+                    ExpressionNode::StructLiteral(literal) => {
+                        selected_field_type(program, value, literal, field_symbol)
+                    }
+                    _ => None,
+                };
+                let Some(field_type) = field_type else {
                     self.unselected.push(value);
                     return Ok(false);
                 };
-                landed &= self.land_one(program, field.value, field_type, literal.type_symbol)?;
+                landed &= self.land_one(program, field_value, field_type, type_symbol)?;
             }
             return Ok(landed);
         }
         if let Some((_, element_type)) = array_literal_destination(program, value, carrier) {
-            let ExpressionNode::ArrayLiteral(elements) = program.expression_table.expression(value)
+            let ExpressionNode::ArrayLiteral(elements_span) =
+                *program.expression_table.expression(value)
             else {
                 unreachable!("array destination belongs to its literal")
             };
-            let elements = expression_table(program)
-                .expression_handles(*elements)
-                .to_vec();
+            let element_count = elements_span.count() as usize;
             let mut landed = true;
-            for element in elements {
+            for index in 0..element_count {
+                let element = expression_table(program).expression_handles(elements_span)[index];
                 landed &= self.land_one(program, element, element_type, lifetime_owner)?;
             }
             return Ok(landed);
