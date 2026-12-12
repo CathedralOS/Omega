@@ -264,9 +264,7 @@ pub fn review_source_providers(
         .provider_candidates
         .iter()
         .any(|candidate| candidate.source_candidate_package_identity == Some(package));
-    // An explicit export promises a loadable record even when no consumer
-    // selected this package. Only the older candidate-only publication is optional.
-    let description = if !interfaces.provider_exports.is_empty() {
+    let description = if has_candidates || !interfaces.provider_exports.is_empty() {
         Some(
             native_artifact::describe_portable_component(artifact, selected.plans()).map_err(
                 |error| {
@@ -276,8 +274,6 @@ pub fn review_source_providers(
                 },
             )?,
         )
-    } else if has_candidates {
-        native_artifact::describe_portable_component(artifact, selected.plans()).ok()
     } else {
         None
     };

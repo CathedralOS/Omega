@@ -167,7 +167,7 @@ pub(crate) fn install_import_thunks(
                             "distinct locators collide on one normalized identity"
                         };
                         return Err(Diagnostic::error(format!(
-                            "Mach-O normalized import identity 0x{:016x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
+                            "Mach-O normalized import identity 0x{:x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
                             locator.identity_digest(),
                             earlier_handle,
                             import.symbol_handle,
