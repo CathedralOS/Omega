@@ -11,10 +11,12 @@ impl Analysis<'_> {
         target: MachineId,
         site: InvocationSite,
         arguments: &[ValueId],
+        views: &[terminal_psi::StructuralArgument],
         facts: &Facts,
         depth: usize,
     ) -> Result<Paths, Failure> {
         self.fuel.pay(1 + arguments.len())?;
+        self.fuel.pay(views.len())?;
         let prefix = self.chain.len();
         match site {
             InvocationSite::Operation(operation) => write!(self.chain, " op {}", operation.get()),
@@ -33,7 +35,11 @@ impl Analysis<'_> {
         .expect("writing a string");
         let _ = write!(self.chain, " → {}", self.name(target));
         let actuals: Vec<_> = arguments.iter().map(|id| facts.get(*id).cloned()).collect();
-        let result = self.invoke(target, &actuals, depth + 1)?;
+        let lengths: Vec<_> = views
+            .iter()
+            .map(|view| facts.lengths.argument(view))
+            .collect();
+        let result = self.invoke(target, &actuals, &lengths, depth + 1)?;
         if matches!(site, InvocationSite::Cleanup { .. }) {
             self.note(&format!("cleanup call {}", self.chain));
         }
@@ -58,6 +64,7 @@ impl Analysis<'_> {
                         edge,
                         action_ordinal: u32::try_from(ordinal).map_err(|_| Failure::Limit)?,
                     },
+                    &[],
                     &[],
                     facts,
                     depth,
@@ -94,6 +101,7 @@ impl Analysis<'_> {
                 .filter(|_| repeat)
                 .ok_or(Failure::Unsupported("unverified loop guard"))?;
             cycle.check_transfer(block, &facts)?;
+            facts.lengths.check(&frame.header_lengths)?;
             return Ok(Paths {
                 back: Some(Bound::units(0)),
                 ..Paths::default()
@@ -110,6 +118,7 @@ impl Analysis<'_> {
         let starts_cycle = frame.header.is_none() && frame.cycle.contains(&id);
         if starts_cycle {
             frame.header = Some(id);
+            frame.header_lengths = facts.lengths.header(&block.structural_parameters);
             for parameter in &block.parameters {
                 if !inputs::unsigned(parameter) {
                     continue;
@@ -155,6 +164,7 @@ impl Analysis<'_> {
                     call.callee,
                     InvocationSite::Operation(operation.id),
                     call.arguments,
+                    call.structural_arguments,
                     &facts,
                     depth,
                 )?)?;
@@ -184,6 +194,7 @@ impl Analysis<'_> {
                     _ => {}
                 }
             }
+            facts.lengths.observe(operation, &mut self.fuel)?;
             if let Some(value) = operation.result.as_scalar() {
                 // A rank such as end - position is charged like any other
                 // operation. Its initial value is not a loop invariant.
@@ -240,6 +251,7 @@ impl Analysis<'_> {
                 edge,
                 callee,
                 arguments,
+                structural_arguments,
                 ..
             } => {
                 let cost = self
@@ -247,6 +259,7 @@ impl Analysis<'_> {
                         *callee,
                         InvocationSite::InvokeNoNormal(*edge),
                         arguments,
+                        structural_arguments,
                         &facts,
                         depth,
                     )?
@@ -299,8 +312,8 @@ impl Analysis<'_> {
     ) -> Result<Paths, Failure> {
         let terminator = &block.terminator;
         let mut alternatives = Paths::default();
-        for ((edge, target), (_, actions)) in terminator
-            .successor_edge_iter()
+        for ((edge, target, views), (_, actions)) in terminator
+            .successor_edge_transfers()
             .zip(terminator.cleanup_rosters())
         {
             self.fuel.pay(1)?;
@@ -349,6 +362,13 @@ impl Analysis<'_> {
                     .machine
                     .block(&target)
                     .ok_or(Failure::Unsupported("missing successor"))?;
+                self.fuel.pay(views.len())?;
+                let lengths: Vec<_> = views
+                    .iter()
+                    .map(|view| facts.lengths.argument(view))
+                    .collect();
+                next.lengths
+                    .bind(&destination.structural_parameters, &lengths, &mut self.fuel)?;
                 self.fuel.pay(destination.parameters.len())?;
                 for (index, parameter) in destination.parameters.iter().enumerate() {
                     let actual = arguments

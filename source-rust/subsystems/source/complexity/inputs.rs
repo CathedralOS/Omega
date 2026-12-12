@@ -59,7 +59,7 @@ pub(super) fn maximum(
     Ok(maximum)
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Number {
     pub bound: Bound,
     literal: Option<u64>,
@@ -85,11 +85,14 @@ impl Number {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Facts(Vec<Option<Number>>);
+pub(super) struct Facts {
+    numbers: Vec<Option<Number>>,
+    pub lengths: super::views::Lengths,
+}
 
 impl Facts {
     pub fn get(&self, id: ValueId) -> Option<&Number> {
-        self.0.get(id.get() as usize)?.as_ref()
+        self.numbers.get(id.get() as usize)?.as_ref()
     }
 
     pub fn set(
@@ -99,21 +102,22 @@ impl Facts {
         fuel: &mut super::Fuel,
     ) -> Result<(), Failure> {
         let slot = usize::try_from(id.get()).map_err(|_| Failure::Limit)?;
-        if slot >= self.0.len() {
+        if slot >= self.numbers.len() {
             let size = slot.checked_add(1).ok_or(Failure::Limit)?;
-            fuel.pay(size - self.0.len())?;
-            self.0.resize(size, None);
+            fuel.pay(size - self.numbers.len())?;
+            self.numbers.resize(size, None);
         }
         if let Some(number) = &value {
             fuel.pay(number.bound.storage_steps()?)?;
         }
-        self.0[slot] = value;
+        self.numbers[slot] = value;
         Ok(())
     }
 
     pub fn fork(&self, fuel: &mut super::Fuel) -> Result<Self, Failure> {
-        fuel.pay(self.0.len())?;
-        for number in self.0.iter().flatten() {
+        fuel.pay(self.numbers.len())?;
+        fuel.pay(self.lengths.slots())?;
+        for number in self.numbers.iter().flatten() {
             fuel.pay(number.bound.storage_steps()?)?;
         }
         Ok(self.clone())
@@ -148,6 +152,9 @@ impl Facts {
             OperationKind::ByteSequenceLength { source }
             | OperationKind::ElementViewLength { source }
             | OperationKind::FixedArrayLength { source } => {
+                if let Some(length) = self.lengths.argument(source) {
+                    return Some(Number::new(Bound::units(length)));
+                }
                 let capacity = if source.path.is_empty() {
                     let declaration =
                         module.structural_type(machine.structural_place_type(source.place)?)?;

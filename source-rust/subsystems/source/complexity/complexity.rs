@@ -2,6 +2,8 @@
 mod estimate;
 mod inputs;
 mod paths;
+mod summaries;
+mod views;
 mod work;
 
 use inputs::{Facts, Number, Traversal};
@@ -36,6 +38,7 @@ struct Analysis<'module> {
     module: &'module TerminalModule,
     fuel: Fuel,
     stack: Vec<MachineId>,
+    summaries: summaries::Summaries,
     chain: String,
     notes: String,
     estimate: Option<String>,
@@ -50,6 +53,7 @@ struct Frame<'module> {
     // Acyclic suffixes with no traversal cannot depend on scalar bindings.
     suffixes: Vec<Option<Paths>>,
     traversal: Option<Traversal>,
+    header_lengths: Vec<(semantic_vocabulary::PlaceId, u64)>,
 }
 
 impl Analysis<'_> {
@@ -78,6 +82,7 @@ impl Analysis<'_> {
         &mut self,
         id: MachineId,
         arguments: &[Option<Number>],
+        lengths: &[Option<u64>],
         depth: usize,
     ) -> Result<Paths, Failure> {
         if depth > MAX_DEPTH {
@@ -88,6 +93,16 @@ impl Analysis<'_> {
                 "recursive call without a quantitative summary",
             ));
         }
+        let context = summaries::Context {
+            id,
+            depth,
+            enclosing: self.loops.last().map(|(serial, _)| *serial),
+        };
+        if let Some(paths) = self.summaries.get(context, arguments, lengths) {
+            self.fuel.pay(1)?;
+            return Ok(paths);
+        }
+        let initial = (self.serial, self.notes.len());
         let machine = self
             .module
             .machine(id)
@@ -109,6 +124,9 @@ impl Analysis<'_> {
             ));
         }
         let mut facts = Facts::default();
+        facts
+            .lengths
+            .bind(&machine.structural_parameters, lengths, &mut self.fuel)?;
         self.fuel.pay(machine.parameters.len())?;
         for (index, parameter) in machine.parameters.iter().enumerate() {
             if !inputs::unsigned(parameter) {
@@ -139,9 +157,16 @@ impl Analysis<'_> {
             header: None,
             suffixes: vec![None; machine.blocks.len()],
             traversal: None,
+            header_lengths: vec![],
         };
         let result = self.walk(&mut frame, machine.entry, facts, depth + 1, false)?;
         self.stack.pop();
+        // Loop counts and cleanup notes belong to a specific call site.
+        // Revisit those bodies, even if the cost alone could be shared.
+        if depth != 0 && initial == (self.serial, self.notes.len()) {
+            self.summaries
+                .remember(context, arguments, lengths, &result);
+        }
         Ok(result)
     }
 
@@ -168,6 +193,9 @@ impl Analysis<'_> {
                     .transpose()?;
                 let count = pairs.map_or("unknown".into(), |value| value.to_string());
                 self.note(&format!("triangular visits at {at} ≤ choose({outer}, 2) · maximum {count} unordered distinct index pairs (separate from scheduled work)"));
+            } else if extent.is_constant() {
+                let product = outer.times(extent)?;
+                self.note(&format!("fixed inner traversal at {at} ≤ {outer} × {extent} (at most {extent} visits per outer iteration, maximum {} visits per site)", maximum(&product)));
             } else {
                 let product = outer.times(extent)?;
                 self.note(&format!(
@@ -187,6 +215,7 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
         module,
         fuel: Fuel(limit),
         stack: vec![],
+        summaries: summaries::Summaries::default(),
         chain: String::new(),
         notes: String::new(),
         estimate: None,
@@ -203,7 +232,7 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
     };
     analysis.chain = analysis.name(entry);
     let _ = writeln!(output, "Entry {}", analysis.chain);
-    let result = analysis.invoke(entry, &[], 0).and_then(Paths::total);
+    let result = analysis.invoke(entry, &[], &[], 0).and_then(Paths::total);
     match result {
         Ok(bound) => {
             output.push_str(&analysis.notes);

@@ -28,6 +28,23 @@ at most 120 unordered index pairs. This says nothing about equality of the
 items themselves. Borrowing a slice supplies no maximum length. A symbolic length refers to
 the greatest length at that operation over the invocation.
 
+## Shared calls and fixed inner counts
+
+A report can reuse a completed call with matching argument facts, byte
+lengths, analysis depth and enclosing traversal. Its checked contract and
+work schedule are fixed by the published module. Each caller still pays
+the callee's scheduled work. The bounded table retains no failures, and
+a caller that needs traversal or cleanup attribution visits the body again.
+Repetition of a successful call can therefore cost fewer analysis steps
+without changing the number of operations it represents.
+
+The `escape_lines` fixture forwards a two-byte escape to a general copy
+helper. An exact inner count is reported as a fixed inner traversal.
+A variable length with an input ceiling still appears as a repeated
+traversal. Exact byte lengths follow whole shared borrows and leaf copies.
+A returning edge must preserve the known header lengths. Projected or
+unknown inputs cannot acquire a constant from a prior call.
+
 ## Reading the result
 
 The report sums scheduled operations and taken edges, including cleanup

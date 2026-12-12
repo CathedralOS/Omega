@@ -223,7 +223,17 @@ fn scale_traversals_including_early_return() {
 fn mutually_exclusive_calls_share_analysis_but_pay_for_execution() {
     let shared = Path::new(FIXTURE).with_file_name("shared");
     let report = |machine: &str| {
-        omega(&shared, &["source", "complexity", "--machine", machine, "--analysis-limit", "2000"])
+        omega(
+            &shared,
+            &[
+                "source",
+                "complexity",
+                "--machine",
+                machine,
+                "--analysis-limit",
+                "2000",
+            ],
+        )
     };
     let shallow = report("layer_8");
     let deep = report("layer_16");
@@ -231,4 +241,31 @@ fn mutually_exclusive_calls_share_analysis_but_pay_for_execution() {
     // alternative sites must be explored, but only one runs on any path.
     assert_eq!(ceiling(&shallow), 33);
     assert_eq!(ceiling(&deep), 65);
+}
+
+#[test]
+fn escape_literals_have_a_fixed_inner_count_while_borrowed_lengths_vary() {
+    let fixed = inspect("escape_lines");
+    assert!(
+        fixed.contains("fixed inner traversal")
+            && fixed.contains("at most 2 visits per outer iteration"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("repeated traversal"), "{fixed}");
+    let variable = inspect("variable_copy");
+    assert!(
+        variable.contains("repeated traversal") && variable.contains("maximum unknown"),
+        "{variable}"
+    );
+    assert!(!variable.contains("fixed inner"), "{variable}");
+    let mixed = inspect("mixed_copies");
+    assert!(
+        mixed.contains("at most 1 visits") && mixed.contains("at most 4 visits"),
+        "{mixed}"
+    );
+    compare("mixed_copies(3);", false);
+    let small = compare("escape_lines(4);", false);
+    let medium = compare("escape_lines(8);", false);
+    let large = compare("escape_lines(16);", false);
+    assert_eq!(large - medium, 2 * (medium - small));
 }

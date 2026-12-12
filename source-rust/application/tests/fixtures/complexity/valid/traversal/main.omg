@@ -151,6 +151,64 @@ machine missing() {
     _ = Host::get();
 }
 
+// An escape emits two bytes. A general-purpose copy helper still walks
+// the slice, but that inner count does not grow with the input.
+machine copy_bytes(
+    text: @[u8],
+    position: u64
+)
+    requires position <= text.length
+    terminates by text.length - position
+{
+    transition position < text.length {
+        true -> {
+            copy_bytes(text, position + 1)
+        },
+        false -> {}
+    }
+}
+
+machine append_bytes(text: @[u8]) {
+    copy_bytes(text, 0);
+}
+
+machine escape_lines(count: u64)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes("\\n");
+            escape_lines(count - 1)
+        }
+    }
+}
+
+machine variable_copy(count: u64, text: @[u8])
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes(text);
+            variable_copy(count - 1, text)
+        }
+    }
+}
+
+machine mixed_copies(count: u64)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes("a");
+            append_bytes("wide");
+            mixed_copies(count - 1)
+        }
+    }
+}
+
 machine main() {
     repeated(4, 8);
     pairs(16);
