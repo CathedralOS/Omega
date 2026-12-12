@@ -42,11 +42,29 @@ public machine test_alias_index_and_unknown_ancestor()
     assert_true(|al|::resolution_singular_kind(3u64) == 0u64);
     assert_true(|al|::resolution_singular_kind(4u64) == 1u64 && |al|::resolution_is_unavailable(4u64));
 
-    // has_unknown_ancestor fast-paths and prefix probing
-    assert_true(!|al|::has_unknown_ancestor(0u64, true, 255u64));
-    assert_true(!|al|::has_unknown_ancestor(3u64, false, 255u64));
-    assert_true(!|al|::has_unknown_ancestor(2u64, true, 4u64));
-    assert_true(|al|::has_unknown_ancestor(3u64, true, 4u64));
+    let unknown: [u64; 1] = [4u64];
+    assert_true(!|al|::has_unknown_ancestor(0u64, true, @unknown[..0u64]));
+    assert_true(!|al|::has_unknown_ancestor(1u64, true, @unknown[..0u64]));
+    assert_true(!|al|::has_unknown_ancestor(4u64, false, @unknown[..0u64]));
+    assert_true(!|al|::has_unknown_ancestor(2u64, true, @unknown[..]));
+    assert_true(!|al|::has_unknown_ancestor(3u64, true, @unknown[..]));
+    assert_true(|al|::has_unknown_ancestor(4u64, true, @unknown[..]));
+}
+
+public machine test_unknown_ancestors_across_words()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    let eighth: [u64; 1] = [128u64];
+    assert_true(!|al|::has_unknown_ancestor(8u64, true, @eighth[..]));
+    assert_true(|al|::has_unknown_ancestor(9u64, true, @eighth[..]));
+    let boundary: [u64; 3] = [1u64 << 63u64, 0u64, 0u64];
+    assert_true(!|al|::has_unknown_ancestor(64u64, true, @boundary[..]));
+    assert_true(|al|::has_unknown_ancestor(65u64, true, @boundary[..1u64]));
+    assert_true(|al|::has_unknown_ancestor(130u64, true, @boundary[..]));
+    let second_word: [u64; 2] = [0u64, 1u64];
+    assert_true(!|al|::has_unknown_ancestor(65u64, true, @second_word[..]));
+    assert_true(|al|::has_unknown_ancestor(66u64, true, @second_word[..]));
 }
 
 public machine test_slot_merge_lattice()

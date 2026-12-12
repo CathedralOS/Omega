@@ -546,6 +546,55 @@ fn equal_input_states_still_materialize_incoming_contents_at_join() {
 }
 
 #[test]
+fn borrowed_contents_prefixes_distinguish_the_leaf_on_flat_and_chunked_pages() {
+    for sibling_count in [0, 48] {
+        let mut state = State::default();
+        for index in 0..sibling_count {
+            let mut sibling = location(1);
+            sibling.path.push(DescriptorPathSegment::FixedIndex(index));
+            state.slots_mut().insert(sibling, None);
+        }
+        let mut parent = location(1);
+        parent.path = vec![DescriptorPathSegment::FixedIndex(24); 64];
+        parent.path.push(DescriptorPathSegment::Referent);
+        let mut leaf = parent.clone();
+        leaf.path.push(DescriptorPathSegment::FixedIndex(5));
+        let query = DescriptorContentsQuery::from_location(&leaf);
+        let known = Some(OriginSet::singleton(Origin::Incoming(location(2))));
+        let mut first = parent.clone();
+        first.path.truncate(1);
+        state.slots_mut().insert(first, known.clone());
+        state.slots_mut().insert(parent.clone(), None);
+        assert!(!state.slots.has_unknown_ancestor(&parent));
+        assert!(state.slots.has_unknown_ancestor(&leaf));
+        assert!(!state.any_unknown_prefix(&query, 64, |_, _| true));
+        assert!(state.any_unknown_prefix(&query, 65, |depth, referent| depth == 65 && referent));
+        assert!(state.contents_path_invalidated(&query));
+        assert!(!state.leaf_known(&query));
+
+        state.slots_mut().insert(leaf.clone(), known.clone());
+        assert!(state.leaf_known(&query));
+        assert!(!state.contents_path_invalidated(&query));
+        let mut dynamic = query.clone();
+        dynamic.steps[63] = DescriptorContentsStep::any_element(StructuralTypeId::new(1).unwrap());
+        assert!(!state.leaf_known(&dynamic));
+        assert!(state.contents_path_invalidated(&dynamic));
+        assert!(!state.any_unknown_prefix(&dynamic, 64, |_, _| true));
+        assert!(state.any_unknown_prefix(&dynamic, 65, |_, referent| referent));
+
+        state.slots_mut().insert(parent, known);
+        assert!(!state.contents_path_invalidated(&dynamic));
+        state.slots_mut().insert(leaf.clone(), None);
+        assert!(!state.slots.has_unknown_ancestor(&leaf));
+        assert!(state.contents_path_invalidated(&query));
+        assert!(
+            state.any_unknown_prefix(&query, usize::MAX, |depth, referent| depth == 66
+                && !referent)
+        );
+    }
+}
+
+#[test]
 fn access_reads_stop_at_the_nearest_stored_slot_even_when_unknown() {
     let machine = bare_machine(
         MachineId::new(1).unwrap(),

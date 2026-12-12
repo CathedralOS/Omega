@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use semantic_vocabulary::PlaceId;
 
-use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
+use crate::descriptors::descriptor_lifetimes::{
+    DescriptorContentsStep, DescriptorLocation, DescriptorPathSegment,
+};
 
 // A step that changes one root's row copies that root's whole page, and the
 // saved state that later drops the copy frees all of it. Analysis changes a
@@ -35,17 +37,6 @@ pub(super) enum PageData<Value> {
 }
 
 type Page<Value> = (u64, Arc<PageData<Value>>);
-
-#[inline]
-fn cmp_key_parts(
-    key: &DescriptorLocation,
-    root: PlaceId,
-    path: &[DescriptorPathSegment],
-) -> Ordering {
-    key.root
-        .cmp(&root)
-        .then_with(|| key.path.as_slice().cmp(path))
-}
 
 #[inline]
 fn chunk_index_for<Value>(
@@ -122,22 +113,22 @@ impl<Value> PageData<Value> {
     }
 
     #[inline]
-    fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
-        match self {
-            Self::Flat(rows) => {
-                let idx = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
-                Some(&rows[idx].1)
-            }
+    fn get_by(&self, compare: impl Fn(&DescriptorLocation) -> Ordering) -> Option<&Value> {
+        let rows = match self {
+            Self::Flat(rows) => rows,
             Self::Chunked(chunks) => {
-                let after = chunks.partition_point(|chunk| chunk[0].0 <= *location);
-                if after == 0 {
-                    return None;
-                }
-                let chunk = &chunks[after - 1];
-                let idx = chunk.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
-                Some(&chunk[idx].1)
+                let after =
+                    chunks.partition_point(|chunk| compare(&chunk[0].0) != Ordering::Greater);
+                chunks[after.checked_sub(1)?].as_ref()
             }
-        }
+        };
+        let index = rows.binary_search_by(|(key, _)| compare(key)).ok()?;
+        Some(&rows[index].1)
+    }
+
+    #[inline]
+    fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
+        self.get_by(|key| key.cmp(location))
     }
 
     #[inline]
@@ -146,57 +137,40 @@ impl<Value> PageData<Value> {
         root: PlaceId,
         path: &[DescriptorPathSegment],
     ) -> Option<&Value> {
-        match self {
-            Self::Flat(rows) => {
-                let idx = rows
-                    .binary_search_by(|(key, _)| cmp_key_parts(key, root, path))
-                    .ok()?;
-                Some(&rows[idx].1)
-            }
-            Self::Chunked(chunks) => {
-                let after = chunks.partition_point(|chunk| {
-                    cmp_key_parts(&chunk[0].0, root, path) != Ordering::Greater
-                });
-                if after == 0 {
-                    return None;
+        self.get_by(|key| {
+            key.root
+                .cmp(&root)
+                .then_with(|| key.path.as_slice().cmp(path))
+        })
+    }
+
+    /// Compare address steps in stored path order without materializing a path.
+    /// A dynamic element sorts after all addresses and cannot be an exact hit.
+    #[inline]
+    pub(super) fn get_by_steps(
+        &self,
+        root: PlaceId,
+        steps: &[DescriptorContentsStep],
+    ) -> Option<&Value> {
+        self.get_by(|key| {
+            key.root.cmp(&root).then_with(|| {
+                for (segment, step) in key.path.iter().zip(steps) {
+                    let DescriptorContentsStep::Address(address) = step else {
+                        return Ordering::Less;
+                    };
+                    let order = segment.cmp(address);
+                    if order != Ordering::Equal {
+                        return order;
+                    }
                 }
-                let chunk = &chunks[after - 1];
-                let idx = chunk
-                    .binary_search_by(|(key, _)| cmp_key_parts(key, root, path))
-                    .ok()?;
-                Some(&chunk[idx].1)
-            }
-        }
+                key.path.len().cmp(&steps.len())
+            })
+        })
     }
 
     #[inline]
     fn get_whole(&self, root: PlaceId) -> Option<&Value> {
-        match self {
-            Self::Flat(rows) => {
-                let idx = rows
-                    .binary_search_by(|(key, _)| {
-                        (key.root, !key.path.is_empty()).cmp(&(root, false))
-                    })
-                    .ok()?;
-                Some(&rows[idx].1)
-            }
-            Self::Chunked(chunks) => {
-                let after = chunks.partition_point(|chunk| {
-                    let first = &chunk[0].0;
-                    (first.root, !first.path.is_empty()) <= (root, false)
-                });
-                if after == 0 {
-                    return None;
-                }
-                let chunk = &chunks[after - 1];
-                let idx = chunk
-                    .binary_search_by(|(key, _)| {
-                        (key.root, !key.path.is_empty()).cmp(&(root, false))
-                    })
-                    .ok()?;
-                Some(&chunk[idx].1)
-            }
-        }
+        self.get_by(|key| (key.root, !key.path.is_empty()).cmp(&(root, false)))
     }
 
     fn iter_from(&self, start: &DescriptorLocation) -> PageRowsIter<'_, Value> {
