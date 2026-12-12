@@ -23,15 +23,21 @@ pub struct ClaimLocation {
     pub path: Vec<Path>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LiveClaimSlot {
+    place_slot: u32,
+    claim_slot: u32,
+}
+
 // Slots come from the declared claim and place rosters, never from the largest
-// supplied identity. Each place lists only its own live claim slots.
+// supplied identity. Live `(place_slot, claim_slot)` pairs are kept in one flat
+// sorted table so cloning a claim frontier copies a single contiguous buffer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ClaimsState {
     claim_ids: Arc<[ClaimId]>,
     place_ids: Arc<[PlaceId]>,
     claims: Vec<Option<ClaimLocation>>,
-    at_place: Vec<Vec<usize>>,
-    live_count: usize,
+    place_claims: Vec<LiveClaimSlot>,
     /// Array fields vacated at a runtime index. Their claims retired with the
     /// take; the store that closes the vacancy re-issues them.
     windows: Vec<(PlaceId, Vec<Path>)>,
@@ -60,36 +66,61 @@ impl ClaimsState {
                 return Err(Error::malformed("claim storage repeats a declared place"));
             }
         }
+        if u32::try_from(claim_ids.len()).is_err() || u32::try_from(place_ids.len()).is_err() {
+            return Err(Error::malformed("claim storage roster overflows"));
+        }
         Ok(Self {
             claims: vec![None; claim_ids.len()],
-            at_place: vec![Vec::new(); place_ids.len()],
+            place_claims: Vec::new(),
             claim_ids: claim_ids.into(),
             place_ids: place_ids.into(),
-            live_count: 0,
             windows: Vec::new(),
         })
     }
     pub(super) fn live(&self) -> impl Iterator<Item = &ClaimLocation> {
-        self.claims.iter().flatten()
+        let slice = if self.place_claims.is_empty() {
+            &[][..]
+        } else {
+            self.claims.as_slice()
+        };
+        slice.iter().flatten()
+    }
+    fn place_claim_range(&self, place_slot: usize) -> std::ops::Range<usize> {
+        if self.place_claims.is_empty() {
+            return 0..0;
+        }
+        let target_place = place_slot as u32;
+        let start_index = self
+            .place_claims
+            .partition_point(|entry| entry.place_slot < target_place);
+        let mut end_index = start_index;
+        while end_index < self.place_claims.len()
+            && self.place_claims[end_index].place_slot == target_place
+        {
+            end_index += 1;
+        }
+        start_index..end_index
     }
     fn at_slot(&self, position: usize) -> impl Iterator<Item = &ClaimLocation> {
-        self.at_place[position].iter().map(|slot| {
-            self.claims[*slot]
+        let range = self.place_claim_range(position);
+        self.place_claims[range].iter().map(|entry| {
+            self.claims[entry.claim_slot as usize]
                 .as_ref()
                 .expect("place slots name live claims")
         })
     }
     fn at(&self, place: PlaceId) -> impl Iterator<Item = &ClaimLocation> {
-        self.place_ids
+        let range = self
+            .place_ids
             .binary_search(&place)
             .ok()
-            .into_iter()
-            .flat_map(|position| &self.at_place[position])
-            .map(|slot| {
-                self.claims[*slot]
-                    .as_ref()
-                    .expect("place slots name live claims")
-            })
+            .map(|position| self.place_claim_range(position))
+            .unwrap_or(0..0);
+        self.place_claims[range].iter().map(|entry| {
+            self.claims[entry.claim_slot as usize]
+                .as_ref()
+                .expect("place slots name live claims")
+        })
     }
     pub(super) fn meet(&self, other: &Self) -> Result<Self, Error> {
         if self != other {
@@ -129,24 +160,33 @@ impl ClaimsState {
         position: usize,
         selected: impl Fn(&ClaimLocation) -> bool,
     ) -> Vec<ClaimLocation> {
-        if self.at_place[position].is_empty() {
+        let range = self.place_claim_range(position);
+        if range.is_empty() {
             return Vec::new();
         }
         let mut moved = Vec::new();
-        let claims = &mut self.claims;
-        self.at_place[position].retain(|slot| {
+        let mut write_index = range.start;
+        for read_index in range.start..range.end {
+            let entry = self.place_claims[read_index];
+            let claim_slot = entry.claim_slot as usize;
             if selected(
-                claims[*slot]
+                self.claims[claim_slot]
                     .as_ref()
                     .expect("place slots name live claims"),
             ) {
-                moved.push(claims[*slot].take().expect("selected claim is live"));
-                false
+                moved.push(
+                    self.claims[claim_slot]
+                        .take()
+                        .expect("selected claim is live"),
+                );
             } else {
-                true
+                self.place_claims[write_index] = entry;
+                write_index += 1;
             }
-        });
-        self.live_count -= moved.len();
+        }
+        if write_index < range.end {
+            self.place_claims.drain(write_index..range.end);
+        }
         moved
     }
 
@@ -155,7 +195,7 @@ impl ClaimsState {
         place: PlaceId,
         selected: impl Fn(&ClaimLocation) -> bool,
     ) -> Vec<ClaimLocation> {
-        if self.live_count == 0 {
+        if self.place_claims.is_empty() {
             return Vec::new();
         }
         let Ok(position) = self.place_ids.binary_search(&place) else {
@@ -165,13 +205,13 @@ impl ClaimsState {
     }
     fn take(&mut self, argument: &StructuralArgument) -> Result<Vec<ClaimLocation>, Error> {
         if argument.access != StructuralAccess::Owned
-            || (self.live_count == 0 && self.windows.is_empty())
+            || (self.place_claims.is_empty() && self.windows.is_empty())
         {
             return Ok(Vec::new());
         }
         let place_slot = self.place_ids.binary_search(&argument.place).ok();
         let has_live_at_place =
-            place_slot.is_some_and(|position| !self.at_place[position].is_empty());
+            place_slot.is_some_and(|position| !self.place_claim_range(position).is_empty());
         if !has_live_at_place
             && !self
                 .windows
@@ -230,7 +270,7 @@ impl ClaimsState {
                 site: None,
             });
         }
-        if self.live_count != 0 {
+        if !self.place_claims.is_empty() {
             return Err(Error::Violation {
                 detail: "a normal return leaves an untransferred logical claim",
                 site: None,
@@ -259,17 +299,20 @@ impl ClaimsState {
         {
             return Err(Error::malformed("claim transport overlaps an owned path"));
         }
-        let place_slots = &mut self.at_place[place];
-        if place_slots.last().is_some_and(|&last| last < slot) {
-            place_slots.push(slot);
+        let entry = LiveClaimSlot {
+            place_slot: place as u32,
+            claim_slot: slot as u32,
+        };
+        if self.place_claims.last().is_some_and(|&last| last < entry) {
+            self.place_claims.push(entry);
         } else {
-            let position = place_slots
-                .binary_search(&slot)
+            let insert_index = self
+                .place_claims
+                .binary_search(&entry)
                 .expect_err("an absent claim has no live place slot");
-            place_slots.insert(position, slot);
+            self.place_claims.insert(insert_index, entry);
         }
         self.claims[slot] = Some(claim);
-        self.live_count += 1;
         Ok(())
     }
     fn under(&self, place: PlaceId) -> Vec<Binding> {
@@ -1779,7 +1822,7 @@ impl<'types> Flow<'types> {
         if is_call {
             self.snapshot(site, state, settled);
             let mut transfers = Vec::new();
-            if state.live_count != 0 || !state.windows.is_empty() {
+            if !state.place_claims.is_empty() || !state.windows.is_empty() {
                 let held = state.live().cloned().collect::<Vec<_>>();
                 let call_arguments = terminal_psi::call_structural_arguments(&operation.kind)
                     .iter()

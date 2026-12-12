@@ -613,3 +613,232 @@ public machine insert_vacancy_window_sorted(
         }
     }
 }
+
+// 1:1 Omega mirror of Rust `ClaimsState::place_claims`: one flat sorted table of
+// `(place_slot, claim_slot)` pairs instead of per-place nested vectors.
+public data PlaceClaimSlot [copy] {
+    place_slot: u32;
+    claim_slot: u32;
+}
+
+public data PlaceClaimSpan [copy] {
+    start_index: u64;
+    end_index: u64;
+}
+
+machine place_claim_slot_less_than(
+    left_entry: PlaceClaimSlot,
+    right_entry: PlaceClaimSlot
+) -> bool {
+    match left_entry.place_slot != right_entry.place_slot {
+        true -> left_entry.place_slot < right_entry.place_slot,
+        false -> left_entry.claim_slot < right_entry.claim_slot
+    }
+}
+
+machine search_place_claim_insert_index(
+    place_claims: @[PlaceClaimSlot],
+    incoming: PlaceClaimSlot,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= place_claims.length
+    ensures result <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> low_index,
+                true -> {
+                    transition place_claim_slot_less_than(place_claims[mid_index], incoming) {
+                        true -> search_place_claim_insert_index(place_claims, incoming, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> search_place_claim_insert_index(place_claims, incoming, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_place_claims_right(
+    place_claims: @mutable [PlaceClaimSlot],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires insert_index <= cursor_index
+    requires cursor_index < place_claims.length
+    terminates by cursor_index - insert_index
+{
+    transition cursor_index <= insert_index {
+        true -> {
+        },
+        false -> {
+            place_claims[cursor_index] = place_claims[cursor_index - 1u64];
+            shift_place_claims_right(place_claims, insert_index, cursor_index - 1u64)
+        }
+    }
+}
+
+public machine insert_place_claim_sorted(
+    place_claims: @mutable [PlaceClaimSlot],
+    live_count: u64,
+    incoming: PlaceClaimSlot
+) -> u64
+    requires live_count <= place_claims.length
+    ensures result <= place_claims.length
+{
+    transition live_count >= place_claims.length {
+        true -> live_count,
+        false -> {
+            transition live_count == 0u64 {
+                true -> {
+                    place_claims[0u64] = incoming;
+                    1u64
+                },
+                false -> {
+                    let tail_index: u64 = live_count - 1u64;
+                    transition place_claim_slot_less_than(place_claims[tail_index], incoming) {
+                        true -> {
+                            place_claims[live_count] = incoming;
+                            live_count + 1u64
+                        },
+                        false -> {
+                            let insert_index: u64 = search_place_claim_insert_index(@place_claims[..], incoming, 0u64, live_count, live_count);
+                            transition insert_index <= live_count {
+                                true -> {
+                                    shift_place_claims_right(place_claims, insert_index, live_count);
+                                    place_claims[insert_index] = incoming;
+                                    live_count + 1u64
+                                },
+                                false -> live_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_bound_place_slot(
+    place_claims: @[PlaceClaimSlot],
+    target_place_slot: u32,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= place_claims.length
+    ensures result <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> low_index,
+                true -> {
+                    transition place_claims[mid_index].place_slot < target_place_slot {
+                        true -> lower_bound_place_slot(place_claims, target_place_slot, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> lower_bound_place_slot(place_claims, target_place_slot, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_place_claim_end(
+    place_claims: @[PlaceClaimSlot],
+    live_count: u64,
+    target_place_slot: u32,
+    cursor_index: u64
+) -> u64
+    requires live_count <= place_claims.length
+    requires cursor_index <= live_count
+    ensures result <= live_count
+    terminates by live_count - cursor_index
+{
+    transition cursor_index >= live_count {
+        true -> cursor_index,
+        false -> {
+            transition place_claims[cursor_index].place_slot == target_place_slot {
+                true -> scan_place_claim_end(place_claims, live_count, target_place_slot, cursor_index + 1u64),
+                false -> cursor_index
+            }
+        }
+    }
+}
+
+public machine place_claim_range(
+    place_claims: @[PlaceClaimSlot],
+    live_count: u64,
+    target_place_slot: u32
+) -> PlaceClaimSpan
+    requires live_count <= place_claims.length
+    ensures result.start_index <= result.end_index
+    ensures result.end_index <= live_count
+{
+    transition live_count == 0u64 {
+        true -> PlaceClaimSpan { start_index: 0u64, end_index: 0u64 },
+        false -> {
+            let start_index: u64 = lower_bound_place_slot(place_claims, target_place_slot, 0u64, live_count, live_count);
+            let end_index: u64 = scan_place_claim_end(place_claims, live_count, target_place_slot, start_index);
+            transition start_index <= end_index {
+                true -> PlaceClaimSpan { start_index: start_index, end_index: end_index },
+                false -> PlaceClaimSpan { start_index: start_index, end_index: start_index }
+            }
+        }
+    }
+}
+
+machine compact_place_claims_loop(
+    place_claims: @mutable [PlaceClaimSlot],
+    live_count: u64,
+    read_index: u64,
+    write_index: u64,
+    target_place_slot: u32,
+    remove_claim_slot: u32
+) -> u64
+    requires live_count <= place_claims.length
+    requires write_index <= read_index
+    requires read_index <= live_count
+    ensures result <= live_count
+    terminates by live_count - read_index
+{
+    transition read_index >= live_count {
+        true -> write_index,
+        false -> {
+            let current_entry: PlaceClaimSlot = place_claims[read_index];
+            transition current_entry.place_slot == target_place_slot && current_entry.claim_slot == remove_claim_slot {
+                true -> compact_place_claims_loop(place_claims, live_count, read_index + 1u64, write_index, target_place_slot, remove_claim_slot),
+                false -> {
+                    place_claims[write_index] = current_entry;
+                    compact_place_claims_loop(place_claims, live_count, read_index + 1u64, write_index + 1u64, target_place_slot, remove_claim_slot)
+                }
+            }
+        }
+    }
+}
+
+public machine remove_place_claim_entry(
+    place_claims: @mutable [PlaceClaimSlot],
+    live_count: u64,
+    target_place_slot: u32,
+    remove_claim_slot: u32
+) -> u64
+    requires live_count <= place_claims.length
+    ensures result <= live_count
+{
+    let span: PlaceClaimSpan = place_claim_range(@place_claims[..], live_count, target_place_slot);
+    transition span.start_index == span.end_index {
+        true -> live_count,
+        false -> compact_place_claims_loop(place_claims, live_count, span.start_index, span.start_index, target_place_slot, remove_claim_slot)
+    }
+}
