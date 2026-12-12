@@ -27,21 +27,26 @@ fn contains_sorted_place(
     if target == first {
         return true;
     }
-    let Some(&last) = places.last() else {
+    let last_index = places.len() - 1;
+    if last_index == 0 {
         return false;
-    };
+    }
+    let last = places[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
     }
+    if last_index <= 1 {
+        return false;
+    }
     if let Ok(offset) = usize::try_from(target.get() - first.get())
         && places.get(offset) == Some(&target)
     {
         return true;
     }
-    places.binary_search(&target).is_ok()
+    places[1..last_index].binary_search(&target).is_ok()
 }
 
 pub(crate) mod ledger {

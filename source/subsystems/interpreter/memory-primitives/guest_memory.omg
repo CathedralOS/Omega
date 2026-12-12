@@ -224,13 +224,17 @@ public machine find_guest_span(
                     let last_idx: u64 = count - 1u64;
                     transition (address >= spans[last_idx].base) {
                         true -> check_guest_span_at(spans, count, last_idx, address, end),
-                        false -> {
-                            let idx: u64 = span_partition_point_loop(spans, count, 0u64, count, address);
-                            transition (idx == 0u64 || idx > count) {
-                                true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
-                                false -> check_guest_span_at(spans, count, idx - 1u64, address, end)
+                        false ->
+                            match last_idx <= 1u64 {
+                                true -> check_guest_span_at(spans, count, 0u64, address, end),
+                                false -> {
+                                    let idx: u64 = span_partition_point_loop(spans, count, 1u64, last_idx - 1u64, address);
+                                    transition (idx == 0u64 || idx > count) {
+                                        true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
+                                        false -> check_guest_span_at(spans, count, idx - 1u64, address, end)
+                                    }
+                                }
                             }
-                        }
                     }
                 }
             }

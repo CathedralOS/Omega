@@ -104,13 +104,39 @@ impl ScalarSlots {
         if key == last.0 {
             return Some(last_index);
         }
+        if last_index <= 1 {
+            return None;
+        }
         if let Ok(offset) = usize::try_from(key.get() - first.0.get())
             && let Some((candidate, _)) = self.overflow.get(offset)
             && *candidate == key
         {
             return Some(offset);
         }
-        self.overflow.binary_search_by_key(&key, |(k, _)| *k).ok()
+        self.overflow[1..last_index]
+            .binary_search_by_key(&key, |(k, _)| *k)
+            .ok()
+            .map(|offset| offset + 1)
+    }
+
+    #[inline]
+    fn search_overflow_below_last(&self, key: ValueId) -> Result<usize, usize> {
+        let last_index = self.overflow.len() - 1;
+        if last_index == 0 {
+            return Err(0);
+        }
+        match self.overflow[0].0.cmp(&key) {
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            return Err(1);
+        }
+        match self.overflow[1..last_index].binary_search_by_key(&key, |(k, _)| *k) {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
     }
 
     #[inline]
@@ -182,7 +208,7 @@ impl ScalarSlots {
         } else if self.overflow.last().is_some_and(|(last, _)| *last == key) {
             Err(crate::boundary::errors::malformed())
         } else {
-            match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
+            match self.search_overflow_below_last(key) {
                 Ok(_) => Err(crate::boundary::errors::malformed()),
                 Err(pos) => {
                     if self.account.is_some() {
@@ -216,7 +242,7 @@ impl ScalarSlots {
         {
             Ok(Some(std::mem::replace(last_value, value)))
         } else {
-            match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
+            match self.search_overflow_below_last(key) {
                 Ok(pos) => Ok(Some(std::mem::replace(&mut self.overflow[pos].1, value))),
                 Err(pos) => {
                     if self.account.is_some() {
