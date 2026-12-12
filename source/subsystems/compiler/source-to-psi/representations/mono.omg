@@ -790,7 +790,7 @@ machine tws_step_resolve(
         let is_br_qual: bool = b0 == 64 && l > 1 && in_pos > s && in_pos < e && (e - in_pos) >= 4 && is_borrow_slice_prefix(src, s + 1, in_pos);
         transition {
             is_br_qual -> do_qual_tws(src, mono, stk, s, in_pos, in_pos + 4, e),
-            b0 == 64 && l > 1 -> do_borrow(src, mono, stk, s + 1, e),
+            b0 == 64 && l > 1 -> do_borrow(src, prog, mono, stk, s + 1, e),
             b0 == 91 && l > 3 && last_b == 93 && s + 1 <= e - 1 -> do_array(src, prog, mono, stk, s + 1, e - 1),
             in_pos >= s && in_pos < e && (e - in_pos) >= 4 -> do_qual_tws(src, mono, stk, s, in_pos, in_pos + 4, e),
             _ -> do_scalar_or_named(src, prog, mono, stk, s, e, l)
@@ -915,6 +915,7 @@ machine tws_step_resolve(
 
     machine do_borrow(
         src: @[u8],
+        prog: @|pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         stk: @mutable |mcor|::TypeWorkStack,
         s0: u64,
@@ -1020,11 +1021,12 @@ machine tws_step_resolve(
             sub: cur_s,
             out_sub: |mcor|::empty_subst()
         };
+        let referent: u64 = slice_referent(src, prog, @cur_s, ns, bl);
         let pf: |mcor|::TypeFrame = |mcor|::TypeFrame {
             kind: |mcor|::TFRM_BORROW,
             u0: out_ty,
             u1: ck,
-            u2: 0,
+            u2: referent,
             u3: 0,
             u4: 0,
             u5: 0,
@@ -1847,7 +1849,7 @@ machine tws_step_deliver(
         let inner: |mcor|::ResolvedType = stk.val;
         stk.sp = top;
         // @Payload with a slice payload has the same descriptor as @[Element].
-        let slice: bool = |psi|::is_borrow_type(out_ty) && inner.type_id == |psi|::TY_SLICE;
+        let slice: bool = |psi|::is_borrow_type(out_ty) && inner.type_id == |psi|::TY_SLICE && stk.frames[top].u2 == SLICE_REFERENT;
         let carrier: u16 = match slice {
             true -> |psi|::TY_SLICE,
             _ -> out_ty
@@ -3403,6 +3405,27 @@ machine scalar_callable_matches(
 }
 
 // A slice's carrier alone cannot distinguish e.g. signed and unsigned elements.
+// Only TY_SLICE uses this bit. Low bits retain the exact element TypeId.
+// An inferred [Element] referent differs from a value of type @[Element].
+const SLICE_REFERENT: u64 = 65536;
+
+machine slice_referent(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    subst: @|mcor|::TypeSubst,
+    start: u64,
+    length: u64
+) -> u64 {
+    let index: u64 = match subst.template_decl != 0 && start <= src.length && length <= src.length - start && length > 0 {
+        true -> |mcor|::find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_TYPE, start, length),
+        _ -> 0
+    };
+    transition index > 0 && index <= 16 && index <= (subst.arg_count as u64) && subst.arg_types[index - 1] == |psi|::TY_SLICE {
+        true -> (subst.arg_consts[index - 1] & SLICE_REFERENT),
+        _ -> 0
+    }
+}
+
 machine scalar_slice_shape(
     resolved: |mcor|::ResolvedType
 ) -> bool {
@@ -3469,7 +3492,8 @@ machine applied_callable_matches(
         );
         let independent_slices: bool = expected.lifetime_count == 0 && actual.lifetime_count == 0 && actual.ret_lifetime_origin == 0 && actual_result.type_id != |psi|::TY_SLICE
             && !|psi|::is_borrow_type(actual_result.type_id);
-        transition same_type(expected_result, actual_result) && (!|psi|::is_borrow_type(actual_result.type_id) || actual.ret_lifetime_origin > 0) {
+        transition actual_result.type_id != |psi|::TY_SLICE && same_type(expected_result, actual_result) && (!|psi|::is_borrow_type(actual_result.type_id)
+                || actual.ret_lifetime_origin > 0) {
             true -> compare_parameters(src, prog, mono, expected, expected_substitution, actual, actual_substitution, depth, 0, false, independent_slices),
             _ -> false
         }
@@ -3522,10 +3546,13 @@ machine applied_callable_matches(
                 // Only one shared scalar slice may precede a distinct mutable
                 // slice. Argument aliasing is checked at the call site.
                 let shared_input: bool = scalar_slice_shape(actual_type) && actual_type.copy_kind == |arena|::COPY_COPY;
-                let paired_output: bool = allow_slice_pair && has_borrow_parameter && scalar_slice_shape(actual_type) && actual_type.copy_kind == |arena|::COPY_AFFINE
-                    && mutable_slice_parameter(src, expected_parameter) && mutable_slice_parameter(src, actual_parameter);
-                transition same_type(expected_type, actual_type) && prog.param_flags[expected_slot] == prog.param_flags[actual_slot] && (!is_borrow
-                        || !has_borrow_parameter || paired_output) {
+                let mutable_output: bool = scalar_slice_shape(actual_type) && actual_type.copy_kind == |arena|::COPY_AFFINE && mutable_slice_parameter(
+                    src,
+                    expected_parameter
+                ) && mutable_slice_parameter(src, actual_parameter);
+                let supported_access: bool = actual_type.type_id != |psi|::TY_SLICE || shared_input || mutable_output;
+                transition supported_access && same_type(expected_type, actual_type) && prog.param_flags[expected_slot] == prog.param_flags[actual_slot]
+                        && (!is_borrow || !has_borrow_parameter || (allow_slice_pair && mutable_output)) {
                     true ->
                         compare_parameters(
                             src,
@@ -3813,7 +3840,7 @@ machine instantiate_callable_application(
                         sub.arg_kinds[k] = gp.kind;
                         sub.arg_types[k] = rt.type_id;
                         sub.arg_consts[k] = match {
-                            slice_payload -> rt.elem_type as u64,
+                            slice_payload -> ((rt.elem_type as u64) | slice_referent(src, prog, enclosing, start, len)),
                             base_type == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
                             _ -> 0
                         };
@@ -4424,7 +4451,18 @@ machine check_type_eq_reqs(
                         };
                         let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, subst, next_d);
                         let is_ph: bool = |mfld|::is_placeholder_ty(prog, subst.arg_types[gp_k]);
-                        let same_shape: bool = rt.type_id != |psi|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64));
+                        let same_shape: bool = match rt.type_id == |psi|::TY_SLICE {
+                            true ->
+                                rt.elem_type != |psi|::TY_NONE && subst.arg_consts[gp_k] == ((rt.elem_type as u64) | slice_referent(
+                                    src,
+                                    prog,
+                                    subst,
+                                    ty_s,
+                                    ty_l
+                                )),
+                            _ ->
+                                rt.type_id != |psi|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64))
+                        };
                         let hit: u8 = match matched != 0 || is_ph || (rt.ok && same_shape && rt.type_id == subst.arg_types[gp_k]) {
                             true -> 1,
                             _ -> 0
@@ -5925,7 +5963,7 @@ machine remember_argument_shape(
     {
         let first: u64 = |mcor|::trim_start(src, start, end);
         let s: u64 = match first < end && src[first] == 64 {
-            true -> |mcor|::trim_start(src, first + 1, end),
+            true -> |mcor|::borrow_referent_start(src, first + 1, end),
             _ -> first
         };
         let e: u64 = |mcor|::trim_end(src, s, end);
@@ -5934,7 +5972,13 @@ machine remember_argument_shape(
             _ -> 0
         };
         transition idx > 0 && idx <= 16 {
-            true -> store_shape(idx - 1, shape, subst),
+            true -> {
+                let packed: u64 = match shape != 0 && first < end && src[first] == 64 && subst.arg_types[idx - 1] == |psi|::TY_SLICE {
+                    true -> shape | SLICE_REFERENT,
+                    _ -> shape
+                };
+                store_shape(idx - 1, packed, subst)
+            },
             _ -> true
         }
     }

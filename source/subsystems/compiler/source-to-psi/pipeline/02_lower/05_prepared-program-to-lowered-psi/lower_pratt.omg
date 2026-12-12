@@ -3006,46 +3006,8 @@ public machine lower_qualified_atom(
     {
         let tpl_id: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_MACHINE);
         transition tpl_id > 0 && tpl_id < |arena|::MAX_DECLS {
-            true -> inst_q_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
+            true -> lower_explicit_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 165, pos)
-        }
-    }
-
-    machine inst_q_call(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        arg_i: u64,
-        tpl_id: u64,
-        args_s: u64,
-        args_e: u64,
-        pos: u64,
-        base: u64,
-        expected_ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let next_d: u64 = match cur_d < 64 {
-            true -> cur_d + 1,
-            _ -> 64
-        };
-        let prefix: |mono|::CallPrefix = |mono|::CallPrefix { start: args_s, end: args_e };
-        transition tpl_id < |arena|::MAX_DECLS && |mono|::needs_call_inference(src, prefix, |mcor|::count_non_lt_gparams(prog, tpl_id)) {
-            true -> |lcal|::lower_call_with_prefix(src, prog, mono, prov, ts, arg_i, tpl_id, 0, prefix, pos, base, expected_ty, ir),
-            _ -> {
-                let ok_g: bool = |mono|::parse_explicit_gargs(src, prog, mono, tpl_id, args_s, args_e, @cur_s, cur_d, @mutable sub);
-                let cdid: u64 = match ok_g {
-                    true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
-                    _ -> 0
-                };
-                |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
-            }
         }
     }
 
@@ -4271,7 +4233,8 @@ public machine lower_turbofish_atom(
             _ -> 0
         };
         transition {
-            tpl_id > 0 && tpl_id < |arena|::MAX_DECLS -> inst_tf_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
+            tpl_id > 0 && tpl_id < |arena|::MAX_DECLS ->
+                lower_explicit_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
             cpid > 0 && cpid < 128 && |psi|::is_callable_type(ir.places[cpid].type_id) ->
                 lower_known_family_row(src, prog, mono, prov, ts, cpid, arg_i, args_s, args_e, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 167, pos)
@@ -4524,37 +4487,43 @@ public machine lower_turbofish_atom(
             |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
         }
     }
+}
 
-    machine inst_tf_call(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        arg_i: u64,
-        tpl_id: u64,
-        args_s: u64,
-        args_e: u64,
-        pos: u64,
-        base: u64,
-        expected_ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let next_d: u64 = match cur_d < 64 {
-            true -> cur_d + 1,
-            _ -> 64
-        };
-        let ok_g: bool = |mono|::parse_explicit_gargs(src, prog, mono, tpl_id, args_s, args_e, @cur_s, cur_d, @mutable sub);
-        let cdid: u64 = match ok_g {
-            true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
-            _ -> 0
-        };
-        |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
+machine lower_explicit_call(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    arg_i: u64,
+    tpl_id: u64,
+    args_s: u64,
+    args_e: u64,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
+    let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+    let cur_d: u64 = mono.cur_depth;
+    let next_d: u64 = match cur_d < 64 {
+        true -> cur_d + 1,
+        _ -> 64
+    };
+    let prefix: |mono|::CallPrefix = |mono|::CallPrefix { start: args_s, end: args_e };
+    transition tpl_id < |arena|::MAX_DECLS && |mono|::needs_call_inference(src, prefix, |mcor|::count_non_lt_gparams(prog, tpl_id)) {
+        true -> |lcal|::lower_call_with_prefix(src, prog, mono, prov, ts, arg_i, tpl_id, 0, prefix, pos, base, expected_ty, ir),
+        _ -> {
+            let ok_g: bool = |mono|::parse_explicit_gargs(src, prog, mono, tpl_id, args_s, args_e, @cur_s, cur_d, @mutable sub);
+            let cdid: u64 = match ok_g {
+                true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
+                _ -> 0
+            };
+            |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
+        }
     }
 }
 
