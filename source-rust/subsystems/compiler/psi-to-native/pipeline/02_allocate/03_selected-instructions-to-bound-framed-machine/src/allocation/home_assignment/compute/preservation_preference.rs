@@ -27,7 +27,24 @@ which views are legal, so allocation soundness does not depend on it. Ties at
 equal cost still fall back to the lowest view.
 */
 
-use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use std::cell::RefCell;
+
+use register_model::{
+    PhysicalRegisterModelIdentity, RegisterViewId, ValidatedPhysicalRegisterModel,
+};
+
+#[derive(Clone, Copy)]
+struct CachedPreservationBase {
+    preserved_somewhere_mask: u128,
+    preserved_everywhere_mask: u128,
+    preserved_aliases: [u128; 128],
+    alias_view_count: usize,
+}
+
+thread_local! {
+    static PRESERVATION_BASE_CACHE: RefCell<Option<(PhysicalRegisterModelIdentity, CachedPreservationBase)>> =
+        const { RefCell::new(None) };
+}
 
 /// A neutral preference that ranks every view equally, so ties fall back to
 /// the lowest view; unit tests of the affinity rules use it.
@@ -100,13 +117,39 @@ impl PreservationPreference {
         avoid_views: &[bool],
     ) -> Self {
         let model = physical.model();
-        let conventions = &model.conventions;
         let view_count = model.views.len();
-        let alias_view_count = view_count.min(128);
-        let wide_model = view_count > 128;
+        if view_count <= 128 {
+            let identity = physical.identity();
+            let base = PRESERVATION_BASE_CACHE.with(|cache| {
+                let mut slot = cache.borrow_mut();
+                if let Some((cached_id, base)) = *slot
+                    && cached_id == identity
+                {
+                    return base;
+                }
+                let computed = Self::compute_compact_base(model);
+                *slot = Some((identity, computed));
+                computed
+            });
+            return Self {
+                preserved_somewhere_mask: base.preserved_somewhere_mask,
+                preserved_everywhere_mask: base.preserved_everywhere_mask,
+                preserved_aliases: base.preserved_aliases,
+                alias_view_count: base.alias_view_count,
+                avoid_mask,
+                static_cost: Vec::new(),
+                write_units: Vec::new(),
+            };
+        }
+        Self::compute_wide(model, avoid_mask, avoid_views)
+    }
 
-        // Precompute per-convention callee-saved u128 unit bitmasks (inline up
-        // to 16 conventions; falls back cleanly for rare high unit ids >= 128).
+    fn compute_compact_base(
+        model: &register_model::PhysicalRegisterModel,
+    ) -> CachedPreservationBase {
+        let conventions = &model.conventions;
+        let alias_view_count = model.views.len();
+
         let mut conv_masks = [0u128; 16];
         let mut conv_has_high = [false; 16];
         let use_inline_conv = conventions.len() <= conv_masks.len();
@@ -129,16 +172,120 @@ impl PreservationPreference {
         let mut view_unit_masks = [0u128; 128];
         let mut view_has_high_unit = [false; 128];
         let mut any_high_unit_below_128 = false;
-        let mut static_cost = if wide_model {
-            Vec::with_capacity(view_count)
-        } else {
-            Vec::new()
-        };
-        let mut write_units = if wide_model {
-            Vec::with_capacity(view_count)
-        } else {
-            Vec::new()
-        };
+        let mut preserved_somewhere_mask = 0u128;
+        let mut preserved_everywhere_mask = 0u128;
+
+        for (index, view) in model.views.iter().enumerate() {
+            let mut unit_mask = 0u128;
+            let mut has_high = false;
+            for &unit in &view.write_units {
+                if unit.0 < 128 {
+                    unit_mask |= 1u128 << unit.0;
+                } else {
+                    has_high = true;
+                }
+            }
+            view_unit_masks[index] = unit_mask;
+            view_has_high_unit[index] = has_high;
+            any_high_unit_below_128 |= has_high;
+            let preserving = if use_inline_conv {
+                let mut count = 0usize;
+                for (ci, convention) in conventions.iter().enumerate() {
+                    let overlaps = (unit_mask & conv_masks[ci]) != 0
+                        || (has_high
+                            && conv_has_high[ci]
+                            && view.write_units.iter().any(|unit| {
+                                unit.0 >= 128 && convention.callee_saved.contains(unit)
+                            }));
+                    if overlaps {
+                        count += 1;
+                    }
+                }
+                count
+            } else {
+                conventions
+                    .iter()
+                    .filter(|convention| {
+                        view.write_units
+                            .iter()
+                            .any(|unit| convention.callee_saved.contains(unit))
+                    })
+                    .count()
+            };
+            if preserving != 0 {
+                preserved_somewhere_mask |= 1u128 << index;
+                if preserving == conventions.len() {
+                    preserved_everywhere_mask |= 1u128 << index;
+                }
+            }
+        }
+
+        let mut preserved_aliases = [0u128; 128];
+        if preserved_somewhere_mask != 0 {
+            for index in 0..alias_view_count {
+                let my_mask = view_unit_masks[index];
+                let my_high = view_has_high_unit[index];
+                let mut aliases = 0u128;
+                let mut remaining = preserved_somewhere_mask;
+                while remaining != 0 {
+                    let other = remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    let overlaps = (my_mask & view_unit_masks[other]) != 0
+                        || (any_high_unit_below_128
+                            && my_high
+                            && view_has_high_unit[other]
+                            && model.views[other].write_units.iter().any(|unit| {
+                                unit.0 >= 128 && model.views[index].write_units.contains(unit)
+                            }));
+                    if overlaps {
+                        aliases |= 1u128 << other;
+                    }
+                }
+                preserved_aliases[index] = aliases;
+            }
+        }
+
+        CachedPreservationBase {
+            preserved_somewhere_mask,
+            preserved_everywhere_mask,
+            preserved_aliases,
+            alias_view_count,
+        }
+    }
+
+    fn compute_wide(
+        model: &register_model::PhysicalRegisterModel,
+        avoid_mask: u128,
+        avoid_views: &[bool],
+    ) -> Self {
+        let conventions = &model.conventions;
+        let view_count = model.views.len();
+        let alias_view_count = view_count.min(128);
+
+        let mut conv_masks = [0u128; 16];
+        let mut conv_has_high = [false; 16];
+        let use_inline_conv = conventions.len() <= conv_masks.len();
+        if use_inline_conv {
+            for (ci, convention) in conventions.iter().enumerate() {
+                let mut mask = 0u128;
+                let mut high = false;
+                for &unit in &convention.callee_saved {
+                    if unit.0 < 128 {
+                        mask |= 1u128 << unit.0;
+                    } else {
+                        high = true;
+                    }
+                }
+                conv_masks[ci] = mask;
+                conv_has_high[ci] = high;
+            }
+        }
+
+        let mut view_unit_masks = [0u128; 128];
+        let mut view_has_high_unit = [false; 128];
+        let mut any_high_unit_below_128 = false;
+        let mut static_cost = Vec::with_capacity(view_count);
+        let mut write_units = Vec::with_capacity(view_count);
         let mut preserved_somewhere_mask = 0u128;
         let mut preserved_everywhere_mask = 0u128;
 
@@ -187,24 +334,22 @@ impl PreservationPreference {
                     preserved_everywhere_mask |= 1u128 << index;
                 }
             }
-            if wide_model {
-                let avoided = if index < 128 {
-                    (avoid_mask & (1u128 << index)) != 0
-                } else {
-                    avoid_views.get(index).copied().unwrap_or(false)
-                };
-                let cost = if preserving == 0 {
-                    if avoided { 1 } else { 0 }
-                } else if preserving == conventions.len() {
-                    4
-                } else {
-                    3
-                };
-                static_cost.push(cost);
-                let mut units = view.write_units.clone();
-                units.sort_unstable();
-                write_units.push(units);
-            }
+            let avoided = if index < 128 {
+                (avoid_mask & (1u128 << index)) != 0
+            } else {
+                avoid_views.get(index).copied().unwrap_or(false)
+            };
+            let cost = if preserving == 0 {
+                if avoided { 1 } else { 0 }
+            } else if preserving == conventions.len() {
+                4
+            } else {
+                3
+            };
+            static_cost.push(cost);
+            let mut units = view.write_units.clone();
+            units.sort_unstable();
+            write_units.push(units);
         }
 
         let mut preserved_aliases = [0u128; 128];
@@ -260,13 +405,16 @@ impl PreservationPreference {
                 return RegisterViewId((127 - unpreserved.leading_zeros()) as u16);
             }
         }
-        let tiers = [
-            mask & !self.preserved_somewhere_mask,
-            mask & used_mask,
-            mask & !self.preserved_everywhere_mask,
-            mask,
-        ];
-        let chosen = tiers.into_iter().find(|tier| *tier != 0).unwrap_or(mask);
+        let tier0 = mask & !self.preserved_somewhere_mask;
+        if tier0 != 0 {
+            return RegisterViewId(tier0.trailing_zeros() as u16);
+        }
+        let tier1 = mask & used_mask;
+        if tier1 != 0 {
+            return RegisterViewId(tier1.trailing_zeros() as u16);
+        }
+        let tier2 = mask & !self.preserved_everywhere_mask;
+        let chosen = if tier2 != 0 { tier2 } else { mask };
         RegisterViewId(chosen.trailing_zeros() as u16)
     }
 
